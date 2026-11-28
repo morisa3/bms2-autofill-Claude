@@ -11,6 +11,7 @@
    支援設定監看時段（如 13:00～18:00）、檢查間隔、以及上傳穩定緩衝（偵測到本期後等 5～10 分鐘且缺失筆數未變動才掃描），
    並提供「立即掃描剩餘排程」模式供提早收工時馬上執行。
 """
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, time
@@ -23,7 +24,25 @@ from .bridge_list import DONE_HEAD, key as header_key
 DEMOLISHED_RE = re.compile(r'已拆除|拆除|已廢除|廢棄|停用')
 TOWNSHIP_SUFFIX_RE = re.compile(r'(?:鄉|鎮|市|區)$')
 SHEET_NOISE_RE = re.compile(r'[\(（][^()（）]*[\)）]|\d+年?|\s+')
+TOWNSHIP_PREFIX_RE = re.compile(r'^\s*(?:[\(（]\s*\d+\s*[\)）]|\d+\s*[.．、\-_－\s]+)\s*')
 SKIP_SHEETS = frozenset({'範本', '說明', '總計', '統計', '摘要', '下拉選單', '參數'})
+
+
+def display_township(text):
+    """將工作表名稱轉為純鄉鎮文字（去掉前綴歸類數字，例：'13.莿桐' → '莿桐'、'01、斗六' → '斗六'）。"""
+    raw = str(text or '').strip()
+    if not raw:
+        return ''
+    cleaned = TOWNSHIP_PREFIX_RE.sub('', raw).strip()
+    return cleaned or raw
+
+
+def _clean_spans(value):
+    text = str(value or '').strip()
+    if not text:
+        return ''
+    m = re.match(r'^(\d+)(?:\.0+)?(?:\s*[跨孔])?$', text)
+    return m.group(1) if m else text
 
 
 # ---------------------------------------------------------------- 總表橋梁目錄讀取
@@ -60,6 +79,39 @@ def load_list_bridges(local_path=None, google_client=None):
         else:
             items = list(raw or [])
 
+        has_spans_key = any(isinstance(b, dict) and 'spans' in b for b in items)
+        spans_by_row, spans_by_id, spans_by_name = {}, {}, {}
+        if not has_spans_key and items and hasattr(google_client, 'export_all'):
+            # 既部署之舊版 Code.gs 的 list_bridges 尚未回傳 spans 欄時，自動以 export_all 讀取 G 欄（跨數）
+            try:
+                exported = google_client.export_all()
+                spans_keys = {header_key('跨數'), header_key('總橋孔數'), header_key('橋孔數')}
+                id_k = header_key('二代系統ID')
+                name_k = header_key('橋梁名稱')
+                for sh in (exported.get('sheets') or []) if isinstance(exported, dict) else []:
+                    sname = str(sh.get('name') or '').strip()
+                    hdrs = [header_key(h) for h in (sh.get('headers') or [])]
+                    si = next((i for i, h in enumerate(hdrs) if h in spans_keys), None)
+                    if si is None:
+                        continue
+                    ii = hdrs.index(id_k) if id_k in hdrs else None
+                    ni = hdrs.index(name_k) if name_k in hdrs else None
+                    for offset, rvals in enumerate(sh.get('rows') or [], start=2):
+                        sv = _clean_spans(rvals[si]) if si < len(rvals) else ''
+                        if not sv:
+                            continue
+                        spans_by_row[(sname, offset)] = sv
+                        if ii is not None and ii < len(rvals):
+                            bid = _clean_id(rvals[ii])
+                            if bid:
+                                spans_by_id[(sname, bid)] = sv
+                        if ni is not None and ni < len(rvals):
+                            bn = str(rvals[ni] or '').strip()
+                            if bn:
+                                spans_by_name[(sname, bn)] = sv
+            except Exception:
+                pass
+
         for b in items:
             sheet = str(b.get('sheet') or '').strip()
             name = str(b.get('name') or b.get('橋梁名稱') or '').strip()
@@ -67,12 +119,24 @@ def load_list_bridges(local_path=None, google_client=None):
                 continue
             if sheet and sheet not in sheets:
                 sheets.append(sheet)
+            inv_id = _clean_id(b.get('inventory_id') or b.get('id') or b.get('二代系統ID'))
+            row_no = int(b.get('row') or 0)
+            spans_val = _clean_spans(b.get('spans') or b.get('跨數') or b.get('總橋孔數'))
+            if not spans_val:
+                spans_val = (
+                    spans_by_row.get((sheet, row_no))
+                    or (spans_by_id.get((sheet, inv_id)) if inv_id else '')
+                    or spans_by_name.get((sheet, name))
+                    or ''
+                )
             bridges.append({
                 'sheet': sheet,
+                'township': display_township(sheet),
                 'name': name,
-                'inventory_id': _clean_id(b.get('inventory_id') or b.get('id') or b.get('二代系統ID')),
+                'spans': spans_val,
+                'inventory_id': inv_id,
                 'done': bool(b.get('done') or str(b.get(DONE_HEAD) or '').strip()),
-                'row': int(b.get('row') or 0),
+                'row': row_no,
             })
         return {'sheets': sheets, 'bridges': bridges}
 
@@ -89,6 +153,8 @@ def load_list_bridges(local_path=None, google_client=None):
         name_k = header_key('橋梁名稱')
         id_k = header_key('二代系統ID')
         done_k = header_key(DONE_HEAD)
+        spans_k = header_key('跨數')
+        spans_alt_k = header_key('總橋孔數')
         for ws in wb.worksheets:
             if ws.title.strip() in SKIP_SHEETS:
                 continue
@@ -106,6 +172,7 @@ def load_list_bridges(local_path=None, google_client=None):
             ni = col_map[name_k]
             ii = col_map.get(id_k)
             di = col_map.get(done_k)
+            si = col_map.get(spans_k) if spans_k in col_map else col_map.get(spans_alt_k)
             sheet_entries = []
             for offset, row in enumerate(rows[header_idx + 1:], header_idx + 2):
                 bname = str(row[ni] or '').strip() if ni < len(row) else ''
@@ -113,9 +180,12 @@ def load_list_bridges(local_path=None, google_client=None):
                     continue
                 bid = _clean_id(row[ii]) if ii is not None and ii < len(row) else ''
                 done = bool(str(row[di] or '').strip()) if di is not None and di < len(row) else False
+                spans_val = _clean_spans(row[si]) if si is not None and si < len(row) else ''
                 sheet_entries.append({
                     'sheet': ws.title,
+                    'township': display_township(ws.title),
                     'name': bname,
+                    'spans': spans_val,
                     'inventory_id': bid,
                     'done': done,
                     'row': offset,
@@ -282,6 +352,7 @@ STATUS_WAITING = 'waiting'
 STATUS_STABILIZING = 'stabilizing'
 STATUS_SCANNING = 'scanning'
 STATUS_DONE = 'done'
+STATUS_DRIFT = 'drift'
 STATUS_AMBIGUOUS = 'ambiguous'
 STATUS_FAILED = 'failed'
 
@@ -290,6 +361,7 @@ STATUS_ICON = {
     STATUS_STABILIZING: '⏳',
     STATUS_SCANNING: '🔄',
     STATUS_DONE: '✅',
+    STATUS_DRIFT: '🔄',
     STATUS_AMBIGUOUS: '⚠',
     STATUS_FAILED: '❌',
 }
@@ -299,9 +371,38 @@ STATUS_LABEL = {
     STATUS_STABILIZING: '等待上傳穩定',
     STATUS_SCANNING: '掃描中',
     STATUS_DONE: '已掃完',
+    STATUS_DRIFT: '網站有新變動',
     STATUS_AMBIGUOUS: '同名需人工確認',
     STATUS_FAILED: '掃描失敗',
 }
+
+
+def page_fingerprint(page):
+    """計算本期缺失主頁面的輕量內容指紋（防 App 傳一半就被掃到，或掃完後又有補傳）。
+
+    回傳 (fingerprint_str, deru_rows, defect_count)：
+    - deru_rows：已填寫 DERU（狀態非「無法判讀」）的構件列數；為 0 表示僅建立空殼尚未傳入資料。
+    - defect_count：所有缺失構件的明細筆數加總。
+    - fingerprint_str：涵蓋構件列數、各列 DERU／狀態／筆數與檢測員意見長度的穩定指紋。
+    """
+    rows = getattr(page, 'rows', None) or []
+    header = getattr(page, 'header', None) or {}
+    deru_rows = 0
+    defect_count = 0
+    parts = [f"date={header.get('檢測日期', '')}", f"op={len(str(header.get('檢測員意見', '') or '').strip())}"]
+    for r in rows:
+        st = str(getattr(r, 'status', '') or '')
+        deru = str(getattr(r, 'deru', '') or '').strip()
+        cnt = int(getattr(r, 'count', 0) or 0)
+        if st in ('缺失', '良好', '無法檢測'):
+            deru_rows += 1
+        if st not in ('良好', '無法檢測'):
+            defect_count += cnt
+        keys = getattr(r, 'keys', None) or {}
+        parts.append(f"{keys.get('component_form', '')}:{keys.get('component_id', '')}:{deru}:{st}:{cnt}")
+    digest = hashlib.sha1('|'.join(parts).encode('utf-8')).hexdigest()[:12]
+    fp = f'{len(rows)}:{deru_rows}:{defect_count}:{digest}'
+    return fp, deru_rows, defect_count
 
 
 @dataclass
@@ -309,10 +410,14 @@ class WatchItem:
     name: str
     inventory_id: str = ''
     sheet: str = ''
+    spans: str = ''
     status: str = STATUS_WAITING
     seen_count: int | None = None
+    seen_fingerprint: str = ''
     seen_at: datetime | None = None
+    stable_hits: int = 0
     scanned_at: datetime | None = None
+    scanned_fingerprint: str = ''
     message: str = '等待本期上傳'
 
     @property
@@ -323,18 +428,24 @@ class WatchItem:
     def display(self):
         icon = STATUS_ICON.get(self.status, '•')
         label = STATUS_LABEL.get(self.status, self.status)
-        meta = '／'.join(x for x in (self.sheet, f'ID {self.inventory_id}' if self.inventory_id else '') if x)
+        town = display_township(self.sheet)
+        meta = '／'.join(x for x in (town, f'ID {self.inventory_id}' if self.inventory_id else '') if x)
         head = f'{icon} {self.name}' + (f'（{meta}）' if meta else '')
         return f'{head} — {label}' + (f'：{self.message}' if self.message and self.message != label else '')
 
 
 @dataclass
 class WatchQueue:
-    """監看時段輪詢狀態機：解決提早收工、App 分批上傳尚未傳完、或排太早漏掃的問題。"""
+    """監看時段輪詢狀態機：
+    1. 指紋比對（構件列數＋DERU＋缺失筆數＋意見摘要）取代單看筆數；
+    2. 空殼保護（deru_rows==0 絕不誤判已穩定）；
+    3. 雙段輪詢（進入穩定等待時改用短間隔 2 分鐘複查，避免白等）；
+    4. 掃後變動偵測（check_drift 發現外檢補傳時標記「網站有新變動」）。"""
     start_time: time = field(default_factory=lambda: time(13, 0))
     end_time: time = field(default_factory=lambda: time(18, 0))
     interval_minutes: int = 10
     stabilize_minutes: int = 5
+    fast_poll_minutes: int = 2
     enabled: bool = False
     items: list[WatchItem] = field(default_factory=list)
     last_check: datetime | None = None
@@ -348,6 +459,7 @@ class WatchQueue:
                 name=str(entry.get('name') or '').strip(),
                 inventory_id=_clean_id(entry.get('inventory_id') or entry.get('id')),
                 sheet=str(entry.get('sheet') or '').strip(),
+                spans=_clean_spans(entry.get('spans') or entry.get('跨數')),
             )
             if not item.name and not item.inventory_id:
                 continue
@@ -368,7 +480,7 @@ class WatchQueue:
         self.last_check = None
 
     def pending_items(self):
-        return [item for item in self.items if item.status in (STATUS_WAITING, STATUS_STABILIZING)]
+        return [item for item in self.items if item.status in (STATUS_WAITING, STATUS_STABILIZING, STATUS_DRIFT)]
 
     def is_within_window(self, now=None):
         now = now or datetime.now()
@@ -377,56 +489,103 @@ class WatchQueue:
             return self.start_time <= t <= self.end_time
         return t >= self.start_time or t <= self.end_time
 
+    def effective_interval_minutes(self):
+        """若有項目正在「等待上傳穩定」，改用短確認間隔（預設 2 分鐘）加速複查指紋。"""
+        has_stabilizing = any(i.status == STATUS_STABILIZING for i in self.items)
+        if has_stabilizing and self.fast_poll_minutes > 0:
+            return min(max(1, self.interval_minutes), self.fast_poll_minutes)
+        return max(1, self.interval_minutes)
+
     def is_due(self, now=None):
         now = now or datetime.now()
         if not self.enabled or not self.pending_items() or not self.is_within_window(now):
             return False
         if self.last_check is None:
             return True
-        return (now - self.last_check).total_seconds() >= max(1, self.interval_minutes) * 60
+        return (now - self.last_check).total_seconds() >= self.effective_interval_minutes() * 60
 
-    def evaluate_probe(self, item, has_current, defect_count=0, now=None, force_immediate=False):
+    def evaluate_probe(self, item, has_current, defect_count=0, now=None, force_immediate=False,
+                       fingerprint='', deru_rows=None):
         """依探測結果更新項目狀態，回傳是否應立刻執行完整掃描（bool）。"""
         now = now or datetime.now()
         if not has_current:
             item.status = STATUS_WAITING
             item.seen_count = None
+            item.seen_fingerprint = ''
             item.seen_at = None
+            item.stable_hits = 0
             item.message = '尚未查到本年度檢測紀錄，稍後自動重試'
+            return False
+
+        # 空殼保護：剛建立檢測紀錄但尚無任何已填寫 DERU 的構件資料 → 絕不提早掃描
+        if not force_immediate and deru_rows is not None and deru_rows <= 0:
+            item.status = STATUS_STABILIZING
+            item.seen_count = 0
+            item.seen_fingerprint = fingerprint or ''
+            item.seen_at = now
+            item.stable_hits = 0
+            item.message = '本期紀錄剛建立（尚無構件資料），持續等待 App 上傳完成'
             return False
 
         if force_immediate or self.stabilize_minutes <= 0:
             item.status = STATUS_SCANNING
+            item.seen_fingerprint = fingerprint or item.seen_fingerprint
             item.message = '開始掃描本期'
             return True
 
-        # 上傳穩定緩衝：首次偵測到本期，或缺失筆數仍在增加中 → 重新計時
-        if item.seen_count is None or item.seen_count != defect_count:
+        # 指紋或缺失筆數變動 → 重設穩定計時器
+        fp = fingerprint or f'count:{defect_count}'
+        changed = (item.seen_count is None) or (item.seen_count != defect_count) or (
+            bool(item.seen_fingerprint) and item.seen_fingerprint != fp
+        )
+        if changed:
             prev = item.seen_count
             item.seen_count = defect_count
+            item.seen_fingerprint = fp
             item.seen_at = now
+            item.stable_hits = 1
             item.status = STATUS_STABILIZING
             if prev is None:
                 item.message = f'已查到本期（{defect_count} 筆缺失），等待 {self.stabilize_minutes} 分鐘確認上傳完成'
-            else:
+            elif prev != defect_count:
                 item.message = f'缺失筆數變動（{prev} → {defect_count}），重新等待 {self.stabilize_minutes} 分鐘'
+            else:
+                item.message = f'頁面內容仍在更新（{defect_count} 筆缺失），重新等待 {self.stabilize_minutes} 分鐘'
             return False
 
+        item.stable_hits += 1
         elapsed = (now - item.seen_at).total_seconds() if item.seen_at else 0
         need = self.stabilize_minutes * 60
         if elapsed >= need:
             item.status = STATUS_SCANNING
-            item.message = f'缺失筆數已穩定（{defect_count} 筆），開始掃描'
+            item.message = f'內容指紋已穩定（{defect_count} 筆），開始掃描'
             return True
 
         remain = max(1, int((need - elapsed + 59) // 60))
         item.status = STATUS_STABILIZING
-        item.message = f'已查到本期（{defect_count} 筆），尚需等待約 {remain} 分鐘確認穩定'
+        item.message = f'已查到本期（{defect_count} 筆），指紋未變，尚需約 {remain} 分鐘確認穩定'
         return False
 
-    def mark_done(self, item, now=None, message=''):
+    def check_drift(self, item, current_fingerprint, defect_count=0):
+        """掃描完成後的二次覆核：若網站端主頁指紋與上次掃描時不同，標記 STATUS_DRIFT 提醒重掃。"""
+        if item.status != STATUS_DONE or not current_fingerprint or not item.scanned_fingerprint:
+            return False
+        if current_fingerprint != item.scanned_fingerprint:
+            item.status = STATUS_DRIFT
+            item.seen_fingerprint = current_fingerprint
+            item.seen_count = defect_count
+            item.seen_at = datetime.now()
+            item.message = f'偵測到網站端有新上傳或修改（目前 {defect_count} 筆），建議重掃本期'
+            return True
+        return False
+
+    def mark_done(self, item, now=None, message='', fingerprint=''):
         item.status = STATUS_DONE
         item.scanned_at = now or datetime.now()
+        if fingerprint:
+            item.scanned_fingerprint = fingerprint
+        elif item.seen_fingerprint:
+            item.scanned_fingerprint = item.seen_fingerprint
         item.message = message or f'已於 {item.scanned_at:%H:%M} 掃描完成'
 
     def mark_ambiguous(self, item, message):
@@ -444,7 +603,7 @@ class WatchQueue:
         for item in self.items:
             counts[item.status] = counts.get(item.status, 0) + 1
         parts = []
-        for st in (STATUS_DONE, STATUS_STABILIZING, STATUS_WAITING, STATUS_AMBIGUOUS, STATUS_FAILED):
+        for st in (STATUS_DONE, STATUS_DRIFT, STATUS_STABILIZING, STATUS_WAITING, STATUS_AMBIGUOUS, STATUS_FAILED):
             if counts.get(st):
                 parts.append(f'{STATUS_ICON[st]} {STATUS_LABEL[st]} {counts[st]}')
         return '｜'.join(parts)

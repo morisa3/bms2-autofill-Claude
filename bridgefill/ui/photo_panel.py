@@ -4,8 +4,9 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
 from PySide6.QtGui import QDrag, QImageReader, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
+from . import theme
 from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices, exif_date, is_image, iso, latest_dates,
                                   mark_uploaded, rename_plan)
 
@@ -183,15 +184,17 @@ class SlotWidget(QFrame):
 class PhotoPanel(QWidget):
     changed = Signal()
     upload = Signal()
-    choose = Signal()                 # 選擇橋梁（不需掃描）
-    rename = Signal()                 # 修正照片標題（照片簿本年度標題是其他版本）
+    choose = Signal()                 # 選擇橋梁（輸入橋名或二代系統ID，不需掃描）
+    choose_list = Signal()            # 從橋梁總表選擇橋梁（不需掃描）
+    rename = Signal()                 # 修正照片標題（照片簿本年度標題手動或自動修正）
+    edit_titles = Signal()            # 各縣市政府自訂六張基本照片標題設定
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.plan = PhotoPlan.create('')
         self.site_river_cross, self.inspection_date, self.last_folder, self.agency = '', '', '', ''
         self.picked = set()             # 勾選要上傳的格子（多選上傳）
-        explain = QLabel('不需掃描：按「選擇橋梁…」輸入橋名即可（也可沿用已掃描的橋）。依基本資料「是否為跨水橋」產生六張照片的格子。把照片從檔案總管拖到格子（一次拖多張會依序放入空格），'
+        explain = QLabel('不需掃描：按「選擇橋梁…」輸入橋名或二代系統ID，或按「從總表選橋…」挑選橋梁即可（也可沿用已掃描的橋）。依基本資料「是否為跨水橋」產生六張照片的格子。把照片從檔案總管拖到格子（一次拖多張會依序放入空格），'
                          '格子之間拖曳可交換；拍照日期自動帶照片拍攝日期，沒有則用本期檢測日期。'
                          '上傳到網站「照片簿」，已有同標題的照片不會重複上傳，程式不刪除照片。')
         explain.setWordWrap(True)
@@ -205,14 +208,13 @@ class PhotoPanel(QWidget):
         self.all_date.setMinimumContentsLength(10)
         self.all_date.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         apply = QPushButton('全部套用此日期')
-        apply.setMinimumWidth(40)
         apply.clicked.connect(self.apply_date)
         self.upload_button = QPushButton('上傳選取的照片')
-        self.upload_button.setMinimumWidth(40)
         self.upload_button.setToolTip('只上傳勾選「選取」的照片（一次最多六張），逐張：先核對照片簿 → 填入日期、標題、說明與照片 → 送出 → 重新讀照片簿核對')
+        self.sync_list_check = QCheckBox('同步到總表')
+        self.sync_list_check.setChecked(True)
+        self.sync_list_check.setToolTip('本年度六張基本照片齊全時，自動將橋梁總表「六張基本照片拍攝」更新為「是」（若已為「是」則不再重複寫入）')
         pick_all, pick_none = QPushButton('全選'), QPushButton('全不選')
-        for button in (pick_all, pick_none):
-            button.setMinimumWidth(40)
         pick_all.setToolTip('勾選所有可上傳的照片（已上傳、網站已有的除外）')
         pick_all.clicked.connect(lambda: self.pick_all(True))
         pick_none.clicked.connect(lambda: self.pick_all(False))
@@ -220,37 +222,54 @@ class PhotoPanel(QWidget):
         self.kind_note.setWordWrap(True)
         self.bridge_label = QLabel('尚未選擇橋梁')
         self.bridge_label.setStyleSheet('font-weight:bold;')
+        self.bridge_label.setWordWrap(True)
+        self.bridge_label.setMinimumWidth(100)
+        self.bridge_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.book_label = QLabel('')
         self.book_label.setWordWrap(True)
         self.book_dates = {}            # 照片簿各標題最新拍照日期（選擇橋梁或切到本頁時讀取）
         pick = QPushButton('選擇橋梁…')
-        pick.setMinimumWidth(40)
-        pick.setToolTip('不需掃描：輸入橋名，程式只查詢並讀取基本資料（橋梁系統ID、是否為跨水橋、管理機關）就能上傳')
+        pick.setToolTip('不需掃描：輸入橋名或二代系統ID，程式只查詢並讀取基本資料就能上傳照片')
         pick.clicked.connect(self.choose.emit)
+        pick_list = QPushButton('從總表選橋…')
+        pick_list.setToolTip('直接從本機 Excel 或 Google 橋梁總表挑選橋梁（自動帶入二代系統ID與鄉鎮，不需掃描）')
+        pick_list.clicked.connect(self.choose_list.emit)
+        self.pick_button = pick
+        self.pick_list_button = pick_list
         self.rename_button = QPushButton('修正照片標題…')
-        self.rename_button.setMinimumWidth(40)
-        self.rename_button.setToolTip('照片簿本年度照片的標題是其他版本（例：雲林縣的橋用跨水橋標題上傳）：'
-                                      '確認對照後只修改標題（日期、說明、照片不動，不刪除）')
+        self.rename_button.setToolTip('檢視並修正網站照片簿本年度照片的標題（日期、說明、照片不動，不刪除）')
         self.rename_button.clicked.connect(self.rename.emit)
-        self.rename_button.hide()
+        self.rename_button.setEnabled(False)
+        self.titles_button = QPushButton('各縣市標題設定…')
+        self.titles_button.setToolTip('自訂各縣市政府跨水橋／陸橋的六張基本照片標題')
+        self.titles_button.clicked.connect(self.edit_titles.emit)
+        for btn in (apply, self.upload_button, pick_all, pick_none, pick, pick_list, self.rename_button, self.titles_button):
+            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.book_photos, self.book_year = [], ''
         which = QHBoxLayout()
         which.addWidget(QLabel('橋梁'))
-        which.addWidget(self.bridge_label, 1)
-        which.addWidget(self.rename_button)
         which.addWidget(pick)
+        which.addWidget(pick_list)
+        which.addWidget(self.bridge_label, 1)
         top = QHBoxLayout()
         top.addWidget(QLabel('橋梁類型'))
         top.addWidget(self.kind)
+        top.addWidget(self.titles_button)
         top.addWidget(self.kind_note, 1)
-        actions = QHBoxLayout()
-        actions.addWidget(QLabel('日期'))
-        actions.addWidget(self.all_date)
-        actions.addWidget(apply)
-        actions.addStretch()
+        date_group = QWidget()
+        dg = QHBoxLayout(date_group)
+        dg.setContentsMargins(0, 0, 0, 0)
+        dg.setSpacing(6)
+        dg.addWidget(QLabel('日期'))
+        dg.addWidget(self.all_date)
+        dg.addWidget(apply)
+        actions = theme.FlowLayout(hspacing=6, vspacing=6)
+        actions.addWidget(date_group)
+        actions.addWidget(self.rename_button)
         actions.addWidget(pick_all)
         actions.addWidget(pick_none)
         actions.addWidget(self.upload_button)
+        actions.addWidget(self.sync_list_check)
         self.summary = QLabel('')
         self.summary.setWordWrap(True)
         grid = QGridLayout()
@@ -309,8 +328,10 @@ class PhotoPanel(QWidget):
         self.book_dates, newest = latest_dates(photos)
         self.book_photos, self.book_year = list(photos), str(year)
         renames = rename_plan(photos, year, self.plan.kind or self.kind.currentText())
-        self.rename_button.setText(f'修正照片標題（{len(renames)} 張）…')
-        self.rename_button.setVisible(bool(renames))
+        has_year = any(str(p.get('date') or '').startswith(str(year)) for p in photos)
+        self.rename_button.setText(f'修正照片標題（建議 {len(renames)} 張）…' if renames else '修正照片標題…')
+        self.rename_button.setEnabled(bool(renames or has_year))
+        self.rename_button.setVisible(True)
         marked = mark_uploaded(self.plan, photos, year)
         self.picked = {i for i in self.picked if self.usable(i)}
         if not photos:
@@ -338,8 +359,10 @@ class PhotoPanel(QWidget):
         self.plan = PhotoPlan.create(self.plan.river_cross or self.site_river_cross, self.plan, kind=text)
         if self.book_year:                               # 換版本：重新判斷要修正標題的照片
             renames = rename_plan(self.book_photos, self.book_year, text)
-            self.rename_button.setText(f'修正照片標題（{len(renames)} 張）…')
-            self.rename_button.setVisible(bool(renames))
+            has_year = any(str(p.get('date') or '').startswith(str(self.book_year)) for p in self.book_photos)
+            self.rename_button.setText(f'修正照片標題（建議 {len(renames)} 張）…' if renames else '修正照片標題…')
+            self.rename_button.setEnabled(bool(renames or has_year))
+            self.rename_button.setVisible(True)
         self.refresh()
         self.changed.emit()
 

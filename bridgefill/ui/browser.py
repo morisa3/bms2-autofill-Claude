@@ -22,8 +22,8 @@ PROFILE_NAME = 'bms2'
 LITE_GRACE_S = 2.0          # 主頁面載入完成幾秒後的照片視為使用者操作載入，不擋
 SITE = 'https://bms2.iot.gov.tw/bms3/'
 SHORTCUTS = {
-    '定期檢測查詢': SITE + 'inspect/inspect/search/',
-    '基本資料搜尋': SITE + 'basic/inventory/search/',
+    '定期檢測資料進階查詢選項': SITE + 'inspect/inspect/search/',
+    '基本資料進階查詢': SITE + 'basic/inventory/search/',
 }
 
 # 網站最上層選單是 href="javascript:return false;"，設計為滑鼠移上去才展開；直接點會產生
@@ -77,17 +77,21 @@ LITE_JS = r"""
       cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }`;
   (document.head || root).appendChild(style);
   const mark = () => {
-    for (const th of document.querySelectorAll('th')) {
-      const text = (th.textContent || '').trim();
-      if (/^(檢測人員|檢測開始|檢測結束)/.test(text)) {
-        const table = th.closest('table');
-        if (table) table.classList.add('bf-hide');
-      } else if (/^檢測路徑/.test(text)) {
-        const row = th.closest('tr');
-        if (row) {
-          row.classList.add('bf-hide');
-          let next = row.nextElementSibling;
-          while (next && !next.querySelector('th')) { next.classList.add('bf-hide'); next = next.nextElementSibling; }
+    // 僅在單橋缺失主頁面（/der_content/）隱藏「檢測人員／檢測開始／檢測結束／檢測路徑」區塊，
+    // 絕不影響進階查詢頁（/search/）與定期檢測列表查詢結果（/result/）的表格顯示
+    if (/\/der_content\b/i.test(location.pathname)) {
+      for (const th of document.querySelectorAll('th')) {
+        const text = (th.textContent || '').trim();
+        if (/^(檢測人員|檢測開始|檢測結束)/.test(text)) {
+          const table = th.closest('table');
+          if (table && !table.querySelector('form, input[type="text"], select')) table.classList.add('bf-hide');
+        } else if (/^檢測路徑/.test(text)) {
+          const row = th.closest('tr');
+          if (row && !row.querySelector('input[type="text"], select')) {
+            row.classList.add('bf-hide');
+            let next = row.nextElementSibling;
+            while (next && !next.querySelector('th')) { next.classList.add('bf-hide'); next = next.nextElementSibling; }
+          }
         }
       }
     }

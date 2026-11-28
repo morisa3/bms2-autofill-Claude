@@ -10,6 +10,10 @@ from datetime import datetime
 from pathlib import Path
 
 from .matching import (KIND_KEEP, KIND_MERGED, defect_id, KIND_LARGER, KIND_MISSING, KIND_NEW, KIND_REPAIRED, KIND_SMALLER, KIND_UNIT)
+from .storage import (
+    NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER,
+    sibling_check_for_current, sibling_output_for_current, temp_root_of,
+)
 
 KIND_GONE = '已消失'                 # 例：河道掛淤被河水沖走，非維修
 KIND_CONFIRMED_MISSING = '確實漏建'   # 前期缺失仍在，但本期沒有建立
@@ -194,15 +198,42 @@ def county_of(header):
 
 
 def saved_sessions(scan_dir, review_dir):
-    """之前掃描過的橋（新到舊）：本期掃描檔、審查進度（待審查、已修改筆數）、最後更新時間。"""
+    """之前掃描過的橋（新到舊）：支援新版 temp\\{縣市}\\{鄉鎮}\\now-brigdedata\\*-本期.json
+    與舊版 temp\\scan\\*-檢測.json，自動對應 now-check\\*-核對.json、now-output\\*-完成.json 或舊版 *-審查.json。"""
+    scan_dir = Path(scan_dir)
+    review_dir = Path(review_dir)
+    temp_root = temp_root_of(scan_dir)
+
+    candidates = []
+    # 1. 新版路徑：temp\{縣市}\{鄉鎮}\now-brigdedata\*-本期.json（優先）
+    if temp_root.is_dir():
+        for p in temp_root.rglob('*-本期.json'):
+            if p.parent.name == NOW_DATA_FOLDER and p.is_file():
+                candidates.append((0, p))
+    # 2. 舊版路徑：temp\scan\*-檢測.json（向下相容）
+    if scan_dir.is_dir():
+        for p in scan_dir.glob('*-檢測.json'):
+            if p.is_file():
+                candidates.append((1, p))
+
     found = []
-    for path in Path(scan_dir).glob('*-檢測.json') if Path(scan_dir).is_dir() else []:
+    seen = set()
+    for _prio, path in sorted(candidates, key=lambda x: (x[0], -x[1].stat().st_mtime)):
         try:
             header = json.loads(path.read_text(encoding='utf-8')).get('header', {})
         except (OSError, ValueError):
             continue
         bridge, date = header.get('橋梁名稱', ''), header.get('檢測日期', '')
-        review_file = review_path(review_dir, bridge, date)
+        dedup_key = (bridge, date)
+        if bridge and date and dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+
+        sib_check = sibling_check_for_current(path, bridge, date)
+        legacy_review = review_path(review_dir, bridge, date)
+        review_file = sib_check if (sib_check is not None and sib_check.exists()) else (
+            legacy_review if legacy_review.exists() else (sib_check or legacy_review)
+        )
         pending = edits = None
         updated = path.stat().st_mtime
         if review_file.exists():
@@ -214,7 +245,13 @@ def saved_sessions(scan_dir, review_dir):
             except (OSError, ValueError, TypeError):
                 pass
         filled = unsure = None
-        fill_file = review_file.with_name(review_file.name.replace('-審查.json', '-填寫.json'))
+        fill_file = review_file.with_name(
+            review_file.name.replace('-核對.json', '-填寫.json').replace('-審查.json', '-填寫.json')
+        )
+        if not fill_file.exists() and legacy_review.exists():
+            alt_fill = legacy_review.with_name(legacy_review.name.replace('-審查.json', '-填寫.json'))
+            if alt_fill.exists():
+                fill_file = alt_fill
         if fill_file.exists():
             try:
                 entries = json.loads(fill_file.read_text(encoding='utf-8')).get('entries', {})
@@ -223,20 +260,46 @@ def saved_sessions(scan_dir, review_dir):
                 updated = max(updated, fill_file.stat().st_mtime)
             except (OSError, ValueError):
                 pass
-        found.append({'bridge': bridge, 'date': date, 'path': path, 'pending': pending, 'edits': edits,
-                      'county': county_of(header),
-                      'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated)})
+        sib_out = sibling_output_for_current(path, bridge, date)
+        completed = bool(sib_out is not None and sib_out.exists())
+        if completed:
+            try:
+                updated = max(updated, sib_out.stat().st_mtime)
+            except OSError:
+                pass
+        township_folder = path.parent.parent.name if path.parent.name == NOW_DATA_FOLDER else header.get('總表鄉鎮', '')
+        found.append({
+            'bridge': bridge, 'date': date, 'path': path, 'pending': pending, 'edits': edits,
+            'county': county_of(header), 'township': township_folder,
+            'completed': completed, 'output_path': sib_out if completed else None,
+            'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
+        })
     return sorted(found, key=lambda item: item['updated'], reverse=True)
 
 
 def session_files(item, scan_dir, review_dir, sessions=()):
-    """一筆歷史紀錄的檔案：本期掃描、基本資料、審查、填寫進度；前期掃描只在同橋沒有其他紀錄時一併刪除。"""
+    """一筆歷史紀錄的檔案：本期掃描、核對／審查、填寫進度、核對完成檔；前期掃描只在同橋沒有其他紀錄時刪除 temp 內暫存。"""
     bridge, date = item['bridge'], item['date']
     safe = lambda text: ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in text)  # noqa: E731
-    scan_dir, review = Path(scan_dir), review_path(review_dir, bridge, date)
-    files = [Path(item['path']), scan_dir / safe(f'{date}-{bridge}-基本資料.json'), review,
-             review.with_name(review.name.replace('-審查.json', '-填寫.json'))]
-    others = [s for s in sessions if s['bridge'] == bridge and Path(s['path']) != Path(item['path'])]
+    scan_dir = Path(scan_dir)
+    cur_path = Path(item['path'])
+    legacy_review = review_path(review_dir, bridge, date)
+    sib_check = sibling_check_for_current(cur_path, bridge, date)
+    sib_out = sibling_output_for_current(cur_path, bridge, date)
+
+    files = [
+        cur_path,
+        scan_dir / safe(f'{date}-{bridge}-基本資料.json'),
+        legacy_review,
+        legacy_review.with_name(legacy_review.name.replace('-審查.json', '-填寫.json')),
+    ]
+    if sib_check is not None:
+        files.append(sib_check)
+        files.append(sib_check.with_name(sib_check.name.replace('-核對.json', '-填寫.json')))
+    if sib_out is not None:
+        files.append(sib_out)
+
+    others = [s for s in sessions if s['bridge'] == bridge and Path(s['path']) != cur_path]
     if not others:
         files += sorted(scan_dir.glob(f'*-{safe(bridge)}-前期.json'))
     return [f for f in dict.fromkeys(files) if f.exists()]

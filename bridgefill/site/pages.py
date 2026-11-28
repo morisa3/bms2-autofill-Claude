@@ -195,7 +195,20 @@ def selected(doc, xpath):
 def parse_inspection(source):
     """缺失主頁面（前期或本期皆同）。"""
     doc = tree(source)
-    header = {label: header_value(doc, label) for label in ('橋梁名稱', '橋梁編號', '檢測日期', '道路等級', '總橋孔數')}
+    header_labels = (
+        '橋梁名稱', '橋梁編號', '管理機關', '轄下機關', '竣工年月',
+        '所在縣市', '所在鄉區', '所在區鄉', '參考地標', '所在地標',
+        '道路等級', '路線', '里程樁號', '里程標號',
+        '橋梁總長', '橋梁淨寬', '總橋孔數', '結構型式',
+        '檢測日期', '檢測單位',
+    )
+    header = {label: header_value(doc, label) for label in header_labels}
+    if not header.get('所在鄉區') and header.get('所在區鄉'):
+        header['所在鄉區'] = header['所在區鄉']
+    if not header.get('參考地標') and header.get('所在地標'):
+        header['參考地標'] = header['所在地標']
+    if not header.get('里程樁號') and header.get('里程標號'):
+        header['里程樁號'] = header['里程標號']
     header.update({
         '單位主管': (doc.xpath('//*[@id="chief"]/@value') or [''])[0],
         '近端定義': selected(doc, '//select[@name="frontside"]'),
@@ -255,6 +268,45 @@ def parse_defect_list(source):
                                    resolve(view[0], base) if view else '', resolve(edit.get('href'), base),
                                    any(text(a) == '已維修' for a in row.xpath('.//a'))))
     return found
+
+
+def extract_detail_edit_urls(source, base_url=''):
+    """從第一級「詳細資料（der_list）」HTML 解析出第二級「編輯／照片頁」網址清單（適用 良好／無法檢測 與一般缺失）。
+    嚴格排除刪除（delete）連結，優先回傳 edit_damage 或標示「編輯／修改／照片」的網址，其次才回傳 view_damage。"""
+    doc = tree(source)
+    base = page_base(doc) or base_url
+    urls = []
+    for item in parse_defect_list(source):
+        if item.edit_url and item.edit_url not in urls:
+            urls.append(item.edit_url)
+    if urls:
+        return urls
+    # 備援：良好／無法檢測頁面若不是標準 edit_damage 結構，搜尋編輯／修改／照片／view_damage 連結或 onclick 網址
+    edit_hits, view_hits = [], []
+    for elem in doc.xpath('//a[@href] | //*[@onclick]'):
+        href = (elem.get('href') or '').strip()
+        onclick = (elem.get('onclick') or '').strip()
+        label = text(elem)
+        candidates = []
+        if href and not href.lower().startswith(('javascript:', '#')):
+            candidates.append(href)
+        if onclick:
+            for m in re.findall(r"""['"]([^'"]*(?:edit_damage|view_damage|damage/|der_id,)[^'"]*)['"]""", onclick):
+                candidates.append(m)
+        for raw in candidates:
+            low = raw.lower()
+            if any(bad in low for bad in ('delete', 'del_from', '/add', 'add_damage')):
+                continue
+            full = resolve(raw, base)
+            if not full:
+                continue
+            if 'edit_damage' in low or 'edit' in low or any(w in label for w in ('編輯', '修改', '照片')):
+                if full not in edit_hits:
+                    edit_hits.append(full)
+            elif 'view_damage' in low or 'der_id,' in low:
+                if full not in view_hits:
+                    view_hits.append(full)
+    return edit_hits or view_hits
 
 
 # ---------------------------------------------------------------- 第二級：單筆缺失表單

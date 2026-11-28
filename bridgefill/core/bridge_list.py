@@ -54,7 +54,7 @@ COLUMNS = {   # 程式使用的名稱 → 清單表頭（key 比對）
     'members': '應維修構件(ch5.2)', 'advice': '應維修處理建議', 'river': '河工設施損壞(ch5.4)',
     'guard': '護欄高度不足(ch5.5)', 'waste': '橋下堆積物(ch5.6)', 'salt': '疑似鹽害橋梁',
     'photos': '六張基本照片拍攝', 'done': DONE_HEAD, 'path': '下橋路徑(ABCD)', 'aux': '輔助設備(A/B)',
-    'deck': '橋面板厚(m)',
+    'deck': '橋面板厚(m)', 'special_note': '其他檢測特殊情形\nex:水深無法檢測..',
 }
 TICKS = ('guard', 'waste', 'salt', 'photos')     # 是／否欄位（2026-11-24 使用者：直接填「是」「否」，不用 V）
 
@@ -395,6 +395,8 @@ class Sources:
     only_basic: bool = False             # 只核對系統資料（⑥「比對橋梁ID與基本資料」）：不寫劣化與其他欄位
     deck: str = ''                       # 橋面板厚(m)（各孔不同時取最多孔的值）
     new_bridge: bool = False             # 沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫 NEW_BRIDGE_TEXT
+    special_note: str = ''               # 下橋路徑補充備註 → 同步寫入「其他檢測特殊情形」
+    custom_values: dict = field(default_factory=dict)   # ⑤ 區塊二自訂欄位：{表頭名稱: 填寫值}
 
 
 def build(sources):
@@ -448,6 +450,8 @@ def build(sources):
     if sources.access_path:                            # 下橋路徑、輔助設備：⑤ 有設定才寫（不清掉總表上原有的）
         values['path'] = sources.access_path
         values['aux'] = sources.access_aux
+    if getattr(sources, 'special_note', ''):
+        values['special_note'] = sources.special_note
     if sources.done:
         values['done'] = datetime.now().strftime('%Y-%m-%d')
     return system, values, notes
@@ -778,6 +782,8 @@ def write_row(workbook, sources, only=None):
         state = generated_state(cell) if locked else None
         if name in TICKS and not value and cell.value not in (None, '') and (state is None or not locked):
             continue                                       # 判斷不出來時不清掉人工打的 V
+        if name == 'photos' and str(cell.value or '').strip() == '是':
+            continue                                       # 六張基本照片已為「是」不再重複覆寫
         if name == 'height_now' and not value:
             continue                                       # 本期意見沒有淨高：不清掉
         if locked and state == 'edited':                    # 前期資料：程式產生後人工修正過，保留修正不覆寫
@@ -795,6 +801,18 @@ def write_row(workbook, sources, only=None):
             mark_generated(cell)                           # 前期資料：加程式備註（人工修正後不覆寫）
         else:
             unlock(cell)                                   # 本期資料不鎖定：每次同步以最新為準，不留程式備註
+    # 寫入 ⑤ 區塊二使用者填寫的自訂欄位（僅寫入有填寫的非空值）
+    for label, cval in (getattr(sources, 'custom_values', None) or {}).items():
+        if not label or cval in (None, ''):
+            continue
+        col = heads.get(key(label))
+        if not col:
+            continue
+        cell = sheet.cell(row, col)
+        cell.value = number_or_text(str(cval).strip())
+        if cell.has_style is False and col > 1:
+            cell._style = copy(sheet.cell(row, col - 1)._style)
+        unlock(cell)
     # 欄杆至河床高度：若為多跨超過 8 墩（如 25 墩）或非公式且四項數值齊全，直接精準計算寫入
     rtb_col = heads.get(key('欄杆至河床高度(m)'))
     if rtb_col:
@@ -825,6 +843,60 @@ def write_row(workbook, sources, only=None):
     return report + notes
 
 
+def write_access_only(path, inventory_id, code, name, access_path_text, access_aux_text, only=None, backup_dir=None,
+                      extra_fields=None):
+    """單獨將一座橋的「下橋路徑(ABCD)」「輔助設備(A/B)」及選填自訂項目／其他檢測特殊情形寫入本機 Excel 總表（不更動其他欄位）。回傳說明文字。"""
+    from copy import copy
+    book = open_book(path)
+    sheet, row, heads = find_row(book, inventory_id, code, name, only=only)
+    if sheet is None:
+        raise ListError(f'總表中找不到這座橋（二代系統ID {inventory_id or "—"}、{name or "—"}），請確認總表已有此橋列')
+    written = []
+    targets = [(COLUMNS['path'], access_path_text or ''), (COLUMNS['aux'], access_aux_text or '')]
+    for label, val in (extra_fields or {}).items():
+        if label:
+            targets.append((label, '' if val is None else str(val).strip()))
+    for label, val in targets:
+        col = heads.get(key(label))
+        if not col:
+            continue
+        cell = sheet.cell(row, col)
+        cell.value = number_or_text(val) if val != '' else None
+        if cell.has_style is False and col > 1:
+            cell._style = copy(sheet.cell(row, col - 1)._style)
+        unlock(cell)
+        written.append(label.replace('\n', ''))
+    if not written:
+        raise ListError(f'總表「{sheet.title}」找不到「下橋路徑(ABCD)」或指定自訂欄位')
+    keep_columns_visible(sheet)
+    widen(sheet, row)
+    fit_rows(sheet, [row])
+    save_book(book, path, backup_dir=backup_dir)
+    return f'{sheet.title} 第 {row} 列：{name or inventory_id}（已更新 {"、".join(written)}）'
+
+
+def write_photos_only(path, inventory_id, code, name, only=None, backup_dir=None):
+    """單獨將一座橋的「六張基本照片拍攝」寫入「是」；若該格已經是「是」則不重複寫入。回傳 (changed, summary)。"""
+    from copy import copy
+    book = open_book(path)
+    sheet, row, heads = find_row(book, inventory_id, code, name, only=only)
+    if sheet is None:
+        raise ListError(f'總表中找不到這座橋（二代系統ID {inventory_id or "—"}、{name or "—"}）')
+    col = heads.get(key(COLUMNS['photos']))
+    if not col:
+        return False, f'{sheet.title} 無「六張基本照片拍攝」欄，略過同步'
+    cell = sheet.cell(row, col)
+    if str(cell.value or '').strip() == '是':
+        return False, f'{sheet.title} 第 {row} 列：{name or inventory_id}（六張基本照片拍攝已為「是」，不重複寫入）'
+    cell.value = '是'
+    if cell.has_style is False and col > 1:
+        cell._style = copy(sheet.cell(row, col - 1)._style)
+    unlock(cell)
+    fit_rows(sheet, [row])
+    save_book(book, path, backup_dir=backup_dir)
+    return True, f'{sheet.title} 第 {row} 列：{name or inventory_id}（六張基本照片拍攝 → 是）'
+
+
 def set_inventory_id(workbook, name, inventory_id, only=None):
     """手動配對：總表中這座橋（依橋名找）的二代系統ID 欄空白時填入。回傳是否找到。"""
     sheet, row, heads = find_row(workbook, '', '', name, only)
@@ -843,7 +915,7 @@ def mark_failed(workbook, inventory_id, name, only=None):
         mark_serial(sheet, row, heads, False)
 
 
-KEEP_ON_REBUILD = ('id', 'name', 'path', 'aux')    # 重新建立前期劣化資料時保留（ID、橋名、⑤ 設定的下橋路徑與輔助設備）
+KEEP_ON_REBUILD = ('id', 'name', 'path', 'aux', 'special_note')    # 重新建立前期劣化資料時保留（ID、橋名、下橋路徑、輔助設備與其他檢測特殊情形）
 
 
 def clear_row(workbook, inventory_id):

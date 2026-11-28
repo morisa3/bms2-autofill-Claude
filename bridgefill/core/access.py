@@ -99,12 +99,13 @@ def composed(line):
     return bool(re.search(r'下橋$|^水深需要|^需用.*檢測$', line))
 
 
-def access_path(folder, bridge, date):
-    safe = ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in f'{date}-{bridge}-下橋路徑.json')
+def access_path(folder, bridge, date=''):
+    prefix = f'{date}-{bridge}' if date else f'{bridge}'
+    safe = ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in f'{prefix}-下橋路徑.json')
     return Path(folder) / safe
 
 
-def load(folder, bridge, date):
+def load(folder, bridge, date=''):
     try:
         data = json.loads(access_path(folder, bridge, date).read_text(encoding='utf-8'))
         return Access(**{k: data.get(k, Access().__dict__[k]) for k in Access().__dict__})
@@ -122,7 +123,7 @@ def save(folder, bridge, date, access, path_override='', aux_override=''):
     return target
 
 
-def saved_texts(folder, bridge, date):
+def saved_texts(folder, bridge, date=''):
     """存檔中實際輸出的兩格文字 (下橋路徑, 輔助設備)；沒有存檔回傳 ('', '')。"""
     try:
         data = json.loads(access_path(folder, bridge, date).read_text(encoding='utf-8'))
