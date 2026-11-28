@@ -1038,7 +1038,8 @@ class BridgeListMixin:
         head, name = self.current_header, self.current_header.get('橋梁名稱', '')
         self.set_busy(True)
         try:
-            history = self.history_records(self.inventory)
+            # Google 總表：前期與基本資料已在導入的 Excel 中建好，只寫本期（不重讀歷史、維修紀錄與基本資料，2026-11-28）
+            history = [] if is_cloud else self.history_records(self.inventory)
             prior_year, now_year = roc_year_of(self.prior_header.get('檢測日期')), roc_year_of(head.get('檢測日期'))
             entries = {e.key: e for e in entries_from(self.pairs, self.review, self.planned_values)}
             # 前期觀測劣化以前期為主：前期有、本期仍存在的缺失，用前期的敘述（套 Excel 規則修正）、前期 U、前期年份
@@ -1053,8 +1054,11 @@ class BridgeListMixin:
                     line = bridge_list.member_lines([bridge_list.corrected(pair.prior, self.rules)])[0]
                     repaired_now.append((now_year, f'{line}（{now_year}年{repaired_note(pair.prior)}）'))
             current_scan = self.read_scan(head.get('檢測日期', ''), name, '檢測')
-            repairs, triggers = self.repair_sources(self.inventory, name, history, prior_year)
-            basic = parse_basic_data(self.fetcher.get(basic_urls(self.inventory)['basic'])).values
+            if is_cloud:
+                repairs, triggers, basic = None, {}, {}
+            else:
+                repairs, triggers = self.repair_sources(self.inventory, name, history, prior_year)
+                basic = parse_basic_data(self.fetcher.get(basic_urls(self.inventory)['basic'])).values
             later = [(prior_year, p.prior) for p in self.pairs if p.prior is not None] + \
                     [(now_year, p.current) for p in self.pairs if p.current is not None]
             head = self.list_header(head)
@@ -1068,7 +1072,8 @@ class BridgeListMixin:
             sources.access_path, sources.access_aux = self.access_texts()
             sources.special_note = self.access_note.text().strip() if hasattr(self, 'access_note') else ''
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}
-            sources.deck = self.read_deck(self.inventory, name)
+            sources.current_only = is_cloud
+            sources.deck = '' if is_cloud else self.read_deck(self.inventory, name)
             report = client.sync_bridge(sources) if is_cloud else bridge_list.write(path, sources, APP_DIR / 'backup')
             pending = self.session_pending()
             report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名改為綠色' if not pending else
