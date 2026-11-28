@@ -159,18 +159,25 @@ class RebuildTests(unittest.TestCase):
 
 class StoreFolderTests(unittest.TestCase):
     def test_prior_store_by_government_and_sheet(self):
-        """前期掃描存到 scan\\縣市政府\\pre-brigdedata\\工作表，讀取時找得到；舊位置 temp\\scan 也找得到（2026-11-25）。"""
+        """v5.0：前期與基本資料存到 scan\\縣市政府\\表中鄉鎮市\\pre-brigdedata／pre-brigdeFEdata，
+        本期存到 temp\\縣市政府\\表中鄉鎮市\\now-brigdedata\\{日期}-{橋名}-本期.json；舊位置亦相容。"""
         import json
         from types import SimpleNamespace
-        from bridgefill.ui.main_window import MainWindow, PRIOR_FOLDER
+        from bridgefill.ui.main_window import MainWindow, PRIOR_FOLDER, BASIC_FOLDER
+        from bridgefill.core.storage import NOW_DATA_FOLDER
         with tempfile.TemporaryDirectory() as folder:
-            window = SimpleNamespace(scan_dir=Path(folder) / 'temp', store_dir=Path(folder) / 'scan', login_agency='',
-                                     list_sheet='西螺', safe_name=MainWindow.safe_name, log=print)
-            for name in ('store_folder', 'stored_files', 'prior_files', 'save_json', 'prebuilt_path', 'prebuilt_prior'):
+            window = SimpleNamespace(scan_dir=Path(folder) / 'temp' / 'scan', temp_dir=Path(folder) / 'temp',
+                                     store_dir=Path(folder) / 'scan', login_agency='',
+                                     list_sheet='14.西螺', safe_name=MainWindow.safe_name, log=print)
+            for name in ('store_folder', 'temp_folder', 'stored_files', 'prior_files', 'save_json', 'prebuilt_path', 'prebuilt_prior'):
                 setattr(window, name, getattr(MainWindow, name).__get__(window))
             scan = {'header': {'檢測日期': '2024-05-11', '橋梁名稱': '甲橋', '管理機關': '雲林縣莿桐鄉公所'}, 'rows': []}
             saved = window.save_json(scan['header'], '前期', scan)
-            self.assertEqual(saved.parent, Path(folder) / 'scan' / '雲林縣政府' / PRIOR_FOLDER / '西螺')
+            self.assertEqual(saved, Path(folder) / 'scan' / '雲林縣政府' / '14.西螺' / PRIOR_FOLDER / '2024-05-11-甲橋-前期.json')
+            saved_basic = window.save_json(scan['header'], '基本資料', {'values': {'county': '雲林縣'}})
+            self.assertEqual(saved_basic, Path(folder) / 'scan' / '雲林縣政府' / '14.西螺' / BASIC_FOLDER / '2024-05-11-甲橋-基本資料.json')
+            saved_cur = window.save_json(scan['header'], '檢測', dict(scan))
+            self.assertEqual(saved_cur, Path(folder) / 'temp' / '雲林縣政府' / '14.西螺' / NOW_DATA_FOLDER / '2024-05-11-甲橋-本期.json')
             window.list_sheet = ''
             self.assertIsNotNone(window.prebuilt_prior(SimpleNamespace(date='2024-05-11', agency=''), '甲橋'))
             old = window.scan_dir / '2022-05-01-甲橋-前期.json'
@@ -252,11 +259,12 @@ class PhotoTitleTests(unittest.TestCase):
 
 class OrganizeStoreTests(unittest.TestCase):
     def test_organize_by_list(self):
-        """依總表歸類（2026-11-28）：temp\\scan 與未分縣市的前期、基本資料搬到 scan\\縣市政府\\…\\工作表；同名不同 ID 不搬。"""
+        """依總表歸類（v5.0）：搬到 scan\\縣市政府\\表中鄉鎮市\\pre-brigdedata／pre-brigdeFEdata 與 temp\\...\\now-brigdedata／now-check；同名不同 ID 不搬。"""
         import json
         from bridgefill.core import store_organize as so
         with tempfile.TemporaryDirectory() as folder:
-            scan, store = Path(folder) / 'temp' / 'scan', Path(folder) / 'scan'
+            temp_root = Path(folder) / 'temp'
+            scan, review_dir, store = temp_root / 'scan', temp_root / 'review', Path(folder) / 'scan'
 
             def prior(path, ident, agency):
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -269,19 +277,27 @@ class OrganizeStoreTests(unittest.TestCase):
             basic = store / '雲林縣政府' / so.BASIC_FOLDER / '111-甲橋-基本資料.json'
             basic.parent.mkdir(parents=True)
             basic.write_text(json.dumps({'county': '雲林縣'}), encoding='utf-8')
-            bridges = [{'sheet': '莿桐', 'name': '甲橋', 'inventory_id': '111'},
-                       {'sheet': '西螺', 'name': '乙橋', 'inventory_id': '222'}]
-            moves, notes = so.plan(bridges, store, scan)
-            self.assertEqual(len(moves), 3)
+            # 舊版 temp\scan\*-檢測.json 與 temp\review\*-審查.json 也一併歸類
+            prior(scan / '2026-11-28-甲橋-檢測.json', '111', '雲林縣政府')
+            review_dir.mkdir(parents=True, exist_ok=True)
+            (review_dir / '2026-11-28-甲橋-審查.json').write_text(json.dumps({'bridge': '甲橋'}), encoding='utf-8')
+
+            bridges = [{'sheet': '13.莿桐', 'name': '甲橋', 'inventory_id': '111'},
+                       {'sheet': '14.西螺', 'name': '乙橋', 'inventory_id': '222'}]
+            moves, notes = so.plan(bridges, store, scan, review_dir=review_dir)
+            self.assertEqual(len(moves), 5)
             self.assertIn('同名的其他橋', notes[0])
             moved, more = so.apply(moves)
-            self.assertEqual((moved, more), (3, []))
-            target = store / '雲林縣政府' / so.PRIOR_FOLDER / '莿桐'
+            self.assertEqual((moved, more), (5, []))
+            target = store / '雲林縣政府' / '13.莿桐' / so.PRIOR_FOLDER
             self.assertEqual(sorted(p.name for p in target.iterdir()), ['2022-05-11-甲橋-前期.json', '2024-05-11-甲橋-前期.json'])
-            self.assertTrue((store / '雲林縣政府' / so.BASIC_FOLDER / '莿桐' / '111-甲橋-基本資料.json').exists())
+            basic_dir = store / '雲林縣政府' / '13.莿桐' / so.BASIC_FOLDER
+            self.assertEqual(len(list(basic_dir.glob('*-甲橋-基本資料.json'))), 1)
+            self.assertTrue((temp_root / '雲林縣政府' / '13.莿桐' / so.NOW_DATA_FOLDER / '2026-11-28-甲橋-本期.json').exists())
+            self.assertTrue((temp_root / '雲林縣政府' / '13.莿桐' / so.NOW_CHECK_FOLDER / '2026-11-28-甲橋-核對.json').exists())
             self.assertTrue((scan / '0000-00-00-甲橋-前期.json').exists())
             self.assertTrue((scan / '2024-06-01-乙橋-前期.json').exists())
-            self.assertEqual(so.plan(bridges, store, scan)[0], [])                   # 再執行一次：不需搬移
+            self.assertEqual(so.plan(bridges, store, scan, review_dir=review_dir)[0], [])   # 再執行一次：不需搬移
 
 
 class DeckThicknessTests(unittest.TestCase):

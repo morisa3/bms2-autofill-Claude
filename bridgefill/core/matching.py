@@ -403,9 +403,33 @@ def no_description(defect):
     return not remark or only_size(remark) is not None
 
 
+def _blank_pair_score(prior, current):
+    """本期備註空白時與同類型前期的相似度分數：
+    優先鎖定相同具體維修工法（如「其他(雜物清理)」，排除泛用「持續追蹤」），其次看 DERU、單位、數量。"""
+    pm = str(prior.fields.get('method', '') or '').strip()
+    cm = str(current.fields.get('method', '') or '').strip()
+    generic_methods = {'', '持續追蹤', '持續觀察', '定期觀察'}
+    pts = 0
+    if pm and cm and pm == cm and cm not in generic_methods:
+        pts += 100                           # 具體維修工法完全相同（例：其他(雜物清理)），最高優先鎖定
+    elif pm and cm and cm not in generic_methods and (cm in pm or pm in cm):
+        pts += 60
+    if prior.deru and prior.deru == current.deru:
+        pts += 20
+    elif prior.deru[:1] and prior.deru[:1] == current.deru[:1]:
+        pts += 5
+    pu, cu = str(prior.fields.get('unit', '') or '').strip(), str(current.fields.get('unit', '') or '').strip()
+    if pu and cu and pu == cu:
+        pts += 8
+    pa, ca = number(prior.fields.get('amount')), number(current.fields.get('amount'))
+    if pa is not None and ca is not None and pa == ca:
+        pts += 10
+    return pts
+
+
 def blank_pairs(priors, currents):
-    """本期只填 DERU、劣化類型（數量）而備註未填（2026-11-19 實際案例）：與同一列、同劣化類型的前期配對。
-    雙方都只有一筆 → 同一筆缺失（高）；各有多筆 → 依 DERU、數量一對一配對（需確認）。"""
+    """本期只填 DERU、劣化類型（數量／工法）而備註未填：與同一列、同劣化類型的前期做全域最佳一對一配對。
+    雙方都只有一筆 → 同一筆缺失（高）；各有多筆 → 優先比對具體維修工法，再依 DERU、單位、數量全域最佳配對（需確認）。"""
     from .reconcile import deterioration_key
     pairs = []
     blanks = [c for c in currents if no_description(c)]
@@ -418,15 +442,33 @@ def blank_pairs(priors, currents):
             pairs.append(Pair(classify(theirs[0], mine[0]), theirs[0], mine[0], CONFIDENT, '高',
                               ['本期備註未填，同構件同劣化類型只有一筆，視為同一缺失']))
             continue
-        left = list(theirs)
-        for c in mine:                          # 多筆：DERU 相同優先，再看數量相同，最後依順序
-            if not left:
-                break
-            best = max(left, key=lambda p: (p.deru == c.deru, number(p.fields.get('amount')) == number(c.fields.get('amount'))
-                                            and number(c.fields.get('amount')) is not None, -left.index(p)))
-            left.remove(best)
-            pairs.append(Pair(classify(best, c), best, c, ACCEPT, '需確認',
-                              [f'本期備註未填，同構件同劣化類型有 {len(theirs)} 筆前期，依 DERU／數量配對，請確認']))
+        # 全域最佳一對一配對（避免貪婪順序造成「持續追蹤」搶走「其他(雜物清理)」的前期配對）
+        small, large, flip = (theirs, mine, False) if len(theirs) <= len(mine) else (mine, theirs, True)
+        if len(large) <= 8:
+            best_picks, best_key = [], (-1, -1)
+            for chosen in permutations(range(len(large)), len(small)):
+                picks = [(j, i) if flip else (i, j) for i, j in zip(range(len(small)), chosen)]
+                total = sum(_blank_pair_score(theirs[pi], mine[ci]) for pi, ci in picks)
+                order_tie = -sum(abs(pi - ci) for pi, ci in picks)
+                if (total, order_tie) > best_key:
+                    best_picks, best_key = picks, (total, order_tie)
+        else:
+            used_p, used_c, best_picks = set(), set(), []
+            all_edges = sorted(
+                ((_blank_pair_score(theirs[pi], mine[ci]), -abs(pi - ci), pi, ci)
+                 for pi in range(len(theirs)) for ci in range(len(mine))),
+                reverse=True,
+            )
+            for _, _, pi, ci in all_edges:
+                if pi not in used_p and ci not in used_c:
+                    used_p.add(pi)
+                    used_c.add(ci)
+                    best_picks.append((pi, ci))
+        best_picks.sort(key=lambda pair_idx: pair_idx[1])
+        for pi, ci in best_picks:
+            p, c = theirs[pi], mine[ci]
+            pairs.append(Pair(classify(p, c), p, c, ACCEPT, '需確認',
+                              [f'本期備註未填，同構件同劣化類型有 {len(theirs)} 筆前期，依工法／DERU／數量配對，請確認']))
     return pairs
 
 
@@ -524,3 +566,274 @@ def match(prior_defects, current_defects):
 
 def match_scans(prior_scan, current_scan):
     return match(defects_from_scan(prior_scan, '前期'), defects_from_scan(current_scan, '本期'))
+
+
+# ---------------------------------------------------------------- 認可已完成：漏填檢核 ＋ 最大化模糊比對（v4.8）
+
+FUZZY_ROW_ACCEPT = 25          # 同構件列模糊配對最低門檻（大幅放寬位置／字詞差異）
+FUZZY_CROSS_ACCEPT = 45        # 跨列或相關構件模糊配對門檻
+GENERIC_METHODS = {'持續追蹤', '持續觀察', '定期觀察'}
+FUZZY_CATEGORIES = (
+    ('裂縫', '龜裂', '開裂', '斷裂', '裂損'),
+    ('剝落', '破碎', '破損', '缺角', '蜂窩', '孔洞', '凹陷'),
+    ('銹蝕', '鏽蝕', '生銹', '生鏽', '腐蝕', '鋼筋外露'),
+    ('漏水', '滲水', '白華', '積水', '排水'),
+    ('淤積', '掛淤', '雜物', '垃圾', '堆積'),
+    ('植生', '植物', '雜草', '樹木', '木本'),
+    ('沉陷', '沈陷', '不平', '跳車', '坑洞', '車轍'),
+    ('護欄', '欄杆', '扶手', '反光'),
+    ('伸縮縫', '止水帶', '積土', '阻塞', '堵塞'),
+    ('沖刷', '掏空', '裸露', '流失', '淘刷'),
+    ('塗裝', '油漆', '漆面', '起泡'),
+)
+
+
+@dataclass
+class BlankIssue:
+    """本期缺失漏填／空白欄位輔助檢核結果（供「認可已完成」前提示使用者補齊）。"""
+    pair: object
+    component: str
+    code: str
+    remark: str
+    missing: list
+    method_id: str = ''
+
+
+def audit_current_defects(pairs, review=None):
+    """檢核本期所有缺失是否有漏填或空白欄位（DERU、類型、位置、工法、數量、單位、單價、備註）。
+    不阻擋認可流程，只回傳缺失清單讓使用者確認或回頭補填。"""
+    from .review import site_value
+    issues = []
+    for pair in pairs:
+        if pair.current is None:
+            continue
+        cur = pair.current
+        val = (lambda k: str(review.value(pair, k) or '').strip()) if review is not None else (
+            lambda k: str(site_value(cur, k) or '').strip()
+        )
+        missing = []
+        bad_deru = [k.upper() for k in ('d', 'e', 'r', 'u') if not val(k).isdigit()]
+        if bad_deru:
+            missing.append(f"DERU 缺 {'/'.join(bad_deru)}")
+        if not val('deterioration'):
+            missing.append('劣化類型空白')
+        if not val('d_location'):
+            missing.append('損壞位置空白')
+        method = val('method')
+        if not method:
+            missing.append('維修工法空白')
+        amt_raw = val('amount')
+        amt_num = number(amt_raw)
+        if not amt_raw:
+            missing.append('數量空白')
+        elif amt_num is not None and amt_num <= 0 and method not in GENERIC_METHODS:
+            missing.append('數量為 0')
+        if not val('unit'):
+            missing.append('單位空白')
+        price_raw = val('price')
+        price_num = number(price_raw)
+        if not price_raw:
+            missing.append('單價空白')
+        elif price_num is not None and price_num <= 0 and method not in GENERIC_METHODS:
+            missing.append('單價為 0')
+        remark = val('remark')
+        if not remark:
+            missing.append('備註空白')
+        elif no_description(cur) and remark == str(cur.remark or '').strip():
+            missing.append('備註無劣化描述')
+        if missing:
+            issues.append(BlankIssue(pair, pair.display, pair.code, remark, missing, cur.method_id))
+    return issues
+
+
+def _char_jaccard(a, b):
+    sa, sb = set(re.findall(r'[\u4e00-\u9fff]', a or '')), set(re.findall(r'[\u4e00-\u9fff]', b or ''))
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+
+def _same_category(a, b):
+    for group in FUZZY_CATEGORIES:
+        if any(w in a for w in group) and any(w in b for w in group):
+            return True
+    return False
+
+
+def _fuzzy_score(prior, current):
+    """最大化模糊比對計分（放寬位置寫法與字詞差異，仍嚴格遵守互斥樣態）。互斥時回傳 None。"""
+    from .excel_config import exclusive_pairs, same_deterioration
+    pa, pc = clean_pattern(prior.fields), clean_pattern(current.fields)
+    for x, y in exclusive_pairs():
+        if (x in pa and y in pc) or (y in pa and x in pc):
+            return None
+    points, reasons = 0, []
+    sim = pattern_similarity(pa, pc)
+    jacc = _char_jaccard(pa or prior.deterioration, pc or current.deterioration)
+    if sim is not None:
+        points += round(sim * 45)
+        if jacc > 0:
+            points += round(jacc * 15)
+        if sim >= 0.7:
+            reasons.append('樣態相近')
+        elif sim >= 0.4 or jacc >= 0.35:
+            reasons.append('字詞部分重疊')
+    else:
+        points += 18
+        reasons.append('備註精簡，依劣化類型與工法模糊比對')
+
+    if prior.deterioration and current.deterioration:
+        if prior.deterioration == current.deterioration:
+            points += 25
+            reasons.append('劣化類型相同')
+        elif same_deterioration(prior.deterioration, current.deterioration, current.component):
+            points += 24
+            reasons.append('劣化類型等價')
+        elif prior.deterioration in GENERIC_TYPES or current.deterioration in GENERIC_TYPES:
+            points += 14
+        elif _same_category(pa + prior.deterioration, pc + current.deterioration):
+            points += 14
+            reasons.append('劣化大類相近')
+
+    lp, lc = location(prior), location(current)
+    cp, cc = codes(prior), codes(current)
+    if lp and lc:
+        if lp == lc:
+            points += 20
+        elif lp.startswith(lc) or lc.startswith(lp) or (cp and cc and (cp & cc)):
+            points += 12
+        # 模糊模式對位置不同不扣重分（不同檢測員位置簡寫差異大）
+    elif cp and cc and (cp & cc):
+        points += 10
+
+    pm = str(prior.fields.get('method', '') or '').strip()
+    cm = str(current.fields.get('method', '') or '').strip()
+    if pm and cm and pm == cm and cm not in GENERIC_METHODS:
+        points += 18
+        reasons.append('維修工法相同')
+    pu, cu = str(prior.fields.get('unit', '') or '').strip(), str(current.fields.get('unit', '') or '').strip()
+    if pu and cu and pu == cu:
+        points += 8
+    if prior.deru[:1] and prior.deru[:1] == current.deru[:1]:
+        points += 5
+    return points, reasons
+
+
+def _best_fuzzy_assignment(priors, currents, scores, threshold):
+    if not priors or not currents:
+        return []
+    small, large, flip = (priors, currents, False) if len(priors) <= len(currents) else (currents, priors, True)
+    if len(large) <= 8:
+        best, best_total = [], -1
+        for chosen in permutations(range(len(large)), len(small)):
+            picks = []
+            for i, j in zip(range(len(small)), chosen):
+                p, c = (j, i) if flip else (i, j)
+                if scores.get((p, c)) is not None and scores[(p, c)][0] >= threshold:
+                    picks.append((p, c))
+            total = sum(scores[pc][0] for pc in picks)
+            if total > best_total:
+                best, best_total = picks, total
+        return best
+    used_p, used_c, picks = set(), set(), []
+    for (p, c), (points, _) in sorted(scores.items(), key=lambda kv: -kv[1][0]):
+        if points >= threshold and p not in used_p and c not in used_c:
+            picks.append((p, c))
+            used_p.add(p)
+            used_c.add(c)
+    return picks
+
+
+def match_fuzzy(prior_defects, current_defects):
+    """認可已完成（跳過①②）專用：最大化模糊比對。
+    1. 先保留標準配對（高精準不破壞）；
+    2. 同構件列剩餘未配對者放寬門檻做全域最佳模糊配對；
+    3. 同構件跨列／相關構件再補一輪高相似模糊配對；
+    4. 仍未配對者照常輸出為新增劣化、已維修、疑似漏建，供使用者自行核對。"""
+    base = match(prior_defects, current_defects).pairs
+    fixed = [p for p in base if (p.prior and p.current) or p.kind in (KIND_REPAIRED, KIND_MERGED)]
+    left_p = [p.prior for p in base if p.prior and not p.current and p.kind not in (KIND_REPAIRED, KIND_MERGED)]
+    left_c = [p.current for p in base if p.current and not p.prior]
+
+    # Stage 2：同構件列最大化模糊配對
+    by_row = {}
+    for d in left_p:
+        by_row.setdefault(d.row, ([], []))[0].append(d)
+    for d in left_c:
+        by_row.setdefault(d.row, ([], []))[1].append(d)
+
+    fuzzy_pairs, rem_p, rem_c = [], [], []
+    for ps, cs in by_row.values():
+        if not ps or not cs:
+            rem_p.extend(ps)
+            rem_c.extend(cs)
+            continue
+        scores = {}
+        for i, p in enumerate(ps):
+            for j, c in enumerate(cs):
+                res = _fuzzy_score(p, c)
+                if res is not None:
+                    scores[(i, j)] = res
+        picks = _best_fuzzy_assignment(ps, cs, scores, FUZZY_ROW_ACCEPT)
+        mp, mc = {i for i, _ in picks}, {j for _, j in picks}
+        for i, j in picks:
+            pts, rsn = scores[(i, j)]
+            fuzzy_pairs.append(Pair(
+                classify(ps[i], cs[j]), ps[i], cs[j], pts, '需確認',
+                ['自動模糊比對（認可模式，同構件最大化配對，請自行核對）'] + rsn,
+            ))
+        up = [p for i, p in enumerate(ps) if i not in mp]
+        uc = [c for j, c in enumerate(cs) if j not in mc]
+        # 同構件列只剩 1 對 1 且非互斥、達最低相關性時也盡量配對供自行核對
+        if len(up) == 1 and len(uc) == 1:
+            res = _fuzzy_score(up[0], uc[0])
+            if res is not None and res[0] >= 18:
+                fuzzy_pairs.append(Pair(
+                    classify(up[0], uc[0]), up[0], uc[0], res[0], '需確認',
+                    ['自動模糊比對（同構件剩餘 1 對 1 最大化配對，請自行核對）'] + res[1],
+                ))
+                up, uc = [], []
+        rem_p.extend(up)
+        rem_c.extend(uc)
+
+    # Stage 3：同構件跨列／相關構件模糊配對
+    if rem_p and rem_c:
+        cross_scores = {}
+        for i, p in enumerate(rem_p):
+            for j, c in enumerate(rem_c):
+                same_comp = p.component == c.component
+                pa, pc = clean_pattern(p.fields), clean_pattern(c.fields)
+                if not same_comp and not related(p.component, c.component, pa + p.deterioration, pc + c.deterioration):
+                    continue
+                res = _fuzzy_score(p, c)
+                if res is None:
+                    continue
+                pts, rsn = res
+                sim = pattern_similarity(pa, pc) or 0.0
+                if pts >= FUZZY_CROSS_ACCEPT and (sim >= 0.45 or p.deterioration == c.deterioration):
+                    cross_scores[(i, j)] = (pts, rsn)
+        cpicks = _best_fuzzy_assignment(rem_p, rem_c, cross_scores, FUZZY_CROSS_ACCEPT)
+        mp, mc = {i for i, _ in cpicks}, {j for _, j in cpicks}
+        for i, j in cpicks:
+            p, c = rem_p[i], rem_c[j]
+            pts, rsn = cross_scores[(i, j)]
+            fuzzy_pairs.append(Pair(
+                classify(p, c), p, c, pts, '需確認',
+                [f'自動跨列模糊比對（前期：{p.component} {p.code} ↔ 本期：{c.component} {c.code}，請自行核對）'] + rsn,
+            ))
+        rem_p = [p for i, p in enumerate(rem_p) if i not in mp]
+        rem_c = [c for j, c in enumerate(rem_c) if j not in mc]
+
+    leftovers = []
+    for c in rem_c:
+        leftovers.append(Pair(KIND_NEW, current=c, confidence='需確認',
+                              reasons=['自動模糊比對後仍無對應前期（視為新增劣化，請自行核對）']))
+    for p in rem_p:
+        leftovers.append(Pair(KIND_MISSING, prior=p, confidence='需確認',
+                              reasons=['自動模糊比對後本期未找到對應（疑似漏建，請自行核對）']))
+    all_pairs = [check_location(pair) for pair in fixed + fuzzy_pairs + leftovers]
+    return MatchResult(cross_hints(all_pairs))
+
+
+def match_scans_fuzzy(prior_scan, current_scan):
+    return match_fuzzy(defects_from_scan(prior_scan, '前期'), defects_from_scan(current_scan, '本期'))

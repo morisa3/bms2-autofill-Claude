@@ -30,6 +30,16 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
     """將 bridge_list.Sources 轉成傳給 Apps Script 的 JSON 內容。"""
     system, values, notes = bl.build(sources)
     header = sources.header or {}
+    col_labels = dict(bl.COLUMNS)
+    col_keys = {k: bl.key(v) for k, v in bl.COLUMNS.items()}
+    val_map = {k: '' if v is None else str(v) for k, v in values.items()}
+    for idx, (label, cval) in enumerate((getattr(sources, 'custom_values', None) or {}).items()):
+        if not label or cval in (None, ''):
+            continue
+        ck = f'custom_{idx}'
+        val_map[ck] = str(cval).strip()
+        col_labels[ck] = label.replace('\n', '')
+        col_keys[ck] = bl.key(label)
     return {
         'action': 'sync_bridge',
         'sheet': sheet or '',
@@ -39,9 +49,9 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
         'preserve_manual': bool(preserve_manual),
         'only_basic': bool(sources.only_basic),
         'system': {k: '' if v is None else str(v) for k, v in system.items()},
-        'values': {k: '' if v is None else str(v) for k, v in values.items()},
-        'column_labels': dict(bl.COLUMNS),
-        'column_keys': {k: bl.key(v) for k, v in bl.COLUMNS.items()},
+        'values': val_map,
+        'column_labels': col_labels,
+        'column_keys': col_keys,
         'ticks': list(bl.TICKS),
         'locked': list(bl.LOCKED),           # 只有前期資料加程式附註鎖定；本期資料每次以最新覆寫（2026-11-29）
         'notes': list(notes),
@@ -103,6 +113,63 @@ class GoogleSheetClient:
                 report.append(note)
         return report or [f"{result.get('sheet', '')} 第 {result.get('row', '')} 列：已同步"]
 
+    def sync_access_only(self, inventory_id, name, access_path_text, access_aux_text, code='', sheet='', extra_fields=None):
+        """單獨將一座橋的「下橋路徑(ABCD)」「輔助設備(A/B)」與選填自訂欄位寫入 Google 試算表（不更動其他欄位與序號底色）。"""
+        values = {
+            'path': str(access_path_text or ''),
+            'aux': str(access_aux_text or ''),
+        }
+        col_labels = {'path': bl.COLUMNS['path'], 'aux': bl.COLUMNS['aux']}
+        col_keys = {'path': bl.key(bl.COLUMNS['path']), 'aux': bl.key(bl.COLUMNS['aux'])}
+        for idx, (label, val) in enumerate((extra_fields or {}).items()):
+            if not label:
+                continue
+            k = f'custom_{idx}'
+            values[k] = '' if val is None else str(val).strip()
+            col_labels[k] = label.replace('\n', '')
+            col_keys[k] = bl.key(label)
+        payload = {
+            'action': 'sync_bridge',
+            'sheet': sheet or '',
+            'inventory_id': str(inventory_id or '').strip(),
+            'code': str(code or '').strip(),
+            'name': str(name or '').strip(),
+            'preserve_manual': True,
+            'only_basic': True,          # 單獨寫入不觸發建檔序號上色
+            'system': {},
+            'values': values,
+            'column_labels': col_labels,
+            'column_keys': col_keys,
+            'ticks': [],
+            'locked': list(bl.LOCKED),
+            'notes': [],
+        }
+        result = self._call(payload)
+        report = list(result.get('report') or [])
+        return report or [f"{result.get('sheet', sheet or '')} 第 {result.get('row', '')} 列：{name or inventory_id}（已更新下橋路徑與自訂項目）"]
+
+    def sync_photos_only(self, inventory_id, name, code='', sheet=''):
+        """單獨將 Google 試算表的「六張基本照片拍攝」寫入「是」（若原值已為「是」，Code.gs 與前端皆略過不重複寫入）。"""
+        payload = {
+            'action': 'sync_bridge',
+            'sheet': sheet or '',
+            'inventory_id': str(inventory_id or '').strip(),
+            'code': str(code or '').strip(),
+            'name': str(name or '').strip(),
+            'preserve_manual': True,
+            'only_basic': True,
+            'system': {},
+            'values': {'photos': '是'},
+            'column_labels': {'photos': bl.COLUMNS['photos']},
+            'column_keys': {'photos': bl.key(bl.COLUMNS['photos'])},
+            'ticks': ['photos'],
+            'locked': list(bl.LOCKED),
+            'notes': [],
+        }
+        result = self._call(payload)
+        report = list(result.get('report') or [])
+        return report or [f"{result.get('sheet', sheet or '')} 第 {result.get('row', '')} 列：{name or inventory_id}（六張基本照片拍攝 → 是）"]
+
     def export_all(self):
         """抓回全部工作表的表頭與列資料，供本機產生無損排版 .xlsx。"""
         return self._call({'action': 'export_all'})
@@ -111,6 +178,196 @@ class GoogleSheetClient:
         """從 Google 試算表讀取最新資料，套用 38 欄標準版型在本機產出不跑版 .xlsx。回傳摘要文字清單。"""
         data = self.export_all()
         return build_xlsx_from_cloud(data, output_path, year=year)
+
+    def import_excel_bridge(self, diff_item):
+        """將本機 Excel 與 Google 試算表比對出的差異欄位批次寫入該橋（沿用既部署 Code.gs 的 sync_bridge）。"""
+        if not diff_item.diffs:
+            return [f'{diff_item.sheet}：{diff_item.name}（無須更新）']
+        values, col_keys, col_labels = {}, {}, {}
+        done_key = bl.key(bl.DONE_HEAD)
+        for idx, (col_key, label, _cloud_v, excel_v) in enumerate(diff_item.diffs):
+            # 保留 'done' 與 'height_now' 等標準 key 名稱，讓 Code.gs 自動將橋名上綠底、清除舊橘底
+            name_key = 'done' if col_key == done_key else (
+                next((k for k, v in bl.COLUMNS.items() if bl.key(v) == col_key), f'col_{idx}')
+            )
+            values[name_key] = str(excel_v)
+            col_keys[name_key] = col_key
+            col_labels[name_key] = label
+        payload = {
+            'action': 'sync_bridge',
+            'sheet': diff_item.cloud_sheet or diff_item.sheet or '',
+            'inventory_id': str(diff_item.inventory_id or '').strip(),
+            'code': str(diff_item.code or '').strip(),
+            'name': str(diff_item.name or '').strip(),
+            'preserve_manual': False,
+            'only_basic': not diff_item.has_current_data,
+            'system': {},
+            'values': values,
+            'column_labels': col_labels,
+            'column_keys': col_keys,
+            'ticks': [],
+            'locked': [],
+            'notes': [],
+        }
+        result = self._call(payload)
+        report = list(result.get('report') or [])
+        return report or [f"{result.get('sheet', diff_item.sheet)} 第 {result.get('row', '')} 列：{diff_item.name}（已寫入 {len(values)} 欄）"]
+
+
+# ---------------------------------------------------------------- 本機 Excel ↔ Google 試算表比對與導入（v4.10）
+
+MIGRATE_SKIP_KEYS = {
+    bl.key(h) for h in ('序號', '二代系統ID', '橋梁編號', '橋梁名稱', '橋梁面積', '欄杆至河床高度(m)')
+}
+CURRENT_DATA_KEYS = {
+    bl.key(bl.COLUMNS[k]) for k in ('new1', 'new2', 'new3', 'height_now', 'members', 'advice',
+                                    'river', 'guard', 'waste', 'salt', 'photos', 'path', 'aux', 'done')
+}
+GREEN_HEX_ENDS = {'B7E1CD', '92D050', 'C6EFCE', 'D9EAD3', 'A9D08E', 'E2EFDA'}
+
+
+def _cell_str(value):
+    if value is None:
+        return ''
+    if isinstance(value, datetime):
+        return value.strftime('%Y-%m-%d')
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def _is_green_fill(cell):
+    try:
+        fill = cell.fill
+        if not fill or fill.fill_type != 'solid':
+            return False
+        rgb = str(fill.fgColor.rgb or '').upper().lstrip('#')
+        return len(rgb) >= 6 and rgb[-6:] in GREEN_HEX_ENDS
+    except Exception:
+        return False
+
+
+class ExcelCloudDiff:
+    """一座橋在本機 Excel 與 Google 試算表之間的比對結果。"""
+
+    def __init__(self, sheet, row, inventory_id, code, name, status_tag, completed, has_current_data,
+                 matched_cloud, cloud_sheet, cloud_row, diffs):
+        self.sheet = sheet
+        self.row = row
+        self.inventory_id = inventory_id
+        self.code = code
+        self.name = name
+        self.status_tag = status_tag           # '✓ 已完成' / '◐ 有本期資料' / '○ 僅基本／前期'
+        self.completed = completed             # 系統填寫完成有值或橋名綠底
+        self.has_current_data = has_current_data
+        self.matched_cloud = matched_cloud
+        self.cloud_sheet = cloud_sheet
+        self.cloud_row = cloud_row
+        self.diffs = diffs                     # [(col_key, header_label, cloud_val, excel_val)]
+
+
+def compare_excel_with_cloud(excel_path, cloud_data, fill_blank_only=False):
+    """比對本機 Excel 橋梁總表與 Google 試算表（export_all 結果）逐橋逐欄差異（不修改兩邊檔案）。
+    - 自動略過身分識別欄（序號、ID、編號、橋名）與公式欄（以 '=' 開頭或面積／欄杆至河床高度）；
+    - Excel 空白格絕不覆蓋雲端既有資料；
+    - fill_blank_only=True 時僅補齊雲端空白格，不覆蓋雲端既有值。"""
+    book = bl.open_book(excel_path)
+    sheets_data = (cloud_data or {}).get('sheets') or []
+
+    # 索引雲端各工作表每列資料
+    cloud_by_sheet_id, cloud_by_id = {}, {}
+    cloud_by_sheet_code, cloud_by_sheet_name = {}, {}
+    for item in sheets_data:
+        sname = str(item.get('name') or '').strip()
+        if not sname or sname == GUIDE_SHEET:
+            continue
+        raw_heads = [str(h or '').strip() for h in (item.get('headers') or [])]
+        hmap = {bl.key(h): i for i, h in enumerate(raw_heads) if h}
+        id_i = hmap.get(bl.key(bl.COLUMNS['id']))
+        code_i = hmap.get(bl.key(bl.COLUMNS['code']))
+        name_i = hmap.get(bl.key(bl.COLUMNS['name']))
+        for r_idx, row_vals in enumerate(item.get('rows') or [], 2):
+            vals_by_key = {k: str(row_vals[ci] or '').strip() for k, ci in hmap.items() if ci < len(row_vals)}
+            inv = vals_by_key.get(bl.key(bl.COLUMNS['id']), '') if id_i is not None else ''
+            code = vals_by_key.get(bl.key(bl.COLUMNS['code']), '') if code_i is not None else ''
+            name = vals_by_key.get(bl.key(bl.COLUMNS['name']), '') if name_i is not None else ''
+            if not (inv or code or name):
+                continue
+            rec = (sname, r_idx, vals_by_key, set(hmap.keys()))
+            if inv:
+                cloud_by_sheet_id.setdefault((sname, inv), rec)
+                cloud_by_id.setdefault(inv, rec)
+            if code:
+                cloud_by_sheet_code.setdefault((sname, code), rec)
+            if name:
+                cloud_by_sheet_name.setdefault((sname, re.sub(r'\s+', '', name)), rec)
+
+    id_key = bl.key(bl.COLUMNS['id'])
+    code_key = bl.key(bl.COLUMNS['code'])
+    name_key = bl.key(bl.COLUMNS['name'])
+    done_key = bl.key(bl.DONE_HEAD)
+
+    results = []
+    for ws in book.worksheets:
+        if ws.title == GUIDE_SHEET:
+            continue
+        heads = []
+        seen_keys = set()
+        for col in range(1, ws.max_column + 1):
+            raw_h = str(ws.cell(1, col).value or '').strip()
+            k = bl.key(raw_h)
+            if k and k not in seen_keys:
+                seen_keys.add(k)
+                heads.append((col, k, raw_h))
+        col_of = {k: col for col, k, _ in heads}
+        if name_key not in col_of and id_key not in col_of:
+            continue
+        for r in range(2, ws.max_row + 1):
+            inv = _cell_str(ws.cell(r, col_of[id_key]).value) if id_key in col_of else ''
+            code = _cell_str(ws.cell(r, col_of[code_key]).value) if code_key in col_of else ''
+            name_cell = ws.cell(r, col_of[name_key]) if name_key in col_of else None
+            name = _cell_str(name_cell.value) if name_cell is not None else ''
+            if not (inv or name):
+                continue
+
+            done_val = _cell_str(ws.cell(r, col_of[done_key]).value) if done_key in col_of else ''
+            completed = bool(done_val) or (name_cell is not None and _is_green_fill(name_cell))
+            has_current = completed or any(
+                bool(_cell_str(ws.cell(r, col_of[k]).value)) for k in CURRENT_DATA_KEYS if k in col_of
+            )
+            status_tag = '✓ 已完成' if completed else ('◐ 有本期資料' if has_current else '○ 僅基本／前期')
+
+            cloud_rec = (
+                (cloud_by_sheet_id.get((ws.title, inv)) if inv else None)
+                or (cloud_by_id.get(inv) if inv else None)
+                or (cloud_by_sheet_code.get((ws.title, code)) if code else None)
+                or (cloud_by_sheet_name.get((ws.title, re.sub(r'\s+', '', name))) if name else None)
+            )
+            if cloud_rec is None:
+                results.append(ExcelCloudDiff(ws.title, r, inv, code, name, status_tag, completed, has_current,
+                                              False, '', 0, []))
+                continue
+
+            c_sheet, c_row, c_vals, c_keys = cloud_rec
+            diffs = []
+            for col, k, label in heads:
+                if k in MIGRATE_SKIP_KEYS or k not in c_keys:
+                    continue
+                raw_val = ws.cell(r, col).value
+                if isinstance(raw_val, str) and raw_val.strip().startswith('='):
+                    continue                           # 公式欄不覆蓋
+                ex_val = _cell_str(raw_val)
+                if not ex_val:
+                    continue                           # Excel 空白不蓋掉雲端既有值
+                cl_val = str(c_vals.get(k, '') or '').strip()
+                if bl.same_value(ex_val, cl_val):
+                    continue
+                if fill_blank_only and cl_val != '':
+                    continue
+                diffs.append((k, label, cl_val, ex_val))
+            results.append(ExcelCloudDiff(ws.title, r, inv, code, name, status_tag, completed, has_current,
+                                          True, c_sheet, c_row, diffs))
+    return results
 
 
 def build_xlsx_from_cloud(data, output_path, year=None):

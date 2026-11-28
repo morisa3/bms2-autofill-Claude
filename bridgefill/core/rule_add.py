@@ -143,9 +143,13 @@ def add_rules(path, additions, note='', backup_dir=None):
         while last > 1 and not any(c.value for c in sheet[last]):
             last -= 1
         row = last + 1
-        reason = (f"{datetime.now():%Y-%m-%d} 自動新增（{rule['kind']}）：{rule.get('origin', note)}"
-                  + ('工法、單位、單價取自本期網站值' if rule['source'] == '本期網站值'
-                     else f"工法、單位、單價複製自 {rule['source'] or '相近規則'}") + '，請確認')
+        if rule.get('kind') == '手動新增':
+            extra_note = str(rule.get('說明') or '').strip()
+            reason = f"{datetime.now():%Y-%m-%d} 程式手動新增" + (f"：{extra_note}" if extra_note else '（由規則表視窗新增）')
+        else:
+            reason = (f"{datetime.now():%Y-%m-%d} 自動新增（{rule['kind']}）：{rule.get('origin', note)}"
+                      + ('工法、單位、單價取自本期網站值' if rule.get('source') == '本期網站值'
+                         else f"工法、單位、單價複製自 {rule.get('source') or '相近規則'}") + '，請確認')
         values = dict(rule, 劣化ID=rule_id, 說明=reason, 適用構件=rule['component'])   # 只用於發生的那個構件
         if is_v3_headers(headers):
             unit = str(rule.get('維修單位') or '').strip()
@@ -271,3 +275,132 @@ def migrate_auto_rules(old, new, backup_dir=None):
     backup_dir.mkdir(parents=True, exist_ok=True)
     shutil.move(str(old), backup_dir / f'{old.stem}-已併入新規則表-{datetime.now():%Y%m%d-%H%M%S}{old.suffix}')
     return moved
+
+
+def similar_existing_rules(rule, rules, limit=6):
+    """針對未在規則表內的新劣化，找出同構件既有相近規則（工法一致、類型相同或敘述相近），
+    方便使用者直接把新詞彙補充進既有規則的「任一關鍵字」，避免重複建立多餘規則列。"""
+    from difflib import SequenceMatcher
+    comp = str(rule.get('component') or '').strip()
+    det = str(rule.get('劣化類型') or '').strip()
+    pat = str(rule.get('劣化樣態') or '').strip()
+    method = str(rule.get('維修工法') or '').strip()
+    unit = str(rule.get('維修單位') or '').strip()
+    generic_methods = {'', '持續追蹤', '持續觀察', '定期觀察'}
+
+    own = component_repairs(rules, comp) if comp else list(rules or ())
+    if not own:
+        return []
+
+    def _cjk_jaccard(a, b):
+        sa = set(re.findall(r'[\u4e00-\u9fff]', a or ''))
+        sb = set(re.findall(r'[\u4e00-\u9fff]', b or ''))
+        return (len(sa & sb) / len(sa | sb)) if (sa and sb) else 0.0
+
+    # 以 rule_id 去重（v3 多單位展開時同一條規則有多列，合併單位單價顯示）
+    grouped = {}
+    for r in own:
+        rid = str(r.get('rule_id') or '').strip()
+        if not rid:
+            continue
+        entry = grouped.get(rid)
+        if entry is None:
+            src = str(r.get('source') or '').strip()
+            sheet = src.split()[0] if src else ''
+            entry = {
+                'rule_id': rid,
+                'sheet': sheet,
+                'pattern': str(r.get('pattern') or '').strip(),
+                'deterioration': str(r.get('deterioration') or '').strip(),
+                'method': str(r.get('method') or '').strip(),
+                'units': [],
+                'unit': str(r.get('unit') or '').strip(),
+                'price': str(r.get('price') or '').strip(),
+            }
+            grouped[rid] = entry
+        u_txt = f"{r.get('unit', '')} {r.get('price', '')}".strip()
+        if u_txt and u_txt not in entry['units']:
+            entry['units'].append(u_txt)
+
+    scored = []
+    for entry in grouped.values():
+        pts, reasons = 0, []
+        em = entry['method']
+        if method and em:
+            if method == em and method not in generic_methods:
+                pts += 55
+                reasons.append('維修工法一致')
+            elif method not in generic_methods and em not in generic_methods:
+                m_sim = SequenceMatcher(None, method, em, autojunk=False).ratio()
+                if method in em or em in method or m_sim >= 0.55:
+                    pts += 32
+                    reasons.append('維修工法相近')
+        if det and entry['deterioration'] and deterioration_key(det) == deterioration_key(entry['deterioration']):
+            pts += 25
+            reasons.append('劣化類型相同')
+        p_sim = pattern_similarity(pat, entry['pattern']) or 0.0
+        jacc = _cjk_jaccard(pat, entry['pattern'])
+        if p_sim >= 0.65 or jacc >= 0.5:
+            pts += round(max(p_sim, jacc) * 40)
+            reasons.append('劣化敘述相近')
+        elif p_sim >= 0.35 or jacc >= 0.25:
+            pts += round(max(p_sim, jacc) * 25)
+            reasons.append('字詞部分重疊')
+        if unit and any(u.startswith(unit) for u in entry['units']):
+            pts += 10
+        if pts >= 25:
+            entry['score'] = pts
+            entry['reasons'] = reasons
+            entry['units_text'] = '／'.join(entry['units'][:3])
+            scored.append(entry)
+
+    scored.sort(key=lambda e: (-e['score'], e['rule_id']))
+    return scored[:limit]
+
+
+def append_rule_keyword(path, rule_id, keyword, sheet_hint='', note='', backup_dir=None):
+    """將新詞彙補充到既有規則列（以劣化ID定位）的「任一關鍵字」欄（不重複建規則列）。
+    回傳 (rule_id, sheet_title, updated_keywords, changed, row_snapshot)。"""
+    path = Path(path)
+    keyword = str(keyword or '').strip()
+    rule_id = str(rule_id or '').strip()
+    if not keyword or not rule_id:
+        raise ValueError('請指定劣化ID與欲補充的關鍵字')
+
+    inside = APP_DIR.resolve() in path.resolve().parents
+    backup_dir = Path(backup_dir or (APP_DIR / 'backup' if inside else path.parent / 'backup'))
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, backup_dir / f'{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}')
+
+    wb = load_workbook(path)
+    sheets = rule_sheets(wb)
+    if sheet_hint and sheet_hint in wb.sheetnames:
+        sheets = [wb[sheet_hint]] + [ws for ws in sheets if ws.title != sheet_hint]
+
+    for ws in sheets:
+        headers = [str(c.value or '').strip() for c in ws[1]]
+        if '劣化ID' not in headers or '任一關鍵字' not in headers:
+            continue
+        id_col = headers.index('劣化ID') + 1
+        kw_col = headers.index('任一關鍵字') + 1
+        note_col = (headers.index('說明') + 1) if '說明' in headers else None
+        for r in range(2, ws.max_row + 1):
+            if str(ws.cell(r, id_col).value or '').strip() != rule_id:
+                continue
+            cur_kw = str(ws.cell(r, kw_col).value or '').strip()
+            parts = [w.strip() for w in re.split(r'[,，、;\n]+', cur_kw) if w.strip()]
+            snapshot = {headers[c - 1]: ws.cell(r, c).value for c in range(1, len(headers) + 1)}
+            if keyword in parts:
+                return rule_id, ws.title, cur_kw, False, snapshot
+            parts.append(keyword)
+            updated = '、'.join(parts)
+            ws.cell(r, kw_col, updated)
+            if note_col:
+                old_note = str(ws.cell(r, note_col).value or '').strip()
+                add_txt = f"{datetime.now():%Y-%m-%d} 補充關鍵字「{keyword}」" + (f"（{note}）" if note else '')
+                ws.cell(r, note_col, (old_note + '；' + add_txt) if old_note else add_txt)
+                ws.cell(r, note_col).fill = CHECK_FILL
+            snapshot['任一關鍵字'] = updated
+            wb.save(path)
+            return rule_id, ws.title, updated, True, snapshot
+    raise ValueError(f'規則表中找不到劣化ID「{rule_id}」')

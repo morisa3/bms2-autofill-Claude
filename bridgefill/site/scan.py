@@ -56,6 +56,7 @@ class RowResult:
     defects: list = field(default_factory=list)     # 每筆：第一級摘要 + 第二級欄位
     check: str = ''
     ok: bool = True
+    detail_url: str = ''                            # 詳細資料連結（良好／無法檢測照片處理用）
 
 
 @dataclass
@@ -95,7 +96,7 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
         if progress:
             progress(index, len(rows), f'{row.component} {row.label}')
         item = RowResult(row.component, row.label, row.keys, row.deru, row.status, row.repair, row.count,
-                         row.columns, check=row.problem, ok=not row.problem)
+                         row.columns, check=row.problem, ok=not row.problem, detail_url=row.detail_url or '')
         result.rows.append(item)
 
         def fail(message, item=item):

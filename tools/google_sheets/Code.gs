@@ -13,9 +13,9 @@
 const SECRET_TOKEN = '請改成你的自訂金鑰';
 const GUIDE_SHEET = '說明';
 const GENERATED_TAG = '填報助手產生';
-const COLOR_CHECK = '#f8cbad';    // 與系統資料不同／本期淨高異動：橘底
-const COLOR_DONE = '#b7e1cd';     // 系統填寫完成：橋名綠底
-const COLOR_SERIAL = '#92d050';   // 前期已建檔：序號綠底
+const COLOR_CHECK = '#f8cbad';    // 與系統資料不同：橘底
+const COLOR_PATH = '#ffff00';     // 已填下橋路徑（尚未完成系統填寫）：橋名黃底
+const COLOR_DONE = '#b7e1cd';     // 系統填寫完成：橋名綠底（優先於黃底）
 
 function doPost(e) {
   try {
@@ -97,7 +97,7 @@ function sheetHeadersMap(sheet) {
 function handlePing() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const names = ss.getSheets().map(s => s.getName()).filter(n => n !== GUIDE_SHEET);
-  return { ok: true, title: ss.getName(), sheets: names };
+  return { ok: true, title: ss.getName(), sheets: names, sheet_url: ss.getUrl() };
 }
 
 function handleListBridges(onlySheet) {
@@ -114,6 +114,7 @@ function handleListBridges(onlySheet) {
     if (!idCol && !nameCol) continue;
     const serialCol = heads[normKey('序號')] || 0;
     const codeCol = heads[normKey('橋梁編號')] || 0;
+    const spansCol = heads[normKey('跨數')] || heads[normKey('總橋孔數')] || 0;
     const doneCol = heads[normKey('系統填寫完成')] || 0;
     const pathCol = heads[normKey('下橋路徑(ABCD)')] || 0;
     const auxCol = heads[normKey('輔助設備(A/B)')] || 0;
@@ -129,6 +130,7 @@ function handleListBridges(onlySheet) {
         serial: serialCol ? String(r[serialCol - 1] || '').trim() : '',
         id: id,
         code: codeCol ? String(r[codeCol - 1] || '').trim() : '',
+        spans: spansCol ? String(r[spansCol - 1] || '').trim() : '',
         name: name,
         done: doneCol ? String(r[doneCol - 1] || '').trim() : '',
         access_path: pathCol ? String(r[pathCol - 1] || '').trim() : '',
@@ -225,15 +227,12 @@ function handleSyncBridge(req) {
       if (!locked.has(name)) {
         // 本期資料不鎖定：每次以最新覆寫，移除舊的程式附註與「淨高與前期不同」橘底（2026-11-29 使用者）
         if (ticks.has(name) && !val && cur !== '') continue;
+        if (name === 'photos' && cur === '是') continue;       // 六張基本照片已為「是」時不再重複寫入
         if (name === 'height_now' && !val) continue;
         if (cur !== String(val)) cell.setValue(toValue(val));
         if (note && (note.indexOf(GENERATED_TAG) >= 0 || note.indexOf('淨高與前期不同') >= 0)) {
           cell.setNote('');
           if (String(cell.getBackground()).toLowerCase() === String(COLOR_CHECK).toLowerCase()) cell.setBackground(null);
-        }
-        if (name === 'done' && val) {
-          const nameCol = heads[normKey('橋梁名稱')];
-          if (nameCol) sheet.getRange(row, nameCol).setBackground(COLOR_DONE);
         }
         continue;
       }
@@ -287,10 +286,18 @@ function handleSyncBridge(req) {
       }
     }
 
-    // 4. 序號標綠（非只核對基本資料時）
-    if (!req.only_basic) {
-      const sCol = heads[normKey('序號')];
-      if (sCol) sheet.getRange(row, sCol).setBackground(COLOR_SERIAL);
+    // 4. 橋梁名稱兩階段自動上色：系統填寫完成有日期 → 綠底（優先）；否則下橋路徑有填 → 黃底（取消序號上綠底）
+    const nameCol = heads[normKey('橋梁名稱')];
+    if (nameCol) {
+      const doneCol = heads[normKey('系統填寫完成')];
+      const pathCol = heads[normKey('下橋路徑(ABCD)')];
+      const hasDone = doneCol ? sheet.getRange(row, doneCol).getDisplayValue().trim() !== '' : false;
+      const hasPath = pathCol ? sheet.getRange(row, pathCol).getDisplayValue().trim() !== '' : false;
+      if (hasDone) {
+        sheet.getRange(row, nameCol).setBackground(COLOR_DONE);
+      } else if (hasPath) {
+        sheet.getRange(row, nameCol).setBackground(COLOR_PATH);
+      }
     }
 
     return { ok: true, sheet: sheet.getName(), row: row, report: report };

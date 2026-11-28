@@ -130,9 +130,9 @@ def comparison_row(pair, review, planned=None):
     return visible + hidden, COLORS.get(judged) or COLORS.get(change.split('（')[0])
 
 
-def write_report(pairs, target, review=None, title='', sheets=(), heights=None, access=None, planned=None):
+def write_report(pairs, target, review=None, title='', sheets=(), heights=None, access=None, planned=None, custom_items=None):
     """pairs：已排序的配對；review：審查紀錄；planned(pair)：本期修改完成的值（填寫清單預定值），沒有時用網站值＋人工修改。
-    sheets：另外輸出的工作表（U值增減、新增劣化、未建（漏建）劣化）。heights：淨高；access：下橋路徑。回傳寫出的路徑。"""
+    sheets：另外輸出的工作表（U值增減、新增劣化、未建（漏建）劣化）。heights：淨高；access：下橋路徑；custom_items：其他自訂項目。回傳寫出的路徑。"""
     review = review or Review()
     wb = Workbook()
     ws = wb.active
@@ -166,6 +166,8 @@ def write_report(pairs, target, review=None, title='', sheets=(), heights=None, 
         height_sheet(wb.create_sheet('淨高'), heights)
     if access and any(access):
         access_sheet(wb.create_sheet('下橋路徑'), access)
+    if custom_items:
+        custom_sheet(wb.create_sheet('其他自訂項目'), custom_items)
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     wb.save(target)
@@ -248,6 +250,23 @@ def access_sheet(ws, access):
         cell.border = BORDER
         ws.column_dimensions[cell.column_letter].width = width
     for r, (name, value) in enumerate((('下橋路徑(ABCD)', access[0]), ('輔助設備(A/B)', access[1])), 2):
+        for col, text in enumerate((name, value or ''), 1):
+            cell = ws.cell(r, col, text)
+            cell.font = Font(name=FONT, size=11)
+            cell.border = BORDER
+            cell.alignment = CELL
+        ws.row_dimensions[r].height = 16 * max(1, str(value or '').count('\n') + 1)
+
+
+def custom_sheet(ws, items):
+    """其他自訂項目（⑤ 區塊二與下橋路徑特殊情形備註）：items＝[(項目名稱, 內容)]。"""
+    for col, (name, width) in enumerate((('項目', 26), ('內容', 60)), 1):
+        cell = ws.cell(1, col, name)
+        cell.font = Font(name=FONT, size=11, bold=True)
+        cell.fill = PatternFill('solid', fgColor='9DC3E6')
+        cell.border = BORDER
+        ws.column_dimensions[cell.column_letter].width = width
+    for r, (name, value) in enumerate(items, 2):
         for col, text in enumerate((name, value or ''), 1):
             cell = ws.cell(r, col, text)
             cell.font = Font(name=FONT, size=11)

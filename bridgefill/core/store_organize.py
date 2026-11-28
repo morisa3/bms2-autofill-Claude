@@ -1,13 +1,15 @@
-"""依橋梁總表歸類前期與基本資料（2026-11-28 使用者需求）。
+"""依橋梁總表歸類前期、基本資料與本期暫存檔（v5.0 統一階層架構）。
 
-舊版的前期掃描檔放在 temp\\scan，或 scan\\縣市政府\\pre-brigdedata 但沒有依工作表分資料夾（例：「未分縣市」）。
-依總表每座橋（工作表、橋名、二代系統ID）把檔案搬到：
-- 前期：scan\\{縣市政府}\\pre-brigdedata\\{工作表}\\{日期}-{橋名}-前期.json
-- 基本資料：scan\\{縣市政府}\\pre-brigdeFEdata\\{工作表}\\{ID}-{橋名}-基本資料.json
-縣市政府取自檔案內的管理機關／所在地（基本資料取所在縣市），讀不到時用 fallback。
+依總表每座橋（縣市政府、表中鄉鎮市[帶入數字]、橋名、二代系統ID）把檔案搬到：
+- scan\\{縣市政府}\\{表中鄉鎮市}\\pre-brigdedata\\{日期}-{橋名}-前期.json
+- scan\\{縣市政府}\\{表中鄉鎮市}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json
+- temp\\{縣市政府}\\{表中鄉鎮市}\\now-brigdedata\\{日期}-{橋名}-本期.json（若有舊版 *-檢測.json）
+- temp\\{縣市政府}\\{表中鄉鎮市}\\now-check\\{日期}-{橋名}-核對.json（若有舊版 *-審查.json）
+
 同名橋以二代系統ID 核對（檔案記錄的 ID 與總表不同不搬）；目標已有同名檔：內容相同刪掉多的那份，不同則保留並列出。
 本模組不依賴 Qt。
 """
+from datetime import datetime
 import filecmp
 import json
 import re
@@ -15,12 +17,10 @@ import shutil
 from pathlib import Path
 
 from .bridge_photos import government
-
-PRIOR_FOLDER, BASIC_FOLDER = 'pre-brigdedata', 'pre-brigdeFEdata'
-
-
-def safe(name):
-    return ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in str(name or ''))
+from .storage import (
+    BASIC_FOLDER, NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER, PRIOR_FOLDER,
+    safe_segment as safe, scan_bucket, temp_bucket, temp_root_of,
+)
 
 
 def read(path):
@@ -40,69 +40,123 @@ def prior_identity(data):
 
 def candidates(roots, pattern):
     found = []
+    seen = set()
     for root in roots:
         root = Path(root)
         if root.is_dir():
-            found += [p for p in root.rglob(pattern) if p.is_file()]
+            for p in root.rglob(pattern):
+                if p.is_file() and p not in seen:
+                    seen.add(p)
+                    found.append(p)
     return found
 
 
 def bridge_government(name, ident, store_dir, scan_dir):
     """前期檔沒有管理機關時，找這座橋的縣市政府：基本資料（所在縣市）→ 本期掃描檔（查詢結果的管理機關、所在地）。"""
+    temp_root = temp_root_of(scan_dir)
     if ident:
-        for path in candidates([store_dir, scan_dir], f'{safe(ident)}-*-基本資料.json'):
+        for path in candidates([store_dir, scan_dir, temp_root], f'{safe(ident)}-*-基本資料.json'):
             gov = government(read(path).get('county') or '')
             if gov:
                 return gov
-    for path in candidates([scan_dir], f'*-{safe(name)}-檢測.json'):
-        header = read(path).get('header') or {}
-        gov = government(header.get('管理機關') or header.get('所在地') or '')
-        if gov:
-            return gov
+    for pat in (f'*-{safe(name)}-本期.json', f'*-{safe(name)}-檢測.json'):
+        for path in candidates([scan_dir, temp_root], pat):
+            header = read(path).get('header') or {}
+            gov = government(header.get('管理機關') or header.get('所在地') or '')
+            if gov:
+                return gov
     return ''
 
 
-def plan(bridges, store_dir, scan_dir, fallback=''):
+def _basic_dated_name(path: Path, bridge_name: str) -> str:
+    """確保基本資料檔名符合『日期-橋名-基本資料.json』格式。"""
+    if re.match(r'^\d{4}-\d{2}-\d{2}-', path.name):
+        return path.name
+    try:
+        stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime('%Y-%m-%d')
+    except OSError:
+        stamp = datetime.now().strftime('%Y-%m-%d')
+    return safe(f'{stamp}-{bridge_name}-基本資料.json')
+
+
+def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
     """要搬移的檔案 [(來源, 目標)] 與略過的說明。bridges：[{sheet, name, inventory_id}]（load_list_bridges）。"""
     store_dir, scan_dir = Path(store_dir), Path(scan_dir)
+    temp_root = temp_root_of(scan_dir)
+    review_root = Path(review_dir) if review_dir else (temp_root / 'review')
     moves, notes, claimed = [], [], set()
+
     for bridge in bridges:
         name, sheet, ident = bridge.get('name', ''), bridge.get('sheet', ''), str(bridge.get('inventory_id') or '')
         if not name or not sheet:
             continue
-        pattern = f'*-{safe(name)}-前期.json'
-        for path in candidates([scan_dir, store_dir], pattern):
+
+        # 1. 前期劣化資料 → scan\{縣市政府}\{表中鄉鎮市}\pre-brigdedata\{日期}-{橋名}-前期.json
+        for path in candidates([scan_dir, store_dir], f'*-{safe(name)}-前期.json'):
             if path.name.startswith('0000-00-00') or path in claimed:
-                continue                                    # 第一次檢測的空白前期：只供本次操作，留在 temp
+                continue                                    # 第一次檢測的空白前期：留在 temp
             saved_id, gov = prior_identity(read(path))
             if ident and saved_id and saved_id != ident:
                 notes.append(f'{path.name}：檔案的二代系統ID {saved_id} 與總表「{sheet} {name}」的 {ident} 不同（同名的其他橋），未搬移')
                 continue
             gov = gov or bridge_government(name, ident, store_dir, scan_dir) or fallback or '未分縣市'
-            target = store_dir / safe(gov) / PRIOR_FOLDER / safe(sheet) / path.name
+            target = scan_bucket(store_dir, gov, sheet, PRIOR_FOLDER) / path.name
             claimed.add(path)
             if path != target:
                 moves.append((path, target))
-        for path in candidates([scan_dir, store_dir], f'*-{safe(name)}-基本資料.json'):   # 本期掃描的基本資料（日期開頭）
+
+        # 2. 橋梁基本資料 → scan\{縣市政府}\{表中鄉鎮市}\pre-brigdeFEdata\{日期}-{橋名}-基本資料.json
+        for path in candidates([scan_dir, store_dir], f'*-{safe(name)}-基本資料.json'):
             if path in claimed or not re.match(r'\d{4}-\d{2}-\d{2}-', path.name):
                 continue
-            values = read(path).get('values') or {}
-            gov = government(values.get('county') or '') or bridge_government(name, ident, store_dir, scan_dir) \
+            data = read(path)
+            values = data.get('values') if isinstance(data.get('values'), dict) else data
+            gov = government((values or {}).get('county') or '') or bridge_government(name, ident, store_dir, scan_dir) \
                 or fallback or '未分縣市'
-            target = store_dir / safe(gov) / BASIC_FOLDER / safe(sheet) / path.name
+            target = scan_bucket(store_dir, gov, sheet, BASIC_FOLDER) / path.name
             claimed.add(path)
             if path != target:
                 moves.append((path, target))
+
         if ident:
             for path in candidates([store_dir, scan_dir], f'{safe(ident)}-*-基本資料.json'):
                 if path in claimed:
                     continue
                 data = read(path)
                 gov = government(data.get('county') or '') or fallback or '未分縣市'
-                target = store_dir / safe(gov) / BASIC_FOLDER / safe(sheet) / path.name
+                target = scan_bucket(store_dir, gov, sheet, BASIC_FOLDER) / _basic_dated_name(path, name)
                 claimed.add(path)
                 if path != target:
                     moves.append((path, target))
+
+        # 3. 本期掃描資料（舊版 *-檢測.json 或散落的 *-本期.json）→ temp\{縣市政府}\{表中鄉鎮市}\now-brigdedata\{日期}-{橋名}-本期.json
+        for pat in (f'*-{safe(name)}-檢測.json', f'*-{safe(name)}-本期.json'):
+            for path in candidates([scan_dir, temp_root], pat):
+                if path in claimed:
+                    continue
+                data = read(path)
+                saved_id, gov = prior_identity(data)
+                if ident and saved_id and saved_id != ident:
+                    continue
+                gov = gov or bridge_government(name, ident, store_dir, scan_dir) or fallback or '未分縣市'
+                new_name = path.name[:-len('-檢測.json')] + '-本期.json' if path.name.endswith('-檢測.json') else path.name
+                target = temp_bucket(temp_root, gov, sheet, NOW_DATA_FOLDER) / new_name
+                claimed.add(path)
+                if path != target:
+                    moves.append((path, target))
+
+        # 4. 核對審查檔（舊版 *-審查.json 或散落的 *-核對.json）→ temp\{縣市政府}\{表中鄉鎮市}\now-check\{日期}-{橋名}-核對.json
+        for pat in (f'*-{safe(name)}-審查.json', f'*-{safe(name)}-核對.json'):
+            for path in candidates([review_root, temp_root], pat):
+                if path in claimed:
+                    continue
+                gov = bridge_government(name, ident, store_dir, scan_dir) or fallback or '未分縣市'
+                new_name = path.name[:-len('-審查.json')] + '-核對.json' if path.name.endswith('-審查.json') else path.name
+                target = temp_bucket(temp_root, gov, sheet, NOW_CHECK_FOLDER) / new_name
+                claimed.add(path)
+                if path != target:
+                    moves.append((path, target))
+
     return moves, notes
 
 
@@ -120,9 +174,10 @@ def apply(moves):
             continue
         shutil.move(str(source), str(target))
         moved += 1
-    for folder in {s.parent for s, _ in moves}:              # 搬空的舊資料夾（不含 temp\scan 本身）順手刪除
+    folder_re = '|'.join((PRIOR_FOLDER, BASIC_FOLDER, NOW_DATA_FOLDER, NOW_CHECK_FOLDER, NOW_OUTPUT_FOLDER))
+    for folder in {s.parent for s, _ in moves}:
         try:
-            if folder.is_dir() and not any(folder.iterdir()) and re.search(PRIOR_FOLDER + '|' + BASIC_FOLDER, str(folder)):
+            if folder.is_dir() and not any(folder.iterdir()) and re.search(folder_re, str(folder)):
                 folder.rmdir()
         except OSError:
             pass
