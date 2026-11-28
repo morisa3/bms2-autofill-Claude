@@ -293,12 +293,15 @@ class MainWindowTests(unittest.TestCase):
             data['header']['管理機關'] = '南投縣鹿谷鄉公所'
             current.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
             for path in window.prior_files('測試橋'):           # 模擬舊版：前期放在 temp\\scan（檔案沒有管理機關）
+                window.scan_dir.mkdir(parents=True, exist_ok=True)
                 path.rename(window.scan_dir / path.name)
             moved, notes = window.organize_store(ask=False, catalog={'bridges': [
                 {'sheet': '鹿谷', 'name': '測試橋', 'inventory_id': '8'}]})
-            self.assertEqual((moved, notes), (2, []))                       # 前期＋本期掃描的基本資料
-            self.assertTrue(list((window.store_dir / '南投縣政府' / 'pre-brigdedata' / '鹿谷').glob('*-測試橋-前期.json')))
-            self.assertTrue(list((window.store_dir / '南投縣政府' / 'pre-brigdeFEdata' / '鹿谷').glob('*-測試橋-基本資料.json')))
+            # 5.0：前期、基本資料搬到 scan\\縣市\\鄉鎮\\…；本期與核對檔一併搬到 temp\\縣市\\鄉鎮\\now-…
+            self.assertEqual((moved, notes), (4, []))
+            self.assertTrue(list((window.store_dir / '南投縣政府' / '鹿谷' / 'pre-brigdedata').glob('*-測試橋-前期.json')))
+            self.assertTrue(list((window.store_dir / '南投縣政府' / '鹿谷' / 'pre-brigdeFEdata').glob('*-測試橋-基本資料.json')))
+            self.assertTrue(list((window.temp_dir / '南投縣政府' / '鹿谷' / 'now-brigdedata').glob('*-測試橋-本期.json')))
             self.assertEqual(window.organize_store(ask=False, catalog={'bridges': [
                 {'sheet': '鹿谷', 'name': '測試橋', 'inventory_id': '8'}]})[0], 0)
             self.close(window)
@@ -362,20 +365,20 @@ class MainWindowTests(unittest.TestCase):
             panel.kind.setCurrentText('雲林縣')
             panel.set_book(photos, 2026)
             self.assertFalse(panel.rename_button.isHidden())
-            self.assertEqual(panel.rename_button.text(), '修正照片標題（2 張）…')
+            self.assertEqual(panel.rename_button.text(), '修正照片標題（建議 2 張）…')
             self.assertTrue(all(s.status.startswith('網站已有') for s in panel.plan.slots))     # 混用六張也算已有
             panel.kind.setCurrentText('跨水橋')
-            self.assertEqual(panel.rename_button.text(), '修正照片標題（2 張）…')               # 橋頭近端→近照、橋尾
+            self.assertEqual(panel.rename_button.text(), '修正照片標題（建議 2 張）…')               # 橋頭近端→近照、橋尾
             self.close(window)
 
     def test_split_screens(self):
-        """雙螢幕：網站移到另一個螢幕的視窗，主視窗只留工作區；關掉網站視窗或取消勾選放回（2026-11-26）。"""
+        """雙螢幕：網站移到另一個螢幕的視窗，主視窗只留工作區；關掉網站視窗或再按一次放回（2026-11-26）。"""
         from PySide6.QtGui import QGuiApplication
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             window.other_screen = lambda: QGuiApplication.primaryScreen()     # 測試環境只有一個螢幕
-            window.menu_actions['screens'].setEnabled(True)
-            window.menu_actions['screens'].setChecked(True)
+            window.buttons['screens'].setEnabled(True)
+            window.buttons['screens'].setChecked(True)
             self.assertIsNotNone(window.site_window)
             self.assertIs(window.sites.parent(), window.site_window)
             self.assertEqual(window.splitter.count(), 1)                      # 主視窗只剩工作區
@@ -383,9 +386,9 @@ class MainWindowTests(unittest.TestCase):
             window.site_window.close()                                        # 關掉網站視窗：放回
             self.assertIsNone(window.site_window)
             self.assertEqual(window.splitter.count(), 2)
-            self.assertFalse(window.menu_actions['screens'].isChecked())
-            window.menu_actions['screens'].setChecked(True)
-            window.menu_actions['screens'].setChecked(False)                  # 取消勾選：放回
+            self.assertFalse(window.buttons['screens'].isChecked())
+            window.buttons['screens'].setChecked(True)
+            window.buttons['screens'].setChecked(False)                  # 再按一次：放回
             self.assertIsNone(window.site_window)
             self.assertIs(window.splitter.widget(0), window.sites)
             self.close(window)
@@ -811,8 +814,8 @@ class MainWindowTests(unittest.TestCase):
             text = '1. 測試。\n梁下淨高：P1=5.90m、P2=6.15m'
             log = FillLog(fill_log_path(window.review_dir, head['橋梁名稱'], head['檢測日期']))
             log.mark('檢測員意見', '已完成', {'檢測員意見': text, '是否疑似鹽害橋梁': '否'}, '已送出並回讀核對一致')
-            scans = {p.stem.rsplit('-', 1)[-1]: json.loads(p.read_text(encoding='utf-8'))
-                     for p in list(window.scan_dir.glob('*-測試橋-*.json')) + window.prior_files('測試橋')}
+            scans = {p.stem.rsplit('-', 1)[-1]: json.loads(p.read_text(encoding='utf-8')) for p in window.prior_files('測試橋')}
+            scans['檢測'] = json.loads(current_scan(folder).read_text(encoding='utf-8'))
             window.load_pairs(scans['前期'], scans['檢測'])                     # 重新開啟（讀掃描檔）
             self.assertEqual(window.current_header['檢測員意見'], text)
             self.assertEqual(window.current_header['是否疑似鹽害橋梁'], '否')
@@ -885,21 +888,20 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_new_rules_need_confirmation(self):
-        """新劣化要補充到規則表：先詢問；選「否」不新增，本次執行不再詢問（2026-11-25）。"""
+        """新劣化要補充到規則表：4.11 起開啟處置視窗；選「暫不處理」不新增，本次執行不再詢問；選補充關鍵字則交給後續寫入。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             rule = {'component': '橋台', '劣化類型': '其他損傷', '劣化樣態': '新樣態', '維修工法': '持續追蹤', '維修單位': '式',
                     '單價': '2000', 'kind': '新劣化樣態', 'origin': '測試橋 ID 1；'}
             asked = []
-            original = screen.QMessageBox.question
-            screen.QMessageBox.question = staticmethod(lambda _p, _t, text, *a: asked.append(text) or
-                                                       screen.QMessageBox.StandardButton.No)
-            try:
-                self.assertFalse(self._confirm_rules(window, [rule]))
-            finally:
-                screen.QMessageBox.question = original
-            self.assertIn('新樣態', asked[0])
+            window.resolve_missing_rules_dialog = lambda additions: asked.append(additions) or None   # 暫不處理
+            self.assertFalse(self._confirm_rules(window, [rule]))
+            self.assertEqual(asked[0][0]['劣化樣態'], '新樣態')
             self.assertIn(('橋台', '其他損傷', '新樣態'), window.declined_rules)
+            plan = {'enrich': [], 'add': [rule]}
+            window.resolve_missing_rules_dialog = lambda additions: plan
+            self.assertTrue(self._confirm_rules(window, [rule]))
+            self.assertIs(window._pending_rule_plan, plan)
             self.close(window)
 
     def test_access_panel_export_and_list(self):
