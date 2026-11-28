@@ -112,6 +112,20 @@ class WriteTests(unittest.TestCase):
         values.update(extra)
         return bl.Sources(**values)
 
+    def test_google_current_only(self):
+        """Google 總表只寫本期：前期觀測劣化、前期淨高、維修紀錄與系統資料都不送出（2026-11-28）。"""
+        from bridgefill.core.google_sync import build_sync_payload
+        system, values, _ = bl.build(self.sources(current_only=True))
+        self.assertEqual(system, {})
+        for key in ('prior1', 'prior2', 'prior3', 'height_prior', 'repairs', 'repaired'):
+            self.assertNotIn(key, values)
+        self.assertIn('護岸掏空', values['new3'])
+        self.assertEqual(values['height_now'], 'P1=3.5\nP2=3.3')
+        payload = build_sync_payload(self.sources(current_only=True))
+        self.assertEqual(payload['system'], {})
+        self.assertFalse(set(payload['values']) & {'prior1', 'prior2', 'prior3', 'height_prior', 'repairs'})
+        self.assertIn('prior1', bl.build(self.sources())[1])                  # 本機 Excel 照舊整理前期
+
     def test_write_row(self):
         with tempfile.TemporaryDirectory() as folder:
             path = sheet_file(folder, {'前期梁下/橋下\n淨高(m)(113年)': 'P1=3.3\nP2=3.3'})

@@ -397,6 +397,7 @@ class Sources:
     new_bridge: bool = False             # 沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫 NEW_BRIDGE_TEXT
     special_note: str = ''               # 下橋路徑補充備註 → 同步寫入「其他檢測特殊情形」
     custom_values: dict = field(default_factory=dict)   # ⑤ 區塊二自訂欄位：{表頭名稱: 填寫值}
+    current_only: bool = False           # 只寫本期資料（Google 總表）：不核對系統資料、不寫前期觀測劣化、前期淨高與維修紀錄
 
 
 def build(sources):
@@ -410,19 +411,24 @@ def build(sources):
     if sources.only_basic:
         return system, {}, []
     values = {}
-    prior = {b: NEW_BRIDGE_TEXT for b in (1, 2, 3)} if sources.new_bridge else defect_lines(sources.prior_items)
-    for bucket in (1, 2, 3):
-        values[f'prior{bucket}'] = prior[bucket]
+    if sources.current_only:
+        # Google 總表由程式產生的 Excel 導入，前期與基本資料已建立（導入後綠底、附註機碼不會保留，無法再判斷鎖定），
+        # 所以只寫本期欄位，前期與系統資料欄完全不動（2026-11-28 使用者）
+        system = {}
+    else:
+        prior = {b: NEW_BRIDGE_TEXT for b in (1, 2, 3)} if sources.new_bridge else defect_lines(sources.prior_items)
+        for bucket in (1, 2, 3):
+            values[f'prior{bucket}'] = prior[bucket]
     if sources.new_items is not None:
         new = defect_lines(sources.new_items)
         for bucket in (1, 2, 3):
             values[f'new{bucket}'] = new[bucket]
     notes = []
-    if sources.repairs is not None:                    # None：維修紀錄讀不到，這兩欄不更新
+    if sources.repairs is not None and not sources.current_only:   # None：維修紀錄讀不到，這兩欄不更新
         values['repairs'] = repair_text(sources.repairs, sources.repaired_now)
         values['repaired'], notes = reappeared(sources.repairs, sources.later_defects, sources.before_year,
                                                sources.triggers)
-    if sources.prior_height:
+    if sources.prior_height and not sources.current_only:
         values['height_prior'] = sources.prior_height
     if sources.current_height:
         values['height_now'] = sources.current_height
