@@ -55,6 +55,11 @@ def history_actions(menu):
     return found
 
 
+def current_scan(folder, name='測試橋', date='2026-11-05'):
+    """5.0：本期掃描檔存在 temp\\{縣市}\\{鄉鎮}\\now-brigdedata\\{日期}-{橋名}-本期.json（測試的 temp 根目錄為 folder）。"""
+    return next(Path(folder).rglob(f'now-brigdedata/{date}-{name}-本期.json'), None)
+
+
 class MainWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -134,7 +139,7 @@ class MainWindowTests(unittest.TestCase):
             pairs = list(window.pairs)
             self.assertTrue(pairs)
             self.assertEqual(window.table.rowCount(), len(pairs))
-            self.assertTrue((Path(folder) / 'scan' / '2026-11-05-測試橋-檢測.json').exists())
+            self.assertIsNotNone(current_scan(folder))
             self.assertIn('2024-12-05-測試橋-前期.json', [f.name for f in window.prior_files('測試橋')])   # scan\\縣市政府\\pre-brigdedata
             review_file = window.review_file
             self.assertTrue(review_file.exists())
@@ -179,7 +184,7 @@ class MainWindowTests(unittest.TestCase):
 
             # 重新開啟、讀取上次掃描檔：審查結果接續
             window = self.open_window(folder)
-            window.load_saved(Path(folder) / 'scan' / '2026-11-05-測試橋-檢測.json')
+            window.load_saved(current_scan(folder))
             window.set_overall_filter('全部')
             again = next(p for p in window.pairs if p.key == target.key)
             self.assertEqual((window.review.decision(again).kind, window.review.decision(again).note),
@@ -206,7 +211,7 @@ class MainWindowTests(unittest.TestCase):
             window.confirm_bridge(True)
             self.assertTrue(window.confirm_bar.isHidden())
             self.assertTrue(window.pairs)
-            self.assertTrue((Path(folder) / 'scan' / '2026-11-05-測試橋-檢測.json').exists())
+            self.assertIsNotNone(current_scan(folder))
             self.assertIn('2024-12-05-測試橋-前期.json', [f.name for f in window.prior_files('測試橋')])   # scan\\縣市政府\\pre-brigdedata
             self.assertTrue(any('/inspect/inspect/search/' in p for p in MockSite.requests))
             self.assertFalse([p for p in MockSite.requests if re.search(r'delete|update|add|save', p)])
@@ -283,7 +288,7 @@ class MainWindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             window.scan_and_match()
-            current = next(window.scan_dir.glob('*-測試橋-檢測.json'))   # 實際以「開始」查詢時，本期掃描檔有管理機關
+            current = current_scan(folder)   # 實際以「開始」查詢時，本期掃描檔有管理機關
             data = json.loads(current.read_text(encoding='utf-8'))
             data['header']['管理機關'] = '南投縣鹿谷鄉公所'
             current.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
@@ -512,7 +517,7 @@ class MainWindowTests(unittest.TestCase):
                 self.assertIn('pre-brigdedata', str(prior))                          # 前期存到 scan\\縣市政府\\pre-brigdedata
                 self.assertTrue(json.loads(prior.read_text(encoding='utf-8'))['prebuilt'])
                 self.assertFalse(window.pairs)                                       # 沒有本期：不掃描
-                self.assertFalse(list((Path(folder) / 'scan').glob('*-檢測.json')))
+                self.assertFalse(list(Path(folder).rglob('now-brigdedata/*-本期.json')))
                 self.assertEqual(sum('result/inventory_id,8/' in p for p in MockSite.requests), 2)   # 建檔後重新讀歷史紀錄
                 self.assertEqual(shown[-1][0], '前期已建檔')
                 self.assertIn('沿用已建檔的前期', shown[-1][1])
@@ -540,7 +545,7 @@ class MainWindowTests(unittest.TestCase):
                 window = self.open_window(folder)
                 window.this_year = lambda: '2026'
                 window.run_by_name('查無此橋、測試橋')
-                self.assertTrue((Path(folder) / 'scan' / '2026-11-05-測試橋-檢測.json').exists())
+                self.assertIsNotNone(current_scan(folder))
                 self.assertTrue(window.pairs)                                     # 第一座成功的橋已開啟
                 self.assertEqual(shown[-1][0], '多橋掃描')
                 self.assertIn('查無此橋：失敗', shown[-1][1])
@@ -1028,7 +1033,7 @@ class MainWindowTests(unittest.TestCase):
             window.scan_and_match()
             scan = Path(folder) / 'scan'
             for kind in ('檢測', '前期'):                         # 複製出另一座已掃描的橋「測試橋B」
-                source = next(scan.glob(f'*-測試橋-{kind}.json')) if kind == '檢測' else window.prior_files('測試橋')[0]
+                source = current_scan(folder) if kind == '檢測' else window.prior_files('測試橋')[0]
                 data = json.loads(source.read_text(encoding='utf-8'))
                 data['header']['橋梁名稱'] = '測試橋B'
                 (source.parent / source.name.replace('測試橋', '測試橋B')).write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
@@ -1037,7 +1042,7 @@ class MainWindowTests(unittest.TestCase):
             window.build_fill_plan()
             item = next(i for i in window.fill_items if i.pair is pair)
             first_log = window.fill_log.path
-            other = next(scan.glob('*-測試橋B-檢測.json'))
+            other = current_scan(folder, '測試橋B')
             calls, rescans = [], []
             window.rescan_current = lambda *a: rescans.append(1)
 
@@ -1383,7 +1388,8 @@ class MainWindowTests(unittest.TestCase):
             card.edit_toggle.setChecked(True)
             # 樣態按鈕只列目前劣化類型（其他損傷）的規則
             tags = [action.text() for action in card.tag_menu.actions()]
-            self.assertEqual(tags, ['混凝土沖蝕'])
+            patterns = [t for t in tags if t and not t.startswith(('──', '⚙'))]   # 4.7：樣態與 Excel 規則合併成一個選單
+            self.assertTrue(patterns and all(t.startswith('混凝土沖蝕') for t in patterns))
             # 導入前期：依規則修正（樣態、單位、數量、單價），再點樣態只換中間敘述
             card.import_prior()
             self.assertEqual(card.editors['remark'].text(), 'A2 混凝土沖蝕。(2m*10m)')
@@ -1484,9 +1490,10 @@ class MainWindowTests(unittest.TestCase):
             height = window.table.rowHeight(row)
             self.assertEqual(height, window.table.fontMetrics().lineSpacing() * 2 + 10)
             # 外觀方案 A：主要按鈕藍色實心
-            for button in (window.start_button, window.card.accept_button, window.confirm_all_button,
-                           window.buttons['send_all'], window.photo_panel.upload_button):
+            for button in (window.start_button, window.card.accept_button):
                 self.assertTrue(button.property('primary'))
+            for button in (window.confirm_all_button, window.buttons['send_all'], window.photo_panel.upload_button):
+                self.assertEqual(button.property('role'), 'send')                 # 4.6：寫入網站類為綠色
             self.assertIn('QPushButton[primary="true"]', screen.QApplication.instance().styleSheet())
             # 工作區可改放右側（1080p），設定會記住
             window.side_toggle.setChecked(True)
@@ -1529,7 +1536,7 @@ class MainWindowTests(unittest.TestCase):
             panel.plan.slots[1].status = ''
             self.close(window)
             window = self.open_window(folder)
-            window.load_saved(Path(folder) / 'scan' / '2026-11-05-測試橋-檢測.json')
+            window.load_saved(current_scan(folder))
             self.assertEqual(window.photo_panel.plan.slots[0].path, photos[1])
             self.close(window)
 
@@ -1626,7 +1633,7 @@ class MainWindowTests(unittest.TestCase):
             # 重新開啟：草稿接續
             self.close(window)
             window = self.open_window(folder)
-            window.load_saved(Path(folder) / 'scan' / '2026-11-05-測試橋-檢測.json')
+            window.load_saved(current_scan(folder))
             window.set_overall_filter('全部')
             window.tabs.setCurrentWidget(window.opinion_tab)
             reopened = window.opinion_edit.toPlainText()

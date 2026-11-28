@@ -73,48 +73,44 @@ def resolve_township_folder(sheet: str = '', header: dict | None = None, fallbac
     return DEFAULT_TOWNSHIP
 
 
+def _bucket(root: str | Path, county: str, township: str, kind: str) -> Path:
+    return Path(root) / (safe_segment(county) or DEFAULT_COUNTY) / (safe_segment(township) or DEFAULT_TOWNSHIP) / kind
+
+
 def scan_bucket(store_dir: str | Path, county: str, township: str, kind: str) -> Path:
     """scan\\{縣市政府}\\{表中鄉鎮市}\\{pre-brigdedata|pre-brigdeFEdata}。"""
-    c = safe_segment(county) or DEFAULT_COUNTY
-    t = safe_segment(township) or DEFAULT_TOWNSHIP
-    return Path(store_dir) / c / t / kind
+    return _bucket(store_dir, county, township, kind)
 
 
 def temp_bucket(temp_dir: str | Path, county: str, township: str, kind: str) -> Path:
     """temp\\{縣市政府}\\{表中鄉鎮市}\\{now-brigdedata|now-check|now-output}。"""
-    c = safe_segment(county) or DEFAULT_COUNTY
-    t = safe_segment(township) or DEFAULT_TOWNSHIP
-    return Path(temp_dir) / c / t / kind
+    return _bucket(temp_dir, county, township, kind)
 
 
-def prior_file_path(store_dir: str | Path, county: str, township: str, date: str, bridge: str) -> Path:
+def _named(root, county, township, kind, date, bridge, suffix) -> Path:
+    """{root}\\{縣市}\\{鄉鎮}\\{kind}\\{日期}-{橋名}-{suffix}.json（日期空白時用今天）。"""
     d = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
-    fname = safe_segment(f'{d}-{bridge}-前期.json')
-    return scan_bucket(store_dir, county, township, PRIOR_FOLDER) / fname
+    return _bucket(root, county, township, kind) / safe_segment(f'{d}-{bridge}-{suffix}.json')
 
 
-def basic_file_path(store_dir: str | Path, county: str, township: str, date: str, bridge: str) -> Path:
-    d = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
-    fname = safe_segment(f'{d}-{bridge}-基本資料.json')
-    return scan_bucket(store_dir, county, township, BASIC_FOLDER) / fname
+def prior_file_path(store_dir, county, township, date, bridge) -> Path:
+    return _named(store_dir, county, township, PRIOR_FOLDER, date, bridge, '前期')
 
 
-def current_file_path(temp_dir: str | Path, county: str, township: str, date: str, bridge: str) -> Path:
-    d = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
-    fname = safe_segment(f'{d}-{bridge}-本期.json')
-    return temp_bucket(temp_dir, county, township, NOW_DATA_FOLDER) / fname
+def basic_file_path(store_dir, county, township, date, bridge) -> Path:
+    return _named(store_dir, county, township, BASIC_FOLDER, date, bridge, '基本資料')
 
 
-def check_file_path(temp_dir: str | Path, county: str, township: str, date: str, bridge: str) -> Path:
-    d = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
-    fname = safe_segment(f'{d}-{bridge}-核對.json')
-    return temp_bucket(temp_dir, county, township, NOW_CHECK_FOLDER) / fname
+def current_file_path(temp_dir, county, township, date, bridge) -> Path:
+    return _named(temp_dir, county, township, NOW_DATA_FOLDER, date, bridge, '本期')
 
 
-def output_file_path(temp_dir: str | Path, county: str, township: str, date: str, bridge: str) -> Path:
-    d = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
-    fname = safe_segment(f'{d}-{bridge}-完成.json')
-    return temp_bucket(temp_dir, county, township, NOW_OUTPUT_FOLDER) / fname
+def check_file_path(temp_dir, county, township, date, bridge) -> Path:
+    return _named(temp_dir, county, township, NOW_CHECK_FOLDER, date, bridge, '核對')
+
+
+def output_file_path(temp_dir, county, township, date, bridge) -> Path:
+    return _named(temp_dir, county, township, NOW_OUTPUT_FOLDER, date, bridge, '完成')
 
 
 def temp_root_of(scan_dir: str | Path) -> Path:
@@ -123,22 +119,21 @@ def temp_root_of(scan_dir: str | Path) -> Path:
     return p.parent if p.name.lower() == 'scan' else p
 
 
+def _sibling(current_path, folder, bridge, date, suffix) -> Path | None:
+    p = Path(current_path)
+    if p.parent.name != NOW_DATA_FOLDER:
+        return None
+    return p.parent.parent / folder / safe_segment(f'{date}-{bridge}-{suffix}.json')
+
+
 def sibling_check_for_current(current_path: str | Path, bridge: str, date: str) -> Path | None:
     """若 current_path 位於 ...\\{縣市}\\{鄉鎮}\\now-brigdedata\\，回傳對應 ...\\now-check\\{日期}-{橋名}-核對.json。"""
-    p = Path(current_path)
-    if p.parent.name == NOW_DATA_FOLDER:
-        fname = safe_segment(f'{date}-{bridge}-核對.json')
-        return p.parent.parent / NOW_CHECK_FOLDER / fname
-    return None
+    return _sibling(current_path, NOW_CHECK_FOLDER, bridge, date, '核對')
 
 
 def sibling_output_for_current(current_path: str | Path, bridge: str, date: str) -> Path | None:
     """若 current_path 位於 ...\\{縣市}\\{鄉鎮}\\now-brigdedata\\，回傳對應 ...\\now-output\\{日期}-{橋名}-完成.json。"""
-    p = Path(current_path)
-    if p.parent.name == NOW_DATA_FOLDER:
-        fname = safe_segment(f'{date}-{bridge}-完成.json')
-        return p.parent.parent / NOW_OUTPUT_FOLDER / fname
-    return None
+    return _sibling(current_path, NOW_OUTPUT_FOLDER, bridge, date, '完成')
 
 
 def write_completed_output(path: str | Path, payload: dict) -> Path:
