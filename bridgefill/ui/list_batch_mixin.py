@@ -1,27 +1,168 @@
 """⑥ 橋梁總表批次作業：只整理前期、重新建檔、依總表歸類、已拆除警告、手動配對與批次同步 Mixin。"""
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QGridLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QApplication, QDialog, QDialogButtonBox, QGridLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from ..core import bridge_list, list_template, store_organize
-from ..core.local_files import APP_DIR
+from ..core.google_sync import GoogleSyncError
+from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import defects_from_scan
 from ..core.review import saved_sessions
 from ..core.scheduler import load_list_bridges
+from ..core.storage import discover_completed_outputs, read_completed_output, sources_from_completed
 from ..site.pages import group_bridges, parse_history, previous_inspection
 from ..site.scan import Stopped
-from .fetcher import FetchError
+from ..site.session import LOGIN_URL
+from .fetcher import FetchError, SessionExpiredError
 from .review_card import WheelSafeCombo
 from .ui_constants import BridgeChoice, LIST_CHECKPOINT, PRIOR_FOLDER, changed_rows, history_text, roc_year_of
 
 
+def format_batch_duration(seconds):
+    """將秒數格式化為易讀中文耗時／預估剩餘時間（例：45 秒、3 分 20 秒、1 小時 12 分）。"""
+    sec = max(int(round(seconds or 0)), 0)
+    if sec < 60:
+        return f'{sec} 秒'
+    mins, rem = divmod(sec, 60)
+    if mins < 60:
+        return f'{mins} 分 {rem} 秒' if rem else f'{mins} 分'
+    hours, mins = divmod(mins, 60)
+    return f'{hours} 小時 {mins} 分' if mins else f'{hours} 小時'
+
+
 class ListBatchMixin:
+    def _on_list_batch_action_clicked(self):
+        state = getattr(self, '_batch_state', None)
+        if isinstance(state, dict) and state.get('active'):
+            self.stop()
+        elif hasattr(self, 'list_batch_frame'):
+            self.list_batch_frame.hide()
+
+    def _begin_batch_progress(self, title, total):
+        total = max(int(total or 0), 0)
+        self._batch_state = {
+            'title': str(title or '批次作業'),
+            'total': total,
+            'started': time.monotonic(),
+            'current_bridge': '',
+            'active': True,
+            'done': 0,
+            'failed': 0,
+            'completed': 0,
+        }
+        if hasattr(self, 'list_batch_frame'):
+            self.list_batch_frame.setStyleSheet('QFrame{background:#eff6ff; border:1px solid #93c5fd; border-radius:6px;}')
+            self.list_batch_title.setStyleSheet('font-weight:bold; color:#1e3a8a; font-size:9.6pt; border:none;')
+            self.list_batch_title.setText(f'{title}（共 {total} 座，準備開始…）')
+            self.list_batch_bar.setRange(0, max(total, 1))
+            self.list_batch_bar.setValue(0)
+            self.list_batch_meta.setText('已完成 0 座｜失敗／待配對 0 座｜計算預估時間中…')
+            self.list_batch_detail.setText('準備中…')
+            self.list_batch_stop_btn.setText('⏹ 停止')
+            self.list_batch_stop_btn.setEnabled(True)
+            self.list_batch_frame.show()
+        if hasattr(self, 'batch_bar') and hasattr(self, 'batch_label'):
+            short = str(title or '批次作業').split('（', 1)[0]
+            self.batch_label.setText(f'{short} 0/{total}')
+            self.batch_bar.setRange(0, max(total, 1))
+            self.batch_bar.setValue(0)
+            self.batch_label.show()
+            self.batch_bar.show()
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+
+    def _update_batch_progress(self, current_index, total, bridge='', done=0, failed=0, detail='', completed=None):
+        st = getattr(self, '_batch_state', None)
+        if not isinstance(st, dict):
+            return
+        total = max(int(total or st.get('total') or 0), 0)
+        done = int(done or 0)
+        failed = int(failed or 0)
+        comp = int(completed if completed is not None else max(current_index - 1, 0))
+        comp = max(0, min(comp, total))
+        st.update(total=total, done=done, failed=failed, completed=comp)
+        if bridge:
+            st['current_bridge'] = str(bridge)
+        elapsed = max(time.monotonic() - st.get('started', time.monotonic()), 0.0)
+        pct = (comp / total * 100.0) if total else 0.0
+        if comp >= 1 and comp < total:
+            eta = (elapsed / comp) * (total - comp)
+            time_part = f'已耗時 {format_batch_duration(elapsed)}｜預估剩餘約 {format_batch_duration(eta)}'
+        elif comp >= total and total > 0:
+            time_part = f'總耗時 {format_batch_duration(elapsed)}'
+        elif elapsed >= 2.0:
+            time_part = f'已耗時 {format_batch_duration(elapsed)}｜計算預估時間中…'
+        else:
+            time_part = '計算預估時間中…'
+        title = st.get('title', '批次作業')
+        if hasattr(self, 'list_batch_frame'):
+            idx_show = min(max(int(current_index or 1), 1), max(total, 1))
+            self.list_batch_title.setText(f'{title}　第 {idx_show}／{total} 座（{pct:.1f}%）')
+            self.list_batch_bar.setRange(0, max(total, 1))
+            self.list_batch_bar.setValue(comp)
+            self.list_batch_meta.setText(f'已完成 {done} 座｜失敗／待配對 {failed} 座｜{time_part}')
+            if detail:
+                self.list_batch_detail.setText(detail)
+            elif bridge:
+                self.list_batch_detail.setText(f'目前處理：{bridge}')
+        if hasattr(self, 'batch_bar') and hasattr(self, 'batch_label'):
+            short = str(title).split('（', 1)[0]
+            self.batch_label.setText(f'{short} {comp}/{total}')
+            self.batch_bar.setRange(0, max(total, 1))
+            self.batch_bar.setValue(comp)
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+
+    def _set_batch_substep(self, text):
+        st = getattr(self, '_batch_state', None)
+        if not isinstance(st, dict) or not st.get('active'):
+            return
+        if hasattr(self, 'list_batch_detail'):
+            bridge = st.get('current_bridge') or ''
+            self.list_batch_detail.setText(f'目前處理：{bridge} — {text}' if bridge else str(text))
+
+    def _finish_batch_progress(self, summary, stopped=False):
+        st = getattr(self, '_batch_state', None)
+        elapsed = 0.0
+        total = completed = done = failed = 0
+        if isinstance(st, dict):
+            st['active'] = False
+            elapsed = max(time.monotonic() - st.get('started', time.monotonic()), 0.0)
+            total = int(st.get('total', 0))
+            completed = int(st.get('completed', 0))
+            done = int(st.get('done', 0))
+            failed = int(st.get('failed', 0))
+        if hasattr(self, 'list_batch_frame'):
+            if stopped:
+                self.list_batch_frame.setStyleSheet('QFrame{background:#fffbeb; border:1px solid #fcd34d; border-radius:6px;}')
+                self.list_batch_title.setStyleSheet('font-weight:bold; color:#92400e; font-size:9.6pt; border:none;')
+                self.list_batch_title.setText(f'⚠ {summary}（已停止／暫停）')
+                self.list_batch_detail.setText('已保存目前完成的進度，下次再按同一按鈕即可自動接續。')
+            else:
+                self.list_batch_frame.setStyleSheet('QFrame{background:#f0fdf4; border:1px solid #86efac; border-radius:6px;}')
+                self.list_batch_title.setStyleSheet('font-weight:bold; color:#166534; font-size:9.6pt; border:none;')
+                self.list_batch_title.setText(f'✓ {summary}')
+                self.list_batch_detail.setText('批次作業已結束並存檔。')
+            self.list_batch_bar.setRange(0, max(total, 1))
+            self.list_batch_bar.setValue(completed)
+            self.list_batch_meta.setText(
+                f'已完成 {done} 座｜失敗／待配對 {failed} 座｜總耗時 {format_batch_duration(elapsed)}'
+            )
+            self.list_batch_stop_btn.setText('✕ 隱藏')
+            self.list_batch_stop_btn.setEnabled(True)
+        if hasattr(self, 'batch_bar') and hasattr(self, 'batch_label'):
+            self.batch_label.hide()
+            self.batch_bar.hide()
+
     def sync_prior_only(self):
         """尚無本期的橋：整理「前期觀測劣化」（前期全部缺失）與過去維修紀錄（不動本期新增欄）。"""
         path = self.list_ready(True)
@@ -93,7 +234,7 @@ class ListBatchMixin:
         return sources
 
     def write_prior_only(self, path, inventory, name):
-        return bridge_list.write(path, self.prior_only_sources(inventory, name), APP_DIR / 'backup')
+        return bridge_list.write(path, self.prior_only_sources(inventory, name), BACKUP_DIR)
 
     def list_rows(self, book, sheet_name):
         """總表某工作表的橋：[(二代系統ID, 橋名, 已整理)]（沒有 ID 的用橋名查詢；已整理＝序號綠色）。"""
@@ -248,6 +389,52 @@ class ListBatchMixin:
             QMessageBox.information(self, '依總表歸類', summary + ('\n\n' + '\n'.join(notes[:15]) if notes else ''))
         return moved, notes
 
+    def prompt_unorganized_store(self, force=False):
+        """啟動自動偵測提醒：發現舊版尚未依『縣市政府／表中鄉鎮市』歸類的前期或暫存檔時，柔和提示一鍵依總表歸類。"""
+        if self.busy:
+            return False
+        if not force:
+            if not self.isVisible():
+                return False
+            if self.layout_ratios().get('suppress_organize_prompt'):
+                return False
+        unorganized = store_organize.find_unorganized_files(self.store_dir, self.scan_dir, review_dir=self.review_dir)
+        if not unorganized:
+            return False
+        has_list = (self.list_is_google() and self.google_client() is not None) or \
+            (not self.list_is_google() and self.list_path() is not None and self.list_path().is_file())
+        if not has_list:
+            self.log(
+                f'偵測到 {len(unorganized)} 筆舊版前期／暫存資料尚未依鄉鎮市歸類；'
+                '於「⑥ 橋梁總表」設定好總表後，可至「其他功能 → 年度總表初始化與前期建檔 → 依總表歸類前期與基本資料…」一鍵整理'
+            )
+            return False
+        preview = '\n'.join(f'・{p.name}' for p in unorganized[:8])
+        if len(unorganized) > 8:
+            preview += f'\n…等共 {len(unorganized)} 個檔案'
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle('偵測到舊版前期／暫存資料')
+        box.setText(
+            f'偵測到 {len(unorganized)} 個舊版掃描或前期資料尚未依「縣市政府／表中鄉鎮市（帶入數字）」歸類：\n\n'
+            f'{preview}\n\n'
+            '是否立即依目前設定的橋梁總表一鍵歸類至新版資料夾？\n'
+            '（歸類前會再次顯示清單供確認，只搬移檔案、不修改內容；不歸類仍可照常沿用）'
+        )
+        btn_now = box.addButton('立即依總表歸類', QMessageBox.ButtonRole.AcceptRole)
+        btn_later = box.addButton('稍後再說', QMessageBox.ButtonRole.RejectRole)
+        btn_never = box.addButton('不再提醒', QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(btn_now)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_now:
+            self.organize_store(ask=True)
+            return True
+        if clicked is btn_never:
+            self.remember_setting('suppress_organize_prompt', True)
+            self.log('已關閉舊版前期資料啟動歸類提醒（隨時仍可從「其他功能 → 年度總表初始化與前期建檔 → 依總表歸類前期與基本資料…」手動執行）')
+        return False
+
     def retire_prior_files(self, bridge):
         """這座橋的前期掃描檔（存放資料夾與舊位置）移到 backup，讓重新建檔時重新掃描。回傳移動的檔數。"""
         files = self.prior_files(bridge) if bridge else []
@@ -271,7 +458,7 @@ class ListBatchMixin:
         results = {}
         try:
             book = book or bridge_list.open_book(path)
-            bridge_list.save_book(book, path, APP_DIR / 'backup')       # 開始前備份並確認檔案可寫入
+            bridge_list.save_book(book, path, BACKUP_DIR)       # 開始前備份並確認檔案可寫入
         except bridge_list.ListError as error:
             self.log(f'{title}：{error}')
             if ask:
@@ -279,11 +466,20 @@ class ListBatchMixin:
             return results
         self.stop_requested = False
         pending, unmatched, demolished = 0, [], []
+        done_count = failed_count = processed_count = 0
+        session_expired = False
+        if jobs:
+            self._begin_batch_progress(title, len(jobs))
         for number, (ident, name) in enumerate(jobs, 1):
             if self.stop_requested:
                 results[name or ident] = '已停止'
                 continue
-            self.statusBar().showMessage(f'{title} {number}／{len(jobs)}：{name or ident}')
+            label = name or ident
+            self.statusBar().showMessage(f'{title} {number}／{len(jobs)}：{label}')
+            self._update_batch_progress(
+                number, len(jobs), bridge=label, done=done_count, failed=failed_count,
+                detail=f'目前處理：{label}（讀取網站資料中…）', completed=processed_count,
+            )
             self.set_busy(True)
             located = bridge_list.find_row(book, ident, '', name, only)[0]
             self.list_sheet = only or (located.title if located is not None else '')   # 存放資料夾依工作表分開
@@ -295,30 +491,49 @@ class ListBatchMixin:
                     ident = found.inventory_id
                 sources = self.list_sources(ident, name, basic)
                 report = bridge_list.write_row(book, sources, only)
-                results[name or ident] = '完成'
+                results[label] = '完成'
+                done_count += 1
                 for line in report:
                     self.log(f'橋梁總表：{line}')
                 self.note_demolished(demolished, book, ident, name, sources, only)
+            except SessionExpiredError as error:
+                session_expired = True
+                self.log(f'{title}：BMS2 登入已逾時，已暫停於第 {number}／{len(jobs)} 座（已處理進度立即存檔，不將剩餘橋梁標記失敗）')
+                if hasattr(self, 'show_site'):
+                    self.show_site(True)
+                if hasattr(self, 'view'):
+                    self.view.open(LOGIN_URL)
+                self.stop_requested = True
+                break
             except BridgeChoice as error:                       # 多座同名／查無且沒有 ID：批次結束後手動配對
-                results[name or ident] = f'待配對：{error}'
+                results[label] = f'待配對：{error}'
+                failed_count += 1
                 unmatched.append((name, error.bridges))
                 self.log(f'{title}：{name}：{error}')
                 bridge_list.mark_failed(book, ident, name, only)
             except (FetchError, PermissionError, ValueError, bridge_list.ListError, Stopped) as error:
-                results[name or ident] = f'失敗：{error}'
-                self.log(f'{title}：{name or ident}：{error}')
+                results[label] = f'失敗：{error}'
+                failed_count += 1
+                self.log(f'{title}：{label}：{error}')
                 bridge_list.mark_failed(book, ident, name, only)
             finally:
                 self.set_busy(False)
+            processed_count += 1
             pending += 1
+            save_note = ''
             if pending >= LIST_CHECKPOINT:                    # 斷點：每 10 座存檔一次
                 try:
                     bridge_list.save_book(book, path)
                     self.log(f'{title}：已存檔（{number}／{len(jobs)}）')
+                    save_note = f'（已自動存檔斷點 {number}／{len(jobs)}）'
                     pending = 0
                 except bridge_list.ListError as error:
                     self.log(f'{title}：{error}，已停止')
                     self.stop_requested = True
+            self._update_batch_progress(
+                number, len(jobs), bridge=label, done=done_count, failed=failed_count,
+                detail=f'剛完成：{label}（{results.get(label, "")}）{save_note}', completed=processed_count,
+            )
         self.list_sheet = only or ''
         if unmatched and ask and not self.stop_requested:
             results.update(self.match_by_hand(unmatched, book, only, title, basic))
@@ -328,13 +543,27 @@ class ListBatchMixin:
         except bridge_list.ListError as error:
             self.log(f'{title}：最後存檔失敗：{error}（本次結果未寫入，請關閉總表後重新執行）')
         done = sum(v == '完成' for v in results.values())
+        failed_total = sum(v != '完成' and v != '已停止' for v in results.values())
+        if isinstance(getattr(self, '_batch_state', None), dict):
+            self._batch_state['done'] = done
+            self._batch_state['failed'] = failed_total
+            self._batch_state['completed'] = max(processed_count, done)
         summary = f'{title}：完成 {done}／{len(jobs)} 座'
+        if jobs:
+            self._finish_batch_progress(summary, stopped=bool(self.stop_requested or session_expired))
         self.log(summary + '；' + '、'.join(f'{k}：{v}' for k, v in results.items() if v != '完成'))
         self.statusBar().showMessage(summary, 10000)
         if ask:
-            failed = [f'・{k}：{v}' for k, v in results.items() if v != '完成']
-            QMessageBox.information(self, '橋梁總表', summary + ('\n\n未完成（序號已標黃色，下次接續）：\n' + '\n'.join(failed[:20])
-                                                            if failed else ''))
+            if session_expired:
+                QMessageBox.warning(
+                    self, '網站登入已逾時（已保存進度）',
+                    f'{summary}\n\nBMS2 網站登入已逾時，已自動存檔目前完成的進度（剩餘橋梁未標記失敗）。\n'
+                    '請在左側重新登入後，再次按同一按鈕即可自動從未完成的橋梁接續執行。',
+                )
+            else:
+                failed = [f'・{k}：{v}' for k, v in results.items() if v != '完成']
+                QMessageBox.information(self, '橋梁總表', summary + ('\n\n未完成（序號已標黃色，下次接續）：\n' + '\n'.join(failed[:20])
+                                                                if failed else ''))
         if demolished:
             self.log(f'{title}：系統標示「已拆除」的橋 {len(demolished)} 座：' +
                      '、'.join(f"{d['sheet']} {d['name']}（ID {d['id']}，系統名稱 {d['site']}）" for d in demolished))
@@ -464,7 +693,9 @@ class ListBatchMixin:
         return {name: combo.currentData() for name, combo in combos.items()}
 
     def batch_sync_sessions(self, items=None, ask=True):
-        """批次同步已掃描的橋：勾選歷史紀錄中的多座，逐座開啟並同步（未核對的用網站現值）。"""
+        """批次同步已掃描的橋：本機 Excel 逐座開啟並同步；Google 試算表模式改為讀取 now-output\\*-完成.json 離線批次同步。"""
+        if self.list_is_google():
+            return self.batch_sync_completed_to_google(items=items, ask=ask)
         path = self.list_ready(ask)
         if path is None:
             return {}
@@ -476,19 +707,43 @@ class ListBatchMixin:
         opened = next((i['path'] for i in sessions if (i['bridge'], i['date']) == (self.review.bridge, self.review.current_date)),
                       None)
         results = {}
-        for item in items:
+        done_count = failed_count = processed_count = 0
+        self.stop_requested = False
+        self._begin_batch_progress('批次同步已掃描的橋', len(items))
+        for idx, item in enumerate(items, 1):
             if self.stop_requested:
                 results[item['bridge']] = '已停止'
                 continue
+            self._update_batch_progress(
+                idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
+                detail=f"目前同步：{item['bridge']}", completed=processed_count,
+            )
             if not list(Path(item['path']).parent.glob(f"*-{item['bridge']}-前期.json")) and not self.prior_files(item['bridge']):
                 results[item['bridge']] = '失敗：找不到前期掃描檔'
+                failed_count += 1
+                processed_count += 1
+                self._update_batch_progress(
+                    idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
+                    detail=f"略過：{item['bridge']}（找不到前期掃描檔）", completed=processed_count,
+                )
                 continue
             self.load_saved(item['path'])
-            results[item['bridge']] = '完成' if self.sync_bridge_list(ask=False) else '失敗（見紀錄）'
+            ok = self.sync_bridge_list(ask=False)
+            results[item['bridge']] = '完成' if ok else '失敗（見紀錄）'
+            if ok:
+                done_count += 1
+            else:
+                failed_count += 1
+            processed_count += 1
+            self._update_batch_progress(
+                idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
+                detail=f"剛同步：{item['bridge']}（{results[item['bridge']]}）", completed=processed_count,
+            )
         if opened:
             self.load_saved(opened)                    # 回到原本開著的橋
         done = sum(v == '完成' for v in results.values())
         summary = f'批次同步：完成 {done}／{len(items)} 座'
+        self._finish_batch_progress(summary, stopped=bool(self.stop_requested))
         self.log(summary + '；' + '、'.join(f'{k}：{v}' for k, v in results.items()))
         if ask:
             QMessageBox.information(self, '橋梁總表', summary)
@@ -516,3 +771,177 @@ class ListBatchMixin:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return []
         return [sessions[i] for i in range(listing.count()) if listing.item(i).checkState() == Qt.CheckState.Checked]
+
+    def batch_sync_completed_to_google(self, items=None, ask=True):
+        """Google 試算表離線批次同步：讀取 temp\\**\\now-output\\*-完成.json，不需登入 BMS2 即可一次同步多座橋。"""
+        client = self.google_client()
+        if client is None:
+            if ask:
+                QMessageBox.information(self, '批次同步完成檔到 Google', '尚未設定 Google 試算表連線，請先按「設定 Google 試算表連線…」。')
+            return {}
+        if items is None:
+            found = discover_completed_outputs(self.temp_dir)
+            if not found:
+                if ask:
+                    QMessageBox.information(
+                        self, '批次同步完成檔到 Google',
+                        '目前 temp\\...\\now-output 尚無已輸出的「*-完成.json」檔案。\n'
+                        '（於 ⑤ 輸出比對 Excel 時會自動產生；也可從「其他功能 → 開啟核對完成檔…」匯入同事交付的完成檔）',
+                    )
+                return {}
+            dlg = QDialog(self)
+            dlg.setWindowTitle('批次同步完成檔（now-output）到 Google 試算表')
+            listing = QListWidget()
+            for it in found:
+                label = (f"{it['bridge']}（ID {it['inventory_id'] or '—'}｜{it['township'] or '未分鄉鎮'}｜"
+                         f"本期 {it['date'] or '—'}｜輸出於 {it['saved_at'] or '—'}）")
+                row = QListWidgetItem(label)
+                row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                row.setCheckState(Qt.CheckState.Checked)
+                listing.addItem(row)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.button(QDialogButtonBox.StandardButton.Ok).setText('開始批次同步到 Google')
+            buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('取消')
+            all_btn = buttons.addButton('全選', QDialogButtonBox.ButtonRole.ActionRole)
+            none_btn = buttons.addButton('全不選', QDialogButtonBox.ButtonRole.ActionRole)
+            all_btn.clicked.connect(lambda: [listing.item(i).setCheckState(Qt.CheckState.Checked) for i in range(listing.count())])
+            none_btn.clicked.connect(lambda: [listing.item(i).setCheckState(Qt.CheckState.Unchecked) for i in range(listing.count())])
+            buttons.accepted.connect(dlg.accept)
+            buttons.rejected.connect(dlg.reject)
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel(f'共找到 {len(found)} 份核對完成檔（免登入 BMS2，可直接寫入 Google 試算表）：'))
+            lay.addWidget(listing, 1)
+            lay.addWidget(buttons)
+            dlg.resize(680, 420)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return {}
+            items = [found[i] for i in range(listing.count()) if listing.item(i).checkState() == Qt.CheckState.Checked]
+            if not items:
+                return {}
+
+        results = {}
+        done_count = failed_count = processed_count = 0
+        self.stop_requested = False
+        self._begin_batch_progress('批次同步完成檔到 Google', len(items))
+        self.set_busy(True)
+        try:
+            for idx, item in enumerate(items, 1):
+                if self.stop_requested:
+                    results[item['bridge']] = '已停止'
+                    continue
+                self.statusBar().showMessage(f"批次同步完成檔到 Google {idx}／{len(items)}：{item['bridge']}")
+                self._update_batch_progress(
+                    idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
+                    detail=f"目前同步：{item['bridge']} → Google 試算表", completed=processed_count,
+                )
+                try:
+                    data = item.get('data') or read_completed_output(item['path'])
+                    sources = sources_from_completed(data, current_only=True)
+                    report = client.sync_bridge(sources, sheet=item.get('township', ''))
+                    results[item['bridge']] = '完成'
+                    done_count += 1
+                    for line in report:
+                        self.log(f'Google 批次同步：{line}')
+                except (GoogleSyncError, OSError, ValueError) as error:
+                    results[item['bridge']] = f'失敗：{error}'
+                    failed_count += 1
+                    self.log(f"Google 批次同步失敗（{item['bridge']}）：{error}")
+                processed_count += 1
+                self._update_batch_progress(
+                    idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
+                    detail=f"剛同步：{item['bridge']}（{results[item['bridge']]}）", completed=processed_count,
+                )
+        finally:
+            self.set_busy(False)
+        cache = self.__dict__.get('_cloud_stats_cache')
+        if isinstance(cache, dict):
+            cache.pop(client.url, None)
+        done = sum(v == '完成' for v in results.values())
+        summary = f'Google 批次同步完成檔：完成 {done}／{len(items)} 座'
+        self._finish_batch_progress(summary, stopped=bool(self.stop_requested))
+        self.log(summary)
+        self.statusBar().showMessage(summary, 10000)
+        if ask:
+            details = '\n'.join(f'・{k}：{v}' for k, v in results.items())
+            QMessageBox.information(self, 'Google 批次同步', f'{summary}\n\n{details}')
+        return results
+
+    def open_completed_output_dialog(self, path=None):
+        """離線檢視／交接 now-output\\*-完成.json（免登入 BMS2 即可複審比對結果、下橋路徑、意見，並一鍵同步到 Google 或本機總表）。"""
+        from PySide6.QtWidgets import QFileDialog, QPlainTextEdit
+        if not path:
+            start = str(self.temp_dir if self.temp_dir.exists() else APP_DIR)
+            path, _ = QFileDialog.getOpenFileName(self, '開啟核對完成整合檔（now-output）', start, '完成整合檔 (*-完成.json);;JSON 檔 (*.json)')
+            if not path:
+                return None
+        try:
+            data = read_completed_output(path)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, '開啟核對完成檔', f'無法讀取檔案：{error}')
+            return None
+        bridge = str(data.get('bridge') or '').strip()
+        inv = str(data.get('inventory_id') or '').strip()
+        acc = data.get('access') or {}
+        comp = data.get('comparison') or []
+        custom = (data.get('custom_fields') or {}).get('values') or {}
+        lines = [
+            f"橋梁名稱：{bridge}（二代系統ID：{inv or '—'}）",
+            f"縣市／鄉鎮：{data.get('county') or '—'} ／ {data.get('township') or '—'}",
+            f"檢測日期：前期 {data.get('prior_date') or '—'} → 本期 {data.get('current_date') or '—'}",
+            f"輸出模式：{data.get('mode') or 'normal'}｜產出時間：{data.get('exported_at') or '—'}",
+            f"比對筆數：共 {len(comp)} 筆",
+            '',
+            '【下橋路徑與輔助設備】',
+            f"下橋路徑：{acc.get('access_path') or '（未填）'}",
+            f"輔助設備：{acc.get('access_aux') or '（未填）'}",
+            f"特殊情形備註：{acc.get('special_note') or '（無）'}",
+        ]
+        if custom:
+            lines.append('')
+            lines.append('【自訂欄位】')
+            for k, v in custom.items():
+                lines.append(f'・{k}：{v}')
+        opinion_txt = str(((data.get('header') or {}).get('current') or {}).get('檢測員意見') or '').strip()
+        if opinion_txt:
+            lines.append('')
+            lines.append('【本期檢測員意見】')
+            lines.append(opinion_txt)
+        lines.append('')
+        lines.append('【比對明細預覽】')
+        for r in comp[:40]:
+            cur = r.get('current') or {}
+            pri = r.get('prior') or {}
+            lines.append(f"・[{r.get('final_kind') or r.get('auto_kind')}] {r.get('component')} {r.get('code') or ''}："
+                         f"{cur.get('remark') or pri.get('remark') or '—'}")
+        if len(comp) > 40:
+            lines.append(f'…其餘 {len(comp) - 40} 筆')
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f'核對完成檔離線檢視 — {bridge}')
+        view = QPlainTextEdit('\n'.join(lines))
+        view.setReadOnly(True)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        btns.button(QDialogButtonBox.StandardButton.Close).setText('關閉')
+        sync_btn = btns.addButton('同步此完成檔到總表', QDialogButtonBox.ButtonRole.ActionRole)
+        sync_btn.setEnabled(bool(self.google_client()) if self.list_is_google() else bool(self.list_path() and self.list_path().is_file()))
+
+        def do_sync():
+            try:
+                sources = sources_from_completed(data, current_only=self.list_is_google())
+                if self.list_is_google():
+                    report = self.google_client().sync_bridge(sources, sheet=str(data.get('township') or ''))
+                else:
+                    report = bridge_list.write(self.list_path(), sources, BACKUP_DIR)
+            except (GoogleSyncError, bridge_list.ListError, OSError, ValueError) as err:
+                QMessageBox.warning(dlg, '同步失敗', str(err))
+                return
+            self.show_list_report(report, True)
+
+        sync_btn.clicked.connect(do_sync)
+        btns.rejected.connect(dlg.reject)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(view, 1)
+        lay.addWidget(btns)
+        dlg.resize(740, 520)
+        dlg.exec()
+        return data

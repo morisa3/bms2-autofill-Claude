@@ -13,7 +13,7 @@ from bridgefill.core.conditions import condition, keyword_groups, rule_deteriora
 from bridgefill.core.data import read_repairs  # noqa: E402
 from bridgefill.core.rules_v2 import read_rules, synthesize_note  # noqa: E402
 
-SOURCE = ROOT / 'data' / '劣化說明與維修單價1111v1.xlsx'
+SOURCE = ROOT / 'templates' / 'rules' / '劣化說明與維修單價1111v1.xlsx'
 # 1111v1 已刪除（規則表改為直接維護 1116）；轉換程式的測試在有 v1 檔時才執行
 NEEDS_V1 = unittest.skipUnless(SOURCE.exists(), '1111v1 已刪除，轉換程式僅供紀錄')
 CONTEXTS = ([{}] + [{'護欄高度(m)': h} for h in ('0.1', '0.3', '0.6', '0.85', '1.1')] +
@@ -64,7 +64,7 @@ class CurrentRulesTests(unittest.TestCase):
     def test_rules_file(self):
         from collections import Counter
         from bridgefill.core.data import component_repairs
-        path = ROOT / 'data' / '劣化說明與維修單價v3.xlsx'
+        path = ROOT / 'templates' / 'rules' / '劣化說明與維修單價v3.xlsx'
         rules = read_rules(path)
         self.assertGreater(len(rules), 450)
         workbook = load_workbook(path, read_only=True)

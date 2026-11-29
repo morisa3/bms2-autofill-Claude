@@ -30,7 +30,7 @@ class RuleEnrichAndSimilarTest(unittest.TestCase):
         self.assertGreaterEqual(top['score'], 80)
 
     def test_append_rule_keyword_updates_excel_deduplicates_and_reloads(self):
-        src_v3 = Path(__file__).resolve().parent.parent / 'data' / '劣化說明與維修單價v3.xlsx'
+        src_v3 = Path(__file__).resolve().parent.parent / 'templates' / 'rules' / '劣化說明與維修單價v3.xlsx'
         with tempfile.TemporaryDirectory() as td:
             copy_v3 = Path(td) / 'v3_copy.xlsx'
             shutil.copy2(src_v3, copy_v3)

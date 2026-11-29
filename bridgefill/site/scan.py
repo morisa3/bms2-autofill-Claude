@@ -113,7 +113,9 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
             defects = parse_defect_list(fetch(row.detail_url))
         except Stopped:
             raise
-        except Exception as error:  # 單列讀取失敗不中斷整次掃描
+        except Exception as error:  # 單列讀取失敗不中斷整次掃描；但登入逾時必須立刻中止，避免產出半殘檔
+            if getattr(error, 'abort_scan', False) or type(error).__name__ == 'SessionExpiredError':
+                raise
             fail(f'第一級讀取失敗：{error}')
             continue
         counted = check_count(row, defects)
@@ -134,6 +136,8 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
                 except Stopped:
                     raise
                 except Exception as error:
+                    if getattr(error, 'abort_scan', False) or type(error).__name__ == 'SessionExpiredError':
+                        raise
                     fail(f'第二級讀取失敗（ID {summary.method_id}）：{error}')
                     continue
                 if mode == 'view':
@@ -148,6 +152,57 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
                     continue
                 record['fields'], record['options'] = form.fields, form.options
     return result
+
+
+TRANSIENT_SCAN_ERRORS = ('讀取失敗', '請重掃', '逾時', '連線', '中斷', '開啟失敗', '頁面已關閉', '登入已逾時')
+
+
+def validate_prior_scan(data, expected_inventory_id=''):
+    """檢核前期掃描 JSON 是否完整可用，回傳 (ok, reason)。
+    會攔截：損毀／未完成標記、表頭缺橋名或日期、空構件列、同名橋二代系統ID不符、
+    因網路／登入中斷造成之讀取失敗列，以及缺失項目缺少第二級欄位（fields 為空）的半殘檔。
+    注意：網站本身既有的筆數註記差異不視為半殘，避免重複掃描也無法解決的無窮重掃。"""
+    if not isinstance(data, dict):
+        return False, 'JSON 根結構不是物件'
+    if data.get('first_inspection'):
+        return True, ''
+    if data.get('incomplete'):
+        return False, '標記為未完成掃描'
+    header = data.get('header')
+    if not isinstance(header, dict) or not str(header.get('橋梁名稱') or '').strip():
+        return False, '表頭缺少橋梁名稱'
+    if not str(header.get('檢測日期') or '').strip():
+        return False, '表頭缺少檢測日期'
+    rows = data.get('rows')
+    if not isinstance(rows, list) or not rows:
+        return False, '構件列為空（可能掃描中途異常）'
+    expected_id = str(expected_inventory_id or '').strip()
+    if expected_id:
+        saved_id = next(
+            (str((r.get('keys') or {}).get('inventory_id') or '').strip()
+             for r in rows if isinstance(r, dict) and (r.get('keys') or {}).get('inventory_id')),
+            '',
+        )
+        if saved_id and saved_id != expected_id:
+            return False, f'二代系統ID不符（檔案 {saved_id} ≠ 目標 {expected_id}）'
+    failed_reads = []
+    empty_defect_fields = 0
+    for r in rows:
+        if not isinstance(r, dict):
+            return False, '構件列結構損毀'
+        if r.get('ok') is False:
+            chk = str(r.get('check') or '')
+            if any(tok in chk for tok in TRANSIENT_SCAN_ERRORS):
+                failed_reads.append(f"{r.get('component', '')}{r.get('label', '')}")
+        for d in (r.get('defects') or []):
+            if isinstance(d, dict) and d.get('status') == DEFECT and not (d.get('fields') or {}):
+                empty_defect_fields += 1
+    if failed_reads:
+        sample = '、'.join(failed_reads[:3]) + ('…' if len(failed_reads) > 3 else '')
+        return False, f'有 {len(failed_reads)} 列第一／二級讀取失敗（{sample}）'
+    if empty_defect_fields:
+        return False, f'有 {empty_defect_fields} 筆缺失缺少第二級明細欄位'
+    return True, ''
 
 
 def page_ids(page):

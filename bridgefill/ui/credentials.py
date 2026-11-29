@@ -241,10 +241,23 @@ def stash_tokens(settings):
         token = str(holder.get('token') or '').strip()
         if token:
             vault().write(target, 'token', token, '公路橋梁填報助手：Google Apps Script 金鑰')
-        holder['token'] = ''
-        holder['token_in_vault'] = True
+            holder['token'] = ''
+            holder['token_in_vault'] = True
+        elif holder.get('token_in_vault') or vault().read(target):
+            holder['token'] = ''
+            holder['token_in_vault'] = True
+        else:
+            holder['token'] = ''
+            holder['token_in_vault'] = False
     if clean.get('google_token'):
+        if not (clean.get('google_profiles') or {}):
+            vault().write(f'{TOKEN_PREFIX}google_legacy', 'token', str(clean['google_token']).strip(),
+                          '公路橋梁填報助手：Google Apps Script 舊版金鑰')
+            clean['google_token_in_vault'] = True
         clean['google_token'] = ''
+    elif clean.get('google_profiles'):
+        vault().delete(f'{TOKEN_PREFIX}google_legacy')
+        clean.pop('google_token_in_vault', None)
     for target in vault().targets(f'{TOKEN_PREFIX}google:'):
         if target not in keep:
             vault().delete(target)
@@ -264,7 +277,31 @@ def restore_tokens(settings):
     active = (settings.get('google_profiles') or {}).get(settings.get('google_active', ''))
     if isinstance(active, dict) and not settings.get('google_token'):
         settings['google_token'] = active.get('token', '')
+    elif not (settings.get('google_profiles') or {}) and not str(settings.get('google_token') or '').strip():
+        found_legacy = vault().read(f'{TOKEN_PREFIX}google_legacy')
+        if found_legacy:
+            settings['google_token'] = found_legacy[1]
+    settings.pop('google_token_in_vault', None)
     return settings
+
+
+def find_missing_vault_tokens(raw_settings):
+    """檢查原始 layout.json 中標記為 token_in_vault=True、但本機認證管理員查無金鑰的連線
+    （常見於整個免安裝資料夾複製到另一台電腦或更換 Windows 帳號後）。回傳人類可讀名稱清單。"""
+    if not available() or not isinstance(raw_settings, dict):
+        return []
+    missing = []
+    for name, profile in (raw_settings.get('google_profiles') or {}).items():
+        if not isinstance(profile, dict):
+            continue
+        if profile.get('token_in_vault') and not str(profile.get('token') or '').strip() and str(profile.get('url') or '').strip():
+            if not vault().read(f'{TOKEN_PREFIX}google:{name}'):
+                missing.append(f'Google 試算表「{name}」')
+    rc = raw_settings.get('rules_cloud')
+    if isinstance(rc, dict) and rc.get('token_in_vault') and not str(rc.get('token') or '').strip() and str(rc.get('url') or '').strip():
+        if not vault().read(f'{TOKEN_PREFIX}rules_cloud'):
+            missing.append('Google 規則管理表')
+    return missing
 
 
 def has_plain_tokens(settings):

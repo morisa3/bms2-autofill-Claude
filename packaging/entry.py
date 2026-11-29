@@ -17,7 +17,7 @@ def app_dir():
 
 
 def write_error(text):
-    folder = app_dir() / 'log'
+    folder = app_dir() / 'user_data' / 'log'
     try:
         folder.mkdir(parents=True, exist_ok=True)
         with open(folder / '錯誤紀錄.txt', 'a', encoding='utf-8') as handle:
@@ -43,11 +43,20 @@ def show_error(text):
 
 
 def install_data():
-    """內附資料（規則表）複製到執行檔旁；已存在的不覆蓋（保留使用者與程式自動新增的規則）。"""
-    bundled = Path(getattr(sys, '_MEIPASS', app_dir())) / 'data'
-    target = app_dir() / 'data'
+    """先自動無痛遷移舊版散落資料夾至四大分區，再將內附規則表複製到 templates\\rules\\（已存在不覆蓋）。"""
+    try:
+        from bridgefill.core.local_files import ensure_directories, migrate_legacy_layout
+        migrate_legacy_layout(app_dir())
+        ensure_directories(app_dir())
+    except Exception:
+        pass
+    meipass = Path(getattr(sys, '_MEIPASS', app_dir()))
+    bundled = meipass / 'templates' / 'rules'
+    if not bundled.is_dir():
+        bundled = meipass / 'data'
+    target = app_dir() / 'templates' / 'rules'
     target.mkdir(parents=True, exist_ok=True)
-    if bundled.resolve() == target.resolve():
+    if bundled.resolve() == target.resolve() or not bundled.is_dir():
         return
     for source in bundled.glob('*'):
         if source.is_file() and not (target / source.name).exists():

@@ -25,7 +25,7 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '5.1.0'      # tools/google_sheets/Code.gs、RulesCode.gs 至少要這個版本（ping 回傳 version）
+SCRIPT_VERSION = '5.2.1'      # templates/scripts/Code.gs、RulesCode.gs 至少要這個版本（ping 回傳 version）
 
 
 def _version_tuple(text):
@@ -38,7 +38,7 @@ def script_version_warning(ping_result, script='Code.gs', required=SCRIPT_VERSIO
     if found and _version_tuple(found) >= _version_tuple(required):
         return ''
     return (f'Google 端的 {script} 版本{"為 " + found if found else "太舊（沒有版本號）"}，程式需要 {required} 以上：'
-            f'請把 tools\\google_sheets\\{script} 重新貼到 Apps Script，並「管理部署作業 → 編輯 → 新版本」重新部署。')
+            f'請把 templates\\scripts\\{script} 重新貼到 Apps Script，並「管理部署作業 → 編輯 → 新版本」重新部署。')
 
 
 def build_sync_payload(sources, sheet='', preserve_manual=True):
@@ -55,6 +55,17 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
         val_map[ck] = str(cval).strip()
         col_labels[ck] = label.replace('\n', '')
         col_keys[ck] = bl.key(label)
+    force_update = []
+    append_repairs = []
+    prior_if_blank = {}
+    if getattr(sources, 'current_only', False) and not sources.only_basic:
+        if sources.repaired_now:
+            force_update = ['prior1', 'prior2', 'prior3']
+            append_repairs = [str(text).strip() for _yr, text in sources.repaired_now if str(text or '').strip()]
+        elif sources.new_bridge or sources.prior_items:
+            prior_map = ({b: bl.NEW_BRIDGE_TEXT for b in (1, 2, 3)}
+                         if sources.new_bridge else bl.defect_lines(sources.prior_items))
+            prior_if_blank = {f'prior{b}': str(prior_map[b]) for b in (1, 2, 3)}
     return {
         'action': 'sync_bridge',
         'sheet': sheet or '',
@@ -69,6 +80,9 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
         'column_keys': col_keys,
         'ticks': list(bl.TICKS),
         'locked': list(bl.LOCKED),           # 只有前期資料加程式附註鎖定；本期資料每次以最新覆寫
+        'force_update': force_update,        # 本期有前期缺失已維修時，強制更新前期觀測劣化（仍尊重人工標記 edited）
+        'append_repairs': append_repairs,    # 追加至「過去維修紀錄」的新增已維修列（保留原本歷史維修）
+        'prior_if_blank': prior_if_blank,    # 若 Google 試算表三個前期劣化欄全空白（新增橋），才補填一次
         'notes': list(notes),
     }
 
@@ -115,8 +129,55 @@ class GoogleSheetClient:
         return self._call({'action': 'ping'})
 
     def list_bridges(self, sheet=''):
-        """讀取總表中的橋梁清單（排程選橋、讀回下橋路徑用）。"""
+        """讀取總表中的橋梁清單（排程選橋、讀回下橋路徑與全案進度統計用）。"""
         return self._call({'action': 'list_bridges', 'sheet': sheet or ''})
+
+    def get_stats(self, sheet=''):
+        """讀取 Google 試算表全案完成進度統計（總座數、實際需檢座數、程式/同事已完成座數、免檢座數、已填下橋路徑座數）。
+        若遠端 Code.gs 尚未升級至 5.2.1（不支援 stats 或未回傳 done_manual），自動退回 list_bridges 計算。"""
+        try:
+            res = self._call({'action': 'stats', 'sheet': sheet or ''})
+            if isinstance(res.get('stats'), dict):
+                return res['stats']
+        except GoogleSyncError:
+            pass
+        listing = self.list_bridges(sheet=sheet)
+        if isinstance(listing.get('stats'), dict):
+            return listing['stats']
+        bridges = listing.get('bridges') or []
+        by_sheet = {}
+        for b in bridges:
+            sn = str(b.get('sheet') or '').strip()
+            slot = by_sheet.setdefault(sn, {
+                'sheet': sn, 'total': 0, 'active_total': 0,
+                'done': 0, 'done_program': 0, 'done_manual': 0, 'exempt': 0, 'with_path': 0,
+            })
+            slot['total'] += 1
+            kind = str(b.get('done_kind') or '').strip()
+            if b.get('exempt') or kind == 'exempt':
+                slot['exempt'] += 1
+            else:
+                slot['active_total'] += 1
+                if kind == 'manual':
+                    slot['done'] += 1
+                    slot['done_manual'] += 1
+                elif kind == 'program' or str(b.get('done') or '').strip():
+                    slot['done'] += 1
+                    slot['done_program'] += 1
+            if str(b.get('access_path') or '').strip():
+                slot['with_path'] += 1
+        total = len(bridges)
+        exempt = sum(v['exempt'] for v in by_sheet.values())
+        return {
+            'total': total,
+            'active_total': total - exempt,
+            'done': sum(v['done'] for v in by_sheet.values()),
+            'done_program': sum(v['done_program'] for v in by_sheet.values()),
+            'done_manual': sum(v['done_manual'] for v in by_sheet.values()),
+            'exempt': exempt,
+            'with_path': sum(v['with_path'] for v in by_sheet.values()),
+            'by_sheet': list(by_sheet.values()),
+        }
 
     def sync_bridge(self, sources, sheet='', preserve_manual=True):
         """將一座橋的資料精準寫入 Google 試算表對應列；回傳報告文字清單。"""
@@ -457,19 +518,30 @@ PROFILE_TYPE = 'bridgefill-google-profiles'
 
 
 def write_profiles(path, profiles):
-    """連線設定（{名稱: {url, token}}）存成 JSON 檔給團隊匯入。檔案含金鑰，只給團隊成員。"""
-    data = {'type': PROFILE_TYPE, 'profiles': {str(k): {'url': str(v.get('url', '')).strip(), 'token': str(v.get('token', '')).strip()}
-                                               for k, v in profiles.items()}}
-    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    return Path(path)
+    """連線設定（{名稱: {url, token, [sheet_url]}}）原子存成 JSON 檔給團隊匯入。檔案含金鑰，只給團隊成員。"""
+    from .storage import atomic_write_json
+    cleaned = {}
+    for k, v in profiles.items():
+        entry = {'url': str(v.get('url', '')).strip(), 'token': str(v.get('token', '')).strip()}
+        if str(v.get('sheet_url', '')).strip():
+            entry['sheet_url'] = str(v.get('sheet_url', '')).strip()
+        cleaned[str(k)] = entry
+    data = {'type': PROFILE_TYPE, 'profiles': cleaned}
+    return atomic_write_json(path, data, indent=2, ensure_ascii=False)
 
 
 def read_profiles(path):
-    """讀團隊給的連線設定檔 → {名稱: {url, token}}（沒有網址的略過）。讀不到丟出 GoogleSyncError。"""
+    """讀團隊給的連線設定檔 → {名稱: {url, token, [sheet_url]}}（沒有網址的略過）。讀不到丟出 GoogleSyncError。"""
     try:
         data = json.loads(Path(path).read_text(encoding='utf-8'))
-        items = {str(k).strip(): {'url': str(v.get('url', '')).strip(), 'token': str(v.get('token', '')).strip()}
-                 for k, v in (data.get('profiles') or {}).items() if isinstance(v, dict) and str(v.get('url', '')).strip()}
+        items = {}
+        for k, v in (data.get('profiles') or {}).items():
+            if not isinstance(v, dict) or not str(v.get('url', '')).strip():
+                continue
+            entry = {'url': str(v.get('url', '')).strip(), 'token': str(v.get('token', '')).strip()}
+            if str(v.get('sheet_url', '')).strip():
+                entry['sheet_url'] = str(v.get('sheet_url', '')).strip()
+            items[str(k).strip()] = entry
     except (OSError, ValueError, AttributeError) as error:
         raise GoogleSyncError(f'無法讀取連線設定檔：{error}') from error
     if not items:

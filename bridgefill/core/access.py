@@ -114,13 +114,12 @@ def load(folder, bridge, date=''):
 
 
 def save(folder, bridge, date, access, path_override='', aux_override=''):
-    """存檔：選項＋實際輸出的文字（預覽框手動改過時以手動為準）。"""
+    """存檔：選項＋實際輸出的文字（預覽框手動改過時以手動為準；原子寫入防損毀）。"""
+    from .storage import atomic_write_json
     data = asdict(access)
     data.update(path=path_override or path_text(access), aux=aux_override if aux_override is not None else aux_text(access))
     target = access_path(folder, bridge, date)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    return target
+    return atomic_write_json(target, data, indent=2, ensure_ascii=False)
 
 
 def saved_texts(folder, bridge, date=''):

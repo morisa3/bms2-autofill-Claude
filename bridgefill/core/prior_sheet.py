@@ -22,9 +22,9 @@ from openpyxl import load_workbook
 from . import bridge_list as bl
 from .config import ALIASES
 from .deru import deru_records
-from .local_files import APP_DIR
+from .local_files import PRIOR_SHEETS_DIR
 
-PRIOR_DOC_DIR = APP_DIR / '前期資料'
+PRIOR_DOC_DIR = PRIOR_SHEETS_DIR
 
 # ---------------------------------------------------------------- 構件排序與分類規則
 
@@ -682,5 +682,7 @@ def build_prior_plan(scan: dict, basic: dict | None = None, mode: str = 'flat', 
     )
 
 
-# Word／PDF 輸出在 prior_sheet_docx（放最後避免循環匯入；保留舊的匯入位置）
-from .prior_sheet_docx import PdfConvertError, export_prior_docx, export_prior_pdf
+# Word／PDF／Excel 輸出在 prior_sheet_docx（放最後避免循環匯入；保留舊的匯入位置）
+from .prior_sheet_docx import (
+    PdfConvertError, convert_many_docx_to_pdf, export_prior_docx, export_prior_pdf, export_prior_pdfs, export_prior_xlsx,
+)

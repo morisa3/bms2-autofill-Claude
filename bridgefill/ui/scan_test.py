@@ -19,14 +19,14 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QHeaderView, QLabel, Q
                                QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
-from ..core.local_files import APP_DIR
+from ..core.local_files import TEMP_SCAN_DIR
 from ..site.pages import parse_inspection
 from ..site.scan import Stopped, inventory_id, scan_basic, scan_inspection, scan_prior
 from ..site.session import LOGIN_URL
 from .browser import PROFILE_DIR, SHORTCUTS, SiteView, make_profile
 from .fetcher import FetchError, PageFetcher
 
-RESULT_DIR = APP_DIR / 'temp' / 'scan'
+RESULT_DIR = TEMP_SCAN_DIR
 COLUMNS = ('構件', '位置／編號', 'DERU', '維修狀態', '網站筆數', '讀到', '核對')
 
 

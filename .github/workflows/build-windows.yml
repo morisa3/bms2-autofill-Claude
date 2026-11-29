@@ -34,7 +34,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed
           --name BridgeFill
           --paths .
-          --add-data "data/劣化說明與維修單價v3.xlsx;data"
+          --add-data "templates/rules/劣化說明與維修單價v3.xlsx;templates/rules"
           --collect-submodules bridgefill
           --collect-data docx
           packaging/entry.py
@@ -44,7 +44,7 @@ jobs:
         run: |
           $p = Start-Process -FilePath "dist\BridgeFill.exe" -ArgumentList "--self-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) {
-            if (Test-Path "dist\log\錯誤紀錄.txt") { Get-Content "dist\log\錯誤紀錄.txt" -Encoding utf8 }
+            if (Test-Path "dist\user_data\log\錯誤紀錄.txt") { Get-Content "dist\user_data\log\錯誤紀錄.txt" -Encoding utf8 }
             throw "自我測試失敗：$($p.ExitCode)"
           }
 
@@ -57,20 +57,21 @@ jobs:
       - name: 整理發佈檔案
         shell: pwsh
         run: |
-          # 規則表、掃描檔（JSON）、比對輸出都是 exe 旁的獨立資料夾，不封裝在 exe 內；附上 v3 規則表與 Apps Script 範本
-          New-Item -ItemType Directory -Force release\data | Out-Null
-          New-Item -ItemType Directory -Force release\google_sheets | Out-Null
-          Copy-Item "data\劣化說明與維修單價v3.xlsx" "release\data\"
-          Copy-Item "tools\google_sheets\Code.gs" "release\google_sheets\"
-          Copy-Item "tools\google_sheets\RulesCode.gs" "release\google_sheets\"
-          Copy-Item "tools\google_sheets\橋梁劣化新規則管理表範本.xlsx" "release\google_sheets\"
-          New-Item -ItemType Directory -Force release\sheet | Out-Null
-          Copy-Item "sheet\*.xlsx" "release\sheet\"
+          # 四大使用者分區：templates（套用文件）、workspace（建立資料）、output（輸出資料）、user_data（使用者資料）
+          New-Item -ItemType Directory -Force release\templates\rules | Out-Null
+          New-Item -ItemType Directory -Force release\templates\sheets | Out-Null
+          New-Item -ItemType Directory -Force release\templates\scripts | Out-Null
+          New-Item -ItemType Directory -Force release\templates\docs | Out-Null
+          Copy-Item "templates\rules\劣化說明與維修單價v3.xlsx" "release\templates\rules\"
+          Copy-Item "templates\scripts\Code.gs" "release\templates\scripts\"
+          Copy-Item "templates\scripts\RulesCode.gs" "release\templates\scripts\"
+          Copy-Item "templates\scripts\橋梁劣化新規則管理表範本.xlsx" "release\templates\scripts\"
+          Copy-Item "templates\sheets\*.xlsx" "release\templates\sheets\"
+          Copy-Item "templates\docs\版本紀錄.md" "release\templates\docs\"
+          Copy-Item "templates\docs\操作說明.md" "release\templates\docs\"
+          Copy-Item "templates\docs\Google試算表同步設定.md" "release\templates\docs\"
+          Copy-Item "templates\docs\規則表雲端同步設定.md" "release\templates\docs\"
           Copy-Item "dist\BridgeFill.exe" "release\公路橋梁填報助手-v$env:APP_VERSION.exe"
-          Copy-Item "docs\版本紀錄.md" "release\版本紀錄.md"
-          Copy-Item "docs\操作說明.md" "release\操作說明.md"
-          Copy-Item "docs\Google試算表同步設定.md" "release\Google試算表同步設定.md"
-          Copy-Item "docs\規則表雲端同步設定.md" "release\規則表雲端同步設定.md"
 
       - uses: actions/upload-artifact@v4
         with:

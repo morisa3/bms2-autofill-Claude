@@ -14,7 +14,7 @@ from bridgefill.core.remarks import prepare_fields  # noqa: E402
 from bridgefill.core.data import read_repairs  # noqa: E402
 from bridgefill.core.rules_v2 import read_rules  # noqa: E402
 
-SOURCE = ROOT / 'data' / '劣化說明與維修單價1111v1.xlsx'
+SOURCE = ROOT / 'templates' / 'rules' / '劣化說明與維修單價1111v1.xlsx'
 # 1111v1 已刪除（規則表改為直接維護 1116）；轉換程式的測試在有 v1 檔時才執行
 NEEDS_V1 = unittest.skipUnless(SOURCE.exists(), '1111v1 已刪除，轉換程式僅供紀錄')
 

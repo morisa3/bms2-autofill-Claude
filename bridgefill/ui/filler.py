@@ -26,7 +26,7 @@ from ..core.basic_info import FIELDS as BASIC_FIELDS
 from ..core.bridge_photos import add_photo_url, current_page, iso, parse_photo_edit, parse_photo_list, same_period
 from ..site.pages import parse_defect_form, parse_inspection
 from .browser import SitePage
-from .fetcher import FetchError, PageFetcher, no_images
+from .fetcher import FetchError, PageFetcher, SessionExpiredError, no_images
 
 EDIT_PAGE = re.compile(r'/inspect/damage/edit_damage/der_id,\d+/')
 MAIN_PAGE = re.compile(r'/inspect/inspect/der_content/inspect_id,\d+/')
@@ -283,10 +283,13 @@ class SiteFiller(PageFetcher):
         self.retries = 0                  # 這次執行中連線重試的次數（紀錄用）
 
     def patient(self, action, *args):
-        """只讀取的動作：連線失敗（逾時、開啟失敗）時等幾秒再試，最多 RETRY_TIMES 次。送出表單絕不經過這裡。"""
+        """只讀取的動作：連線失敗（逾時、開啟失敗）時等幾秒再試，最多 RETRY_TIMES 次。
+        若偵測到 BMS2 登入逾時（SessionExpiredError）立即中止不重試；送出表單絕不經過這裡。"""
         for attempt in range(RETRY_TIMES + 1):
             try:
                 return action(*args)
+            except SessionExpiredError:
+                raise
             except FetchError:
                 if attempt == RETRY_TIMES:
                     raise

@@ -43,7 +43,7 @@ class RulesCloudAndDirectAddTest(unittest.TestCase):
         self.assertEqual(row['任一關鍵字'], '局部剝落')
 
     def test_manual_add_rule_writes_to_v3_workbook_and_syncs_cloud_payload(self):
-        src_v3 = Path(__file__).resolve().parent.parent / 'data' / '劣化說明與維修單價v3.xlsx'
+        src_v3 = Path(__file__).resolve().parent.parent / 'templates' / 'rules' / '劣化說明與維修單價v3.xlsx'
         with tempfile.TemporaryDirectory() as td:
             copy_v3 = Path(td) / 'v3_copy.xlsx'
             shutil.copy2(src_v3, copy_v3)

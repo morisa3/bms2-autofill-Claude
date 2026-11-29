@@ -1,15 +1,15 @@
-# 公路橋梁填報助手（v5.1）
+# 公路橋梁填報助手（v5.2）
 
 協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF。
 
-- 討論確認的需求與規則：[docs/規格.md](docs/規格.md)
-- 完整操作說明：[docs/操作說明.md](docs/操作說明.md)
-- 主程式與模組說明：[docs/主程式說明.md](docs/主程式說明.md)
-- 版本紀錄（目前 `v5.1.000.0`）：[docs/版本紀錄.md](docs/版本紀錄.md)
-- Google 試算表總表同步：[docs/Google試算表同步設定.md](docs/Google試算表同步設定.md)（腳本：[tools/google_sheets/Code.gs](tools/google_sheets/Code.gs)）
-- 規則表雲端管理：[docs/規則表雲端同步設定.md](docs/規則表雲端同步設定.md)（腳本：[tools/google_sheets/RulesCode.gs](tools/google_sheets/RulesCode.gs)）
-- 劣化維修規則 Excel：`data/劣化說明與維修單價v3.xlsx`（直接維護）
-- 預設標準總表：`sheet/預設標準總表-115年橋梁總表.xlsx`
+- 討論確認的需求與規則：[templates/docs/規格.md](templates/docs/規格.md)
+- 完整操作說明：[templates/docs/操作說明.md](templates/docs/操作說明.md)
+- 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
+- 版本紀錄（目前 `v5.2.001.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
+- 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
+- 劣化維修規則 Excel：`templates/rules/劣化說明與維修單價v3.xlsx`（直接維護）
+- 預設標準總表：`templates/sheets/預設標準總表-115年橋梁總表.xlsx`
 - **主程式**：雙擊 `填報助手.vbs`（不開 CMD 視窗）或 `填報助手.bat`
 
 ## 架構
@@ -26,26 +26,31 @@ bridgefill/
           ④ 照片、⑤ 匯出、⑥ 總表、排程、前期資料、規則表、對話框）、內嵌瀏覽器、隱藏頁面讀取器
 ```
 
-各模組職責見 [docs/主程式說明.md](docs/主程式說明.md)「程式模組」。
+各模組職責見 [templates/docs/主程式說明.md](templates/docs/主程式說明.md)「程式模組」。
 
-## 資料存放
+## 資料存放（5.2 四大分區；舊版資料夾啟動時自動搬入，不覆蓋既有檔）
 
-- `scan\{縣市政府}\{總表鄉鎮}\pre-brigdedata\`、`pre-brigdeFEdata\`：前期掃描與基本資料（長期共用）。
-- `temp\{縣市政府}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`：本期掃描、核對進度、完成檔。
-- 鄉鎮資料夾依這座橋在橋梁總表的工作表決定（依二代系統ID 查），總表查不到時用網站的所在鄉區。
-- 帳號密碼與 Google Apps Script 金鑰存在 Windows「認證管理員」；`layout.json` 只存網址與畫面設定。
+| 資料夾 | 內容 |
+|---|---|
+| `templates\` | 套用文件：`rules\` 規則表、`sheets\` 預設總表、`scripts\` Apps Script（`Code.gs`／`RulesCode.gs`）、`docs\` 說明文件 |
+| `workspace\` | 建立資料：`scan\{縣市政府}\{總表鄉鎮}\pre-brigdedata\`、`pre-brigdeFEdata\`（前期、基本資料）；`temp\{縣市政府}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
+| `output\` | 輸出資料：`reports\` 比對 Excel、`prior_sheets\` 前期資料 Word／PDF／Excel、`exported_lists\` 匯出總表 |
+| `user_data\` | 使用者資料：`layout.json`、`browser-profile\`、`review\`、`backup\`、`log\`（交接分享時可整包排除） |
+
+- 鄉鎮資料夾依這座橋在橋梁總表的工作表決定（依二代系統ID 查；查不到時比對既有編號資料夾，再改用網站的所在鄉區）。
+- 帳號密碼與 Google Apps Script 金鑰存在 Windows「認證管理員」；`layout.json` 只存網址與畫面設定（換電腦時需重新匯入連線）。
 
 ## 開啟
 
-- 單一執行檔：雙擊 `公路橋梁填報助手-v5.1.000.0.exe`（版本號依封裝時而定）。
+- 單一執行檔：雙擊 `公路橋梁填報助手-v5.2.001.0.exe`（版本號依封裝時而定）。
 - 原始碼版：雙擊 **`填報助手.vbs`**（不開 CMD 視窗；第一次會先以 `填報助手.bat` 建立環境）。
-- 版本號：`5.x.yyy.0`（x 新功能、yyy 錯誤修正），見 [docs/版本紀錄.md](docs/版本紀錄.md)。
+- 版本號：`5.x.yyy.0`（x 新功能、yyy 錯誤修正），見 [templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)。
 
 ## 單一執行檔（Windows）
 
 需要正式封裝時，手動執行 GitHub Actions「建置 Windows 單一執行檔」（不會在每次推送時自動打包），在 Windows 上打包（PyInstaller onefile），
 並以 `--self-test` 確認內嵌瀏覽器能啟動；完成後在該次執行的 Artifacts 下載「公路橋梁填報助手-v版本號」
-（含 exe、操作說明、版本紀錄、Google 試算表與規則表雲端設定說明、`Code.gs`／`RulesCode.gs`、規則管理表範本、`data\` 規則表、`sheet\` 預設總表）。
+（含 exe 與 `templates\` 下的規則表、預設總表、Apps Script、規則管理表範本與說明文件）。
 
 ## 執行測試
 
