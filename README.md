@@ -1,35 +1,51 @@
-# 公路橋梁填報助手（v4.0）
+# 公路橋梁填報助手（v5.1）
 
-協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並支援本機 Excel 與 Google 試算表多人即時同步。
+協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF。
 
 - 討論確認的需求與規則：[docs/規格.md](docs/規格.md)
 - 完整操作說明：[docs/操作說明.md](docs/操作說明.md)
-- 版本紀錄（目前 `v4.0.000.0`）：[docs/版本紀錄.md](docs/版本紀錄.md)
-- Google 試算表 Apps Script 同步設定：[docs/Google試算表同步設定.md](docs/Google試算表同步設定.md)（腳本：[tools/google_sheets/Code.gs](tools/google_sheets/Code.gs)）
-- 劣化維修規則 Excel（`data/劣化說明與維修單價v3.xlsx`，直接維護）
+- 主程式與模組說明：[docs/主程式說明.md](docs/主程式說明.md)
+- 版本紀錄（目前 `v5.1.000.0`）：[docs/版本紀錄.md](docs/版本紀錄.md)
+- Google 試算表總表同步：[docs/Google試算表同步設定.md](docs/Google試算表同步設定.md)（腳本：[tools/google_sheets/Code.gs](tools/google_sheets/Code.gs)）
+- 規則表雲端管理：[docs/規則表雲端同步設定.md](docs/規則表雲端同步設定.md)（腳本：[tools/google_sheets/RulesCode.gs](tools/google_sheets/RulesCode.gs)）
+- 劣化維修規則 Excel：`data/劣化說明與維修單價v3.xlsx`（直接維護）
+- 預設標準總表：`sheet/預設標準總表-115年橋梁總表.xlsx`
 - **主程式**：雙擊 `填報助手.vbs`（不開 CMD 視窗）或 `填報助手.bat`
 
 ## 架構
 
 ```
 bridgefill/
-  core/   純邏輯：v2/v3 Excel 規則、8 張設定工作表、備註格式、配對、意見生成（詳細／精簡）、
-          橋梁總表 38 欄同步、Google Apps Script 同步、排程監看與重複橋名分流
-          （嚴格限制：不得匯入 PySide6 或任何瀏覽器模組）
+  core/   純邏輯（不得匯入 PySide6 或任何瀏覽器模組）：
+          規則表（v3 Excel 與 8 張設定工作表）、備註格式、前後期配對、意見生成（詳細／精簡）、
+          橋梁總表（bridge_list 讀寫、list_fields 欄位整理、list_layout 欄寬列高）、Google Apps Script 同步、
+          scan／temp 資料夾分類（storage）、前期資料排版（prior_sheet）與 Word／PDF 輸出（prior_sheet_docx）、
+          排程監看與重複橋名分流、縣市自訂總表、規則表雲端同步
   site/   網站頁面判讀（純邏輯）：登入狀態、網頁解析（pages.py）、唯讀掃描流程與白名單（scan.py）
-  ui/     PySide6 介面：主視窗（①～⑥ 分頁＋狀態徽章）、內嵌瀏覽器、隱藏頁面讀取器
+  ui/     PySide6 介面：主視窗 MainWindow 與依步驟拆分的 Mixin（版面、掃描流程、① 核對、② 回填、③ 意見、
+          ④ 照片、⑤ 匯出、⑥ 總表、排程、前期資料、規則表、對話框）、內嵌瀏覽器、隱藏頁面讀取器
 ```
+
+各模組職責見 [docs/主程式說明.md](docs/主程式說明.md)「程式模組」。
+
+## 資料存放
+
+- `scan\{縣市政府}\{總表鄉鎮}\pre-brigdedata\`、`pre-brigdeFEdata\`：前期掃描與基本資料（長期共用）。
+- `temp\{縣市政府}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`：本期掃描、核對進度、完成檔。
+- 鄉鎮資料夾依這座橋在橋梁總表的工作表決定（依二代系統ID 查），總表查不到時用網站的所在鄉區。
+- 帳號密碼與 Google Apps Script 金鑰存在 Windows「認證管理員」；`layout.json` 只存網址與畫面設定。
 
 ## 開啟
 
-- 單一執行檔：雙擊 `公路橋梁填報助手-v4.0.000.0.exe`。
+- 單一執行檔：雙擊 `公路橋梁填報助手-v5.1.000.0.exe`（版本號依封裝時而定）。
 - 原始碼版：雙擊 **`填報助手.vbs`**（不開 CMD 視窗；第一次會先以 `填報助手.bat` 建立環境）。
-- 版本號：`4.x.yyy.0`（x 新功能、yyy 錯誤修正），見 [docs/版本紀錄.md](docs/版本紀錄.md)。
+- 版本號：`5.x.yyy.0`（x 新功能、yyy 錯誤修正），見 [docs/版本紀錄.md](docs/版本紀錄.md)。
 
 ## 單一執行檔（Windows）
 
 需要正式封裝時，手動執行 GitHub Actions「建置 Windows 單一執行檔」（不會在每次推送時自動打包），在 Windows 上打包（PyInstaller onefile），
-並以 `--self-test` 確認內嵌瀏覽器能啟動；完成後在該次執行的 Artifacts 下載「公路橋梁填報助手-v版本號」（含 exe、操作說明、版本紀錄、Google 試算表設定與 `Code.gs`、`data\` 規則表）。
+並以 `--self-test` 確認內嵌瀏覽器能啟動；完成後在該次執行的 Artifacts 下載「公路橋梁填報助手-v版本號」
+（含 exe、操作說明、版本紀錄、Google 試算表與規則表雲端設定說明、`Code.gs`／`RulesCode.gs`、規則管理表範本、`data\` 規則表、`sheet\` 預設總表）。
 
 ## 執行測試
 

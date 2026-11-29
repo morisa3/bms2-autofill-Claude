@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v4.0 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v5.1 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
