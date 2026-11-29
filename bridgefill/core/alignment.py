@@ -2,7 +2,7 @@
 from difflib import SequenceMatcher
 import re
 from .data import component_name,quantity,normalize_remark
-from .reconcile import description,scoped_history,text_key
+from .reconcile import scoped_history, text_key
 from .locations import key as location_key,physical_owner
 from .reconcile import deterioration_key
 from .data import repair_candidates

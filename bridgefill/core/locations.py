@@ -113,7 +113,7 @@ def physical_owner(context=None, fields=None):
 
 
 def short_code(component, context=None):
-    """清單用的簡短位置代碼（2026-11-17 使用者指定）：橋頭＝A1、橋尾＝A2，去掉欄名與重複編號。
+    """清單用的簡短位置代碼：橋頭＝A1、橋尾＝A2，去掉欄名與重複編號。
     例：引道路堤 A1；伸縮縫「位置：橋台(A)｜編號：001」→ A1；墩柱與帽梁 P2/P02N-1；主梁 S3/G1；
     橋面板 S4；立柱 S1/R01-1H01；其他 → 設施類別（設施編號無意義）。"""
     context = context or {}

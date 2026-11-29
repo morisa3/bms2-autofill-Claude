@@ -79,7 +79,8 @@ class PriorSheetMixin:
                     ax = str(data.get('aux') or '').strip()
                     if ap or ax:
                         return ap, ax
-            except Exception:
+            except (OSError, ValueError) as error:          # 下橋路徑存檔壞了：記錄後改找下一份
+                self.log(f'建立前期資料：{bridge_name} 下橋路徑存檔讀不到：{error}')
                 continue
         return '', ''
 
@@ -91,7 +92,8 @@ class PriorSheetMixin:
         def add_file(path: Path, source_tag: str, folder_parts: tuple[str, ...] = ()):
             try:
                 data = json.loads(path.read_text(encoding='utf-8'))
-            except Exception:
+            except (OSError, ValueError) as error:
+                self.log(f'建立前期資料：前期掃描檔讀不到，略過 {path.name}：{error}')
                 return
             if data.get('first_inspection') or not isinstance(data.get('rows'), list):
                 return
@@ -165,7 +167,8 @@ class PriorSheetMixin:
                 data = json.loads(p.read_text(encoding='utf-8'))
                 if isinstance(data, dict):
                     return data.get('values', data) if isinstance(data.get('values'), dict) else data
-            except Exception:
+            except (OSError, ValueError) as error:
+                self.log(f'建立前期資料：基本資料檔讀不到，略過 {p.name}：{error}')
                 continue
         return {}
 

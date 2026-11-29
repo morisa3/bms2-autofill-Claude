@@ -1,69 +1,29 @@
 """⑥ 橋梁總表（本機 Excel 與 Google 試算表同步、前期建檔、跳過流程）Mixin。"""
 import json
-import re
-import shutil
-from dataclasses import asdict
-from datetime import datetime, time as dt_time
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QTime, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QTextCursor
+from PySide6.QtCore import QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTimeEdit, QToolButton, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout,
+    QHeaderView, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea,
+    QSizePolicy, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
-from ..core import access as access_mod, bridge_list, list_template, store_organize
-from ..core.basic_info import NAMES as BASIC_NAMES, OPTIONS as BASIC_OPTIONS
-from ..core.basic_info import changes as basic_changes, defaults as basic_defaults, options as basic_options
-from ..core.bridge_photos import (
-    BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, load_custom,
-    parse_photo_list, photo_list_url, rename_plan, save_custom, six_uploaded, year_photos,
-)
-from ..core.editing import RULES_NAME, load_rules_checked, rules_file
-from ..core.fill import (
-    DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP,
-    FillLog, build_plan, fill_log_path,
-)
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, script_version_warning, write_profiles
-from ..core.inspection import supervisors
+from ..core import bridge_list, list_template
+from ..core.bridge_photos import parse_photo_list, photo_list_url, six_uploaded
+from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
+from ..core.google_sync import GoogleSyncError, script_version_warning
 from ..core.local_files import APP_DIR
-from ..core.matching import KIND_REPAIRED, audit_current_defects, defect_id, defects_from_scan, match_scans, match_scans_fuzzy
-from ..core.opinion import (
-    OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blanks,
-    choice_label, choices, compose, entries_from, generate, height_text, heights,
-    numbering_ok, unresolved, upgrade_saved,
-)
-from ..core.report import report_name, write_report
-from ..core.review import (
-    ACCEPTED, CHANGED, KIND_PRIOR_WRONG, PENDING, Review, choices_for, clear_sessions,
-    county_of, group_sessions_by_date, review_path, saved_sessions, sessions_before_date,
-    sessions_for_dates, site_value,
-)
-from ..core.scheduler import (
-    STATUS_AMBIGUOUS, STATUS_DONE, STATUS_FAILED, STATUS_STABILIZING, STATUS_WAITING,
-    WatchItem, WatchQueue, disambiguate_bridge, load_list_bridges,
-)
-from ..site.pages import (
-    group_bridges, needs_choice, parse_basic_data, parse_history,
-    parse_inspection, parse_repairs, previous_inspection,
-)
-from ..site.scan import (
-    Stopped, basic_urls, deck_thickness, find_prior, history_url, inventory_id,
-    repair_url, scan_basic, scan_inspection, scan_prior, scan_record,
-)
-from . import credentials, theme
+from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
+from ..core.opinion import entries_from
+from ..site.pages import parse_basic_data, parse_history, parse_repairs
+from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair_url
+from . import theme
 from .fetcher import FetchError
-from .filler import FillError, OPINION_KEY, SiteFiller
-from .review_card import SiteWindow, WheelSafeCombo
-from .ui_constants import (
-    BASIC_FOLDER, BridgeChoice, KEEP_ALIVE_SECONDS, LIST_CHECKPOINT, NO_CURRENT_TIP, PRIOR_FOLDER,
-    SEARCH_URL, SENDABLE, SENT, SEND_ISSUE, SKIP_TEXT, STEPS, TODO, VERSION,
-    changed_rows, history_text, is_bridge_id, repaired_note, roc_year_of, split_names,
-)
+from .filler import OPINION_KEY
+from .ui_constants import SKIP_TEXT, repaired_note, roc_year_of, split_names
 
 
 class BridgeListMixin:
@@ -839,6 +799,7 @@ class BridgeListMixin:
             return False
         head, name = self.current_header, self.current_header.get('橋梁名稱', '')
         self.set_busy(True)
+        bridge_list.take_problems()
         try:
             # Google 總表：前期已在導入的 Excel 中建好，只寫本期與基本資料核對（不重讀歷史、維修紀錄、更早的檢測）
             history = [] if is_cloud else self.history_records(self.inventory)
@@ -876,6 +837,7 @@ class BridgeListMixin:
             report = client.sync_bridge(sources) if is_cloud else bridge_list.write(path, sources, APP_DIR / 'backup')
             if is_cloud:
                 report[1:1] = self.check_script_version(client)
+            report += [f'⚠ 套用規則修正敘述失敗，這筆用網站原本的敘述寫入：{p}' for p in bridge_list.take_problems()]
             changed = [line for line in report if '與系統' in line and '不同' in line]
             if changed:                                  # 基本資料有變動（例：護欄重建、橋長修正）：提醒人工確認
                 report.insert(1, f'⚠ 基本資料有 {len(changed)} 欄與網站不同（已標橘底、加附註，未覆寫）：請確認後手動修改總表')
@@ -894,7 +856,7 @@ class BridgeListMixin:
 
     def add_report_data(self, sources, name, prior_year):
         """判讀結果資料夾有這座橋本年度的比對 Excel（自己或其他人用 ⑤ 輸出的）：一併寫入本期資料——
-        前期觀測劣化改為前期有、本期仍存在的，加上本期新增、已維修、本期淨高（2026-11-24 使用者需求）。"""
+        前期觀測劣化改為前期有、本期仍存在的，加上本期新增、已維修、本期淨高。"""
         report = next((r for r in map(bridge_list.read_report, bridge_list.report_files(self.output_dir, name))
                        if r is not None and r.current_date.startswith(self.this_year())), None)
         if report is None:
@@ -917,7 +879,7 @@ class BridgeListMixin:
         return self.basic_only_sources(inventory, name) if basic else self.prior_only_sources(inventory, name)
 
     def read_deck(self, inventory, name=''):
-        """橋面板厚（橋梁總表，2026-11-28）：構件 → 橋孔資料表 → 各孔橋面板明細（只讀）。讀不到回傳空白，不影響其他欄位。"""
+        """橋面板厚（橋梁總表）：構件 → 橋孔資料表 → 各孔橋面板明細（只讀）。讀不到回傳空白，不影響其他欄位。"""
         if not inventory:
             return ''
         try:

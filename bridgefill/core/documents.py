@@ -15,7 +15,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from .config import FIELD_IDS
 from .data import compact, component_name, component_repairs
 from .policy import automatic_plan
-from .reconcile import scoped_history, text_key
+from .reconcile import text_key
 from .remarks import prepare_fields,crack_complete
 from .progress import digest
 

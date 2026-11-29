@@ -11,7 +11,7 @@
 """
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -132,7 +132,7 @@ BANK_LENGTH = 5          # Excel 參數「引道路堤預設長度」：引道�
 
 
 def shape_remark(fields, component, context=None, rules=()):
-    """備註寫法補齊（2026-11-20 使用者需求）：
+    """備註寫法補齊：
     1. 尺寸沒寫單位與括號：「5*7」→「(5m*7m)」（平方公尺）、「1*2*3」→「(1m*2m*3m)」（立方公尺）；
     2. 只寫樣態沒有位置：補上構件位置（前期位置已由 merge_with_prior 補上；沒有前期時用清單位置代碼，例 A1）；
     3. 有樣態沒有尺寸：依 Excel 單位補尺寸範本「(m*m)」供修改；引道路堤 AC 缺失依 最小淨寬×5m 自動估算。"""
@@ -331,7 +331,7 @@ SEPARATORS = re.compile(r'[;；,，、\s]')
 
 
 def same_field(key, actual, expected):
-    """欄位值相同。損壞位置、備註：網站儲存時會改寫半形分號「;」（2026-11-25 平和橋 1D1-5,6,8;5-6、
+    """欄位值相同。損壞位置、備註：網站儲存時會改寫半形分號「;」（平和橋 1D1-5,6,8;5-6、
     雙東大橋 A1-R;A2-L,R 送出後回讀都不同，其餘欄位相同的缺失都正常），比對時忽略分隔符號與空白。"""
     a, b = clean(actual), clean(expected)
     return a == b or key in LOOSE_FIELDS and SEPARATORS.sub('', a) == SEPARATORS.sub('', b)

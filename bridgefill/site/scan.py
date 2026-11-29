@@ -265,7 +265,7 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
 
 
 def deck_thickness(inventory_id, fetch, call):
-    """橋面板厚（橋梁總表用，2026-11-28）：構件／擴建列表 → 各結構的橋孔資料表 → 各孔「橋面板(n)」明細的橋面板厚度。
+    """橋面板厚（橋梁總表用）：構件／擴建列表 → 各結構的橋孔資料表 → 各孔「橋面板(n)」明細的橋面板厚度。
     只讀取（網站列表函式）。回傳 {'value': 公尺（兩位小數，各孔不同時取最多孔的值）, 'spans': {孔: 公尺}, 'problems': []}。"""
     from collections import Counter
     from decimal import Decimal

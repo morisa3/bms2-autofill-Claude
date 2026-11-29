@@ -234,7 +234,7 @@ def component_repairs(repairs, component):
 
 def keyword_reach(note, text, pattern):
     """關鍵字連同前面相同於樣態開頭的文字一起算長度：「混凝土破損銹蝕」對「混凝土破損鋼筋外露」的關鍵字
-    「破損銹蝕」＝ 混凝土(3)＋破損銹蝕(4)＝7，長於只符合「混凝土破損」(5) 的規則（2026-11-20）。"""
+    「破損銹蝕」＝ 混凝土(3)＋破損銹蝕(4)＝7，長於只符合「混凝土破損」(5) 的規則。"""
     from .conditions import aliases
     best = 0
     for word in aliases(note):

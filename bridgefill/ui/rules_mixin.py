@@ -1,69 +1,19 @@
 """劣化規則與維修單價：規則表讀取、管理視窗、未命中規則處置視窗與 Google 規則管理表同步 Mixin。"""
 import json
-import re
-import shutil
-from dataclasses import asdict
-from datetime import datetime, time as dt_time
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QTime, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QTextCursor
+from PySide6.QtCore import QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTimeEdit, QToolButton, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from ..core import access as access_mod, bridge_list, list_template, store_organize
-from ..core.basic_info import NAMES as BASIC_NAMES, OPTIONS as BASIC_OPTIONS
-from ..core.basic_info import changes as basic_changes, defaults as basic_defaults, options as basic_options
-from ..core.bridge_photos import (
-    BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, load_custom,
-    parse_photo_list, photo_list_url, rename_plan, save_custom, six_uploaded, year_photos,
-)
-from ..core.editing import RULES_NAME, load_rules_checked, rules_file
-from ..core.fill import (
-    DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP,
-    FillLog, build_plan, fill_log_path,
-)
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, write_profiles
-from ..core.inspection import supervisors
+from ..core.editing import load_rules_checked
 from ..core.local_files import APP_DIR
-from ..core.matching import KIND_REPAIRED, defect_id, defects_from_scan, match_scans
-from ..core.opinion import (
-    OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blanks,
-    choice_label, choices, compose, entries_from, generate, height_text, heights,
-    numbering_ok, unresolved, upgrade_saved,
-)
-from ..core.report import report_name, write_report
-from ..core.review import (
-    ACCEPTED, CHANGED, KIND_PRIOR_WRONG, PENDING, Review, choices_for, clear_sessions,
-    county_of, group_sessions_by_date, review_path, saved_sessions, sessions_before_date,
-    sessions_for_dates, site_value,
-)
-from ..core.scheduler import (
-    STATUS_AMBIGUOUS, STATUS_DONE, STATUS_FAILED, STATUS_STABILIZING, STATUS_WAITING,
-    WatchItem, WatchQueue, disambiguate_bridge, load_list_bridges,
-)
-from ..site.pages import (
-    group_bridges, needs_choice, parse_basic_data, parse_history,
-    parse_inspection, parse_repairs, previous_inspection,
-)
-from ..site.scan import (
-    Stopped, basic_urls, deck_thickness, find_prior, history_url, inventory_id,
-    repair_url, scan_basic, scan_inspection, scan_prior, scan_record,
-)
-from . import credentials, theme
-from .fetcher import FetchError
-from .filler import FillError, OPINION_KEY, SiteFiller
-from .review_card import SiteWindow
-from .ui_constants import (
-    BASIC_FOLDER, BridgeChoice, KEEP_ALIVE_SECONDS, NO_CURRENT_TIP, PRIOR_FOLDER,
-    SEARCH_URL, SENDABLE, SENT, SEND_ISSUE, STEPS, TODO, VERSION,
-    changed_rows, history_text, is_bridge_id, repaired_note, roc_year_of, split_names,
-)
+from . import theme
 
 
 class RulesMixin:
@@ -366,8 +316,8 @@ class RulesMixin:
                             all_components.append(c)
                             sheet_map_preview[c] = ws.title
                 wb_ro.close()
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError) as error:   # 規則表開啟中：構件清單改用已讀入的規則
+            self.log(f'規則表：讀取工作表清單失敗，改用已讀入的規則：{error}')
         for r in self.rules or ():
             for c in r.get('components') or ():
                 if c not in all_components:
