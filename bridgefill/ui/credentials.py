@@ -212,6 +212,66 @@ def clear(label=None):
         vault().delete(LEGACY)
 
 
+# ---------------------------------------------------------------- Google Apps Script 金鑰
+# 設定檔 layout.json 只存網址；金鑰存在 Windows 認證管理員「BridgeFill:token:種類:名稱」。
+# 沒有認證管理員（非 Windows、測試）時維持存在設定檔。
+TOKEN_PREFIX = 'BridgeFill:token:'
+
+
+def _token_slots(settings):
+    """設定中所有金鑰的位置：[(認證名稱, 取值, 寫值)]。"""
+    slots = []
+    for name, profile in (settings.get('google_profiles') or {}).items():
+        if isinstance(profile, dict):
+            slots.append((f'{TOKEN_PREFIX}google:{name}', profile))
+    if isinstance(settings.get('rules_cloud'), dict):
+        slots.append((f'{TOKEN_PREFIX}rules_cloud', settings['rules_cloud']))
+    return slots
+
+
+def stash_tokens(settings):
+    """存檔前：把金鑰移到認證管理員，回傳不含金鑰的設定（複本）。已刪除的連線一併刪掉金鑰。"""
+    if not available():
+        return settings
+    import copy
+    clean = copy.deepcopy(settings)
+    keep = set()
+    for target, holder in _token_slots(clean):
+        keep.add(target)
+        token = str(holder.get('token') or '').strip()
+        if token:
+            vault().write(target, 'token', token, '公路橋梁填報助手：Google Apps Script 金鑰')
+        holder['token'] = ''
+        holder['token_in_vault'] = True
+    if clean.get('google_token'):
+        clean['google_token'] = ''
+    for target in vault().targets(f'{TOKEN_PREFIX}google:'):
+        if target not in keep:
+            vault().delete(target)
+    return clean
+
+
+def restore_tokens(settings):
+    """讀檔後：從認證管理員補回金鑰（設定檔裡的舊明文金鑰優先，下次存檔時搬走）。"""
+    if not available():
+        return settings
+    for target, holder in _token_slots(settings):
+        if not str(holder.get('token') or '').strip():
+            found = vault().read(target)
+            if found:
+                holder['token'] = found[1]
+        holder.pop('token_in_vault', None)
+    active = (settings.get('google_profiles') or {}).get(settings.get('google_active', ''))
+    if isinstance(active, dict) and not settings.get('google_token'):
+        settings['google_token'] = active.get('token', '')
+    return settings
+
+
+def has_plain_tokens(settings):
+    return bool(settings.get('google_token')) or any(str(h.get('token') or '').strip() and not h.get('token_in_vault')
+                                                       for _, h in _token_slots(settings))
+
+
 LOGIN_FILL_JS = r"""((user, password, force) => {
   const name = document.getElementById('user'), secret = document.getElementById('password');
   if (!name || !secret || !secret.form) return;

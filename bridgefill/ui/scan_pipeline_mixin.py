@@ -213,9 +213,36 @@ class ScanPipelineMixin:
             return
         self.process_bridge(bridge)
 
-    def process_bridge(self, bridge, show=True):
+    def sheet_of(self, bridge):
+        """這座橋在橋梁總表的工作表（鄉鎮資料夾用）：依二代系統ID 找，沒有 ID 時用橋名（只有一座同名才算）。
+        總表沒設定或讀不到回傳空白（改用網站的所在鄉區）。總表目錄快取 10 分鐘，本機 Excel 存檔後重讀。"""
+        inventory = str(getattr(bridge, 'inventory_id', '') or '').strip()
+        name = str(getattr(bridge, 'name', '') or '').strip()
+        try:
+            cloud = self.list_is_google()
+            client = self.google_client() if cloud else None
+            path = None if cloud else self.list_path()
+            if (cloud and client is None) or (not cloud and (path is None or not path.is_file())):
+                return ''
+            key = ('google', client.url) if cloud else ('excel', str(path), path.stat().st_mtime)
+            cached = getattr(self, '_sheet_catalog', None)
+            if not cached or cached[0] != key or (datetime.now() - cached[1]).total_seconds() > 600:
+                catalog = load_list_bridges(local_path=path, google_client=client)
+                self._sheet_catalog = cached = (key, datetime.now(), catalog.get('bridges') or [])
+        except Exception as error:                         # 總表讀不到不影響掃描，只是改用網站的所在鄉區
+            self.log(f'總表讀不到，鄉鎮資料夾改用網站的所在鄉區：{error}')
+            return ''
+        rows = cached[2]
+        by_id = [r for r in rows if inventory and str(r.get('inventory_id') or '').strip() == inventory]
+        by_name = [r for r in rows if name and str(r.get('name') or '').strip() == name]
+        found = by_id or (by_name if len(by_name) == 1 else [])
+        return str(found[0].get('sheet') or '').strip() if found else ''
+
+    def process_bridge(self, bridge, show=True, sheet=None):
         """確認後處理一座橋：歷史紀錄 → 本期（沒有本年度紀錄時先建檔前期）→ 掃描並配對。
-        show=False（多橋、排程掃描）：不跳對話框、不載入畫面，只存掃描檔。回傳 'scanned'／'prebuilt'／'failed'。"""
+        show=False（多橋、排程掃描）：不跳對話框、不載入畫面，只存掃描檔。回傳 'scanned'／'prebuilt'／'failed'。
+        sheet：這座橋在總表的工作表（依總表掃描時已知）；None 時依二代系統ID 到總表查，不沿用上一座橋的工作表。"""
+        self.list_sheet = sheet if sheet is not None else self.sheet_of(bridge)
         self.stop_requested = False
         self.set_busy(True)
         try:
@@ -511,8 +538,7 @@ class ScanPipelineMixin:
         self.prior_main = (f"https://bms2.iot.gov.tw/bms3/inspect/inspect/der_content/inspect_id,{keys['inspect_id']}/"
                            f"inventory_id,{keys.get('inventory_id', '')}/from,result/") if keys else ''
         head = current_scan.get('header', {})
-        if head.get('總表鄉鎮'):
-            self.list_sheet = head['總表鄉鎮']
+        self.list_sheet = head.get('總表鄉鎮', '')      # 開啟的橋沒有記錄工作表時不沿用上一座的
         self.current_header, self.prior_header = dict(head), dict(prior_scan.get('header', {}))
         self.current_header.update(self.written_opinion(self.current_header))   # 已寫入網站的意見為準
         self.opinion_items = []

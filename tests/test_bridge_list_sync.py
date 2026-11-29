@@ -112,17 +112,28 @@ class WriteTests(unittest.TestCase):
         values.update(extra)
         return bl.Sources(**values)
 
+    def test_script_version_warning(self):
+        from bridgefill.core.google_sync import SCRIPT_VERSION, script_version_warning
+        self.assertEqual(script_version_warning({'version': SCRIPT_VERSION}), '')
+        self.assertEqual(script_version_warning({'version': '9.0.0'}), '')
+        self.assertIn('重新部署', script_version_warning({'version': '4.9'}))
+        self.assertIn('沒有版本號', script_version_warning({'ok': True}, 'RulesCode.gs'))
+        self.assertIn('RulesCode.gs', script_version_warning({}, 'RulesCode.gs'))
+        gs = (Path(__file__).resolve().parents[1] / 'tools' / 'google_sheets' / 'Code.gs').read_text(encoding='utf-8')
+        self.assertIn(f"SCRIPT_VERSION = '{SCRIPT_VERSION}'", gs)                     # 程式與 Code.gs 版本一致
+
     def test_google_current_only(self):
-        """Google 總表只寫本期：前期觀測劣化、前期淨高、維修紀錄與系統資料都不送出（2026-11-28）。"""
+        """Google 總表：寫本期與基本資料核對；前期觀測劣化、前期淨高、維修紀錄不送出。"""
         from bridgefill.core.google_sync import build_sync_payload
         system, values, _ = bl.build(self.sources(current_only=True))
-        self.assertEqual(system, {})
+        self.assertEqual((system['railing'], system['length'], system['route']), ('0.8', '13.5', '五華村'))   # 基本資料仍核對
+        self.assertNotIn('deck', system)
         for key in ('prior1', 'prior2', 'prior3', 'height_prior', 'repairs', 'repaired'):
             self.assertNotIn(key, values)
         self.assertIn('護岸掏空', values['new3'])
         self.assertEqual(values['height_now'], 'P1=3.5\nP2=3.3')
         payload = build_sync_payload(self.sources(current_only=True))
-        self.assertEqual(payload['system'], {})
+        self.assertEqual(payload['system']['railing'], '0.8')
         self.assertFalse(set(payload['values']) & {'prior1', 'prior2', 'prior3', 'height_prior', 'repairs'})
         self.assertIn('prior1', bl.build(self.sources())[1])                  # 本機 Excel 照舊整理前期
 

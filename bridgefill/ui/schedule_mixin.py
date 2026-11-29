@@ -532,7 +532,7 @@ class ScheduleMixin:
                     results[name] = '已取消'
                     continue
                 self.agency, self.place = bridge.agency or '', bridge.place or ''
-                outcome = self.process_bridge(bridge, show=False)
+                outcome = self.process_bridge(bridge, show=False, sheet=sheet or None)
                 results[bridge.name or name] = {
                     'scanned': '已掃描',
                     'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
@@ -1167,7 +1167,7 @@ class ScheduleMixin:
 
             self.agency, self.place = bridge.agency or '', bridge.place or ''
             prev_sheet = self.list_sheet
-            self.list_sheet = item.sheet or prev_sheet
+            self.list_sheet = item.sheet or self.sheet_of(bridge)
             try:
                 ok = self.run_pipeline(html, show=False)
             finally:

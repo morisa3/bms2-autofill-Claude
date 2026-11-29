@@ -793,6 +793,7 @@ class WindowLayoutMixin:
         self.splitter.addWidget(self.work)
         self.splitter.setSizes([980, 700])
         self.layout_file = self.scan_dir.parent / 'layout.json'
+        self.migrate_tokens()
         self.load_list_settings()
         self.refresh_screens()
         if self.layout_ratios().get('split_screens') and len(QGuiApplication.screens()) > 1:

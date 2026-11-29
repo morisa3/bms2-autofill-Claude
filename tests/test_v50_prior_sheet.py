@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 from bridgefill.core.prior_sheet import (
     build_prior_plan, check_mode_compatibility, classify_row_zone, detect_multi_span,
-    export_prior_docx, export_prior_xlsx, load_access_lookup_from_excel,
+    PdfConvertError, export_prior_docx, export_prior_pdf, load_access_lookup_from_excel,
     load_access_lookup_from_google, lookup_access_for_scan,
 )
 from bridgefill.core.scheduler import display_township, load_list_bridges
@@ -98,7 +98,7 @@ def _multi_span_meinan():
             '里程樁號': '3 K+468M ～ 3K+583M', '橋梁總長': '115M', '橋梁淨寬': '14M',
             '總橋孔數': '3', '結構型式': '梁式橋, 拱橋', '檢測日期': '2026-11-24',
             '檢測單位': '劦盛工程顧問有限公司', '單位主管': '宋昌國',
-            '檢測員': '黃鉦淯',
+            '檢測員': '王測試',
             '檢測員意見': '1.河道兩側植生淤積。橋下淨高: P1=2.6m P2=2.8m',
             '近端定義': '里程樁號較小端', '是否疑似鹽害橋梁': '否', '有無沖刷現象': '無',
             '橋下有無堆放雜物': '否',
@@ -242,7 +242,7 @@ class PriorSheetV5Tests(unittest.TestCase):
         self.assertEqual(groups['upper_special'], ['鋼纜錨碇裝置(橋塔端)', '鋼纜(吊索)-斜張鋼纜', '斜撐'])
         self.assertEqual(groups['lower'], ['端牆', '頂板', '底板'])
 
-    def test_export_docx_and_xlsx_exclude_inspector_and_support_options(self):
+    def test_export_docx_and_pdf_exclude_inspector_and_support_options(self):
         plan_single = build_prior_plan(_single_span_longmen(), mode='flat')
         plan_multi = build_prior_plan(_multi_span_meinan(), mode='span')
 
@@ -255,7 +255,7 @@ class PriorSheetV5Tests(unittest.TestCase):
                 for r in t.rows:
                     all_text += '\n' + ' | '.join(c.text for c in r.cells)
             # 嚴格確認不輸出檢測人員與開始／結束照片
-            self.assertNotIn('黃鉦淯', all_text)
+            self.assertNotIn('王測試', all_text)
             self.assertNotIn('檢測開始照片', all_text)
             self.assertNotIn('檢測結束照片', all_text)
             # 確認包含多跨區段與現場核對欄
@@ -269,19 +269,28 @@ class PriorSheetV5Tests(unittest.TestCase):
             from docx.oxml.ns import qn
             self.assertEqual(list(doc.element.iter(qn('w:shd'))), [])
 
-            # 合併多座輸出 Word 與 Excel
+            # 合併多座輸出 Word；PDF 由 Word 檔轉出（測試以假轉檔器代替 Word／LibreOffice）
             merged_docx = export_prior_docx([plan_single, plan_multi], Path(td) / '合併.docx')
             self.assertTrue(merged_docx.is_file())
-            merged_xlsx = export_prior_xlsx([plan_single, plan_multi], Path(td) / '合併.xlsx', include_check_col=True)
-            self.assertTrue(merged_xlsx.is_file())
-            wb = load_workbook(merged_xlsx)
-            self.assertEqual(wb.sheetnames, ['龍門橋', '梅南橋'])
-            ws_text = '\n'.join(str(c.value or '') for row in wb['梅南橋'].iter_rows() for c in row)
-            self.assertNotIn('黃鉦淯', ws_text)
-            self.assertIn('■ 橋頭側', ws_text)
-            self.assertIn('■ 橋尾側', ws_text)
-            # Excel 確認無任何底色填滿
-            self.assertTrue(all(c.fill.fill_type is None for row in wb['梅南橋'].iter_rows() for c in row))
+            from bridgefill.core import prior_sheet_docx
+            seen = []
+
+            def fake(docx, pdf, timeout):
+                seen.append(Document(str(docx)).paragraphs[0].text if Document(str(docx)).paragraphs else '')
+                pdf.write_bytes(b'%PDF-1.4 test')
+                return True
+            original = prior_sheet_docx.CONVERTERS[:]
+            prior_sheet_docx.CONVERTERS[:] = [fake]
+            try:
+                pdf = export_prior_pdf([plan_single, plan_multi], Path(td) / '合併.pdf')
+                self.assertTrue(pdf.read_bytes().startswith(b'%PDF'))
+                self.assertEqual(len(seen), 1)
+                prior_sheet_docx.CONVERTERS[:] = [lambda *a: False]
+                with self.assertRaises(PdfConvertError):
+                    export_prior_pdf(plan_single, Path(td) / '失敗.pdf')
+            finally:
+                prior_sheet_docx.CONVERTERS[:] = original
+            self.assertFalse(list(Path(td).glob('*.xlsx')))
 
             # 僅輸出有缺失項目
             defects_only_plan = build_prior_plan(_single_span_longmen(), mode='flat', defects_only=True)
@@ -443,14 +452,6 @@ class PriorSheetV5Tests(unittest.TestCase):
             self.assertIn('需用橋檢車檢測', last_row_text)
             self.assertIn('輔助設備', last_row_text)
             self.assertIn('橋檢車', last_row_text)
-
-            xlsx_out = export_prior_xlsx(plan, Path(td) / '梅南橋-含下橋路徑.xlsx')
-            wb2 = load_workbook(xlsx_out)
-            ws_text = '\n'.join(str(c.value or '') for row in wb2['梅南橋'].iter_rows() for c in row)
-            self.assertIn('下橋路徑', ws_text)
-            self.assertIn('需用橋檢車檢測', ws_text)
-            self.assertIn('輔助設備', ws_text)
-            self.assertIn('橋檢車', ws_text)
 
             # Google 試算表查詢亦支援
             class FakeG:

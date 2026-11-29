@@ -28,7 +28,7 @@ from ..core.fill import (
     DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP,
     FillLog, build_plan, fill_log_path,
 )
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, write_profiles
+from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, script_version_warning, write_profiles
 from ..core.inspection import supervisors
 from ..core.local_files import APP_DIR
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defect_id, defects_from_scan, match_scans, match_scans_fuzzy
@@ -127,8 +127,9 @@ class GoogleListMixin:
             try:
                 res = client.ping()
                 sheets = '、'.join(res.get('sheets') or [])
-                status.setText(f"✅ 連線成功：{res.get('title', '')}（工作表：{sheets or '無'}）")
-                status.setStyleSheet('color:#2e7d32;')
+                warn = script_version_warning(res, 'Code.gs')
+                status.setText(f"✅ 連線成功：{res.get('title', '')}（工作表：{sheets or '無'}）" + (f'\n⚠ {warn}' if warn else ''))
+                status.setStyleSheet('color:#b45309;' if warn else 'color:#2e7d32;')
                 title = str(res.get('title') or '').strip()
                 if title and (not name_box.currentText().strip() or name_box.currentText() not in profiles):
                     name_box.setCurrentText(title)              # 依試算表（Excel）名稱命名

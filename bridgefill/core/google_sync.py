@@ -26,6 +26,22 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
+SCRIPT_VERSION = '5.1.0'      # tools/google_sheets/Code.gs、RulesCode.gs 至少要這個版本（ping 回傳 version）
+
+
+def _version_tuple(text):
+    return tuple(int(x) for x in re.findall(r'\d+', str(text or ''))[:3]) or (0,)
+
+
+def script_version_warning(ping_result, script='Code.gs', required=SCRIPT_VERSION):
+    """ping 回傳的 Apps Script 版本比程式需要的舊（或沒有版本）時回傳提醒文字，否則空白。"""
+    found = str((ping_result or {}).get('version') or '').strip()
+    if found and _version_tuple(found) >= _version_tuple(required):
+        return ''
+    return (f'Google 端的 {script} 版本{"為 " + found if found else "太舊（沒有版本號）"}，程式需要 {required} 以上：'
+            f'請把 tools\\google_sheets\\{script} 重新貼到 Apps Script，並「管理部署作業 → 編輯 → 新版本」重新部署。')
+
+
 def build_sync_payload(sources, sheet='', preserve_manual=True):
     """將 bridge_list.Sources 轉成傳給 Apps Script 的 JSON 內容。"""
     system, values, notes = bl.build(sources)

@@ -28,7 +28,7 @@ from ..core.fill import (
     DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP,
     FillLog, build_plan, fill_log_path,
 )
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, write_profiles
+from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, script_version_warning, write_profiles
 from ..core.inspection import supervisors
 from ..core.local_files import APP_DIR
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defect_id, defects_from_scan, match_scans, match_scans_fuzzy
@@ -810,6 +810,22 @@ class BridgeListMixin:
         """①②③ 都完成：沒有待處理／未確認、填寫清單沒有未送出或待確認、網站已有檢測員意見。"""
         return not self.session_pending()
 
+    def check_script_version(self, client):
+        """每次執行對同一個 Apps Script 網址只檢查一次 Code.gs 版本；太舊回傳 [提醒]，讀不到不影響同步。"""
+        checked = self.__dict__.setdefault('_script_checked', set())
+        key = getattr(client, 'url', '') or id(client)
+        if key in checked or not hasattr(client, 'ping'):
+            return []
+        checked.add(key)
+        try:
+            warn = script_version_warning(client.ping(), 'Code.gs')
+        except GoogleSyncError as error:
+            self.log(f'Google 試算表：讀不到 Code.gs 版本（{error}）')
+            return []
+        if warn:
+            self.log(f'⚠ {warn}')
+        return [f'⚠ {warn}'] if warn else []
+
     def sync_bridge_list(self, ask=True):
         """把目前開啟的橋同步到清單（本期已建立；支援本機 Excel 與 Google 試算表）。"""
         is_cloud = self.list_is_google()
@@ -824,7 +840,7 @@ class BridgeListMixin:
         head, name = self.current_header, self.current_header.get('橋梁名稱', '')
         self.set_busy(True)
         try:
-            # Google 總表：前期與基本資料已在導入的 Excel 中建好，只寫本期（不重讀歷史、維修紀錄與基本資料，2026-11-28）
+            # Google 總表：前期已在導入的 Excel 中建好，只寫本期與基本資料核對（不重讀歷史、維修紀錄、更早的檢測）
             history = [] if is_cloud else self.history_records(self.inventory)
             prior_year, now_year = roc_year_of(self.prior_header.get('檢測日期')), roc_year_of(head.get('檢測日期'))
             entries = {e.key: e for e in entries_from(self.pairs, self.review, self.planned_values)}
@@ -840,11 +856,8 @@ class BridgeListMixin:
                     line = bridge_list.member_lines([bridge_list.corrected(pair.prior, self.rules)])[0]
                     repaired_now.append((now_year, f'{line}（{now_year}年{repaired_note(pair.prior)}）'))
             current_scan = self.read_scan(head.get('檢測日期', ''), name, '檢測')
-            if is_cloud:
-                repairs, triggers, basic = None, {}, {}
-            else:
-                repairs, triggers = self.repair_sources(self.inventory, name, history, prior_year)
-                basic = parse_basic_data(self.fetcher.get(basic_urls(self.inventory)['basic'])).values
+            repairs, triggers = (None, {}) if is_cloud else self.repair_sources(self.inventory, name, history, prior_year)
+            basic = parse_basic_data(self.fetcher.get(basic_urls(self.inventory)['basic'])).values   # 基本資料一律重讀核對
             later = [(prior_year, p.prior) for p in self.pairs if p.prior is not None] + \
                     [(now_year, p.current) for p in self.pairs if p.current is not None]
             head = self.list_header(head)
@@ -861,6 +874,11 @@ class BridgeListMixin:
             sources.current_only = is_cloud
             sources.deck = '' if is_cloud else self.read_deck(self.inventory, name)
             report = client.sync_bridge(sources) if is_cloud else bridge_list.write(path, sources, APP_DIR / 'backup')
+            if is_cloud:
+                report[1:1] = self.check_script_version(client)
+            changed = [line for line in report if '與系統' in line and '不同' in line]
+            if changed:                                  # 基本資料有變動（例：護欄重建、橋長修正）：提醒人工確認
+                report.insert(1, f'⚠ 基本資料有 {len(changed)} 欄與網站不同（已標橘底、加附註，未覆寫）：請確認後手動修改總表')
             pending = self.session_pending()
             report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名改為綠色' if not pending else
                           '橋名尚未改綠色（①②③ 都完成才會）：' + '；'.join(pending))
