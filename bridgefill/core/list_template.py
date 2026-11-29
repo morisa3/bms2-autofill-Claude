@@ -1,6 +1,6 @@
 """縣市橋梁清單（Google 試算表下載的 xlsx）：各工作表依範本工作表（預設「西螺」）改成相同欄位與格式，並加入公式。
 
-使用者需求（2026-11-22、11-23）：以「西螺」工作表為範本——
+使用者需求：以「西螺」工作表為範本——
 - 欄位依範本表頭；其他工作表的資料依「同義表頭」搬到對應欄位（例：歷年持續觀測劣化 → 前期觀測劣化、
   歷年維修 → 過去維修紀錄、梁下淨高 → 前期梁下／橋下淨高；最早的格式 U≦2 → U=2），範本新增的欄位留白；
 - 格式依範本：欄寬、表頭樣式、各欄對齊、自動換行、框線；列高依文字行數調整；
@@ -11,9 +11,7 @@
 命令列：python tools/bridge_list.py 來源.xlsx 輸出.xlsx [範本工作表名稱，預設 西螺]；
 程式中「⑥ 同步到橋梁總表」的建立空白範本、導入前期總表也使用本模組。
 """
-import math
 import re
-import sys
 import unicodedata
 from copy import copy
 from pathlib import Path
@@ -23,8 +21,10 @@ from openpyxl.comments import Comment
 from openpyxl.formatting.formatting import ConditionalFormattingList
 from openpyxl.utils import get_column_letter
 
-from .bridge_list import (FREEZE, GENERATED, HEIGHT_FORMAT, MIN_WIDTH, STANDARD_LAYOUT, fix_freeze, fit_columns, fit_rows,
-                          format_height, standard_width)
+from .bridge_list import (
+    FREEZE, GENERATED, HEIGHT_FORMAT, MIN_WIDTH, STANDARD_LAYOUT, fit_columns, fit_rows, format_height,
+    standard_width,
+)
 
 MAX_SPANS = 8              # 公式最多處理幾跨（P1～P8）；實際資料最多 7 跨
 
@@ -131,7 +131,7 @@ TICK_HEADS = {key(k): v for k, v in (('護欄高度不足(ch5.5)', '護欄高度
 
 
 def tidy_ticks(sheet):
-    """是／否欄位：表頭去掉「(V)」，舊的 V／v 改成「是」、X／x 改成「否」（2026-11-24 使用者）。"""
+    """是／否欄位：表頭去掉「(V)」，舊的 V／v 改成「是」、X／x 改成「否」。"""
     for col, cell in enumerate(sheet[1], 1):
         standard = TICK_HEADS.get(key(cell.value))
         if not standard:
@@ -443,7 +443,7 @@ def merge_current(book, current):
     return report
 
 
-# ---------------------------------------------------------------- 說明頁（2026-11-24 使用者需求）
+# ---------------------------------------------------------------- 說明頁
 
 GUIDE_SHEET = '說明'
 GUIDE = [

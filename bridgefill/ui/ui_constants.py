@@ -1,19 +1,13 @@
 """主視窗共用常數與純 UI 顯示輔助函式。"""
 import re
-from pathlib import Path
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
 
 from ..core import bridge_list, list_template
 from ..core.editing import split_remark
-from ..core.fill import DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP
+from ..core.fill import DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.local_files import APP_DIR
-from ..core.matching import KIND_REPAIRED
-from ..core.review import ACCEPTED, CHANGED, PENDING, site_value
-from ..core.storage import (
-    BASIC_FOLDER, NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER, PRIOR_FOLDER,
-)
+from ..core.review import ACCEPTED, CHANGED, PENDING
+from ..core.storage import BASIC_FOLDER, PRIOR_FOLDER
 from ..version import VERSION as APP_RELEASE
 VERSION = f'v{APP_RELEASE}'
 TEMP_DIR = APP_DIR / 'temp'
@@ -157,7 +151,7 @@ PHOTOS_ONLY_JS = """(() => {
 OLD_RULES = ('劣化說明與維修單價1111v2.xlsx', '劣化說明與維修單價1116.xlsx', '劣化說明與維修單價1119.xlsx',
              '劣化說明與維修單價1120.xlsx', '劣化說明與維修單價1122.xlsx',
              '劣化說明與維修單價1123.xlsx')
-NETWORK_FAILURES = 3              # 送出時連續幾筆連線失敗就判定網路中斷、整批暫停（2026-11-21 方案 B）
+NETWORK_FAILURES = 3              # 送出時連續幾筆連線失敗就判定網路中斷、整批暫停
 LIST_CHECKPOINT = 10              # 橋梁總表批次：每幾座存檔一次（斷點）
 KEEP_ALIVE_SECONDS = 30 * 60      # 網站閒置會自動登出：等待排程時每 30 分鐘讀一次網站
 SEARCH_URL = 'https://bms2.iot.gov.tw/bms3/inspect/inspect/search/'

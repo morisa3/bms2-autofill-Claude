@@ -19,7 +19,7 @@ from copy import copy
 
 from .data import component_repairs, repair_components
 from .editing import split_remark
-from .local_files import APP_DIR, REFERENCE_DIR
+from .local_files import APP_DIR
 from .matching import pattern_similarity, strip_measure
 from .reconcile import deterioration_key
 

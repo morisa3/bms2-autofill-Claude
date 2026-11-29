@@ -7,14 +7,11 @@ from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.worksheet.datavalidation import DataValidation
 
-from .editing import describe
-from .matching import KIND_MISSING, KIND_NEW
-from .review import CHANGED, KIND_CONFIRMED_MISSING, PENDING, Review
+from .review import CHANGED, PENDING, Review
 
 FONT = '標楷體'
-# 2026-11-26 使用者範本：本期為修改完成的資料（Excel 規則＋人工修改後將送出的值），編號同核對頁簡化（A1、P1、S3…）
+# 本期為修改完成的資料（Excel 規則＋人工修改後將送出的值），編號同核對頁簡化（A1、P1、S3…）
 SIDE = ('DERU', '劣化類型', '備註', '數量', '單位')
 HEADERS = (('構件', 11.4), ('編號', 13.6), ('前期 DERU', 9), ('前期劣化類型', 13.8), ('前期備註', 23.3), ('前期數量', 10.5),
            ('前期單位', 9), ('前期有無\n維修紀錄', 11.6), ('本期 DERU', 9), ('本期劣化類型', 13.1), ('本期備註', 18.6),
@@ -100,7 +97,7 @@ def verdict(pair, review, planned=None):
 
 
 def repaired_text(prior):
-    """已維修分兩種（2026-11-26 使用者）：系統有維修紀錄（前期缺失網站標示已維修）／系統沒有建檔（其他單位維修，人工判定）。"""
+    """已維修分兩種：系統有維修紀錄（前期缺失網站標示已維修）／系統沒有建檔（其他單位維修，人工判定）。"""
     return '已維修（系統有維修紀錄）' if getattr(prior, 'repaired', False) else '已維修（系統無維修建檔，其他單位維修）'
 
 

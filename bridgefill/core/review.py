@@ -10,10 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .matching import (KIND_KEEP, KIND_MERGED, defect_id, KIND_LARGER, KIND_MISSING, KIND_NEW, KIND_REPAIRED, KIND_SMALLER, KIND_UNIT)
-from .storage import (
-    NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER,
-    sibling_check_for_current, sibling_output_for_current, temp_root_of,
-)
+from .storage import NOW_DATA_FOLDER, sibling_check_for_current, sibling_output_for_current, temp_root_of
 
 KIND_GONE = '已消失'                 # 例：河道掛淤被河水沖走，非維修
 KIND_CONFIRMED_MISSING = '確實漏建'   # 前期缺失仍在，但本期沒有建立
@@ -71,7 +68,7 @@ class Review:
     def set_edit(self, pair, changes, manual=False):
         """記錄本期欄位的修改；只保留與網站現值不同的欄位，全部相同時清除。
         manual=True（使用者在工作區修改並儲存／確認）：另存完整的欄位值，送出時以人工為準、不再套用 Excel 規則
-        （2026-11-28：人工改成「紐澤西護欄＋單管護欄加高」，送出卻被規則改回「單管護欄加高」）。"""
+        （人工改成「紐澤西護欄＋單管護欄加高」，送出卻被規則改回「單管護欄加高」）。"""
         if not pair.current:
             raise ValueError('只有前期的缺失不能修改')
         if manual:
@@ -189,7 +186,7 @@ def review_path(folder, bridge, current_date):
 
 def county_of(header):
     """橋梁所屬縣市：查詢結果的所在地（例：雲林縣莿桐鄉 → 雲林縣），沒有時由管理機關判斷（雲林縣政府 → 雲林縣）；
-    都判斷不出來時回傳管理機關。避免登入 A 縣市帳號卻開到 B 縣市的橋（2026-11-20 使用者需求）。"""
+    都判斷不出來時回傳管理機關。避免登入 A 縣市帳號卻開到 B 縣市的橋。"""
     for key in ('所在地', '管理機關'):
         found = re.match(r'^\s*(\S{2}[縣市])', str(header.get(key) or ''))
         if found:
@@ -207,8 +204,9 @@ def saved_sessions(scan_dir, review_dir):
     candidates = []
     # 1. 新版路徑：temp\{縣市}\{鄉鎮}\now-brigdedata\*-本期.json（優先）
     if temp_root.is_dir():
-        for p in temp_root.rglob('*-本期.json'):
-            if p.parent.name == NOW_DATA_FOLDER and p.is_file():
+        # 固定層數：temp\\{縣市}\\{鄉鎮}\\now-brigdedata\\（不掃整個 temp；檔案多時開歷史紀錄才不會變慢）
+        for p in temp_root.glob(f'*/*/{NOW_DATA_FOLDER}/*-本期.json'):
+            if p.is_file():
                 candidates.append((0, p))
     # 2. 舊版路徑：temp\scan\*-檢測.json（向下相容）
     if scan_dir.is_dir():

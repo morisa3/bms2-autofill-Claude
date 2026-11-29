@@ -497,7 +497,7 @@ def parse_basic_data(source):
         if node is not None:
             values[name] = (node.get('value') or '').strip()
     # 是否為跨水橋：可修改時為下拉選單 #river_cross，已有河道資料時為隱藏欄位
-    # 橋梁清單核對用（2026-11-23）：路線（下拉選定或自行輸入）、道路等級、跨越物體、總橋孔數、所在縣市
+    # 橋梁清單核對用：路線（下拉選定或自行輸入）、道路等級、跨越物體、總橋孔數、所在縣市
     route = doc.xpath('//select[@name="route"]//option[@selected]')
     route_text = doc.xpath('//input[@name="route_text"]/@value')
     values['route'] = (text(route[0]) if route and text(route[0]) else (route_text[0].strip() if route_text else ''))
@@ -530,7 +530,7 @@ class Span:
     full_width: Decimal | None
     girder_url: str
     span_id: str
-    slab_url: str = ''        # 「橋面板(n)」按鈕（橋面板厚度，2026-11-28）
+    slab_url: str = ''        # 「橋面板(n)」按鈕（橋面板厚度）
 
 
 def parse_spans(source):
@@ -563,7 +563,7 @@ def parse_spans(source):
 
 
 def parse_slabs(source):
-    """橋面板明細（橋孔資料表點「橋面板(n)」後，2026-11-28 使用者提供網頁）：table#main 的
+    """橋面板明細（橋孔資料表點「橋面板(n)」後）：table#main 的
     「橋面板編號、橋面板材質、橋面板厚度(公分)、保護層厚度(公分)」→ [(橋面板編號, 厚度公分)]（厚度不是數字的略過）。"""
     doc = tree(source)
     table = next(iter(doc.xpath('//table[@id="main"]')), None)

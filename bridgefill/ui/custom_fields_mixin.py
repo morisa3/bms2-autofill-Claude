@@ -3,20 +3,18 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core import bridge_list
 from ..core.custom_schema import (
-    FIELD_TYPE_LABELS, SHEET_DIR, SPECIAL_NOTE_HEAD, TYPE_BRIDGE_PLATE, TYPE_CHOICE,
-    TYPE_TEXT, TYPE_YES_NO, TYPE_YES_NO_TEXT, SheetSchema, default_custom_fields,
-    format_bridge_plate, generate_custom_bridge_list, load_custom_values, load_schema_store,
-    parse_bridge_plate, save_custom_values, save_schema_store, schema_columns,
+    FIELD_TYPE_LABELS, SHEET_DIR, TYPE_BRIDGE_PLATE, TYPE_CHOICE, TYPE_TEXT, TYPE_YES_NO, TYPE_YES_NO_TEXT,
+    SheetSchema, default_custom_fields, format_bridge_plate, generate_custom_bridge_list, load_custom_values,
+    load_schema_store, parse_bridge_plate, save_custom_values, save_schema_store, schema_columns,
 )
 from ..core.google_sync import GoogleSyncError
 from . import theme

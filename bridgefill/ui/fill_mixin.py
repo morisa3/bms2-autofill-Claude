@@ -1,96 +1,24 @@
 """② 回填網站：填寫計畫、缺規則補充、送出與回讀核對 Mixin。"""
 import json
-import re
-import shutil
-import sys
-from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QTime, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import (
-    QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication,
-    QKeySequence, QShortcut, QTextCursor,
-)
-from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTimeEdit, QToolButton, QVBoxLayout, QWidget,
-)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
 
-from ..core import access as access_mod, bridge_list, list_template, store_organize
-from ..core.basic_info import NAMES as BASIC_NAMES, OPTIONS as BASIC_OPTIONS
-from ..core.basic_info import changes as basic_changes, defaults as basic_defaults, options as basic_options
-from ..core.bridge_photos import (
-    BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, load_custom,
-    parse_photo_list, photo_list_url, rename_plan, save_custom, six_uploaded, year_photos,
-)
-from ..core.conditions import aliases
-from ..core.editing import (
-    EDIT_FIELDS, RULES_NAME, best_rule, describe, load_rules, load_rules_checked,
-    pattern_tags, ranked_rules, replace_pattern, rules_file, split_remark,
-)
+from ..core.editing import load_rules, rules_file
 from ..core.fill import (
-    DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP,
-    TEXT_FIELDS, FillLog, adopt_prior_method, build_plan, fill_log_path,
-    plan_item, proposal_for, shape_remark, standardize, tidy_locations,
+    DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW, FillLog, build_plan, fill_log_path, plan_item,
 )
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError
-from ..core.inspection import supervisors
-from ..core.local_files import APP_DIR
-from ..core.manual import apply_manual, candidates
-from ..core.matching import KIND_REPAIRED, defect_id, defects_from_scan, match_scans
-from ..core.opinion import (
-    OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blanks,
-    choice_label, choices, compose, entries_from, generate, height_text, heights,
-    numbering_ok, unresolved, upgrade_saved,
-)
-from ..core.policy import automatic_plan
-from ..core.prior_merge import COUNT_UNITS, merge_with_prior, normalize_size, only_size, quantity, size_part
-from ..core.remarks import parse as parse_remark
-from ..core.report import report_name, write_report
-from ..core.review import (
-    ACCEPTED, CHANGED, KIND_PRIOR_WRONG, PENDING, Review, choices_for, clear_sessions,
-    county_of, group_sessions_by_date, review_path, saved_sessions, sessions_before_date,
-    sessions_for_dates, site_value,
-)
-from ..core.rule_add import NO_RULE, add_rules, append_rule_keyword, migrate_auto_rules, suggest_rule, writable_rules_file
-from ..core.scheduler import (
-    STATUS_AMBIGUOUS, STATUS_DONE, STATUS_DRIFT, STATUS_FAILED, STATUS_STABILIZING, STATUS_WAITING,
-    WatchItem, WatchQueue, disambiguate_bridge, is_demolished, load_list_bridges, page_fingerprint,
-)
-from ..core.storage import (
-    NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER,
-    check_file_path, output_file_path, resolve_county, resolve_township_folder,
-    scan_bucket, temp_bucket, temp_root_of, write_completed_output,
-)
-from ..site.pages import (
-    group_bridges, needs_choice, parse_basic_data, parse_history,
-    parse_inspection, parse_repairs, previous_inspection,
-)
-from ..site.scan import (
-    Stopped, basic_urls, deck_thickness, find_prior, history_url, inventory_id,
-    repair_url, scan_basic, scan_inspection, scan_prior, scan_record,
-)
-from ..site.session import LOGIN_URL
-from . import credentials, theme
-from .browser import PROFILE_DIR, SHORTCUTS, SiteView, make_profile, set_lite
-from .fetcher import FetchError, PageFetcher
-from .filler import FillError, OPINION_KEY, SiteFiller
-from .photo_panel import PhotoPanel
-from .review_card import FitView, OneLineLabel, ReviewCard, SiteWindow, WheelSafeCombo
-from .ui_constants import (
-    ADVICE, APP_RELEASE, BASIC_FOLDER, COMPARE_SHARE, CONFIRMED_SENDABLE, FIELDS, FILL_BUTTONS, FILL_COLORS,
-    FILL_COLUMNS, FILTERS, GOOD_UNABLE, KEEP_ALIVE_SECONDS, LIST_CHECKPOINT, NETWORK_FAILURES, NO_CURRENT_TIP, NOTHING,
-    OLD_RULES, OUTPUT_DIR, OVERALL_CARDS, OVERALL_COLORS, OVERALL_LABELS, OVERALL_TIPS, PAGE_WIDTH, PRIOR_FOLDER,
-    REVIEW_DIR, SCAN_DIR, SEARCH_URL, SENDABLE, SEND_ISSUE, SENT, SHORT_TOOLBAR,
-    SITE_LABELS, SITE_MODES, SITE_SHARE, SKIP_TEXT, STEPS, STORE_DIR, TABLE_COLUMNS, TABLE_WIDTHS,
-    TODO, VERSION, ZOOM_RANGE, BridgeChoice, changed_rows, component_label, field_value, fit_columns,
-    fit_zoom, format_fill_changes, history_text, is_bridge_id, open_photos, remark_lines, repaired_note,
-    roc_year_of, row_detail_url, short_fill_source, site_width, split_names, tidy_format,
-)
+from ..core.opinion import heights
+from ..core.rule_add import NO_RULE, add_rules, append_rule_keyword, suggest_rule, writable_rules_file
+from ..core.storage import output_file_path, resolve_county, resolve_township_folder, write_completed_output
+from ..site.scan import Stopped, inventory_id, scan_inspection
+from . import theme
+from .fetcher import FetchError
+from .filler import FillError, SiteFiller
+from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, short_fill_source
 
 
 class FillMixin:

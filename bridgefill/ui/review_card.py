@@ -1,23 +1,18 @@
 """逐筆核對卡片（ReviewCard）、滾輪保護下拉選單與網站檢視元件（FitView／SiteWindow）。"""
 import re
 
-from PySide6.QtCore import QDateTime, QEvent, QTime, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QTextCursor
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTimeEdit, QToolButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.conditions import aliases
-from ..core.editing import EDIT_FIELDS, best_rule, pattern_tags, ranked_rules, replace_pattern, split_remark
+from ..core.editing import EDIT_FIELDS, best_rule, ranked_rules, replace_pattern, split_remark
 from ..core.fill import (
-    DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP, TEXT_FIELDS,
-    adopt_prior_method, proposal_for, shape_remark, standardize, tidy_locations,
+    DONE, KEPT, READY, REVIEW, TEXT_FIELDS, adopt_prior_method, proposal_for, shape_remark, standardize,
+    tidy_locations,
 )
-from ..core.matching import KIND_REPAIRED
 from ..core.policy import automatic_plan
 from ..core.prior_merge import COUNT_UNITS, merge_with_prior, normalize_size, only_size, quantity, size_part
 from ..core.remarks import parse as parse_remark
@@ -25,7 +20,7 @@ from ..core.review import KIND_PRIOR_WRONG, PENDING, choices_for, site_value
 from ..core.rule_add import NO_RULE
 from . import theme
 from .browser import SiteView
-from .ui_constants import DIFFERENT, EDITED, FIELDS, component_label, field_value, fit_zoom, site_width, tidy_format
+from .ui_constants import DIFFERENT, EDITED, FIELDS, component_label, field_value, fit_zoom, tidy_format
 
 
 class AutoHeightStack(QStackedWidget):
@@ -40,7 +35,7 @@ class AutoHeightStack(QStackedWidget):
         return cur.minimumSizeHint() if cur is not None else super().minimumSizeHint()
 
 class WheelSafeCombo(QComboBox):
-    """下拉選單：沒點過（沒有焦點）時滾輪交給外層捲動，不會滾到就改值（2026-11-20 使用者選方案 A）。"""
+    """下拉選單：沒點過（沒有焦點）時滾輪交給外層捲動，不會滾到就改值。"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -119,7 +114,7 @@ class ReviewCard(QWidget):
         self.reasons = QLabel('')
         self.reasons.setWordWrap(True)
 
-        # 照片（2026-11-29 使用者重新設計）：[開啟缺失照片] ☑本期 ☐前期 ☐自動開啟 [回到缺失主頁面]（放在主視窗 ① 工具列）
+        # 照片：[開啟缺失照片] ☑本期 ☐前期 ☐自動開啟 [回到缺失主頁面]（放在主視窗 ① 工具列）
         self.photo_buttons = {'open': QPushButton('開啟缺失照片'), 'main': QPushButton('回到缺失主頁面')}
         self.photo_buttons['open'].clicked.connect(self.open_clicked)
         self.photo_buttons['main'].clicked.connect(lambda: self.photos.emit('main'))
@@ -642,8 +637,8 @@ class ReviewCard(QWidget):
         return best_rule(same, pattern, unit if unit != '式' else '')
 
     def keep_prior(self):
-        """沿用前期資料（2026-11-26 取代「帶入程式建議」）：前期的類型、位置、工法、數量、單位、單價、備註完全沿用，
-        只修正 ()、* 與空格的寫法；DERU 維持本期；程式不套用規則、不改內容。"""
+        """沿用前期資料：前期的類型、位置、工法、數量、單位、單價、備註完全沿用，
+        只修正 、* 與空格的寫法；DERU 維持本期；程式不套用規則、不改內容。"""
         if self.pair is None or self.pair.prior is None or self.pair.current is None:
             return
         prior = {k: str(self.pair.prior.fields.get(k, '') or '').strip() for k in TEXT_FIELDS}

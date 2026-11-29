@@ -1,69 +1,24 @@
 """⑥ 橋梁總表批次作業：只整理前期、重新建檔、依總表歸類、已拆除警告、手動配對與批次同步 Mixin。"""
-import json
-import re
 import shutil
-from dataclasses import asdict
-from datetime import datetime, time as dt_time
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QTime, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QTextCursor
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTimeEdit, QToolButton, QVBoxLayout, QWidget,
+    QDialog, QDialogButtonBox, QGridLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from ..core import access as access_mod, bridge_list, list_template, store_organize
-from ..core.basic_info import NAMES as BASIC_NAMES, OPTIONS as BASIC_OPTIONS
-from ..core.basic_info import changes as basic_changes, defaults as basic_defaults, options as basic_options
-from ..core.bridge_photos import (
-    BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, load_custom,
-    parse_photo_list, photo_list_url, rename_plan, save_custom, six_uploaded, year_photos,
-)
-from ..core.editing import RULES_NAME, load_rules_checked, rules_file
-from ..core.fill import (
-    DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW, SAME, SKIP,
-    FillLog, build_plan, fill_log_path,
-)
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, write_profiles
-from ..core.inspection import supervisors
+from ..core import bridge_list, list_template, store_organize
 from ..core.local_files import APP_DIR
-from ..core.matching import KIND_REPAIRED, audit_current_defects, defect_id, defects_from_scan, match_scans, match_scans_fuzzy
-from ..core.opinion import (
-    OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blanks,
-    choice_label, choices, compose, entries_from, generate, height_text, heights,
-    numbering_ok, unresolved, upgrade_saved,
-)
-from ..core.report import report_name, write_report
-from ..core.review import (
-    ACCEPTED, CHANGED, KIND_PRIOR_WRONG, PENDING, Review, choices_for, clear_sessions,
-    county_of, group_sessions_by_date, review_path, saved_sessions, sessions_before_date,
-    sessions_for_dates, site_value,
-)
-from ..core.scheduler import (
-    STATUS_AMBIGUOUS, STATUS_DONE, STATUS_FAILED, STATUS_STABILIZING, STATUS_WAITING,
-    WatchItem, WatchQueue, disambiguate_bridge, load_list_bridges,
-)
-from ..site.pages import (
-    group_bridges, needs_choice, parse_basic_data, parse_history,
-    parse_inspection, parse_repairs, previous_inspection,
-)
-from ..site.scan import (
-    Stopped, basic_urls, deck_thickness, find_prior, history_url, inventory_id,
-    repair_url, scan_basic, scan_inspection, scan_prior, scan_record,
-)
-from . import credentials, theme
+from ..core.matching import defects_from_scan
+from ..core.review import saved_sessions
+from ..core.scheduler import load_list_bridges
+from ..site.pages import group_bridges, parse_history, previous_inspection
+from ..site.scan import Stopped
 from .fetcher import FetchError
-from .filler import FillError, OPINION_KEY, SiteFiller
-from .review_card import SiteWindow, WheelSafeCombo
-from .ui_constants import (
-    BASIC_FOLDER, BridgeChoice, KEEP_ALIVE_SECONDS, LIST_CHECKPOINT, NO_CURRENT_TIP, PRIOR_FOLDER,
-    SEARCH_URL, SENDABLE, SENT, SEND_ISSUE, SKIP_TEXT, STEPS, TODO, VERSION,
-    changed_rows, history_text, is_bridge_id, repaired_note, roc_year_of, split_names,
-)
+from .review_card import WheelSafeCombo
+from .ui_constants import BridgeChoice, LIST_CHECKPOINT, PRIOR_FOLDER, changed_rows, history_text, roc_year_of
 
 
 class ListBatchMixin:
@@ -118,7 +73,7 @@ class ListBatchMixin:
 
     def new_bridge_sources(self, inventory, name, latest):
         """沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫「本橋為新建橋梁，未有前期資料」，基本資料照常核對
-        （2026-11-25 使用者需求；之前當作失敗、序號標黃）。latest：本年度紀錄（有的話）。"""
+        。latest：本年度紀錄（有的話）。"""
         basic = self.fetch_basic_values(inventory, name, latest.agency if latest else '')
         header = {'橋梁名稱': name or (latest.bridge if latest else ''), '橋梁編號': latest.code if latest else '',
                   '管理機關': latest.agency if latest else ''}
@@ -200,7 +155,7 @@ class ListBatchMixin:
         return results
 
     def rebuild_prior(self, inventory=None, ask=True):
-        """重新建立單座橋的前期劣化資料（2026-11-25 使用者需求，例：二代系統ID 填錯更正後）：
+        """重新建立單座橋的前期劣化資料（二代系統ID 填錯更正後）：
         輸入（更正後的）二代系統ID → 總表找到該列 → 清掉程式整理的資料、舊的前期掃描檔移到 backup →
         重新讀取基本資料與前期資料並建檔。回傳 {橋名: 結果}。"""
         path = self.list_ready(ask)
@@ -240,7 +195,7 @@ class ListBatchMixin:
         return results
 
     def organize_store(self, ask=True, catalog=None):
-        """依總表歸類前期與基本資料（2026-11-28 使用者需求：舊版的前期掃描檔沒有依縣市政府、工作表歸類）。
+        """依總表歸類前期與基本資料（舊版的前期掃描檔沒有依縣市政府、工作表歸類）。
         讀總表（本機 Excel 或 Google 試算表）每座橋的工作表、橋名、ID，把 temp\\scan 與 scan 中位置不對的檔案搬到
         scan\\縣市政府\\pre-brigdedata（前期）、pre-brigdeFEdata（基本資料）\\工作表。catalog：測試用。回傳 (搬移數, 說明)。"""
         from ..core import store_organize
@@ -397,7 +352,7 @@ class ListBatchMixin:
             demolished.append({'sheet': sheet.title, 'row': row, 'id': str(ident), 'name': name, 'site': site})
 
     def review_demolished(self, demolished, path, title, basic=False):
-        """已拆除警告（2026-11-25 使用者需求）：列出系統標示已拆除的橋，請使用者在總表確認、修正（例：更正二代系統ID、
+        """已拆除警告：列出系統標示已拆除的橋，請使用者在總表確認、修正（例：更正二代系統ID、
         改填新橋、序號註記「解除管養」）後存檔關閉；按「重新掃描異動」只重新整理 ID 或橋名有改過的橋。回傳 {橋名: 結果}。"""
         lines = '\n'.join(f"・{d['sheet']} 第 {d['row']} 列：{d['name']}（ID {d['id']}；系統名稱：{d['site']}）" for d in demolished)
         box = QMessageBox(self)

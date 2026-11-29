@@ -8,7 +8,6 @@
 """
 import json
 import re
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -69,7 +68,7 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
         'column_labels': col_labels,
         'column_keys': col_keys,
         'ticks': list(bl.TICKS),
-        'locked': list(bl.LOCKED),           # 只有前期資料加程式附註鎖定；本期資料每次以最新覆寫（2026-11-29）
+        'locked': list(bl.LOCKED),           # 只有前期資料加程式附註鎖定；本期資料每次以最新覆寫
         'notes': list(notes),
     }
 
@@ -259,7 +258,7 @@ def _is_green_fill(cell):
             return False
         rgb = str(fill.fgColor.rgb or '').upper().lstrip('#')
         return len(rgb) >= 6 and rgb[-6:] in GREEN_HEX_ENDS
-    except Exception:
+    except (AttributeError, TypeError, ValueError):   # 佈景主題色或沒有底色
         return False
 
 
@@ -453,7 +452,7 @@ def build_xlsx_from_cloud(data, output_path, year=None):
     return report
 
 
-# ---------------------------------------------------------------- 連線設定匯出／匯入（團隊共用，2026-11-29）
+# ---------------------------------------------------------------- 連線設定匯出／匯入（團隊共用）
 PROFILE_TYPE = 'bridgefill-google-profiles'
 
 

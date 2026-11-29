@@ -1,6 +1,6 @@
 """本期資料不完整時，依前期補齊（在 v1.00 判斷之前執行）。
 
-規則（使用者 2026-11-17 指定）：
+規則（使用者指定）：
 1. 前期備註的尺寸換算＝本期數量（本期備註空白）：視為同一缺失，導入前期位置與敘述、前期尺寸，數量與單位用本期。
    例：前期「A2 沖蝕 (10m*2m)」1 式；本期 20 平方公尺 → 「A2 沖蝕。(10m*2m)」20 平方公尺。
 2. 反過來：本期備註只有尺寸（或只有位置＋尺寸），尺寸換算＝前期數量：導入前期位置與敘述，尺寸用本期。
@@ -11,7 +11,6 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from .data import compact
 from .editing import split_remark
 from .matching import strip_measure
 from .reconcile import deterioration_key
@@ -88,7 +87,7 @@ SIZE_LIKE = re.compile(r'(?:約|深度?|高度?|[HD]\s*[=＝:：])?\s*\d+(?:\.\d
 
 
 def volume_size(measure, old_size):
-    """前期為「長*寬*深」三維尺寸時，本期沒寫單位的尺寸補成前期格式（2026-11-25 使用者，橋墩基礎常見）：
+    """前期為「長*寬*深」三維尺寸時，本期沒寫單位的尺寸補成前期格式：
     - 本期也是三個數字（4*3*1.5）→ (4m*3m*1.5m)；
     - 本期只有一個數字（本期深度 1.5、H=1.5m、深1.5m）→ 長寬沿用前期：(4m*3m*1.5m)。
     無法判斷回傳空白。"""
@@ -130,7 +129,7 @@ def fitting_unit(description, size, amount, preferred=()):
 
 def merge_with_prior(current, prior):
     """回傳 (補齊後的本期欄位, 說明)；不適用時回傳 (None, '')。current／prior 為欄位 dict。
-    規則（使用者 2026-11-18 整理）：前期劣化類型相同時——
+    規則（使用者整理）：前期劣化類型相同時——
     A. 本期備註空白：
        - 數量也空白 → 直接導入前期（位置、敘述、尺寸、數量、單位）；
        - 前期尺寸換算＝本期數量 → 導入前期，單位空白或前期為「式」時依換算結果補單位；
@@ -187,7 +186,7 @@ def merge_with_prior(current, prior):
         if not size or not location:
             return None, ''
         new_quantity = quantity(old_description, size, target_unit) if target_unit else None
-        if new_quantity is None and target_unit != '式':           # 「式」維持式，不改成立方公尺等（2026-11-25）
+        if new_quantity is None and target_unit != '式':           # 「式」維持式，不改成立方公尺等
             for candidate in ([unit] if unit else []) + list(DIMENSIONS):
                 new_quantity = quantity(old_description, size, candidate)
                 if new_quantity is not None:
@@ -203,7 +202,7 @@ def merge_with_prior(current, prior):
         why = (f'本期尺寸 {size} 換算與前期數量相同' if equal_prior else f'本期只填新範圍 {size}，位置與敘述沿用前期')
         return fields, why + f'，已導入前期位置「{location}」與敘述「{old_description}」'
 
-    # D：本期敘述後直接接沒寫單位的尺寸或只寫本期深度（4*3*1.5、1.5、H=1.5m），前期為長*寬*深（2026-11-25）
+    # D：本期敘述後直接接沒寫單位的尺寸或只寫本期深度（4*3*1.5、1.5、H=1.5m），前期為長*寬*深
     here, description, tail = split_remark(remark)
     if description and not size_part(remark):
         bare = strip_measure(description)

@@ -37,7 +37,7 @@ PHOTO_SUBMIT = re.compile(r'/basic/inventory_photo/insert/')
 PHOTO_BATCH_LIMIT = 6                                         # 一次最多上傳六張（照片簿六格）
 PHOTO_LIMIT = 10 * 1024 * 1024                              # 網站：單一檔案限制 10MB 以下
 PHOTO_FORBIDDEN = re.compile(r'del|remove|edit|update', re.I)  # 照片簿中絕不開啟的頁面（刪除、修改）
-PHOTO_UPDATE = re.compile(r'/basic/inventory_photo/update/')  # 修改照片標題：使用者確認後才開放這一頁送出（2026-11-26）
+PHOTO_UPDATE = re.compile(r'/basic/inventory_photo/update/')  # 修改照片標題：使用者確認後才開放這一頁送出
 PHOTO_EDIT = re.compile(r'/basic/inventory_photo/edit/(\d+)/')
 PHOTO_DELETE = re.compile(r'del|remove', re.I)                 # 刪除：任何情況都不開
 PHOTO_TITLE_JS = r"""((title) => {
@@ -216,7 +216,7 @@ SUBMIT_JS = r"""(() => {
 })()"""
 
 
-RETRY_TIMES = 2           # 只讀取的步驟（開編輯頁、回讀、照片簿）連線失敗時再試幾次（2026-11-21 方案 A）
+RETRY_TIMES = 2           # 只讀取的步驟（開編輯頁、回讀、照片簿）連線失敗時再試幾次
 RETRY_WAIT_MS = 3000      # 第 n 次重試前等 n × 3 秒
 
 
@@ -483,7 +483,7 @@ class SiteFiller(PageFetcher):
         self.pause(200)
 
     def rename_photo(self, list_url, item, log):
-        """修改一張照片的標題（2026-11-26 使用者需求：雲林縣的橋用其他版本標題上傳）。只改「照片標題」，
+        """修改一張照片的標題（雲林縣的橋用其他版本標題上傳）。只改「照片標題」，
         日期、說明與照片不動；不刪除。先讀照片簿確認這張（ID、日期、目前標題）→ 開它的修改頁核對表單（照片 ID、
         橋梁系統ID、日期、標題）→ 記「待確認」→ 送出 → 重新讀照片簿，標題已改才記「已完成」；結果不明不重送。"""
         key = f"照片標題:{item['id']}"

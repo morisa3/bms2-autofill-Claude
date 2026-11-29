@@ -1,7 +1,7 @@
-"""橋梁照片簿：六張全景照片（2026-11-17 使用者需求）。
+"""橋梁照片簿：六張全景照片。
 
 - 依基本資料「是否為跨水橋」（#river_cross）決定六個照片名稱：是 → 跨水橋版本，否 → 陸橋版本；
-  管理機關為雲林縣政府時用雲林縣版本（2026-11-19 使用者指定）。
+  管理機關為雲林縣政府時用雲林縣版本。
 - 拍照日期自動產生可選清單：照片本身的拍攝日期（EXIF）、本期檢測日期與前後幾天、今天。
 - 網站照片簿（/basic/inventory_photo/list/）已有相同標題的照片就不重複上傳。
 本模組不依賴 Qt。
@@ -16,7 +16,7 @@ from lxml import html as lxml_html
 WATER = ('橋頭近照', '橋尾遠照', '往外上游', '往外下游', '上游側照', '下游側照')
 LAND = ('橋頭近端', '橋尾遠端', '右側側照', '左側側照', '往外右側', '往外左側')
 YUNLIN = ('橋頭近端', '橋尾遠端', '橋左側照', '橋右側照', '往外上游', '往外下游')    # 雲林縣政府
-YUNLIN_LAND = ('橋頭近端', '橋尾遠端', '橋左側照', '橋右側照', '往外右側', '往外左側')  # 雲林縣陸橋（2026-11-27 使用者）
+YUNLIN_LAND = ('橋頭近端', '橋尾遠端', '橋左側照', '橋右側照', '往外右側', '往外左側')  # 雲林縣陸橋
 BUILT_IN = {'跨水橋': WATER, '陸橋': LAND, '雲林縣': YUNLIN, '雲林縣陸橋': YUNLIN_LAND}
 VERSIONS = dict(BUILT_IN)          # 另含各縣市政府自訂的版本（「縣市政府－跨水橋／陸橋」，apply_custom 加入）
 CUSTOM = {}                        # {縣市政府: {'跨水橋': (六個標題), '陸橋': (六個標題)}}
@@ -35,7 +35,7 @@ def custom_kind(gov, kind):
 
 
 def apply_custom(custom):
-    """各縣市政府自訂的照片標題（2026-11-27 使用者需求）：加入 VERSIONS；空白或不足六個的不採用。"""
+    """各縣市政府自訂的照片標題：加入 VERSIONS；空白或不足六個的不採用。"""
     CUSTOM.clear()
     for key in [k for k in VERSIONS if k not in BUILT_IN]:
         VERSIONS.pop(key)
@@ -329,7 +329,7 @@ def mixed_six(photos, year):
 
 
 def rename_plan(photos, year, target):
-    """本年度照片標題不是 target 版本的（其他版本或混用）：改成 target 標題的建議對照（2026-11-26 使用者需求）。
+    """本年度照片標題不是 target 版本的（其他版本或混用）：改成 target 標題的建議對照。
     橋頭近照↔橋頭近端、橋尾遠照↔橋尾遠端直接對應；其餘依序補到 target 缺少的標題，使用者可在確認視窗改選。
     回傳 [{id, edit_url, date, old, new}]；不需修正回傳 []。"""
     if target not in VERSIONS:
@@ -354,7 +354,7 @@ def rename_plan(photos, year, target):
 
 
 def parse_photo_edit(source):
-    """照片「修改」頁（2026-11-26 實際網頁：form#form1 送到 /basic/inventory_photo/update/，欄位 id、inventory_id、
+    """照片「修改」頁（實際網頁：form#form1 送到 /basic/inventory_photo/update/，欄位 id、inventory_id、
     date、name（照片標題）、text（照片說明），唯一的「確定送出」）。回傳 {action, id, inventory_id, date, name}；不符回傳 None。"""
     doc = lxml_html.fromstring(source or '<html></html>')
     forms = [f for f in doc.xpath('//form') if '/basic/inventory_photo/update/' in (f.get('action') or '')]
@@ -374,7 +374,7 @@ def parse_photo_edit(source):
 
 
 def uploaded_version(photos, year):
-    """本年度照片簿中標題完整的版本（跨水橋／陸橋／雲林縣）；沒有回傳空白（2026-11-26 使用者需求）。"""
+    """本年度照片簿中標題完整的版本（跨水橋／陸橋／雲林縣）；沒有回傳空白。"""
     titles = {title_key(p['title']) for p in photos if str(p.get('date', '')).startswith(str(year))}
     return next((kind for kind, names in VERSIONS.items() if all(title_key(n) in titles for n in names)), '')
 
@@ -386,7 +386,7 @@ def title_key(text):
 
 
 def six_uploaded(photos, year):
-    """本年度六張基本照片已上傳：任一版本六個標題都在，或六個標題混用各版本但都是基本照片標題（2026-11-26）。"""
+    """本年度六張基本照片已上傳：任一版本六個標題都在，或六個標題混用各版本但都是基本照片標題。"""
     return bool(uploaded_version(photos, year)) or mixed_six(photos, year)
 
 

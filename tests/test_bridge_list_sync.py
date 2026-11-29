@@ -112,6 +112,19 @@ class WriteTests(unittest.TestCase):
         values.update(extra)
         return bl.Sources(**values)
 
+    def test_correction_problem_reported(self):
+        """套規則修正敘述失敗：用原本敘述，並記下來讓同步報告提示。"""
+        from unittest import mock
+        defect = Defect('前期', ('abutment', '1'), '橋台', 'A1', '2222', '其他損傷',
+                        {'remark': 'A1 混凝土剝落。(1處)', 'd_location': 'A1', 'u': '2'})
+        bl.take_problems()
+        with mock.patch('bridgefill.core.policy.automatic_plan', side_effect=RuntimeError('規則壞了')):
+            entry = bl.corrected(defect, [{'pattern': 'x'}])
+        self.assertIn('混凝土剝落', entry.remark)
+        problems = bl.take_problems()
+        self.assertTrue(problems and '規則壞了' in problems[0])
+        self.assertEqual(bl.take_problems(), [])
+
     def test_script_version_warning(self):
         from bridgefill.core.google_sync import SCRIPT_VERSION, script_version_warning
         self.assertEqual(script_version_warning({'version': SCRIPT_VERSION}), '')

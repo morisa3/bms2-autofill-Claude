@@ -683,4 +683,4 @@ def build_prior_plan(scan: dict, basic: dict | None = None, mode: str = 'flat', 
 
 
 # Word／PDF 輸出在 prior_sheet_docx（放最後避免循環匯入；保留舊的匯入位置）
-from .prior_sheet_docx import PdfConvertError, convert_docx_to_pdf, export_prior_docx, export_prior_pdf  # noqa: E402,F401
+from .prior_sheet_docx import PdfConvertError, export_prior_docx, export_prior_pdf

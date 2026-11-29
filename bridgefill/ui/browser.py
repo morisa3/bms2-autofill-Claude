@@ -148,7 +148,7 @@ class LiteInterceptor(QWebEngineUrlRequestInterceptor):
         self.loaded = {}             # 缺失主頁面路徑 → 載入完成時間（之後使用者操作載入的照片不擋）
 
     def mark_loaded(self, url):
-        """頁面載入完成：之後在同一頁（例：網站在主頁面內開啟第二級缺失頁）載入的照片照常顯示（2026-11-26）。"""
+        """頁面載入完成：之後在同一頁（例：網站在主頁面內開啟第二級缺失頁）載入的照片照常顯示。"""
         self.loaded[QUrl(url).path()] = time.monotonic()
 
     def interceptRequest(self, info):
@@ -256,7 +256,7 @@ class SiteView(QWebEngineView):
 
     def leave_to(self, url):
         """確實離開目前頁面並開啟 url：先停止載入、清掉網站的「離開此頁？」(beforeunload) 與關閉視窗攔截，
-        頁面被網站或使用者操作過後「回主頁面」也一定能用（2026-11-26 使用者回報回主頁面失效）。"""
+        頁面被網站或使用者操作過後「回主頁面」也一定能用。"""
         self.stop()
         self.page().runJavaScript('try { window.onbeforeunload = null; window.onunload = null; } catch (e) {}',
                                   QWebEngineScript.ScriptWorldId.MainWorld)

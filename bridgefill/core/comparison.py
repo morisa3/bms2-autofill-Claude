@@ -11,7 +11,6 @@ from .documents import read_generated, export_document, complete
 from .local_files import APP_DIR, TEMP_DIR
 from .progress import digest
 from .alignment import align_records
-from .reconcile import scoped_history
 from .remarks import prepare_fields, template_incomplete
 from .data import component_repairs,component_name
 from .policy import automatic_plan
