@@ -10,6 +10,10 @@
  * 4. 複製部署後的「網頁應用程式網址」與你設定的 SECRET_TOKEN，貼進填報助手「⑥ 同步到橋梁總表 → 雲端設定」即可。
  */
 
+// 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
+const SCRIPT_VERSION = '5.1.0';
+
+
 const SECRET_TOKEN = '請改成你的自訂金鑰';
 const GUIDE_SHEET = '說明';
 const GENERATED_TAG = '填報助手產生';
@@ -97,7 +101,7 @@ function sheetHeadersMap(sheet) {
 function handlePing() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const names = ss.getSheets().map(s => s.getName()).filter(n => n !== GUIDE_SHEET);
-  return { ok: true, title: ss.getName(), sheets: names, sheet_url: ss.getUrl() };
+  return { ok: true, version: SCRIPT_VERSION, title: ss.getName(), sheets: names, sheet_url: ss.getUrl() };
 }
 
 function handleListBridges(onlySheet) {

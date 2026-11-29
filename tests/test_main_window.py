@@ -193,6 +193,35 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual([p.key for p in window.visible], [target.key])
             self.close(window)
 
+    def test_search_scan_uses_bridge_sheet(self):
+        """搜尋欄掃描：鄉鎮資料夾依總表查這座橋的工作表，不沿用上一座橋留下的工作表；總表沒有這座橋時用網站所在鄉區。"""
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            book = Path(folder) / 'list.xlsx'
+            wb = Workbook()
+            wb.active.title = '13.莿桐'
+            wb.active.append(['序號', '二代系統ID', '橋梁名稱', '跨數', '系統填寫完成'])
+            other = wb.create_sheet('02.二崙')
+            other.append(['序號', '二代系統ID', '橋梁名稱', '跨數', '系統填寫完成'])
+            other.append([1, '8', '測試橋', 1, ''])
+            wb.save(book)
+            window.list_is_google = lambda: False
+            window.list_path = lambda: book
+            window.list_sheet = '13.莿桐'                                     # 上一座橋（莿桐）留下的工作表
+            window.bridge_name.setText('測試橋')
+            window.run_by_name()
+            window.confirm_bridge(True)
+            found = list(Path(folder).rglob('now-brigdedata/*-測試橋-本期.json'))
+            self.assertEqual([p.parent.parent.name for p in found], ['02.二崙'])
+            self.assertEqual(json.loads(found[0].read_text(encoding='utf-8'))['header'].get('總表鄉鎮'), '02.二崙')
+            window._sheet_catalog = None
+            window.list_path = lambda: None                                    # 沒有總表：不沿用殘值
+            window.list_sheet = '13.莿桐'
+            window.process_bridge(window.bridges_for('測試橋')[0], show=False)
+            self.assertFalse(list(Path(folder).rglob('13.莿桐/now-brigdedata/*.json')))
+            self.close(window)
+
     def test_bridge_name_alone_runs_everything(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
@@ -218,6 +247,34 @@ class MainWindowTests(unittest.TestCase):
             self.wait(500)
             self.assertIn('der_content/inspect_id,9/', window.view.url().toString())   # 左側同步顯示本期
             self.close(window)
+
+    def test_google_tokens_in_vault(self):
+        """Google 金鑰存在認證管理員，layout.json 只留網址；舊版明文金鑰啟動時搬過去。"""
+        from bridgefill.ui import credentials
+        store = credentials.MemoryVault()
+        credentials.use(store)
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+                layout = Path(folder) / 'layout.json'
+                layout.write_text(json.dumps({'google_profiles': {'雲林': {'url': 'https://a', 'token': 'old-secret'}},
+                                              'google_active': '雲林', 'google_token': 'old-secret'}), encoding='utf-8')
+                window = self.open_window(folder)
+                self.assertNotIn('old-secret', layout.read_text(encoding='utf-8'))   # 啟動時搬到認證管理員
+                self.assertEqual(window.google_profiles()['雲林']['token'], 'old-secret')
+                window.remember_setting('google_profiles', {'雲林': {'url': 'https://a', 'token': 'new-secret'},
+                                                            '嘉義': {'url': 'https://b', 'token': 'b-secret'}})
+                window.remember_setting('rules_cloud', {'url': 'https://r', 'token': 'r-secret', 'auto': True})
+                text = layout.read_text(encoding='utf-8')
+                for secret in ('new-secret', 'b-secret', 'r-secret'):
+                    self.assertNotIn(secret, text)
+                self.assertEqual(window.google_profiles()['嘉義']['token'], 'b-secret')
+                self.assertEqual(window.rules_cloud_config()['token'], 'r-secret')
+                self.assertEqual(window.google_client().token, 'new-secret')
+                window.remember_setting('google_profiles', {'雲林': {'url': 'https://a', 'token': 'new-secret'}})
+                self.assertFalse([t for t in store.items if t.endswith(':嘉義')])     # 刪除的連線一併刪金鑰
+                self.close(window)
+        finally:
+            credentials.use(None)
 
     def test_multiple_google_sheets(self):
         """Google 試算表可存多組連線（依試算表名稱），切換後同步、匯出都用目前選的（2026-11-29）。"""

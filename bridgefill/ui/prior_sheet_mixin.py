@@ -1,7 +1,7 @@
 """v5.0 其他功能：「建立前期資料(不分跨)」與「建立前期資料(分跨)」對話框與批次輸出 Mixin。
 
 特點：
-- 純黑白標題加粗 Word (.docx) 與選用 Excel (.xlsx)，不輸出檢測人員與開始／結束照片。
+- 純黑白標題加粗 Word (.docx) 或 PDF，不輸出檢測人員與開始／結束照片。
 - 跨數防呆：不分跨支援單跨與多跨橋梁；分跨僅限多跨橋梁（單跨自動鎖定不可勾選並阻擋輸出）。
 - 支援匯入前期總表 Excel（或一鍵從目前總表／Google 試算表帶入），自動依 二代系統ID → 橋梁編號 → 橋梁名稱
   匹配「下橋路徑」與「輔助設備」，一併輸出於基本資料下方供現場人員使用。
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from ..core import access as access_mod
 from ..core.prior_sheet import (
     PRIOR_DOC_DIR, build_prior_plan, check_mode_compatibility, detect_multi_span,
-    export_prior_docx, export_prior_xlsx, load_access_lookup_from_excel,
+    PdfConvertError, export_prior_docx, export_prior_pdf, load_access_lookup_from_excel,
     load_access_lookup_from_google, lookup_access_for_scan,
 )
 from ..core.scheduler import display_township
@@ -644,12 +644,13 @@ class PriorSheetMixin:
         row_fmt = QHBoxLayout()
         cb_docx = QCheckBox('輸出 Word 檔 (.docx)')
         cb_docx.setChecked(True)
-        cb_xlsx = QCheckBox('同時輸出 Excel 檔 (.xlsx)')
-        cb_xlsx.setChecked(False)
+        cb_pdf = QCheckBox('輸出 PDF 檔 (.pdf)')
+        cb_pdf.setChecked(False)
+        cb_pdf.setToolTip('由 Word 檔轉成 PDF（需要電腦有 Microsoft Word 或 LibreOffice）')
         cb_merge = QCheckBox('多座橋合併為單一檔案（每座自動換頁）')
         cb_merge.setChecked(False)
         row_fmt.addWidget(cb_docx)
-        row_fmt.addWidget(cb_xlsx)
+        row_fmt.addWidget(cb_pdf)
         row_fmt.addWidget(cb_merge)
         row_fmt.addStretch()
         opt_lay.addLayout(row_fmt)
@@ -718,8 +719,8 @@ class PriorSheetMixin:
                     )
                     return
 
-            if not cb_docx.isChecked() and not cb_xlsx.isChecked():
-                QMessageBox.information(dlg, f'建立前期資料（{mode_name}）', '請至少勾選一種輸出格式（Word 或 Excel）。')
+            if not cb_docx.isChecked() and not cb_pdf.isChecked():
+                QMessageBox.information(dlg, f'建立前期資料（{mode_name}）', '請至少勾選一種輸出格式（Word 或 PDF）。')
                 return
 
             out_dir = Path(out_dir_edit.text().strip() or str(PRIOR_DOC_DIR))
@@ -746,18 +747,23 @@ class PriorSheetMixin:
                     base_name = safe(f'{stamp}-前期資料彙整-{len(plans)}座({mode_name})')
                     if cb_docx.isChecked():
                         created.append(export_prior_docx(plans, out_dir / f'{base_name}.docx', include_check_col=check_col))
-                    if cb_xlsx.isChecked():
-                        created.append(export_prior_xlsx(plans, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
+                    if cb_pdf.isChecked():
+                        created.append(export_prior_pdf(plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
                 else:
                     for plan in plans:
                         prefix = f'{plan.prior_date}-' if plan.prior_date else ''
                         base_name = safe(f'{prefix}{plan.bridge_name}-前期資料({mode_name})')
                         if cb_docx.isChecked():
                             created.append(export_prior_docx(plan, out_dir / f'{base_name}.docx', include_check_col=check_col))
-                        if cb_xlsx.isChecked():
-                            created.append(export_prior_xlsx(plan, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
+                        if cb_pdf.isChecked():
+                            created.append(export_prior_pdf(plan, out_dir / f'{base_name}.pdf', include_check_col=check_col))
+            except PdfConvertError as err:
+                if not created:
+                    QMessageBox.warning(dlg, '無法輸出 PDF', str(err))
+                    return
+                QMessageBox.warning(dlg, '部分檔案未轉成 PDF', f'{err}\n\n已產出的檔案仍保留。')
             except OSError as err:
-                QMessageBox.warning(dlg, '輸出失敗', f'無法寫入檔案（請確認檔案未被 Word／Excel 開啟）：\n{err}')
+                QMessageBox.warning(dlg, '輸出失敗', f'無法寫入檔案（請確認檔案未被 Word 或 PDF 閱讀器開啟）：\n{err}')
                 return
 
             self.log(f'建立前期資料（{mode_name}）：已產出 {len(created)} 個檔案至 {out_dir}')

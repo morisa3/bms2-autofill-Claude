@@ -304,19 +304,43 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 self.sites.setSizes([1, 1])
 
     def layout_ratios(self):
+        """設定（layout.json）；Google 金鑰從 Windows 認證管理員補回。"""
         try:
-            return json.loads(self.layout_file.read_text(encoding='utf-8'))
+            settings = json.loads(self.layout_file.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return {}
+        try:
+            return credentials.restore_tokens(settings)
+        except OSError as error:
+            self.log(f'讀取認證管理員的 Google 金鑰失敗：{error}')
+            return settings
+
+    def write_settings(self, settings):
+        """存設定；Google 金鑰移到 Windows 認證管理員，設定檔只留網址。"""
+        try:
+            settings = credentials.stash_tokens(settings)
+        except OSError as error:                       # 認證管理員寫入失敗：保留在設定檔，不讓金鑰遺失
+            self.log(f'Google 金鑰存入認證管理員失敗，暫存在設定檔：{error}')
+        try:
+            self.layout_file.parent.mkdir(parents=True, exist_ok=True)
+            self.layout_file.write_text(json.dumps(settings), encoding='utf-8')
+        except OSError as error:
+            self.log(f'設定存檔失敗：{error}')
+
+    def migrate_tokens(self):
+        """舊版設定檔裡的明文 Google 金鑰：有認證管理員時搬過去。"""
+        try:
+            raw = json.loads(self.layout_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        if credentials.available() and credentials.has_plain_tokens(raw):
+            self.write_settings(self.layout_ratios())
+            self.log('Google 金鑰已從設定檔搬到 Windows 認證管理員')
 
     def remember_setting(self, key, value):
         ratios = self.layout_ratios()
         ratios[key] = value
-        try:
-            self.layout_file.parent.mkdir(parents=True, exist_ok=True)
-            self.layout_file.write_text(json.dumps(ratios), encoding='utf-8')
-        except OSError:
-            pass
+        self.write_settings(ratios)
 
     def set_work_side(self, side):
         """① 的清單與工作區：上下（預設）或左右並排。"""
@@ -363,11 +387,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             return
         ratios = self.layout_ratios()
         ratios[mode] = round(sizes[0] / sum(sizes), 3)
-        try:
-            self.layout_file.parent.mkdir(parents=True, exist_ok=True)
-            self.layout_file.write_text(json.dumps(ratios), encoding='utf-8')
-        except OSError:
-            pass
+        self.write_settings(ratios)
 
     def site_closed_window(self, side):
         """網站在第二級頁（彈出視窗）操作完成後呼叫 window.close()：內嵌網站沒有另開視窗，改為回到該期的缺失主頁面。"""

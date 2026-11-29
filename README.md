@@ -35,5 +35,9 @@ bridgefill/
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q --ignore=tests/test_main_window.py --ignore=tests/test_browser_behavior.py --ignore=tests/test_filler.py --ignore=tests/test_login_window.py --ignore=tests/test_scan_window.py
+python -m pytest -q -ra
 ```
+
+- **每次推送**：GitHub Actions「完整測試（含畫面與內嵌瀏覽器）」在 Linux 跑全套（含主視窗、內嵌瀏覽器測試）；Windows 建置只跑核心測試。
+- **封裝前**：在本機執行 `完整測試.bat`，連同 `fixtures\private` 的真實橋梁資料測試一起跑（雲端沒有這些資料，會略過）。
+- 測試中開出沒人回應的對話框，20 秒後自動關閉並讓該測試失敗（`tests/conftest.py`）；單項測試最長 10 分鐘（pytest-timeout），不會整套卡住。

@@ -256,8 +256,11 @@ class RulesMixin:
                 c['sheet_url'] = res['sheet_url']
                 self.remember_setting('rules_cloud', c)
                 btn_open_cloud.setEnabled(True)
-            cloud_status.setText(f"✓ 連線成功：{res.get('title', 'Google 試算表')}（工作表「{res.get('sheet', '')}」目前 {res.get('count', 0)} 條紀錄）")
-            cloud_status.setStyleSheet('color:#1b5e20; font-weight:bold; font-size:8.5pt;')
+            from ..core.google_sync import script_version_warning
+            warn = script_version_warning(res, 'RulesCode.gs')
+            cloud_status.setText(f"✓ 連線成功：{res.get('title', 'Google 試算表')}（工作表「{res.get('sheet', '')}」目前 {res.get('count', 0)} 條紀錄）"
+                                 + (f'\n⚠ {warn}' if warn else ''))
+            cloud_status.setStyleSheet(('color:#b45309;' if warn else 'color:#1b5e20;') + ' font-weight:bold; font-size:8.5pt;')
 
         def open_cloud_sheet():
             url = str(self.rules_cloud_config().get('sheet_url') or '').strip()

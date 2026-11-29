@@ -397,7 +397,7 @@ class Sources:
     new_bridge: bool = False             # 沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫 NEW_BRIDGE_TEXT
     special_note: str = ''               # 下橋路徑補充備註 → 同步寫入「其他檢測特殊情形」
     custom_values: dict = field(default_factory=dict)   # ⑤ 區塊二自訂欄位：{表頭名稱: 填寫值}
-    current_only: bool = False           # 只寫本期資料（Google 總表）：不核對系統資料、不寫前期觀測劣化、前期淨高與維修紀錄
+    current_only: bool = False           # Google 總表：只寫本期資料與基本資料核對，不寫前期觀測劣化、前期淨高與維修紀錄
 
 
 def build(sources):
@@ -412,9 +412,9 @@ def build(sources):
         return system, {}, []
     values = {}
     if sources.current_only:
-        # Google 總表由程式產生的 Excel 導入，前期與基本資料已建立（導入後綠底、附註機碼不會保留，無法再判斷鎖定），
-        # 所以只寫本期欄位，前期與系統資料欄完全不動（2026-11-28 使用者）
-        system = {}
+        # Google 總表由程式產生的 Excel 導入，前期已建立（導入後綠底、附註機碼不會保留，無法再判斷鎖定）：不寫前期欄位。
+        # 基本資料仍重新核對（例：護欄重建後欄杆高度改變）：空白才填、不同標橘底加附註，不覆寫；橋面板厚不重讀
+        system = {k: v for k, v in system.items() if k != 'deck'}
     else:
         prior = {b: NEW_BRIDGE_TEXT for b in (1, 2, 3)} if sources.new_bridge else defect_lines(sources.prior_items)
         for bucket in (1, 2, 3):

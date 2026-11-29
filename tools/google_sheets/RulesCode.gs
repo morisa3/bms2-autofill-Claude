@@ -11,6 +11,10 @@
  * 5. 複製「網頁應用程式網址」與金鑰，貼進填報助手「其他功能 → ⚙ 設定 → 規則表（劣化說明與維修單價）…」即可。
  */
 
+// 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
+const SCRIPT_VERSION = '5.1.0';
+
+
 const SECRET_TOKEN = '請改成你的自訂金鑰';
 const RULES_SHEET = '新增規則清單';
 const COLOR_PENDING = '#fff2cc'; // 待審核黃底
@@ -73,6 +77,7 @@ function handlePing() {
   const count = Math.max(0, sheet.getLastRow() - 1);
   return {
     ok: true,
+    version: SCRIPT_VERSION,
     title: ss.getName(),
     sheet: sheet.getName(),
     count: count,

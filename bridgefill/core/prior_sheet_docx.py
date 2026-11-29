@@ -1,0 +1,505 @@
+"""前期資料 Word（.docx）與 PDF 輸出：純黑白、標題加粗、標楷體、自動重複表頭、禁止列跨頁、頁首橋名與頁尾頁碼。
+
+PDF 由產生的 Word 檔轉出：Windows 用 Microsoft Word（PowerShell 呼叫 Word 另存 PDF），
+沒有 Word 時改用 LibreOffice（soffice --headless）；兩者都沒有時丟出 PdfConvertError。
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from docx import Document
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
+
+from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header
+
+
+class PdfConvertError(RuntimeError):
+    """Word 檔無法轉成 PDF（沒有 Word／LibreOffice 或轉檔失敗）。"""
+
+
+# ---------------------------------------------------------------- Word (.docx) 優化輸出（純黑白、標題加粗）
+
+_FONT_NAME = '標楷體'
+_BORDER_HEX = '000000'
+_BLACK = RGBColor(0x00, 0x00, 0x00)
+
+
+def _set_cell_margins(cell, top=35, bottom=35, left=65, right=65):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = tcPr.find(qn('w:tcMar'))
+    if tcMar is None:
+        tcMar = OxmlElement('w:tcMar')
+        tcPr.append(tcMar)
+    for side, val in (('top', top), ('bottom', bottom), ('left', left), ('right', right)):
+        node = tcMar.find(qn(f'w:{side}'))
+        if node is None:
+            node = OxmlElement(f'w:{side}')
+            tcMar.append(node)
+        node.set(qn('w:w'), str(val))
+        node.set(qn('w:type'), 'dxa')
+
+
+def _set_table_borders(table, color=_BORDER_HEX, sz='4', outer_sz='8'):
+    tblPr = table._tbl.tblPr
+    borders = tblPr.find(qn('w:tblBorders'))
+    if borders is not None:
+        tblPr.remove(borders)
+    borders = OxmlElement('w:tblBorders')
+    for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        el = OxmlElement(f'w:{edge}')
+        el.set(qn('w:val'), 'single')
+        el.set(qn('w:sz'), outer_sz if edge in ('top', 'left', 'bottom', 'right') else sz)
+        el.set(qn('w:space'), '0')
+        el.set(qn('w:color'), color)
+        borders.append(el)
+    tblPr.append(borders)
+
+
+def _set_table_fixed_layout(table, widths_cm: list[float]):
+    tblPr = table._tbl.tblPr
+    layout = tblPr.find(qn('w:tblLayout'))
+    if layout is None:
+        layout = OxmlElement('w:tblLayout')
+        tblPr.append(layout)
+    layout.set(qn('w:type'), 'fixed')
+    total_twips = sum(round(w * 567) for w in widths_cm)
+    tblW = tblPr.find(qn('w:tblW'))
+    if tblW is None:
+        tblW = OxmlElement('w:tblW')
+        tblPr.append(tblW)
+    tblW.set(qn('w:w'), str(total_twips))
+    tblW.set(qn('w:type'), 'dxa')
+
+
+def _set_row_cant_split(row):
+    trPr = row._tr.get_or_add_trPr()
+    if trPr.find(qn('w:cantSplit')) is None:
+        trPr.append(OxmlElement('w:cantSplit'))
+
+
+def _set_row_header(row):
+    trPr = row._tr.get_or_add_trPr()
+    if trPr.find(qn('w:tblHeader')) is None:
+        trPr.append(OxmlElement('w:tblHeader'))
+
+
+def _set_run_font(run, size_pt: float = 9.0, bold: bool = False, color: RGBColor | None = None):
+    run.font.name = _FONT_NAME
+    run.font.size = Pt(size_pt)
+    run.bold = bold
+    if color is not None:
+        run.font.color.rgb = color
+    rPr = run._r.get_or_add_rPr()
+    rFonts = rPr.find(qn('w:rFonts'))
+    if rFonts is None:
+        rFonts = OxmlElement('w:rFonts')
+        rPr.insert(0, rFonts)
+    for attr in ('ascii', 'hAnsi', 'eastAsia', 'cs'):
+        rFonts.set(qn(f'w:{attr}'), _FONT_NAME)
+
+
+def _write_cell(cell, text: str, size_pt: float = 8.5, bold: bool = False,
+                align=WD_ALIGN_PARAGRAPH.LEFT, keep_next: bool = False):
+    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    _set_cell_margins(cell)
+    p = cell.paragraphs[0]
+    p.alignment = align
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.08
+    if keep_next:
+        p.paragraph_format.keep_with_next = True
+    run = p.add_run(str(text or ''))
+    _set_run_font(run, size_pt=size_pt, bold=bold, color=_BLACK)
+    return p
+
+
+def _add_page_field(paragraph, field_name: str, size_pt: float = 8.0):
+    r1 = paragraph.add_run()
+    _set_run_font(r1, size_pt=size_pt, color=_BLACK)
+    fld1 = OxmlElement('w:fldChar')
+    fld1.set(qn('w:fldCharType'), 'begin')
+    r1._r.append(fld1)
+
+    r2 = paragraph.add_run()
+    _set_run_font(r2, size_pt=size_pt, color=_BLACK)
+    instr = OxmlElement('w:instrText')
+    instr.set(qn('xml:space'), 'preserve')
+    instr.text = f' {field_name} '
+    r2._r.append(instr)
+
+    r3 = paragraph.add_run()
+    _set_run_font(r3, size_pt=size_pt, color=_BLACK)
+    fld2 = OxmlElement('w:fldChar')
+    fld2.set(qn('w:fldCharType'), 'end')
+    r3._r.append(fld2)
+
+
+def _add_zone_heading(doc: Document, text: str):
+    """分跨主區段標題（純黑白外框＋加粗，不填底色）。"""
+    tbl = doc.add_table(rows=1, cols=1)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_fixed_layout(tbl, [18.6])
+    _set_table_borders(tbl, color=_BORDER_HEX, sz='6', outer_sz='10')
+    cell = tbl.cell(0, 0)
+    cell.width = Cm(18.6)
+    _set_row_cant_split(tbl.rows[0])
+    p = _write_cell(cell, text, size_pt=11.0, bold=True, align=WD_ALIGN_PARAGRAPH.LEFT, keep_next=True)
+    p.paragraph_format.space_before = Pt(2)
+    p.paragraph_format.space_after = Pt(2)
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_before = Pt(0)
+    sp.paragraph_format.space_after = Pt(2)
+    sp.paragraph_format.line_spacing = Pt(2)
+    sp.paragraph_format.keep_with_next = True
+
+
+def _add_group_heading(doc: Document, text: str):
+    """上下構小標題（純黑加粗、不斷頁，不填底色）。"""
+    p = doc.add_paragraph()
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(2)
+    p.paragraph_format.keep_with_next = True
+    r = p.add_run(text)
+    _set_run_font(r, size_pt=10.0, bold=True, color=_BLACK)
+
+
+def _add_header_table(doc: Document, plan: PriorSheetPlan):
+    """精簡優化版橋梁基本資訊表（純黑白、標題加粗；不輸出檢測人員與開始／結束照片）。"""
+    h = plan.header
+    # 8 欄合計 18.6 cm（含最下方「下橋路徑」與「輔助設備」列）
+    widths = [2.3, 2.35, 2.2, 2.45, 2.1, 2.55, 2.1, 2.55]
+    tbl = doc.add_table(rows=11, cols=8)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_fixed_layout(tbl, widths)
+    _set_table_borders(tbl, color=_BORDER_HEX, sz='4', outer_sz='10')
+
+    def put(r, c1, c2, text, is_label=False, bold=False, align=WD_ALIGN_PARAGRAPH.LEFT):
+        cell = tbl.cell(r, c1)
+        if c2 > c1:
+            cell = cell.merge(tbl.cell(r, c2))
+        cell.width = Cm(sum(widths[c1:c2 + 1]))
+        _write_cell(
+            cell, text, size_pt=8.5,
+            bold=(is_label or bold),
+            align=WD_ALIGN_PARAGRAPH.CENTER if is_label else align,
+        )
+
+    for row in tbl.rows:
+        _set_row_cant_split(row)
+
+    # Row 0: 橋梁名稱 | 橋梁編號
+    put(0, 0, 0, '橋梁名稱', is_label=True)
+    put(0, 1, 5, h['橋梁名稱'], bold=True)
+    put(0, 6, 6, '橋梁編號', is_label=True)
+    put(0, 7, 7, h['橋梁編號'])
+
+    # Row 1: 管理機關 | 轄下機關 | 竣工年月
+    put(1, 0, 0, '管理機關', is_label=True)
+    put(1, 1, 2, h['管理機關'])
+    put(1, 3, 3, '轄下機關', is_label=True)
+    put(1, 4, 5, h['轄下機關'])
+    put(1, 6, 6, '竣工年月', is_label=True)
+    put(1, 7, 7, h['竣工年月'])
+
+    # Row 2: 所在縣市 | 所在鄉區 | 參考地標
+    put(2, 0, 0, '所在縣市', is_label=True)
+    put(2, 1, 1, h['所在縣市'])
+    put(2, 2, 2, '所在鄉區', is_label=True)
+    put(2, 3, 3, h['所在鄉區'])
+    put(2, 4, 4, '參考地標', is_label=True)
+    put(2, 5, 7, h['參考地標'])
+
+    # Row 3: 道路等級 | 路線 | 里程樁號
+    put(3, 0, 0, '道路等級', is_label=True)
+    put(3, 1, 1, h['道路等級'])
+    put(3, 2, 2, '路線', is_label=True)
+    put(3, 3, 3, h['路線'])
+    put(3, 4, 4, '里程樁號', is_label=True)
+    put(3, 5, 7, h['里程樁號'])
+
+    # Row 4: 橋梁總長 | 橋梁淨寬 | 總橋孔數 | 結構型式
+    put(4, 0, 0, '橋梁總長', is_label=True)
+    put(4, 1, 1, h['橋梁總長'])
+    put(4, 2, 2, '橋梁淨寬', is_label=True)
+    put(4, 3, 3, h['橋梁淨寬'])
+    put(4, 4, 4, '總橋孔數', is_label=True)
+    put(4, 5, 5, h['總橋孔數'] or (str(plan.span_count) if plan.span_count else ''))
+    put(4, 6, 6, '結構型式', is_label=True)
+    put(4, 7, 7, h['結構型式'])
+
+    # Row 5: 檢測日期 | 檢測單位 | 單位主管（不輸出檢測人員）
+    put(5, 0, 0, '檢測日期', is_label=True)
+    put(5, 1, 1, h['檢測日期'])
+    put(5, 2, 2, '檢測單位', is_label=True)
+    put(5, 3, 5, h['檢測單位'])
+    put(5, 6, 6, '單位主管', is_label=True)
+    put(5, 7, 7, h['單位主管'])
+
+    # Row 6: 檢測員意見
+    put(6, 0, 0, '檢測員意見', is_label=True)
+    put(6, 1, 7, h['檢測員意見'])
+
+    # Row 7: 近端定義
+    put(7, 0, 0, '近端定義', is_label=True)
+    put(7, 1, 7, h['近端定義'])
+
+    # Row 8: 是否疑似鹽害橋梁 | 有無沖刷現象 | 沖刷位置/備註
+    put(8, 0, 0, '是否疑似鹽害', is_label=True)
+    put(8, 1, 1, h['是否疑似鹽害橋梁'])
+    put(8, 2, 2, '有無沖刷現象', is_label=True)
+    put(8, 3, 3, h['有無沖刷現象'])
+    put(8, 4, 4, '沖刷位置/備註', is_label=True)
+    put(8, 5, 7, h['沖刷位置/備註'])
+
+    # Row 9: 橋下有無堆放雜物
+    put(9, 0, 0, '橋下堆放雜物', is_label=True)
+    put(9, 1, 7, h['橋下有無堆放雜物'])
+
+    # Row 10: 下橋路徑 | 輔助設備（放在基本資料下方，供現場檢測人員攜帶參考）
+    put(10, 0, 0, '下橋路徑', is_label=True)
+    put(10, 1, 4, h['下橋路徑'])
+    put(10, 5, 5, '輔助設備', is_label=True)
+    put(10, 6, 7, h['輔助設備'])
+
+
+def _component_col_widths(id_count: int, include_check_col: bool) -> list[float]:
+    """回傳總寬度精準為 18.6 cm 的各欄寬度。"""
+    check_w = 1.35 if include_check_col else 0.0
+    if id_count == 1:
+        base = [1.75, 0.52, 0.52, 0.52, 0.52, 3.15, 4.05, 1.02, 1.25, 5.30]
+    elif id_count == 2:
+        base = [1.45, 1.30, 0.50, 0.50, 0.50, 0.50, 2.95, 3.80, 1.00, 1.22, 4.88]
+    else:
+        base = [1.10, 1.15, 1.35, 0.48, 0.48, 0.48, 0.48, 2.75, 3.55, 0.95, 1.18, 4.65]
+    if include_check_col:
+        # 從維修工法與備註均勻騰出核對欄寬度
+        base[-4] = round(base[-4] - 0.55, 2)
+        base[-1] = round(base[-1] - 0.80, 2)
+        base.append(check_w)
+    return base
+
+
+def _add_component_table(doc: Document, block: ComponentBlock, include_check_col: bool = False):
+    id_cols = block.id_columns or ['位置']
+    id_count = len(id_cols)
+    widths = _component_col_widths(id_count, include_check_col)
+    headers = [_short_col_header(c) for c in id_cols] + ['D', 'E', 'R', 'U', '劣化類型', '維修工法', '數量', '單位', '備註']
+    if include_check_col:
+        headers.append('現場核對')
+
+    total_cols = len(headers)
+    tbl = doc.add_table(rows=2 + len(block.entries), cols=total_cols)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_fixed_layout(tbl, widths)
+    _set_table_borders(tbl, color=_BORDER_HEX, sz='4', outer_sz='8')
+
+    # Row 0: 檢測項目 | 構件名稱（含缺失數摘要）
+    _set_row_cant_split(tbl.rows[0])
+    _set_row_header(tbl.rows[0])
+    defect_cnt = sum(1 for e in block.entries if e.is_defect)
+    badge = f'（缺失 {defect_cnt} 筆）' if defect_cnt else '（無缺失）'
+
+    label_span = min(2, id_count)
+    c_lbl = tbl.cell(0, 0)
+    if label_span > 1:
+        c_lbl = c_lbl.merge(tbl.cell(0, label_span - 1))
+    c_lbl.width = Cm(sum(widths[:label_span]))
+    _write_cell(c_lbl, '檢測項目', size_pt=8.8, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, keep_next=True)
+
+    c_name = tbl.cell(0, label_span).merge(tbl.cell(0, total_cols - 1))
+    c_name.width = Cm(sum(widths[label_span:]))
+    _write_cell(c_name, f'{block.display_name}  {badge}', size_pt=9.2, bold=True,
+                align=WD_ALIGN_PARAGRAPH.LEFT, keep_next=True)
+
+    # Row 1: 欄位表頭（跨頁自動重複、加粗無底色）
+    _set_row_cant_split(tbl.rows[1])
+    _set_row_header(tbl.rows[1])
+    for idx, htxt in enumerate(headers):
+        cell = tbl.cell(1, idx)
+        cell.width = Cm(widths[idx])
+        _write_cell(cell, htxt, size_pt=8.4, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, keep_next=True)
+
+    # Data rows（純黑文字、無底色）
+    for r_idx, entry in enumerate(block.entries, start=2):
+        row_obj = tbl.rows[r_idx]
+        _set_row_cant_split(row_obj)
+        row_vals = [str(entry.columns.get(c) or '').strip() for c in id_cols] + [
+            entry.d, entry.e, entry.r, entry.u,
+            entry.deterioration, entry.method, entry.amount, entry.unit, entry.remark,
+        ]
+        if include_check_col:
+            row_vals.append('□ 維持\n□ 異動' if entry.is_defect else '□ 正常')
+
+        for c_idx, val in enumerate(row_vals):
+            cell = tbl.cell(r_idx, c_idx)
+            cell.width = Cm(widths[c_idx])
+            is_deru_col = id_count <= c_idx < id_count + 4
+            is_num_col = c_idx in (id_count + 6, id_count + 7)
+            is_id_col = c_idx < id_count
+            is_check = include_check_col and c_idx == total_cols - 1
+
+            align = WD_ALIGN_PARAGRAPH.CENTER if (is_deru_col or is_num_col or is_id_col or is_check) else WD_ALIGN_PARAGRAPH.LEFT
+            _write_cell(cell, val, size_pt=8.2 if not is_check else 7.5, bold=False, align=align)
+
+    # 表格下方留微距避免跟下張表黏合
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_before = Pt(0)
+    sp.paragraph_format.space_after = Pt(4)
+    sp.paragraph_format.line_spacing = Pt(2)
+
+
+def _render_plan_into_doc(doc: Document, plan: PriorSheetPlan, include_check_col: bool = False):
+    mode_tag = '分跨' if plan.mode == 'span' else '不分跨'
+    span_tag = f'多跨・{plan.span_count} 跨' if plan.is_multi_span else '單跨'
+
+    title_p = doc.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title_p.paragraph_format.space_before = Pt(0)
+    title_p.paragraph_format.space_after = Pt(2)
+    title_p.paragraph_format.keep_with_next = True
+    r_title = title_p.add_run(f'橋梁定期檢測前期資料表（{mode_tag}）')
+    _set_run_font(r_title, size_pt=14, bold=True, color=_BLACK)
+
+    sub_p = doc.add_paragraph()
+    sub_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    sub_p.paragraph_format.space_before = Pt(0)
+    sub_p.paragraph_format.space_after = Pt(5)
+    sub_p.paragraph_format.keep_with_next = True
+    sub_txt = f'{plan.bridge_name}｜前期檢測日期：{plan.prior_date or "未記錄"}｜{span_tag}｜缺失共 {plan.total_defects} 筆'
+    r_sub = sub_p.add_run(sub_txt)
+    _set_run_font(r_sub, size_pt=8.8, bold=False, color=_BLACK)
+
+    _add_header_table(doc, plan)
+
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_before = Pt(0)
+    sp.paragraph_format.space_after = Pt(5)
+    sp.paragraph_format.line_spacing = Pt(3)
+
+    if not plan.zones:
+        empty_p = doc.add_paragraph()
+        r = empty_p.add_run('（前期無符合條件之構件／劣化資料）')
+        _set_run_font(r, size_pt=9.5, color=_BLACK)
+        return
+
+    for zone in plan.zones:
+        if zone.title:
+            _add_zone_heading(doc, f'■  {zone.title}')
+        for grp in zone.groups:
+            _add_group_heading(doc, grp.title)
+            for block in grp.blocks:
+                _add_component_table(doc, block, include_check_col=include_check_col)
+
+
+def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
+                      include_check_col: bool = False) -> Path:
+    """輸出優化版前期資料 Word 檔（.docx），支援單座或多座合併（每座自動換頁）。"""
+    plan_list = [plans] if isinstance(plans, PriorSheetPlan) else list(plans)
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    doc = Document()
+    # 全文件基礎字型
+    normal_style = doc.styles['Normal']
+    normal_style.font.name = _FONT_NAME
+    normal_style.font.size = Pt(9)
+    normal_style.element.get_or_add_rPr().get_or_add_rFonts().set(qn('w:eastAsia'), _FONT_NAME)
+
+    section = doc.sections[0]
+    section.page_width = Cm(21.0)
+    section.page_height = Cm(29.7)
+    section.top_margin = Cm(1.2)
+    section.bottom_margin = Cm(1.2)
+    section.left_margin = Cm(1.2)
+    section.right_margin = Cm(1.2)
+    section.header_distance = Cm(0.6)
+    section.footer_distance = Cm(0.6)
+
+    # 頁首與頁尾（頁碼）
+    hdr = section.header.paragraphs[0]
+    hdr.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    if len(plan_list) == 1:
+        p0 = plan_list[0]
+        mode_tag = '分跨' if p0.mode == 'span' else '不分跨'
+        hdr_text = f'{p0.bridge_name}｜前期檢測資料（{p0.prior_date or "未記錄"}・{mode_tag}）'
+    else:
+        mode_tag = '分跨' if plan_list[0].mode == 'span' else '不分跨'
+        hdr_text = f'橋梁定期檢測前期資料彙整（共 {len(plan_list)} 座・{mode_tag}）'
+    _set_run_font(hdr.add_run(hdr_text), size_pt=8.0, color=_BLACK)
+
+    ftr = section.footer.paragraphs[0]
+    ftr.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_run_font(ftr.add_run('第 '), size_pt=8.0, color=_BLACK)
+    _add_page_field(ftr, 'PAGE', size_pt=8.0)
+    _set_run_font(ftr.add_run(' 頁 ／ 共 '), size_pt=8.0, color=_BLACK)
+    _add_page_field(ftr, 'NUMPAGES', size_pt=8.0)
+    _set_run_font(ftr.add_run(' 頁'), size_pt=8.0, color=_BLACK)
+
+    for idx, plan in enumerate(plan_list):
+        if idx > 0:
+            doc.add_page_break()
+        _render_plan_into_doc(doc, plan, include_check_col=include_check_col)
+
+    doc.save(str(out))
+    return out
+
+
+def _word_to_pdf(docx: Path, pdf: Path, timeout: int) -> bool:
+    """Windows：以 Microsoft Word 另存 PDF（格式代碼 17）。沒有 Word 回傳 False。"""
+    if sys.platform != 'win32':
+        return False
+    script = ("$ErrorActionPreference='Stop';$w=New-Object -ComObject Word.Application;$w.Visible=$false;"
+              "try{$d=$w.Documents.Open($env:BF_DOCX,$false,$true);$d.SaveAs([ref]$env:BF_PDF,[ref]17);$d.Close($false)}"
+              "finally{$w.Quit()}")
+    env = dict(__import__('os').environ, BF_DOCX=str(docx), BF_PDF=str(pdf))
+    try:
+        done = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], env=env,
+                              capture_output=True, timeout=timeout, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 and pdf.is_file()
+
+
+def _libreoffice_to_pdf(docx: Path, pdf: Path, timeout: int) -> bool:
+    office = shutil.which('soffice') or shutil.which('libreoffice')
+    if not office:
+        return False
+    try:
+        subprocess.run([office, '--headless', '--convert-to', 'pdf', '--outdir', str(pdf.parent), str(docx)],
+                       capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    made = pdf.parent / (docx.stem + '.pdf')
+    if made.is_file() and made != pdf:
+        made.replace(pdf)
+    return pdf.is_file()
+
+
+CONVERTERS = [_word_to_pdf, _libreoffice_to_pdf]   # 依序嘗試；測試可替換
+
+
+def convert_docx_to_pdf(docx: str | Path, pdf: str | Path, timeout: int = 180) -> Path:
+    docx, pdf = Path(docx), Path(pdf)
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    for convert in CONVERTERS:
+        if convert(docx, pdf, timeout):
+            return pdf
+    raise PdfConvertError('無法轉成 PDF：這台電腦沒有 Microsoft Word 或 LibreOffice（請改輸出 Word 檔，再用 Word 另存 PDF）')
+
+
+def export_prior_pdf(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
+                     include_check_col: bool = False) -> Path:
+    """輸出前期資料 PDF：先產生同版面的 Word 檔（暫存），再轉成 PDF。"""
+    out = Path(path)
+    with tempfile.TemporaryDirectory() as folder:
+        docx = export_prior_docx(plans, Path(folder) / (out.stem + '.docx'), include_check_col=include_check_col)
+        return convert_docx_to_pdf(docx, out)
