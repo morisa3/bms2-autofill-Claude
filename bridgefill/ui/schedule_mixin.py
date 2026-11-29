@@ -18,8 +18,9 @@ from ..core.scheduler import (
 )
 from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspection, previous_inspection
 from ..site.scan import Stopped, history_url, inventory_id
+from ..site.session import LOGIN_URL
 from . import theme
-from .fetcher import FetchError
+from .fetcher import FetchError, SessionExpiredError
 from .ui_constants import BridgeChoice, KEEP_ALIVE_SECONDS, SEARCH_URL, is_bridge_id, split_names
 
 
@@ -89,6 +90,7 @@ class ScheduleMixin:
             return {}
         results = {}
         self.log(f"開始{'排程' if unattended else '多橋'}掃描：{'、'.join(names)}")
+        paused = False
         for number, name in enumerate(names, 1):
             if self.stop_requested:
                 results[name] = '已停止'
@@ -97,6 +99,10 @@ class ScheduleMixin:
             self.set_busy(True)
             try:
                 bridge = self.find_bridge(name, unattended)
+            except SessionExpiredError as error:
+                self.pause_for_session_expired('batch_names', remaining=names[number - 1:], context=f'多橋掃描（剩餘 {len(names) - number + 1} 座）')
+                paused = True
+                break
             except (FetchError, PermissionError, ValueError) as error:
                 self.log(f'多橋掃描：{name}：{error}')
                 results[name] = f'失敗：{error}'
@@ -107,9 +113,16 @@ class ScheduleMixin:
                 results[name] = '已取消'
                 continue
             self.agency, self.place = bridge.agency or '', bridge.place or ''
-            outcome = self.process_bridge(bridge, show=False)
+            try:
+                outcome = self.process_bridge(bridge, show=False)
+            except SessionExpiredError:
+                self.pause_for_session_expired('batch_names', remaining=names[number - 1:], context=f'多橋掃描（剩餘 {len(names) - number + 1} 座）')
+                paused = True
+                break
             results[name] = {'scanned': '已掃描', 'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
                              'failed': '失敗（見紀錄）'}[outcome]
+        if paused:
+            return results
         summary = '、'.join(f'{k}：{v}' for k, v in results.items())
         self.log(f'多橋掃描完成：{summary}')
         self.statusBar().showMessage('多橋掃描完成', 8000)
@@ -194,6 +207,7 @@ class ScheduleMixin:
         search.setClearButtonEnabled(True)
         only_undone = QCheckBox('只顯示尚未完成')
         only_undone.setChecked(not single)  # 排程預設只看未完成；單選照片／下橋路徑預設看全部橋梁
+        only_undone.setToolTip('自動隱藏程式已完成、同事已手動填寫（橋名綠底／本期淨高／新增劣化）與已拆除／已損毀／待移交等免檢橋梁')
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
         filter_row.addWidget(QLabel('鄉鎮工作表'))
@@ -228,7 +242,7 @@ class ScheduleMixin:
             table.setColumnWidth(0, 94)
             table.setColumnWidth(2, 72)
             table.setColumnWidth(3, 108)
-            table.setColumnWidth(4, 88)
+            table.setColumnWidth(4, 104)
         else:
             hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
             hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -240,7 +254,7 @@ class ScheduleMixin:
             table.setColumnWidth(1, 94)
             table.setColumnWidth(3, 72)
             table.setColumnWidth(4, 108)
-            table.setColumnWidth(5, 88)
+            table.setColumnWidth(5, 104)
 
         checked_keys = set()
         visible_entries = []
@@ -292,7 +306,7 @@ class ScheduleMixin:
             for entry in state['bridges']:
                 if sel_sheet and entry['sheet'] != sel_sheet:
                     continue
-                if undone_only and entry['done']:
+                if undone_only and (entry.get('done') or entry.get('exempt')):
                     continue
                 town_text = entry.get('township') or display_township(entry['sheet'])
                 if kw and kw not in entry['name'].lower() and kw not in entry['inventory_id'].lower() \
@@ -324,9 +338,28 @@ class ScheduleMixin:
                 id_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if not entry['inventory_id']:
                     id_it.setForeground(QColor('#94a3b8'))
-                status_it = QTableWidgetItem('✓ 已完成' if entry['done'] else '未完成')
+                if entry.get('exempt'):
+                    ex_label = entry.get('exempt_reason') or '免檢'
+                    status_it = QTableWidgetItem(f'⊘ {ex_label}')
+                    status_it.setForeground(QColor('#9ca3af'))
+                    status_it.setToolTip(f'免檢／異動橋梁（{ex_label}）')
+                elif entry.get('done_kind') == 'manual':
+                    status_it = QTableWidgetItem('✓ 同事已填')
+                    status_it.setForeground(QColor('#0f766e'))
+                    reason = entry.get('done_reason') or '已有本期資料'
+                    status_it.setToolTip(f'同事手動填寫完成（判定依據：{reason}）')
+                elif entry.get('done'):
+                    status_it = QTableWidgetItem('✓ 已完成')
+                    status_it.setForeground(QColor('#1b5e20'))
+                    status_it.setToolTip('程式已同步完成（「系統填寫完成」已有日期）')
+                elif entry.get('access_path'):
+                    status_it = QTableWidgetItem('已外業待填')
+                    status_it.setForeground(QColor('#b45309'))
+                    status_it.setToolTip(f"已填下橋路徑：{entry['access_path']}（尚未完成系統填報）")
+                else:
+                    status_it = QTableWidgetItem('未完成')
+                    status_it.setForeground(QColor('#64748b'))
                 status_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                status_it.setForeground(QColor('#1b5e20') if entry['done'] else QColor('#64748b'))
                 table.setItem(r, c0, town_it)
                 table.setItem(r, c0 + 1, name_it)
                 table.setItem(r, c0 + 2, spans_it)
@@ -465,6 +498,7 @@ class ScheduleMixin:
         self.log(f"開始依總表掃描（{len(entries)} 座）：{'、'.join(labels)}")
         self.stop_requested = False
         prev_sheet = self.list_sheet
+        paused = False
         try:
             for number, entry in enumerate(entries, 1):
                 name = str(entry.get('name') or entry.get('inventory_id') or '').strip()
@@ -478,6 +512,10 @@ class ScheduleMixin:
                 self.set_busy(True)
                 try:
                     bridge = self.find_bridge(name, unattended=unattended, inventory_id=inv, township=sheet)
+                except SessionExpiredError:
+                    self.pause_for_session_expired('batch_entries', remaining=entries[number - 1:], context=f'依總表掃描（剩餘 {len(entries) - number + 1} 座）')
+                    paused = True
+                    break
                 except (FetchError, PermissionError, ValueError) as error:
                     self.log(f'依總表掃描：{name}：{error}')
                     results[name] = f'失敗：{error}'
@@ -488,7 +526,12 @@ class ScheduleMixin:
                     results[name] = '已取消'
                     continue
                 self.agency, self.place = bridge.agency or '', bridge.place or ''
-                outcome = self.process_bridge(bridge, show=False, sheet=sheet or None)
+                try:
+                    outcome = self.process_bridge(bridge, show=False, sheet=sheet or None)
+                except SessionExpiredError:
+                    self.pause_for_session_expired('batch_entries', remaining=entries[number - 1:], context=f'依總表掃描（剩餘 {len(entries) - number + 1} 座）')
+                    paused = True
+                    break
                 results[bridge.name or name] = {
                     'scanned': '已掃描',
                     'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
@@ -496,6 +539,8 @@ class ScheduleMixin:
                 }[outcome]
         finally:
             self.list_sheet = prev_sheet
+        if paused:
+            return results
         summary = '、'.join(f'{k}：{v}' for k, v in results.items())
         self.log(f'依總表掃描完成：{summary}')
         self.statusBar().showMessage('依總表掃描完成', 8000)
@@ -1030,9 +1075,32 @@ class ScheduleMixin:
         self.log(f"加入排程：{target.toString('MM/dd HH:mm')} 掃描 {'、'.join(names)}")
         return True
 
+    def pause_for_session_expired(self, kind, remaining=None, context=''):
+        """批次或監看中途偵測到 BMS2 登入逾時：立刻暫停不將剩餘橋梁標記為失敗，保留續跑清單並自動載入登入頁。"""
+        self._paused_session = {'kind': kind, 'remaining': list(remaining or []), 'context': context}
+        if kind == 'watch':
+            self.watch_queue.enabled = False
+        self.log(f'⚠ BMS2 網站登入已逾時，已暫停{context or "批次作業"}（保留未完成項目，請重新登入後按「繼續剩餘排程」）')
+        if hasattr(self, 'show_site'):
+            self.show_site(True)
+        if hasattr(self, 'view'):
+            self.view.open(LOGIN_URL)
+        self.run_schedule_now_btn.setText('▶ 重新登入後繼續剩餘排程')
+        self.run_schedule_now_btn.setVisible(True)
+        self.schedule_label.setText(f'⚠ 網站已登出，已暫停{context or "排程"}（請在左側重新登入後按右側繼續）')
+        self.statusBar().showMessage('⚠ BMS2 網站已登出：已暫停排程並開啟登入頁，登入後請按右側「繼續剩餘排程」', 15000)
+        theme.show_toast(self, '⚠ BMS2 登入逾時：已暫停排程，請重新登入後按右下繼續', kind='warn', ms=5000)
+
     def update_schedule_label(self):
+        paused = getattr(self, '_paused_session', None)
         watch_pending = self.watch_queue.pending_items()
         has_active = bool(self.schedules or (self.watch_queue.enabled and watch_pending))
+        if paused:
+            self.run_schedule_now_btn.setText('▶ 重新登入後繼續剩餘排程')
+            self.run_schedule_now_btn.setVisible(True)
+            self.schedule_label.setText(f"⚠ 網站已登出，已暫停{paused.get('context') or '排程'}（重新登入後按右側繼續）")
+            return
+        self.run_schedule_now_btn.setText('▶ 立即掃描剩餘排程')
         self.run_schedule_now_btn.setVisible(bool(self.schedules or watch_pending))
         if not has_active and not self.watch_queue.items:
             self.schedule_timer.stop()
@@ -1055,6 +1123,7 @@ class ScheduleMixin:
         return [name for job in self.schedules for name in job['names']]
 
     def cancel_schedule(self):
+        self._paused_session = None
         self.schedules = []
         self.watch_queue.clear()
         self.watch_queue.enabled = False
@@ -1062,10 +1131,29 @@ class ScheduleMixin:
         self.log('已取消全部排程與監看掃描')
 
     def run_remaining_schedule_now(self):
-        """提早收工或手動觸發：立即掃描所有尚未完成的監看佇列與單次排程橋梁。"""
+        """提早收工、手動觸發，或 BMS2 登入逾時暫停後重新登入續跑剩餘排程。"""
         if self.busy:
             QMessageBox.information(self, '立即掃描剩餘排程', '程式目前正在執行其他工作，請稍候再試。')
             return
+        paused = getattr(self, '_paused_session', None)
+        if paused:
+            self._paused_session = None
+            kind = paused.get('kind')
+            remaining = paused.get('remaining') or []
+            self.update_schedule_label()
+            if kind == 'batch_entries' and remaining:
+                self.run_batch_entries(remaining, unattended=False)
+                return
+            if kind == 'batch_names' and remaining:
+                self.run_batch(remaining, unattended=True)
+                return
+            if kind == 'watch':
+                self.watch_queue.enabled = True
+                if not self.schedule_timer.isActive():
+                    self.schedule_timer.start(30 * 1000)
+                self.run_watch_pass(force_immediate=False)
+                self.update_schedule_label()
+                return
         if self.schedules:
             names = list(dict.fromkeys(name for job in self.schedules for name in job['names']))
             self.schedules = []
@@ -1105,6 +1193,9 @@ class ScheduleMixin:
                 should_scan = self.watch_queue.evaluate_probe(
                     item, has_current, defect_count=defect_count, now=datetime.now(),
                     force_immediate=force_immediate, fingerprint=fp, deru_rows=deru_rows)
+            except SessionExpiredError:
+                self.pause_for_session_expired('watch', context='監看自動輪詢')
+                break
             except BridgeChoice as error:
                 self.watch_queue.mark_ambiguous(item, str(error))
                 self.log(f'監看掃描需人工確認：{label}：{error}')
@@ -1126,6 +1217,9 @@ class ScheduleMixin:
             self.list_sheet = item.sheet or self.sheet_of(bridge)
             try:
                 ok = self.run_pipeline(html, show=False)
+            except SessionExpiredError:
+                self.pause_for_session_expired('watch', context='監看自動輪詢')
+                break
             finally:
                 self.list_sheet = prev_sheet
             if ok:
@@ -1195,16 +1289,18 @@ class ScheduleMixin:
             self.keep_alive()
 
     def keep_alive(self):
-        """讀一次網站（定期檢測查詢頁，唯讀）重設網站的閒置計時；發現已被登出就提示。"""
+        """讀一次網站（定期檢測查詢頁，唯讀）重設網站的閒置計時；發現已被登出就立即暫停排程並提示。"""
         self.last_alive = QDateTime.currentDateTime()
         try:
             self.fetcher.get(SEARCH_URL)
+        except SessionExpiredError:
+            self.pause_for_session_expired('watch', context='監看自動輪詢')
+            return False
         except (FetchError, PermissionError) as error:
             self.log(f'保持登入：讀取網站失敗：{error}')
             return False
         if '/public/public/login' in self.fetcher.page.url().toString():
-            self.log('保持登入：網站已登出，排程掃描會失敗，請在左側重新登入')
-            self.schedule_label.setText(self.schedule_label.text() + '｜⚠ 網站已登出，請重新登入')
+            self.pause_for_session_expired('watch', context='監看自動輪詢')
             return False
         self.log('保持登入：已讀取網站')
         return True

@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 from docx import Document
-from .local_files import APP_DIR
+from .local_files import APP_DIR, RULES_DIR, resolve_existing
 
 DEFAULT_SUPERVISORS={'宋昌國':['台中市政府','雲林縣政府'],'顏宏宇':['南投縣政府','苗栗縣政府']}
 SUFFIXES=['，建議持續追蹤。','，建議三年內派工修復。','，建議一年內派工修復。']
@@ -18,7 +18,7 @@ TEMPLATES=[
 
 
 def supervisors(path=None, values=None):
-    path=Path(path) if path else APP_DIR/'data'/'supervisors.json'
+    path=Path(path) if path else (RULES_DIR/'supervisors.json' if values is not None else resolve_existing(RULES_DIR/'supervisors.json', APP_DIR/'data'/'supervisors.json'))
     if values is not None:
         if not isinstance(values,dict):raise ValueError('設定須為姓名對應機關清單')
         if not values or any(not str(k).strip() or not isinstance(v,list) or not v or not all(isinstance(x,str) and x.strip() for x in v) for k,v in values.items()):

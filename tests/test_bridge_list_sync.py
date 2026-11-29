@@ -61,7 +61,7 @@ class LinesTests(unittest.TestCase):
     def test_prior_items_use_prior_and_excel_rules(self):
         """前期觀測劣化以前期為主（前期敘述、U、年份），敘述套 Excel 規則修正；已維修的不列（2026-11-24）。"""
         from bridgefill.core.editing import load_rules
-        rules = load_rules(Path(__file__).resolve().parents[1] / 'data' / '劣化說明與維修單價v3.xlsx')
+        rules = load_rules(Path(__file__).resolve().parents[1] / 'templates' / 'rules' / '劣化說明與維修單價v3.xlsx')
         rules = rules[0] if isinstance(rules, tuple) else rules
         kind = '混凝土剝落、破碎、鋼筋外露、銹蝕'
         exposed = Defect('前期', ('x', '1'), '橋台', '', '2223', kind,
@@ -132,7 +132,7 @@ class WriteTests(unittest.TestCase):
         self.assertIn('重新部署', script_version_warning({'version': '4.9'}))
         self.assertIn('沒有版本號', script_version_warning({'ok': True}, 'RulesCode.gs'))
         self.assertIn('RulesCode.gs', script_version_warning({}, 'RulesCode.gs'))
-        gs = (Path(__file__).resolve().parents[1] / 'tools' / 'google_sheets' / 'Code.gs').read_text(encoding='utf-8')
+        gs = (Path(__file__).resolve().parents[1] / 'templates' / 'scripts' / 'Code.gs').read_text(encoding='utf-8')
         self.assertIn(f"SCRIPT_VERSION = '{SCRIPT_VERSION}'", gs)                     # 程式與 Code.gs 版本一致
 
     def test_google_current_only(self):

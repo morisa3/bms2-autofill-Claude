@@ -80,8 +80,11 @@ class FillMixin:
         access_path, access_aux = access_texts if access_texts else ('', '')
         special_note = self.access_note.text().strip() if hasattr(self, 'access_note') else ''
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
+        basic_saved = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
+        cur_scan = getattr(self, 'current_scan', None) or {}
+        from ..core import bridge_list as _bl
         payload = {
-            'version': 1,
+            'version': 2,
             'exported_at': datetime.now().isoformat(timespec='seconds'),
             'bridge': bridge,
             'inventory_id': getattr(self, 'inventory', ''),
@@ -109,6 +112,12 @@ class FillMixin:
                 'rows': [{'label': k, 'value': v} for k, v in (custom_rows or [])],
             },
             'opinion': dict(export_review.opinion) if export_review is not None else {},
+            'sync_snapshot': {
+                'basic': dict(basic_saved or {}),
+                'railing': _bl.railing_height(cur_scan),
+                'photos_done': True if (hasattr(self, 'photos_done') and self.photos_done(bridge)) else None,
+                'session_done': bool(self.session_done()) if hasattr(self, 'session_done') else False,
+            },
         }
         return write_completed_output(out_path, payload)
 
@@ -605,3 +614,67 @@ class FillMixin:
 
     def same_bridge(self, bridge):
         return (self.review.bridge, self.review.current_date) == tuple(bridge)
+
+    def show_fill_changes_summary(self):
+        """② 回填網站安全網：列出本次所有已送出（DONE）項目的欄位前後對照表（掃描原值 → 寫入新值），支援一鍵複製。"""
+        from PySide6.QtWidgets import (
+            QApplication, QDialog, QDialogButtonBox, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,
+        )
+        from ..core.fill import NAMES as FILL_NAMES
+
+        done_items = [i for i in getattr(self, 'fill_items', []) if i.status == DONE]
+        if not done_items:
+            QMessageBox.information(self, '已寫入變更對照', '目前尚未有已寫入網站的項目。')
+            return
+        rows = []
+        for item in done_items:
+            comp = component_label(item.pair)
+            code = item.pair.current.code or '—'
+            changed_fields = item.changes or list(item.target)
+            for fk in changed_fields:
+                old_v = str(item.site.get(fk, '') or '').strip()
+                new_v = str(item.target.get(fk, '') or '').strip()
+                if old_v == new_v:
+                    continue
+                rows.append((comp, code, FILL_NAMES.get(fk, fk), old_v or '（空）', new_v or '（空）', item.message or '已完成'))
+        if not rows:
+            QMessageBox.information(self, '已寫入變更對照', f'共 {len(done_items)} 筆標記已完成，且網站值皆與原值相同。')
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f'已寫入網站變更對照 — {self.review.bridge}（共 {len(rows)} 個欄位變更）')
+        tbl = QTableWidget(len(rows), 6)
+        tbl.setHorizontalHeaderLabels(('構件', '編號', '欄位', '掃描原值', '已寫入新值', '結果說明'))
+        tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl.setAlternatingRowColors(True)
+        tbl.verticalHeader().setVisible(False)
+        hh = tbl.horizontalHeader()
+        for ci in (0, 1, 2):
+            hh.setSectionResizeMode(ci, QHeaderView.ResizeMode.ResizeToContents)
+        for ci in (3, 4, 5):
+            hh.setSectionResizeMode(ci, QHeaderView.ResizeMode.Stretch)
+        for r_i, tup in enumerate(rows):
+            for c_i, val in enumerate(tup):
+                it = QTableWidgetItem(val)
+                if c_i == 4:
+                    it.setForeground(QColor('#00549e'))
+                tbl.setItem(r_i, c_i, it)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        btns.button(QDialogButtonBox.StandardButton.Close).setText('關閉')
+        copy_btn = btns.addButton('複製對照清單', QDialogButtonBox.ButtonRole.ActionRole)
+
+        def copy_all():
+            txt = '\n'.join('\t'.join(r) for r in [('構件', '編號', '欄位', '掃描原值', '已寫入新值', '結果說明')] + rows)
+            QApplication.clipboard().setText(txt)
+            theme.show_toast(self, f'✓ 已複製 {len(rows)} 筆變更對照至剪貼簿', kind='info')
+
+        copy_btn.clicked.connect(copy_all)
+        btns.rejected.connect(dlg.reject)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel(f'以下為本次已成功寫入 BMS2 網站的欄位前後對照（共 {len(done_items)} 筆缺失、{len(rows)} 個欄位變更）：'))
+        lay.addWidget(tbl, 1)
+        lay.addWidget(btns)
+        dlg.resize(920, 480)
+        dlg.exec()

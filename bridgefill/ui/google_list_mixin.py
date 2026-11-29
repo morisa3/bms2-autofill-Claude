@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from ..core import bridge_list
 from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, script_version_warning, write_profiles
-from ..core.local_files import APP_DIR
+from ..core.local_files import APP_DIR, EXPORTED_LISTS_DIR, USER_DATA_DIR
 from . import theme
 from .ui_constants import roc_year_of
 
@@ -68,9 +68,14 @@ class GoogleListMixin:
         token_box.setPlaceholderText('在 Code.gs 設定的 SECRET_TOKEN 金鑰')
         sheet_url_box = QLineEdit((profiles.get(active) or {}).get('sheet_url', ''))
         sheet_url_box.setPlaceholderText('選填：Google 試算表檢視網址（測試連線會自動帶入，供「開啟總表」檢核用）')
-        status = QLabel('請先在 Google 試算表「擴充功能 → Apps Script」貼上 tools\\google_sheets\\Code.gs 並部署為網頁應用程式。\n'
+        status = QLabel('請先在 Google 試算表「擴充功能 → Apps Script」貼上 templates\\scripts\\Code.gs 並部署為網頁應用程式。\n'
                         '修改：選連線名稱後直接改網址或金鑰，按「儲存」；改名稱則輸入新名稱後儲存（舊名稱可刪除）。')
         status.setWordWrap(True)
+        missing_vault = set(self.missing_vault_tokens()) if hasattr(self, 'missing_vault_tokens') else set()
+        if active and f'Google 試算表「{active}」' in missing_vault and not token_box.text().strip():
+            status.setText(f'⚠ 「{active}」的金鑰儲存於原電腦的 Windows 認證管理員，本機尚未建立。\n'
+                           '若此程式資料夾是從其他電腦複製而來，請按「匯入…」載入團隊連線設定檔，或重新貼上金鑰後按「儲存」。')
+            status.setStyleSheet('color:#b45309;')
         test_btn = QPushButton('測試連線')
 
         def run_test():
@@ -115,10 +120,15 @@ class GoogleListMixin:
                 name_box.removeItem(name_box.findText(name))
                 show(name_box.currentText())
         def export_profiles():
-            """匯出連線設定（網址＋金鑰）給團隊：預設全部，可只匯出目前這一組。"""
+            """匯出連線設定（網址＋金鑰＋試算表檢視網址）給團隊：預設全部，可只匯出目前這一組。"""
             current = name_box.currentText().strip()
             if current and url_box.text().strip():
-                profiles[current] = {'url': url_box.text().strip(), 'token': token_box.text().strip()}
+                entry = {'url': url_box.text().strip(), 'token': token_box.text().strip()}
+                if sheet_url_box.text().strip():
+                    entry['sheet_url'] = sheet_url_box.text().strip()
+                elif (profiles.get(current) or {}).get('sheet_url'):
+                    entry['sheet_url'] = profiles[current]['sheet_url']
+                profiles[current] = entry
             if not profiles:
                 QMessageBox.information(dialog, '匯出連線設定', '還沒有任何連線設定。')
                 return
@@ -133,7 +143,7 @@ class GoogleListMixin:
                 return
             chosen = profiles if box.clickedButton() is every else {current: profiles[current]}
             target, _ = QFileDialog.getSaveFileName(dialog, '匯出 Google 試算表連線設定',
-                                                    str(APP_DIR / 'Google試算表連線設定.json'), '連線設定 (*.json)')
+                                                    str(USER_DATA_DIR / 'Google試算表連線設定.json'), '連線設定 (*.json)')
             if not target:
                 return
             write_profiles(target, chosen)
@@ -218,7 +228,7 @@ class GoogleListMixin:
         year = roc_year_of(f'{self.this_year()}-01-01')
         base = self.safe_name(self.google_active() or f'{year}年北雲林自檢橋梁總表')
         target, _ = QFileDialog.getSaveFileName(self, '匯出正式排版總表 Excel',
-                                                str(APP_DIR / f'{base}-正式排版.xlsx'), 'Excel 檔 (*.xlsx)')
+                                                str(EXPORTED_LISTS_DIR / f'{base}-正式排版.xlsx'), 'Excel 檔 (*.xlsx)')
         if not target:
             return
         self.set_busy(True)

@@ -12,15 +12,17 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.editing import load_rules_checked
-from ..core.local_files import APP_DIR
+from ..core.local_files import APP_DIR, LAYOUT_FILE, RULES_DIR, USER_DATA_DIR
 from . import theme
 
 
 class RulesMixin:
     def chosen_rules_path(self):
         """「其他功能 → 規則表」選擇的規則表（存在才用）；layout_file 尚未設定時讀不到，回傳 None。"""
+        from .ui_constants import SCAN_DIR
+        layout_path = getattr(self, 'layout_file', None) or (LAYOUT_FILE if Path(self.scan_dir) == SCAN_DIR else self.scan_dir.parent / 'layout.json')
         try:
-            path = json.loads((self.scan_dir.parent / 'layout.json').read_text(encoding='utf-8')).get('rules_path', '')
+            path = json.loads(Path(layout_path).read_text(encoding='utf-8')).get('rules_path', '')
         except (OSError, ValueError):
             return None
         return Path(path) if path and Path(path).is_file() else None
@@ -171,7 +173,11 @@ class RulesMixin:
         cloud_status = QLabel('')
         cloud_status.setWordWrap(True)
         cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
-        if cfg.get('url'):
+        missing_vault = set(self.missing_vault_tokens()) if hasattr(self, 'missing_vault_tokens') else set()
+        if cfg.get('url') and not str(cfg.get('token') or '').strip() and 'Google 規則管理表' in missing_vault:
+            cloud_status.setText('⚠ 金鑰儲存於原電腦的 Windows 認證管理員，本機尚未建立；請按「匯入連線…」或重新貼上金鑰')
+            cloud_status.setStyleSheet('color:#b45309; font-weight:bold; font-size:8.5pt;')
+        elif cfg.get('url'):
             cloud_status.setText('已設定雲端連線網址（可按「測試連線」確認或點「開啟雲端規則表」檢視）')
 
         btn_test_cloud = QPushButton('儲存並測試連線')
@@ -222,7 +228,7 @@ class RulesMixin:
             if not c.get('url'):
                 QMessageBox.information(dialog, '匯出規則雲端連線', '請先填入 Apps Script 網址再匯出。')
                 return
-            default_out = str(APP_DIR / '規則管理表連線設定.json')
+            default_out = str(USER_DATA_DIR / '規則管理表連線設定.json')
             target, _ = QFileDialog.getSaveFileName(dialog, '匯出 Google 規則管理表連線設定', default_out, 'JSON 設定檔 (*.json)')
             if not target:
                 return
@@ -234,7 +240,8 @@ class RulesMixin:
                 'sheet_url': c.get('sheet_url', ''),
             }
             try:
-                Path(target).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+                from ..core.storage import atomic_write_json
+                atomic_write_json(target, payload, indent=2, ensure_ascii=False)
             except OSError as error:
                 QMessageBox.warning(dialog, '匯出失敗', str(error))
                 return
@@ -586,7 +593,7 @@ class RulesMixin:
             refresh_overview()
 
         def pick():
-            start = str(Path(self.rules_path).parent if self.rules_path else APP_DIR / 'data')
+            start = str(Path(self.rules_path).parent if self.rules_path else RULES_DIR)
             name, _ = QFileDialog.getOpenFileName(dialog, '選擇規則表', start, 'Excel 檔 (*.xlsx)')
             if name:
                 reload(name)
@@ -598,7 +605,7 @@ class RulesMixin:
                                 if self.rules_path and Path(self.rules_path).is_file() else None)
         choose.clicked.connect(pick)
         folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(
-            str(Path(self.rules_path).parent if self.rules_path else APP_DIR / 'data'))))
+            str(Path(self.rules_path).parent if self.rules_path else RULES_DIR))))
         close_btn.clicked.connect(dialog.reject)
 
         footer = QHBoxLayout()

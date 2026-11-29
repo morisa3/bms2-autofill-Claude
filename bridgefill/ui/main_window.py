@@ -16,9 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.editing import RULES_NAME, describe, rules_file
+from ..core.local_files import ensure_directories, migrate_legacy_layout
 from ..core.opinion import STYLE_COMPACT, numbering_ok
 from ..core.review import Review, saved_sessions, site_value
-from ..core.storage import temp_root_of
+from ..core.storage import atomic_write_json, temp_root_of
 from ..site.session import LOGIN_URL
 from . import credentials, theme
 from .bridge_list_mixin import BridgeListMixin
@@ -53,6 +54,10 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.setWindowTitle(f'公路橋梁填報助手 {VERSION}')
         self.resize(1680, 960)
         self.scan_dir, self.review_dir, self.output_dir = Path(scan_dir), Path(review_dir), Path(output_dir)
+        migrated_layout = []
+        if self.scan_dir == SCAN_DIR:
+            migrated_layout = migrate_legacy_layout()
+            ensure_directories()
         self.temp_dir = temp_root_of(self.scan_dir)
         self.store_dir = Path(store_dir) if store_dir else (STORE_DIR if Path(scan_dir) == SCAN_DIR
                                                              else Path(scan_dir).parent / 'store')
@@ -79,6 +84,16 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         export_scroll = self._build_export_tab()
         self._build_work_area(export_scroll, fill)
         self._build_root(bar)
+        # 批次作業總進度條（建立總表／比對ID／批次同步時於任何分頁皆可見，閒置自動隱藏）
+        self.batch_label = QLabel('')
+        self.batch_label.setStyleSheet('color:#1e3a8a; font-weight:bold; padding-right:2px;')
+        self.batch_bar = QProgressBar()
+        self.batch_bar.setRange(0, 100)
+        self.batch_bar.setFixedWidth(150)
+        self.batch_bar.setTextVisible(True)
+        self.batch_bar.setFormat('%v/%m (%p%)')
+        self.batch_label.hide()
+        self.batch_bar.hide()
         # 讀取網頁的進度條（像一般瀏覽器）：左側網站與背景讀取都會顯示
         self.load_label = QLabel('')
         self.load_bar = QProgressBar()
@@ -87,6 +102,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.load_bar.setTextVisible(True)
         self.zoom_label = QLabel('')
         self.zoom_label.setToolTip('網頁縮放比例：依網站面板寬度自動調整（60%～100%）')
+        self.statusBar().addPermanentWidget(self.batch_label)
+        self.statusBar().addPermanentWidget(self.batch_bar)
         self.statusBar().addPermanentWidget(self.schedule_label)
         self.statusBar().addPermanentWidget(self.run_schedule_now_btn)
         self.statusBar().addPermanentWidget(self.zoom_label)
@@ -126,10 +143,15 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if saved.get('log_hidden'):
             self.log_toggle.setChecked(False)
         self.view.open(url)
+        for item in migrated_layout:
+            self.log(f'資料夾自動升級遷移：{item}')
         if self.migrated_rules:
             self.log(f'舊規則表中自動新增的 {self.migrated_rules} 條規則已搬入 {RULES_NAME}（舊檔移到 backup）')
         for problem in self.migrate_problems:
             self.log(f'⚠ 舊規則表的自動新增規則沒有搬入（請關閉 Excel 後重開程式）：{problem}')
+        from PySide6.QtCore import QTimer
+        if self.scan_dir == SCAN_DIR:
+            QTimer.singleShot(800, self.prompt_unorganized_store)
         if self.rules:
             self.log(f'規則表：{Path(self.rules_path).name}（{len(self.rules)} 條規則）')
         else:                                          # 沒讀到規則：明白提示，避免無法導入規則卻不知道
@@ -252,19 +274,29 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             return settings
 
     def write_settings(self, settings):
-        """存設定；Google 金鑰移到 Windows 認證管理員，設定檔只留網址。"""
+        """存設定；Google 金鑰移到 Windows 認證管理員，設定檔只留網址並以原子寫入防損毀。"""
         try:
             settings = credentials.stash_tokens(settings)
         except OSError as error:                       # 認證管理員寫入失敗：保留在設定檔，不讓金鑰遺失
             self.log(f'Google 金鑰存入認證管理員失敗，暫存在設定檔：{error}')
         try:
-            self.layout_file.parent.mkdir(parents=True, exist_ok=True)
-            self.layout_file.write_text(json.dumps(settings), encoding='utf-8')
+            atomic_write_json(self.layout_file, settings, indent=None, ensure_ascii=False)
         except OSError as error:
             self.log(f'設定存檔失敗：{error}')
 
+    def missing_vault_tokens(self):
+        """檢查 layout.json 是否標記金鑰在認證管理員、但這台電腦查無項目（換電腦／複製免安裝資料夾常見）。"""
+        try:
+            raw = json.loads(self.layout_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return []
+        try:
+            return credentials.find_missing_vault_tokens(raw)
+        except OSError:
+            return []
+
     def migrate_tokens(self):
-        """舊版設定檔裡的明文 Google 金鑰：有認證管理員時搬過去。"""
+        """舊版設定檔裡的明文 Google 金鑰：有認證管理員時搬過去；若換電腦遺失 Vault 金鑰則主動提醒。"""
         try:
             raw = json.loads(self.layout_file.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -272,6 +304,13 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if credentials.available() and credentials.has_plain_tokens(raw):
             self.write_settings(self.layout_ratios())
             self.log('Google 金鑰已從設定檔搬到 Windows 認證管理員')
+            return
+        missing = self.missing_vault_tokens()
+        if missing:
+            msg = ('⚠ 偵測到連線金鑰儲存於原電腦的 Windows 認證管理員，本機尚未建立（'
+                   + '、'.join(missing) + '）：若此資料夾由其他電腦複製而來，請至連線設定重新匯入連線設定檔或貼上金鑰')
+            self.log(msg)
+            self.statusBar().showMessage(msg, 15000)
 
     def remember_setting(self, key, value):
         ratios = self.layout_ratios()

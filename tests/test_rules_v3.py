@@ -22,7 +22,7 @@ from bridgefill.core.rule_add import add_rules
 from bridgefill.core.rules_v2 import price_text, read_rules
 
 ROOT = Path(__file__).resolve().parent.parent
-V3_PATH = ROOT / 'data' / '劣化說明與維修單價v3.xlsx'
+V3_PATH = ROOT / 'templates' / 'rules' / '劣化說明與維修單價v3.xlsx'
 
 
 def _defect(component, remark, det='其他損傷', unit='處', deru='2222', location=''):

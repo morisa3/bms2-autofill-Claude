@@ -79,6 +79,49 @@ def _basic_dated_name(path: Path, bridge_name: str) -> str:
     return safe(f'{stamp}-{bridge_name}-基本資料.json')
 
 
+def find_unorganized_files(store_dir, scan_dir, review_dir=None) -> list[Path]:
+    """快速檢查本機是否有尚未依『縣市政府／表中鄉鎮市』分層歸類的舊版前期、基本資料、本期或審查 JSON（純本機掃描，不連網）。"""
+    store_dir, scan_dir = Path(store_dir), Path(scan_dir)
+    temp_root = temp_root_of(scan_dir)
+    review_root = Path(review_dir) if review_dir else (temp_root / 'review')
+    found, seen = [], set()
+
+    def add(p: Path):
+        if p.is_file() and p not in seen:
+            seen.add(p)
+            found.append(p)
+
+    # 1. workspace\scan 下：標準路徑應為 {縣市政府}/{表中鄉鎮市}/{pre-brigdedata|pre-brigdeFEdata}/{檔名}（4 層）
+    if store_dir.is_dir():
+        for p in store_dir.rglob('*.json'):
+            if not p.is_file() or p.name.startswith('0000-00-00'):
+                continue
+            if not p.name.endswith(('-前期.json', '-基本資料.json')):
+                continue
+            try:
+                parts = p.relative_to(store_dir).parts
+            except ValueError:
+                continue
+            expected_folder = PRIOR_FOLDER if p.name.endswith('-前期.json') else BASIC_FOLDER
+            if len(parts) != 4 or parts[2] != expected_folder:
+                add(p)
+
+    # 2. workspace\temp\scan 下散落的舊版掃描檔
+    if scan_dir.is_dir():
+        for pat in ('*-前期.json', '*-基本資料.json', '*-檢測.json', '*-本期.json'):
+            for p in scan_dir.rglob(pat):
+                if p.name.startswith('0000-00-00'):
+                    continue
+                add(p)
+
+    # 3. 舊版 review 審查檔（*-審查.json）
+    if review_root.is_dir():
+        for p in review_root.rglob('*-審查.json'):
+            add(p)
+
+    return sorted(found, key=lambda x: str(x))
+
+
 def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
     """要搬移的檔案 [(來源, 目標)] 與略過的說明。bridges：[{sheet, name, inventory_id}]（load_list_bridges）。"""
     store_dir, scan_dir = Path(store_dir), Path(scan_dir)

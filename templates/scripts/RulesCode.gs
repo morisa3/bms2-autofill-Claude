@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v5.1 — 規則表新規則雲端管理端點（Google Apps Script）
+ * 公路橋梁填報助手 v5.2.1 — 規則表新規則雲端管理端點（Google Apps Script）
  *
  * 使用步驟：
  * 1. 將「橋梁劣化新規則管理表範本.xlsx」上傳到 Google 雲端硬碟 →「檔案」→「另存為 Google 試算表」
@@ -12,10 +12,10 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '5.1.0';
+const SCRIPT_VERSION = '5.2.1';
 
 
-const SECRET_TOKEN = '請改成你的自訂金鑰';
+const SECRET_TOKEN = 'bridge-rule';
 const RULES_SHEET = '新增規則清單';
 const COLOR_PENDING = '#fff2cc'; // 待審核黃底
 

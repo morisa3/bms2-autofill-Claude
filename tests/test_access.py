@@ -171,7 +171,10 @@ class StoreFolderTests(unittest.TestCase):
                                      list_sheet='14.西螺', safe_name=MainWindow.safe_name, log=print)
             for name in ('store_folder', 'temp_folder', 'stored_files', 'prior_files', 'save_json', 'prebuilt_path', 'prebuilt_prior'):
                 setattr(window, name, getattr(MainWindow, name).__get__(window))
-            scan = {'header': {'檢測日期': '2024-05-11', '橋梁名稱': '甲橋', '管理機關': '雲林縣莿桐鄉公所'}, 'rows': []}
+            scan = {
+                'header': {'檢測日期': '2024-05-11', '橋梁名稱': '甲橋', '管理機關': '雲林縣莿桐鄉公所'},
+                'rows': [{'component': '河道', 'ok': True, 'check': '', 'defects': []}],
+            }
             saved = window.save_json(scan['header'], '前期', scan)
             self.assertEqual(saved, Path(folder) / 'scan' / '雲林縣政府' / '14.西螺' / PRIOR_FOLDER / '2024-05-11-甲橋-前期.json')
             saved_basic = window.save_json(scan['header'], '基本資料', {'values': {'county': '雲林縣'}})

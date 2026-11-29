@@ -16,7 +16,7 @@ from bridgefill.core.rules_v2 import synthesize_note
 from bridgefill.core.conditions import keyword_groups
 from bridgefill.ui import credentials
 
-RULES_PATH = Path(__file__).resolve().parents[1] / 'data' / '劣化說明與維修單價v3.xlsx'
+RULES_PATH = Path(__file__).resolve().parents[1] / 'templates' / 'rules' / '劣化說明與維修單價v3.xlsx'
 ABUTMENT = '混凝土剝落、破碎、鋼筋外露、銹蝕'
 
 
@@ -173,7 +173,10 @@ class PriorReuseTests(unittest.TestCase):
             window = SimpleNamespace(scan_dir=Path(folder), stored_files=lambda pattern, agency='': [])
             window.prebuilt_path = lambda date, bridge: MainWindow.prebuilt_path(window, date, bridge)
             path = window.prebuilt_path('2024-05-11', '測試橋')
-            path.write_text(json.dumps({'header': {'檢測日期': '2024-05-11'}, 'rows': []}), encoding='utf-8')
+            path.write_text(json.dumps({
+                'header': {'檢測日期': '2024-05-11', '橋梁名稱': '測試橋'},
+                'rows': [{'component': '河道', 'ok': True, 'check': '', 'defects': []}],
+            }), encoding='utf-8')
             record = SimpleNamespace(date='2024-05-11')
             self.assertIsNotNone(MainWindow.prebuilt_prior(window, record, '測試橋'))       # 一般掃描的前期也沿用
             self.assertIsNone(MainWindow.prebuilt_prior(window, SimpleNamespace(date='2023-01-01'), '測試橋'))

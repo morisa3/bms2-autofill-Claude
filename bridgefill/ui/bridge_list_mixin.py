@@ -7,7 +7,7 @@ from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout,
-    QHeaderView, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea,
+    QHeaderView, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea,
     QSizePolicy, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -15,7 +15,7 @@ from ..core import bridge_list, list_template
 from ..core.bridge_photos import parse_photo_list, photo_list_url, six_uploaded
 from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.google_sync import GoogleSyncError, script_version_warning
-from ..core.local_files import APP_DIR
+from ..core.local_files import APP_DIR, BACKUP_DIR, EXPORTED_LISTS_DIR, SHEETS_DIR
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
 from ..core.opinion import entries_from
 from ..site.pages import parse_basic_data, parse_history, parse_repairs
@@ -96,6 +96,9 @@ class BridgeListMixin:
         cloud_export = QPushButton('從 Google 試算表匯出正式排版 Excel…')
         cloud_export.setToolTip('從 Google 試算表讀取最新資料，在本機套用 38 欄標準版型產出不跑版 .xlsx')
         cloud_export.clicked.connect(self.export_cloud_xlsx)
+        cloud_stats_btn = QPushButton('更新雲端進度')
+        cloud_stats_btn.setToolTip('向 Google 試算表查詢全案總座數、已完成座數與各鄉鎮進度')
+        cloud_stats_btn.clicked.connect(lambda: self.refresh_cloud_progress(force=True))
 
         self.google_pick = QComboBox()
         self.google_pick.setMinimumWidth(220)
@@ -115,7 +118,7 @@ class BridgeListMixin:
         btn_host = QWidget()
         btn_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         btn_flow = theme.FlowLayout(btn_host, hspacing=6, vspacing=6)
-        for btn in (open_target, choose, cloud_cfg, cloud_export):
+        for btn in (open_target, choose, cloud_cfg, cloud_stats_btn, cloud_export):
             btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             btn_flow.addWidget(btn)
 
@@ -123,7 +126,10 @@ class BridgeListMixin:
         source_layout.addLayout(target_row)
         source_layout.addWidget(btn_host)
         source_layout.addWidget(self.list_status)
-        self.list_source_buttons = {'open': open_target, 'choose': choose, 'cloud_cfg': cloud_cfg, 'cloud_export': cloud_export}
+        self.list_source_buttons = {
+            'open': open_target, 'choose': choose, 'cloud_cfg': cloud_cfg,
+            'cloud_stats': cloud_stats_btn, 'cloud_export': cloud_export,
+        }
 
         # 2. 最常用：本期資料寫入（置於最上方）
         self.list_buttons = {}
@@ -199,12 +205,14 @@ class BridgeListMixin:
         help_toggle.setCheckable(True)
         help_toggle.setStyleSheet('QToolButton{color:#555; border:none; padding:4px 0;}')
         help_detail = QLabel(
-            '・顏色意義：序號綠底＝前期已建檔、黃底＝未完成；橋名綠底＝①②③皆完成；橘底＝與系統資料不同或本期淨高變動。\n'
-            '・人工修改保護：程式寫入的儲存格皆附帶「填報助手產生」註記與識別碼，人工改過的內容同步時不會覆寫。\n'
-            '・Google 試算表模式：由 Apps Script 透過 LockService 排隊寫入單格，多位同事同時檢視編輯也不會鎖檔；'
+            '・顏色意義：橋名黃底＝已填下橋路徑；橋名綠底＝系統填寫完成（①②③皆完成，優先於黃底）；'
+            '橘底＝基本資料與系統值不同（保留原值並加附註提醒，不覆寫）。\n'
+            '・人工修改保護：程式寫入的前期與維修儲存格皆附帶「填報助手產生」註記與識別碼，人工改過的內容同步時不會覆寫；'
+            '本期資料每次以最新掃描核對結果更新。若本期有前期缺失標記為「已維修」，Google 模式也會自動更新前期觀測劣化並追加至過去維修紀錄。\n'
+            '・Google 試算表模式：由 Apps Script 透過 LockService 排隊並以單列批次寫入，多位同事同時編輯也不會鎖檔；'
             '需要交件時按「從 Google 試算表匯出正式排版 Excel…」即可輸出標準 38 欄不跑版 .xlsx。\n'
-            '・資料夾位置：前期與基本資料存於 scan\\縣市政府\\pre-brigdedata 與 pre-brigdeFEdata（已掃過的前期會自動沿用）；'
-            '同事 ⑤ 輸出的比對檔放進「判讀結果」後，建檔與同步也會一併帶入。'
+            '・資料夾位置：前期與基本資料存於 scan\\縣市政府\\表中鄉鎮市\\pre-brigdedata 與 pre-brigdeFEdata；'
+            '本期資料、核對檔與單一完成檔存於 temp\\縣市政府\\表中鄉鎮市\\now-brigdedata、now-check、now-output。'
         )
         help_detail.setWordWrap(True)
         help_detail.setStyleSheet('background:#f8f9fa; border:1px solid #e0e0e0; border-radius:6px; padding:10px; color:#444;')
@@ -218,8 +226,44 @@ class BridgeListMixin:
         for button in self.list_buttons.values():
             button.setMinimumWidth(40)
 
+        # 1.5 批次建檔／比對／同步即時進度面板（平時隱藏，執行總表批次作業時自動顯示）
+        batch_frame = QFrame()
+        batch_frame.setStyleSheet('QFrame{background:#eff6ff; border:1px solid #93c5fd; border-radius:6px;}')
+        bf_lay = QVBoxLayout(batch_frame)
+        bf_lay.setContentsMargins(12, 9, 12, 9)
+        bf_lay.setSpacing(5)
+        bf_top = QHBoxLayout()
+        bf_top.setSpacing(8)
+        self.list_batch_title = QLabel('')
+        self.list_batch_title.setStyleSheet('font-weight:bold; color:#1e3a8a; font-size:9.6pt; border:none;')
+        self.list_batch_stop_btn = QPushButton('⏹ 停止')
+        self.list_batch_stop_btn.setFixedHeight(26)
+        theme.danger(self.list_batch_stop_btn)
+        self.list_batch_stop_btn.clicked.connect(self._on_list_batch_action_clicked)
+        bf_top.addWidget(self.list_batch_title, 1)
+        bf_top.addWidget(self.list_batch_stop_btn)
+        self.list_batch_bar = QProgressBar()
+        self.list_batch_bar.setRange(0, 100)
+        self.list_batch_bar.setValue(0)
+        self.list_batch_bar.setFixedHeight(18)
+        self.list_batch_bar.setTextVisible(True)
+        self.list_batch_bar.setFormat('%v / %m 座 (%p%)')
+        self.list_batch_meta = QLabel('')
+        self.list_batch_meta.setStyleSheet('color:#334155; font-size:8.8pt; border:none;')
+        self.list_batch_meta.setWordWrap(True)
+        self.list_batch_detail = QLabel('')
+        self.list_batch_detail.setStyleSheet('color:#475569; font-size:8.6pt; border:none;')
+        self.list_batch_detail.setWordWrap(True)
+        bf_lay.addLayout(bf_top)
+        bf_lay.addWidget(self.list_batch_bar)
+        bf_lay.addWidget(self.list_batch_meta)
+        bf_lay.addWidget(self.list_batch_detail)
+        batch_frame.hide()
+        self.list_batch_frame = batch_frame
+
         layout = QVBoxLayout(page)
         layout.addWidget(source_box)
+        layout.addWidget(batch_frame)
         layout.addWidget(step3)
         layout.addWidget(init_toggle)
         layout.addWidget(init_container)
@@ -281,7 +325,7 @@ class BridgeListMixin:
         theme.show_toast(self, f'✓ 已開啟總表：{path.name}', kind='info')
 
     def pick_list_file(self):
-        start = str(self.list_path().parent if self.list_path() else APP_DIR)
+        start = str(self.list_path().parent if self.list_path() else SHEETS_DIR)
         name, _ = QFileDialog.getOpenFileName(self, '選擇橋梁總表', start, 'Excel 檔 (*.xlsx)')
         if name:
             self.use_list_file(name)
@@ -375,6 +419,9 @@ class BridgeListMixin:
             self.list_source_buttons['choose'].setVisible(not is_cloud)
             self.list_source_buttons['cloud_cfg'].setVisible(is_cloud)
             self.list_source_buttons['cloud_export'].setVisible(is_cloud)
+            if 'cloud_stats' in self.list_source_buttons:
+                self.list_source_buttons['cloud_stats'].setVisible(is_cloud)
+                self.list_source_buttons['cloud_stats'].setEnabled(bool(self.google_client()) and not self.busy)
             open_btn = self.list_source_buttons.get('open')
             if open_btn is not None:
                 open_btn.setText('開啟試算表（檢核）' if is_cloud else '開啟 Excel（檢核）')
@@ -391,10 +438,11 @@ class BridgeListMixin:
             client = self.google_client()
             ready = client is not None
             self.list_label.setText(f'Google 試算表：{self.google_active()}' if ready else '尚未設定 Google Apps Script 連線（請按「設定雲端連線…」）')
-            self.list_status.setText('☁ 多人共用模式：直接更新 Google 試算表單格，不鎖檔、不破壞版型；需要交付檔案時按「從雲端匯出正式排版 Excel…」。'
-                                     if ready else '⚠ 尚未設定雲端網址與金鑰')
-            for key in ('ids', 'prior', 'many', 'missing', 'rebuild'):
+            self.list_status.setText(self._format_cloud_status_text(client) if ready else '⚠ 尚未設定雲端網址與金鑰')
+            for key in ('ids', 'prior', 'missing', 'rebuild'):
                 self.list_buttons[key].setEnabled(False)
+            self.list_buttons['many'].setEnabled(ready and not self.busy)
+            self.list_buttons['many'].setText('批次同步完成檔到 Google…')
             self.list_buttons['missing'].setVisible(False)
             self.list_buttons['sync'].setEnabled(ready and bool(current) and not self.busy)
             self.list_buttons['sync'].setText(f'同步到 Google 試算表（{current}）' if current else '同步到 Google 試算表（尚未開啟橋梁）')
@@ -421,8 +469,81 @@ class BridgeListMixin:
         self.list_buttons['missing'].setText(f'缺 ID 的橋（{missing} 座）')
         for key in ('ids', 'prior', 'many', 'missing', 'rebuild'):
             self.list_buttons[key].setEnabled(ready and not self.busy)
+        self.list_buttons['many'].setText('批次同步已掃描的橋…')
         self.list_buttons['sync'].setEnabled(ready and bool(current) and not self.busy)
         self.list_buttons['sync'].setText(f'同步目前開啟的橋（{current}）' if current else '同步目前開啟的橋（尚未開啟橋梁）')
+
+    def _format_cloud_status_text(self, client):
+        """組合 Google 試算表狀態與快取的全案完成進度摘要（含同事手填與免檢／已拆除分類）。"""
+        cache = self.__dict__.get('_cloud_stats_cache') or {}
+        entry = cache.get(getattr(client, 'url', '')) if client else None
+        if isinstance(entry, dict) and entry.get('total', 0) > 0:
+            total = int(entry['total'])
+            exempt = int(entry.get('exempt', 0))
+            active_total = int(entry.get('active_total') if entry.get('active_total') is not None else max(total - exempt, 0))
+            done = int(entry.get('done', 0))
+            done_manual = int(entry.get('done_manual', 0))
+            done_program = int(entry.get('done_program') if entry.get('done_program') is not None else max(done - done_manual, 0))
+            wpath = int(entry.get('with_path', 0))
+            denom = active_total or total
+            pct = (done / denom * 100.0) if denom else 0.0
+            ts = entry.get('at', '')
+            by_sheet = entry.get('by_sheet') or []
+            tip_lines = []
+            for s in by_sheet:
+                s_tot = int(s.get('total', 0))
+                s_ex = int(s.get('exempt', 0))
+                s_act = int(s.get('active_total') if s.get('active_total') is not None else max(s_tot - s_ex, 0))
+                s_done = int(s.get('done', 0))
+                s_man = int(s.get('done_manual', 0))
+                s_prog = int(s.get('done_program') if s.get('done_program') is not None else max(s_done - s_man, 0))
+                s_path = int(s.get('with_path', 0))
+                if s_man > 0 or s_ex > 0:
+                    extra = f'程式 {s_prog}＋同事 {s_man}' + (f'，免檢 {s_ex}' if s_ex else '') + f'，下橋路徑 {s_path}'
+                    tip_lines.append(f"{s['sheet']}：已完成 {s_done}／{s_act} 座（{extra}）")
+                else:
+                    tip_lines.append(f"{s['sheet']}：已完成 {s_done}／{s_tot} 座（已填下橋路徑 {s_path} 座）")
+            tip = '\n'.join(tip_lines)
+            if tip and hasattr(self, 'list_status'):
+                self.list_status.setToolTip(tip)
+            detail = f'；程式 {done_program}＋同事手填 {done_manual}' if done_manual > 0 else ''
+            ex_part = f'｜免檢／異動 {exempt} 座' if exempt > 0 else ''
+            return (f'☁ 雲端進度：已完成 {done}／{denom} 座（{pct:.1f}%{detail}）{ex_part}｜已填下橋路徑 {wpath} 座'
+                    + (f'（更新於 {ts}；滑鼠移上可看各鄉鎮進度）' if ts else ''))
+        return '☁ 多人共用模式：直接更新 Google 試算表單列，不鎖檔、不破壞版型；按「更新雲端進度」可查看全案完成統計。'
+
+    def refresh_cloud_progress(self, force=False):
+        """查詢 Google 試算表全案完成進度並更新 Tab ⑥ 進度列（快取 5 分鐘，按按鈕可強制重抓）。"""
+        client = self.google_client()
+        if client is None:
+            return None
+        cache = self.__dict__.setdefault('_cloud_stats_cache', {})
+        entry = cache.get(client.url)
+        if not force and isinstance(entry, dict) and entry.get('_ts') and (datetime.now() - entry['_ts']).total_seconds() < 300:
+            if hasattr(self, 'list_status'):
+                self.list_status.setText(self._format_cloud_status_text(client))
+            return entry
+        try:
+            stats = client.get_stats()
+        except GoogleSyncError as error:
+            self.log(f'Google 試算表進度查詢失敗：{error}')
+            if force:
+                QMessageBox.warning(self, '更新雲端進度', f'無法取得雲端進度：\n{error}')
+            return None
+        saved = dict(stats, at=datetime.now().strftime('%H:%M'), _ts=datetime.now())
+        cache[client.url] = saved
+        if hasattr(self, 'list_status'):
+            self.list_status.setText(self._format_cloud_status_text(client))
+        if force:
+            total = int(saved.get('total', 0))
+            exempt = int(saved.get('exempt', 0))
+            denom = int(saved.get('active_total') if saved.get('active_total') is not None else max(total - exempt, 0)) or total
+            done = int(saved.get('done', 0))
+            done_manual = int(saved.get('done_manual', 0))
+            pct = (done / denom * 100.0) if denom else 0.0
+            manual_note = f'（含同事手填 {done_manual} 座）' if done_manual > 0 else ''
+            theme.show_toast(self, f'☁ 雲端進度：{done}／{denom} 座（{pct:.1f}%）{manual_note}', kind='info')
+        return saved
 
     def create_list_template(self):
         """步驟 1：建立空白標準總表（工作表名稱可輸入多個，例：西螺、莿桐、二崙）。"""
@@ -435,7 +556,7 @@ class BridgeListMixin:
         if not ok:
             return
         year = roc_year_of(f'{self.this_year()}-01-01')
-        target, _ = QFileDialog.getSaveFileName(self, '儲存空白總表', str(APP_DIR / f'{year}年度橋梁總表.xlsx'), 'Excel 檔 (*.xlsx)')
+        target, _ = QFileDialog.getSaveFileName(self, '儲存空白總表', str(EXPORTED_LISTS_DIR / f'{year}年度橋梁總表.xlsx'), 'Excel 檔 (*.xlsx)')
         if not target:
             return
         sheets = split_names(names) or ['橋梁總表']
@@ -446,7 +567,7 @@ class BridgeListMixin:
 
     def import_prior_list(self):
         """步驟 1：導入前期總表 → 轉成程式格式另存新檔；可選本期檢測橋梁清單，標示新增與解除管養。"""
-        start = str(self.list_path().parent if self.list_path() else APP_DIR)
+        start = str(self.list_path().parent if self.list_path() else SHEETS_DIR)
         prior, _ = QFileDialog.getOpenFileName(self, '選擇前期總表（舊格式也可以）', start, 'Excel 檔 (*.xlsx)')
         if not prior:
             return
@@ -834,9 +955,15 @@ class BridgeListMixin:
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}
             sources.current_only = is_cloud
             sources.deck = '' if is_cloud else self.read_deck(self.inventory, name)
-            report = client.sync_bridge(sources) if is_cloud else bridge_list.write(path, sources, APP_DIR / 'backup')
+            report = client.sync_bridge(sources) if is_cloud else bridge_list.write(path, sources, BACKUP_DIR)
             if is_cloud:
                 report[1:1] = self.check_script_version(client)
+                cache = self.__dict__.get('_cloud_stats_cache')
+                if isinstance(cache, dict):
+                    cache.pop(client.url, None)
+            from ..core.list_fields import audit_before_sync
+            for w in audit_before_sync(self.pairs, self.review, head, current_year=self.this_year(), planned=self.planned_values):
+                report.append(f'⚠ 品質快檢提醒：{w}')
             report += [f'⚠ 套用規則修正敘述失敗，這筆用網站原本的敘述寫入：{p}' for p in bridge_list.take_problems()]
             changed = [line for line in report if '與系統' in line and '不同' in line]
             if changed:                                  # 基本資料有變動（例：護欄重建、橋長修正）：提醒人工確認

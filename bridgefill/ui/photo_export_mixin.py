@@ -579,13 +579,25 @@ class PhotoExportMixin:
         except OSError as error:
             self.log(f'核對完成整合檔寫入失敗：{error}')
 
+        # 柔和品質快檢（僅提醒，不阻擋匯出）：U≧3 缺工法／單價為 0、檢測年度不符、淨高墩號重複或數值異常
+        from ..core.list_fields import audit_before_sync
+        qa_warnings = audit_before_sync(
+            export_pairs, export_review, self.current_header,
+            current_year=self.this_year() if hasattr(self, 'this_year') else None,
+            planned=export_planned,
+        )
+        for w in qa_warnings:
+            self.log(f'⚠ 品質快檢提醒：{w}')
+
         if is_skip_fix:
-            self.export_status.setText(f'✓ 已以「認可模式（最大化模糊比對）」輸出：{target}（未自動同步總表，請核對後視需要至 ⑥ 手動同步）')
+            self.export_status.setText(f'✓ 已以「認可模式（最大化模糊比對）」輸出：{target}（未自動同步總表，請核對後視需要至 ⑥ 手動同步）'
+                                       + (f'｜⚠ 快檢提醒 {len(qa_warnings)} 項（見紀錄）' if qa_warnings else ''))
             self.export_status.setStyleSheet('color:#8a4500; font-weight:bold;')
             self.log(f'比對資料輸出（認可模式・最大化模糊比對，已略過自動同步總表）：{target}')
         else:
-            self.export_status.setText(f'✓ 已輸出：{target}')
-            self.export_status.setStyleSheet('color:#1b5e20; font-weight:bold;')
+            self.export_status.setText(f'✓ 已輸出：{target}'
+                                       + (f'｜⚠ 快檢提醒 {len(qa_warnings)} 項（見紀錄）' if qa_warnings else ''))
+            self.export_status.setStyleSheet('color:#8a4500; font-weight:bold;' if qa_warnings else 'color:#1b5e20; font-weight:bold;')
             self.log(f'比對資料輸出：{target}')
             list_ready = (self.list_is_google() and self.google_client() is not None) or \
                 (not self.list_is_google() and self.list_path() is not None and self.list_path().is_file())
@@ -736,9 +748,8 @@ class PhotoExportMixin:
         if not self.photo_bridge:
             return
         try:
-            path = self.photo_plan_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(self.photo_panel.plan.to_dict(), ensure_ascii=False, indent=2), encoding='utf-8')
+            from ..core.storage import atomic_write_json
+            atomic_write_json(self.photo_plan_path(), self.photo_panel.plan.to_dict(), indent=2, ensure_ascii=False)
         except OSError as error:
             self.log(f'照片安排存檔失敗：{error}')
 

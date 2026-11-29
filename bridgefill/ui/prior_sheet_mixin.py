@@ -25,10 +25,11 @@ from PySide6.QtWidgets import (
 from ..core import access as access_mod
 from ..core.prior_sheet import (
     PRIOR_DOC_DIR, build_prior_plan, check_mode_compatibility, detect_multi_span,
-    PdfConvertError, export_prior_docx, export_prior_pdf, load_access_lookup_from_excel,
-    load_access_lookup_from_google, lookup_access_for_scan,
+    PdfConvertError, export_prior_docx, export_prior_pdf, export_prior_pdfs, export_prior_xlsx,
+    load_access_lookup_from_excel, load_access_lookup_from_google, lookup_access_for_scan,
 )
 from ..core.scheduler import display_township
+from ..core.storage import discover_completed_outputs
 from ..site.pages import previous_inspection
 from ..site.scan import Stopped
 from . import theme
@@ -66,22 +67,30 @@ def _short_access_preview(apath: str, aaux: str) -> str:
 
 class PriorSheetMixin:
     def _local_saved_access(self, bridge_name: str, date: str = '') -> tuple[str, str]:
-        """若本機曾於 ⑤ 暫存過這座橋的下橋路徑 JSON，讀回作為預設備援。"""
+        """若本機曾於 ⑤ 暫存過下橋路徑 JSON 或曾輸出 now-output\\*-完成.json，讀回作為預設備援（支援跨年承接）。"""
         review_dir = getattr(self, 'review_dir', None)
-        if not review_dir or not bridge_name:
-            return '', ''
-        for d in (date, ''):
-            try:
-                p = access_mod.access_path(review_dir, bridge_name, d)
-                if p.is_file():
-                    data = json.loads(p.read_text(encoding='utf-8'))
-                    ap = str(data.get('path') or '').strip()
-                    ax = str(data.get('aux') or '').strip()
+        if review_dir and bridge_name:
+            for d in (date, ''):
+                try:
+                    p = access_mod.access_path(review_dir, bridge_name, d)
+                    if p.is_file():
+                        data = json.loads(p.read_text(encoding='utf-8'))
+                        ap = str(data.get('path') or '').strip()
+                        ax = str(data.get('aux') or '').strip()
+                        if ap or ax:
+                            return ap, ax
+                except (OSError, ValueError) as error:          # 下橋路徑存檔壞了：記錄後改找下一份
+                    self.log(f'建立前期資料：{bridge_name} 下橋路徑存檔讀不到：{error}')
+                    continue
+        temp_dir = getattr(self, 'temp_dir', None)
+        if temp_dir and bridge_name:
+            for item in discover_completed_outputs(temp_dir):
+                if item['bridge'] == bridge_name:
+                    acc = (item.get('data') or {}).get('access') or {}
+                    ap = str(acc.get('access_path') or '').strip()
+                    ax = str(acc.get('access_aux') or '').strip()
                     if ap or ax:
                         return ap, ax
-            except (OSError, ValueError) as error:          # 下橋路徑存檔壞了：記錄後改找下一份
-                self.log(f'建立前期資料：{bridge_name} 下橋路徑存檔讀不到：{error}')
-                continue
         return '', ''
 
     def _discover_prior_entries(self):
@@ -649,11 +658,15 @@ class PriorSheetMixin:
         cb_docx.setChecked(True)
         cb_pdf = QCheckBox('輸出 PDF 檔 (.pdf)')
         cb_pdf.setChecked(False)
-        cb_pdf.setToolTip('由 Word 檔轉成 PDF（需要電腦有 Microsoft Word 或 LibreOffice）')
+        cb_pdf.setToolTip('由 Word 檔轉成 PDF（需要電腦有 Microsoft Word 或 LibreOffice；多座批次會共用單一 Word 行程加速）')
+        cb_xlsx = QCheckBox('輸出 Excel 檔 (.xlsx)')
+        cb_xlsx.setChecked(False)
+        cb_xlsx.setToolTip('純黑白標題加粗版 Excel 檔，方便平板篩選或二次彙整')
         cb_merge = QCheckBox('多座橋合併為單一檔案（每座自動換頁）')
         cb_merge.setChecked(False)
         row_fmt.addWidget(cb_docx)
         row_fmt.addWidget(cb_pdf)
+        row_fmt.addWidget(cb_xlsx)
         row_fmt.addWidget(cb_merge)
         row_fmt.addStretch()
         opt_lay.addLayout(row_fmt)
@@ -722,8 +735,8 @@ class PriorSheetMixin:
                     )
                     return
 
-            if not cb_docx.isChecked() and not cb_pdf.isChecked():
-                QMessageBox.information(dlg, f'建立前期資料（{mode_name}）', '請至少勾選一種輸出格式（Word 或 PDF）。')
+            if not cb_docx.isChecked() and not cb_pdf.isChecked() and not cb_xlsx.isChecked():
+                QMessageBox.information(dlg, f'建立前期資料（{mode_name}）', '請至少勾選一種輸出格式（Word、PDF 或 Excel）。')
                 return
 
             out_dir = Path(out_dir_edit.text().strip() or str(PRIOR_DOC_DIR))
@@ -750,16 +763,23 @@ class PriorSheetMixin:
                     base_name = safe(f'{stamp}-前期資料彙整-{len(plans)}座({mode_name})')
                     if cb_docx.isChecked():
                         created.append(export_prior_docx(plans, out_dir / f'{base_name}.docx', include_check_col=check_col))
+                    if cb_xlsx.isChecked():
+                        created.append(export_prior_xlsx(plans, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                     if cb_pdf.isChecked():
                         created.append(export_prior_pdf(plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
                 else:
+                    pdf_jobs = []
                     for plan in plans:
                         prefix = f'{plan.prior_date}-' if plan.prior_date else ''
                         base_name = safe(f'{prefix}{plan.bridge_name}-前期資料({mode_name})')
                         if cb_docx.isChecked():
                             created.append(export_prior_docx(plan, out_dir / f'{base_name}.docx', include_check_col=check_col))
+                        if cb_xlsx.isChecked():
+                            created.append(export_prior_xlsx(plan, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                         if cb_pdf.isChecked():
-                            created.append(export_prior_pdf(plan, out_dir / f'{base_name}.pdf', include_check_col=check_col))
+                            pdf_jobs.append((plan, out_dir / f'{base_name}.pdf'))
+                    if pdf_jobs:
+                        created.extend(export_prior_pdfs(pdf_jobs, include_check_col=check_col))
             except PdfConvertError as err:
                 if not created:
                     QMessageBox.warning(dlg, '無法輸出 PDF', str(err))

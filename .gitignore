@@ -2,27 +2,34 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-log/
-temp/
-document/
-backup/
-output/
 build/
 dist/
 release/
 
-# 維修規則只保留預設版本（v3 與 1124 向下相容測試檔）
-data/*.xlsx
-data/*.xlsm
-!data/劣化說明與維修單價v3.xlsx
-!data/劣化說明與維修單價1124.xlsx
-data/supervisors.json
-data/supervisors.tmp
+# 四大使用者分區中屬個人本機資料／掃描資料／輸出成品不納入版控
+user_data/
+workspace/
+output/
 
-# 實際橋梁測試資料與本機掃描資料（含人員與機關資訊）不放入程式庫
-fixtures/private/
+# 維修規則只保留預設版本（v3）；個人金鑰與本機設定檔不納入版控
+templates/rules/*.xlsx
+templates/rules/*.xlsm
+!templates/rules/劣化說明與維修單價v3.xlsx
+templates/rules/supervisors.json
+templates/rules/supervisors.tmp
+templates/sheets/*金鑰*.json
+
+# 舊版路徑向下相容忽略
+log/
+temp/
+document/
+backup/
 scan/
-
-# 內嵌瀏覽器設定檔：含登入 Cookie，不可上傳
 browser-profile/
 判讀結果/
+前期資料/
+data/*.xlsx
+data/*.xlsm
+data/supervisors.json
+data/supervisors.tmp
+fixtures/private/

@@ -14,10 +14,10 @@ from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngi
                                      QWebEngineUrlRequestInfo, QWebEngineUrlRequestInterceptor)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from ..core.local_files import APP_DIR
+from ..core.local_files import BROWSER_PROFILE_DIR
 from ..site.session import clean_user_agent
 
-PROFILE_DIR = APP_DIR / 'browser-profile'
+PROFILE_DIR = BROWSER_PROFILE_DIR
 PROFILE_NAME = 'bms2'
 LITE_GRACE_S = 2.0          # 主頁面載入完成幾秒後的照片視為使用者操作載入，不擋
 SITE = 'https://bms2.iot.gov.tw/bms3/'

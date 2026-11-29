@@ -24,6 +24,28 @@ class FetchError(RuntimeError):
     pass
 
 
+class SessionExpiredError(FetchError):
+    """BMS2 網站 Session 過期被導向登入頁時拋出，讓批次與監看排程能立即暫停並等待重新登入後續跑。"""
+    abort_scan = True
+
+
+def is_login_redirect(final_url: str, html: str = '', requested_url: str = '') -> bool:
+    """判斷回應是否已被 BMS2 重導向至登入頁。"""
+    req_low = str(requested_url or '').lower()
+    fin_low = str(final_url or '').lower()
+    if '/public/public/login' in req_low:
+        return False
+    if '/public/public/login' in fin_low:
+        return True
+    if html:
+        low = html.lower()
+        has_user = ('id="user"' in low or "id='user'" in low)
+        has_pass = ('id="password"' in low or "id='password'" in low)
+        if has_user and has_pass and 'der_content' not in low and 'bridge_name' not in low:
+            return True
+    return False
+
+
 def absolute(url):
     """網頁上的連結可能是 /bms3/… 或 inspect/…（以 <base> 為基準）；開啟前補成完整網址。"""
     return resolve(url)
@@ -101,6 +123,8 @@ class PageFetcher:
         self.requests.append(url)
         final, content = self.load(url)
         self.remember(url, content, final)
+        if is_login_redirect(final, content, url):
+            raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
         self.pause(self.delay_ms)
         return content
 
@@ -149,6 +173,8 @@ class PageFetcher:
         }})()""")
         finished, args = self.wait(self.page.loadFinished)
         final = self.page.url().toString()
+        if is_login_redirect(final, '', SEARCH_URL):
+            raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
         if not finished or not args or not args[0] or '/inspect/inspect/result/' not in final:
             raise FetchError(f'查詢「{name}」沒有出現查詢結果頁（目前：{final}）')
         content = self.html()

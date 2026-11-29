@@ -222,8 +222,9 @@ class DialogsMixin:
 
         outer.addWidget(tabs, 1)
 
+        from ..core.local_files import DOCS_DIR, resolve_existing
         footer = QHBoxLayout()
-        manual_path = APP_DIR / 'docs' / '操作說明.md'
+        manual_path = resolve_existing(DOCS_DIR / '操作說明.md', APP_DIR / 'docs' / '操作說明.md')
         if manual_path.is_file():
             open_doc = QPushButton('開啟完整操作說明')
             open_doc.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(manual_path))))

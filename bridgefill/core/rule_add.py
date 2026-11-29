@@ -19,7 +19,7 @@ from copy import copy
 
 from .data import component_repairs, repair_components
 from .editing import split_remark
-from .local_files import APP_DIR
+from .local_files import APP_DIR, BACKUP_DIR
 from .matching import pattern_similarity, strip_measure
 from .reconcile import deterioration_key
 
@@ -126,7 +126,7 @@ def add_rules(path, additions, note='', backup_dir=None):
     from .rules_v2 import V3_EXTRA_UNIT_COL, V3_UNIT_COLUMNS, is_v3_headers
     path = Path(path)
     inside = APP_DIR.resolve() in path.resolve().parents
-    backup_dir = Path(backup_dir or (APP_DIR / 'backup' if inside else path.parent / 'backup'))
+    backup_dir = Path(backup_dir or (BACKUP_DIR if inside else path.parent / 'backup'))
     backup_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, backup_dir / f'{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}')
     workbook = load_workbook(path)
@@ -194,7 +194,7 @@ def sync_sheets(source, target, backup_dir=None):
     if not missing:
         return []
     inside = APP_DIR.resolve() in target.resolve().parents
-    backup_dir = Path(backup_dir or (APP_DIR / 'backup' if inside else target.parent / 'backup'))
+    backup_dir = Path(backup_dir or (BACKUP_DIR if inside else target.parent / 'backup'))
     backup_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(target, backup_dir / f'{target.stem}-{datetime.now():%Y%m%d-%H%M%S}{target.suffix}')
     position = len(rule_sheets(old))
@@ -271,7 +271,7 @@ def migrate_auto_rules(old, new, backup_dir=None):
     if moved:
         target.save(new)
     inside = APP_DIR.resolve() in old.resolve().parents
-    backup_dir = Path(backup_dir or (APP_DIR / 'backup' if inside else old.parent / 'backup'))
+    backup_dir = Path(backup_dir or (BACKUP_DIR if inside else old.parent / 'backup'))
     backup_dir.mkdir(parents=True, exist_ok=True)
     shutil.move(str(old), backup_dir / f'{old.stem}-已併入新規則表-{datetime.now():%Y%m%d-%H%M%S}{old.suffix}')
     return moved
@@ -368,7 +368,7 @@ def append_rule_keyword(path, rule_id, keyword, sheet_hint='', note='', backup_d
         raise ValueError('請指定劣化ID與欲補充的關鍵字')
 
     inside = APP_DIR.resolve() in path.resolve().parents
-    backup_dir = Path(backup_dir or (APP_DIR / 'backup' if inside else path.parent / 'backup'))
+    backup_dir = Path(backup_dir or (BACKUP_DIR if inside else path.parent / 'backup'))
     backup_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, backup_dir / f'{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}')
 

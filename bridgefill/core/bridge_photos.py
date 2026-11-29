@@ -59,11 +59,9 @@ def load_custom(path):
 
 
 def save_custom(path, custom):
-    import json
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from .storage import atomic_write_json
     data = {gov: {k: list(v) for k, v in sets.items()} for gov, sets in (custom or {}).items()}
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    atomic_write_json(path, data, indent=2, ensure_ascii=False)
     return apply_custom(data)
 IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
 DATE = re.compile(r'(\d{4})[-/.:](\d{1,2})[-/.:](\d{1,2})')

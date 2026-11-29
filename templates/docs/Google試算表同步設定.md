@@ -9,8 +9,8 @@
 
 1. 在瀏覽器開啟你的 Google 試算表（例如《115年北雲林自檢橋梁總表(請每日更新)》）。
 2. 點選上方選單：**擴充功能** → **Apps Script**。
-3. 清空編輯器原本的程式碼，將專案中 `tools/google_sheets/Code.gs` 的全部內容複製貼上。
-4. 修改最上方第 13 行自訂一組團隊密碼（金鑰）：
+3. 清空編輯器原本的程式碼，將專案中 `templates\scripts\Code.gs` 的全部內容複製貼上。
+4. 修改最上方 `SECRET_TOKEN` 自訂一組團隊密碼（金鑰）：
    ```javascript
    const SECRET_TOKEN = '例如：yunlin-bridge-115';
    ```
@@ -53,8 +53,8 @@ Google 總表是由程式產生的本機 Excel 總表導入，前期觀測劣化
 
 前期資料要更新時，請在本機 Excel 總表建檔後重新導入 Google。本機 Excel 總表的同步方式不變。
 
-## Apps Script 版本檢查（5.1）
+## Apps Script 版本檢查（5.2.1）
 
 `Code.gs` 開頭有 `SCRIPT_VERSION`。按「測試連線」或第一次同步時，程式會讀 Google 端的版本；版本太舊（或舊版沒有版本號）時顯示橘色提醒。
-這時請把新版 `tools\google_sheets\Code.gs` 全部重新貼到 Apps Script，再到「部署 → 管理部署作業 → 編輯 → 版本選『新版本』→ 部署」，網址不變。
+這時請把新版 `templates\scripts\Code.gs` 全部重新貼到 Apps Script，再到「部署 → 管理部署作業 → 編輯 → 版本選『新版本』→ 部署」，網址不變。
 

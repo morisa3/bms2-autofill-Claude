@@ -24,11 +24,9 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, Q
 from PySide6 import __version__ as PYSIDE_VERSION
 from PySide6.QtWebEngineCore import qWebEngineChromiumVersion
 
-from ..core.local_files import APP_DIR
+from ..core.local_files import LOG_DIR
 from ..site.session import LOGGED_IN, LOGIN_PAGE, LOGIN_URL, PROBE_JS, classify, describe, parse_probe, redact_url
 from .browser import PROFILE_DIR, SiteView, make_profile
-
-LOG_DIR = APP_DIR / 'log'
 BANNER = {
     LOGIN_PAGE: ('#fff4ce', '請在下方頁面自行輸入帳號密碼並完成驗證，再按「確定登入」。'
                             '若「我不是機器人」一直出現圖片題，可改勾「使用驗證碼登入」。'),

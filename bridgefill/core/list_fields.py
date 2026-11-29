@@ -402,10 +402,20 @@ def build(sources):
     if sources.only_basic:
         return system, {}, []
     values = {}
+    notes = []
     if sources.current_only:
-        # Google 總表由程式產生的 Excel 導入，前期已建立（導入後綠底、附註機碼不會保留，無法再判斷鎖定）：不寫前期欄位。
+        # Google 總表由程式產生的 Excel 導入，前期已建立：平時不重寫前期欄位以維持寫入速度並保留人工編修；
+        # 但若本期有前期缺失標記「已維修」（repaired_now 非空），必須同步更新前期觀測劣化（移除已維修項目）
+        # 並由 Apps Script 追加至「過去維修紀錄」，避免 Google 總表與比對報表前後矛盾。
         # 基本資料仍重新核對（例：護欄重建後欄杆高度改變）：空白才填、不同標橘底加附註，不覆寫；橋面板厚不重讀
         system = {k: v for k, v in system.items() if k != 'deck'}
+        if sources.repaired_now:
+            prior = defect_lines(sources.prior_items)
+            for bucket in (1, 2, 3):
+                values[f'prior{bucket}'] = prior[bucket]
+            notes.append(
+                f'本期有 {len(sources.repaired_now)} 筆前期缺失已維修：已同步更新「前期觀測劣化」並追加至「過去維修紀錄」'
+            )
     else:
         prior = {b: NEW_BRIDGE_TEXT for b in (1, 2, 3)} if sources.new_bridge else defect_lines(sources.prior_items)
         for bucket in (1, 2, 3):
@@ -414,11 +424,11 @@ def build(sources):
         new = defect_lines(sources.new_items)
         for bucket in (1, 2, 3):
             values[f'new{bucket}'] = new[bucket]
-    notes = []
     if sources.repairs is not None and not sources.current_only:   # None：維修紀錄讀不到，這兩欄不更新
         values['repairs'] = repair_text(sources.repairs, sources.repaired_now)
-        values['repaired'], notes = reappeared(sources.repairs, sources.later_defects, sources.before_year,
-                                               sources.triggers)
+        values['repaired'], more_notes = reappeared(sources.repairs, sources.later_defects, sources.before_year,
+                                                    sources.triggers)
+        notes.extend(more_notes)
     if sources.prior_height and not sources.current_only:
         values['height_prior'] = sources.prior_height
     if sources.current_height:
@@ -452,3 +462,89 @@ def build(sources):
     if sources.done:
         values['done'] = datetime.now().strftime('%Y-%m-%d')
     return system, values, notes
+
+
+def audit_before_sync(pairs, review=None, current_header=None, current_year=None, planned=None) -> list[str]:
+    """輸出比對檔／同步總表前的柔和品質快檢（僅提醒，不阻擋作業）。
+    檢查項目：
+    1. 本期 U≧3 缺失卻無維修工法或單價為 0／空白；
+    2. 本期檢測日期年份與預期年度不符（防止誤開舊年度資料）；
+    3. 檢測員意見中的橋下淨高有重複墩號（例：出現兩個 P01）或明顯過大數值（> 30m，可能漏小數點）。"""
+    warnings = []
+    head = current_header or {}
+    date_str = str(head.get('檢測日期') or '').strip()
+    if current_year and date_str:
+        m_yr = re.match(r'^(\d{4})', date_str)
+        if m_yr and m_yr.group(1) != str(current_year):
+            warnings.append(f'本期檢測日期為 {date_str}，與今年度 {current_year} 不同（請確認未誤開舊年度資料）')
+
+    u3_no_method = []
+    u3_zero_price = []
+    for pair in (pairs or []):
+        cur = getattr(pair, 'current', None)
+        if cur is None:
+            continue
+        plan_map = (planned(pair) if callable(planned) else {}) or {}
+
+        def _val(field_name):
+            if field_name in plan_map and plan_map[field_name] not in (None, ''):
+                return str(plan_map[field_name]).strip()
+            if review is not None:
+                return str(review.value(pair, field_name) or '').strip()
+            return str((cur.fields or {}).get(field_name, '') or '').strip()
+
+        deru_parts = str(getattr(cur, 'deru', '') or '').split()
+        deru_u = deru_parts[3] if len(deru_parts) >= 4 else ''
+        u_raw = _val('u') or deru_u or str(getattr(cur, 'u', '') or '').strip()
+        try:
+            u_num = int(u_raw) if u_raw.isdigit() else 0
+        except ValueError:
+            u_num = 0
+        if u_num >= 3:
+            tag = f"{cur.component}{(' ' + cur.code) if getattr(cur, 'code', '') else ''}"
+            method = _val('method')
+            price_str = _val('unit_price')
+            if not method or method in ('建議持續觀測', '無', '—'):
+                u3_no_method.append(tag)
+            try:
+                price_num = Decimal(re.sub(r'[^\d.]', '', price_str)) if price_str else Decimal('0')
+            except InvalidOperation:
+                price_num = Decimal('0')
+            if price_num <= 0:
+                u3_zero_price.append(tag)
+
+    if u3_no_method:
+        preview = '、'.join(u3_no_method[:5]) + ('…' if len(u3_no_method) > 5 else '')
+        warnings.append(f'有 {len(u3_no_method)} 筆 U≧3 缺失未填具體維修工法（{preview}）')
+    if u3_zero_price:
+        preview = '、'.join(u3_zero_price[:5]) + ('…' if len(u3_zero_price) > 5 else '')
+        warnings.append(f'有 {len(u3_zero_price)} 筆 U≧3 缺失單價為 0 或空白（{preview}）')
+
+    opinion_txt = unicodedata.normalize('NFKC', str(head.get('檢測員意見') or ''))
+    if opinion_txt:
+        pier_matches = PIER_HEIGHT.findall(opinion_txt)
+        if pier_matches:
+            seen_piers, dup_piers, huge_piers = set(), [], []
+            for p_no, val_s in pier_matches:
+                pid = f'P{int(p_no):02d}'
+                if pid in seen_piers and pid not in dup_piers:
+                    dup_piers.append(pid)
+                seen_piers.add(pid)
+                try:
+                    if Decimal(val_s) > Decimal('30'):
+                        huge_piers.append(f'{pid}={val_s}m')
+                except InvalidOperation:
+                    pass
+            if dup_piers:
+                warnings.append(f"檢測員意見橋下淨高墩號重複（{'、'.join(dup_piers)}），請檢查是否筆誤")
+            if huge_piers:
+                warnings.append(f"檢測員意見橋下淨高數值偏大（{'、'.join(huge_piers)}），請確認是否漏寫小數點")
+        else:
+            m_span = SPAN_HEIGHT.search(opinion_txt)
+            if m_span:
+                try:
+                    if Decimal(m_span.group(1)) > Decimal('30'):
+                        warnings.append(f'檢測員意見橋下淨高為 {m_span.group(1)}m（>30m），請確認是否漏寫小數點')
+                except InvalidOperation:
+                    pass
+    return warnings

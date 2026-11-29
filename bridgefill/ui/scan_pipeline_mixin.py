@@ -6,18 +6,21 @@ from pathlib import Path
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..core.bridge_photos import government
-from ..core.local_files import APP_DIR
+from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import match_scans
 from ..core.review import Review, county_of, review_path, saved_sessions
 from ..core.scheduler import is_demolished, load_list_bridges
 from ..core.storage import (
-    NOW_DATA_FOLDER, check_file_path, resolve_county, resolve_township_folder, scan_bucket, temp_bucket,
+    NOW_DATA_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder, resolve_county,
+    resolve_township_folder, scan_bucket, temp_bucket,
 )
 from ..site.pages import parse_basic_data, parse_history, parse_inspection
 from ..site.scan import (
     Stopped, basic_urls, find_prior, history_url, inventory_id, scan_basic, scan_inspection, scan_record,
+    validate_prior_scan,
 )
-from .fetcher import FetchError
+from ..site.session import LOGIN_URL
+from .fetcher import FetchError, SessionExpiredError
 from .ui_constants import BASIC_FOLDER, NO_CURRENT_TIP, PRIOR_FOLDER, TODO, history_text, is_bridge_id, split_names
 
 
@@ -52,7 +55,7 @@ class ScanPipelineMixin:
             fname = f'{date}-{bridge}-{kind}.json'
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in fname)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
+        atomic_write_json(path, data, indent=2, ensure_ascii=False, default=str)
         return path
 
     def scan_and_match(self):
@@ -102,6 +105,12 @@ class ScanPipelineMixin:
                 self.log(f'依二代系統ID {name} 直接開始掃描：{bridge.name}（不需再次確認橋名）')
             else:
                 self.log(f'橋梁：{bridge.name}（橋梁系統ID {bridge.inventory_id}），請在左側基本資料確認')
+        except SessionExpiredError as error:
+            self.log(f'網站登入已逾時：{error}')
+            self.show_site(True)
+            self.view.open(LOGIN_URL)
+            QMessageBox.warning(self, '網站登入已逾時', f'{error}\n\n已自動為您開啟登入頁，重新登入後即可再按「開始掃描」。')
+            return
         except (FetchError, PermissionError, ValueError) as error:
             self.log(f'中斷：{error}')
             QMessageBox.warning(self, '開始', str(error))
@@ -192,6 +201,14 @@ class ScanPipelineMixin:
             html = self.fetcher.get(current.edit_url)
             if show:
                 self.view.open(current.edit_url)          # 左側同步顯示本期缺失主頁面
+        except SessionExpiredError as error:
+            self.log(f'網站登入已逾時：{bridge.name}：{error}')
+            if not show:
+                raise
+            self.show_site(True)
+            self.view.open(LOGIN_URL)
+            QMessageBox.warning(self, '網站登入已逾時', f'{error}\n\n已自動為您開啟登入頁，重新登入後即可再按「開始掃描」。')
+            return 'failed'
         except (FetchError, PermissionError, ValueError) as error:
             self.log(f'中斷：{bridge.name}：{error}')
             if show:
@@ -278,8 +295,12 @@ class ScanPipelineMixin:
                 for key in ('管理機關', '所在地'):            # 前期掃描沒有管理機關：沿用本期（存放到同一縣市資料夾）
                     if header.get(key) and not prior['header'].get(key):
                         prior['header'][key] = header[key]
-                self.save_json(prior['header'], '前期', prior)
-                self.log(f'前期：{record.date}（{record.inspectors}）')
+                ok_prior, bad_reason = validate_prior_scan(prior, expected_inventory_id=getattr(record, 'inventory_id', ''))
+                if ok_prior:
+                    self.save_json(prior['header'], '前期', prior)
+                    self.log(f'前期：{record.date}（{record.inspectors}）')
+                else:
+                    self.log(f'⚠ 前期 {record.date} 掃描不完整（{bad_reason}），本次僅暫供檢視、不存入正式前期快取（下次會自動重掃）')
             inventory = inventory_id(page)
             basic = scan_basic(inventory, self.fetcher, self.fetcher.call,
                                expected_spans=int(header.get('總橋孔數') or 0) or None) if inventory else {}
@@ -289,6 +310,14 @@ class ScanPipelineMixin:
                     self.log(f'基本資料問題：{problem}')
         except Stopped as error:
             self.log(str(error))
+            return False
+        except SessionExpiredError as error:
+            self.log(f'掃描中途網站登入逾時：{error}')
+            if not show:
+                raise
+            self.show_site(True)
+            self.view.open(LOGIN_URL)
+            QMessageBox.warning(self, '網站登入已逾時', f'{error}\n\n已開啟登入頁，請重新登入後繼續。')
             return False
         except (FetchError, PermissionError, ValueError) as error:
             self.log(f'中斷：{error}')
@@ -310,17 +339,52 @@ class ScanPipelineMixin:
         name = f'{date}-{bridge}-前期.json'
         return self.scan_dir / ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in name)
 
+    def _quarantine_broken_prior(self, path: Path, reason: str):
+        """將損毀或不完整的舊前期 JSON 移至備份資料夾（不直接刪除），讓系統能自動重掃自癒。"""
+        import shutil
+        store_dir = getattr(self, 'store_dir', None)
+        backup_root = (
+            store_dir.parent / 'backup'
+            if store_dir is not None and store_dir.parent != APP_DIR / 'workspace'
+            else BACKUP_DIR
+        )
+        dest_dir = backup_root / '不完整前期備份'
+        logger = getattr(self, 'log', lambda _m: None)
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+            dest = dest_dir / f'{stamp}-{path.name}'
+            shutil.move(str(path), str(dest))
+            logger(f'⚠ 偵測到不完整前期檔 {path.name}（{reason}），已備份移至 {dest.name} 並將自動重新掃描')
+        except OSError as error:
+            logger(f'⚠ 偵測到不完整前期檔 {path.name}（{reason}），略過不沿用（搬移備份失敗：{error}）')
+
     def prebuilt_prior(self, record, bridge):
-        """已掃描過的前期（同橋、同日期）：前期資料不會再改動，初次建檔後就沿用，不重新掃描
-        。沒有回傳 None。"""
+        """已掃描過的前期（同橋、同日期）：健康檢查通過才沿用；
+        若發現舊版留下的損毀／半殘 JSON，自動移至備份並回傳 None 觸發重掃自癒；
+        若二代系統ID不符（同名異橋）僅略過不搬移，保護另一座同名橋的檔案。"""
         name = self.prebuilt_path(record.date, bridge).name
+        expected_id = str(getattr(record, 'inventory_id', '') or '').strip()
+        logger = getattr(self, 'log', lambda _m: None)
+        seen = set()
         for path in [self.prebuilt_path(record.date, bridge)] + self.stored_files(name, getattr(record, 'agency', '')):
+            if not path.is_file() or path in seen:
+                continue
+            seen.add(path)
             try:
                 data = json.loads(path.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
+            except ValueError as error:
+                ScanPipelineMixin._quarantine_broken_prior(self, path, f'JSON 格式損毀：{error}')
                 continue
-            if isinstance(data, dict) and isinstance(data.get('rows'), list) and data.get('header'):
+            except OSError:
+                continue
+            ok, reason = validate_prior_scan(data, expected_inventory_id=expected_id)
+            if ok:
                 return data
+            if '二代系統ID不符' in reason:
+                logger(f'前期快取略過 {path.name}：{reason}')
+                continue
+            ScanPipelineMixin._quarantine_broken_prior(self, path, reason)
         return None
 
     def store_folder(self, kind, agency='', header=None, sheet=''):
@@ -329,6 +393,7 @@ class ScanPipelineMixin:
         if county != '未分縣市':
             self.login_agency = county
         township = resolve_township_folder(sheet or self.list_sheet, header)
+        township = match_existing_township_folder((self.store_dir, self.temp_dir), county, township)
         return scan_bucket(self.store_dir, county, township, kind)
 
     def temp_folder(self, kind, agency='', header=None, sheet=''):
@@ -337,6 +402,7 @@ class ScanPipelineMixin:
         if county != '未分縣市':
             self.login_agency = county
         township = resolve_township_folder(sheet or self.list_sheet, header)
+        township = match_existing_township_folder((self.store_dir, self.temp_dir), county, township)
         return temp_bucket(self.temp_dir, county, township, kind)
 
     def stored_files(self, pattern, agency=''):
@@ -364,7 +430,7 @@ class ScanPipelineMixin:
             folder.mkdir(parents=True, exist_ok=True)
             stamp = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
             label = self.safe_name(f"{stamp}-{values.get('bridge_name') or name}-基本資料.json")
-            (folder / label).write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding='utf-8')
+            atomic_write_json(folder / label, values, indent=2, ensure_ascii=False)
         except OSError as error:
             self.log(f'基本資料存檔失敗：{error}')
         return values
@@ -374,13 +440,12 @@ class ScanPipelineMixin:
         不放進 scan\\縣市政府 的前期資料（仍可依規則修正，不跳錯誤）。"""
         prior = {'header': {'橋梁名稱': header.get('橋梁名稱', ''), '檢測日期': '', '管理機關': header.get('管理機關', ''),
                             '所在地': header.get('所在地', ''), '首次檢測': '是'}, 'rows': [], 'first_inspection': True}
-        self.scan_dir.mkdir(parents=True, exist_ok=True)
         path = self.scan_dir / self.safe_name(f"0000-00-00-{header.get('橋梁名稱', '')}-前期.json")   # 接續時找得到前期檔
-        path.write_text(json.dumps(prior, ensure_ascii=False, indent=2), encoding='utf-8')
+        atomic_write_json(path, prior, indent=2, ensure_ascii=False)
         return prior
 
     def cached_scan(self, record, bridge):
-        """一期檢測的唯讀掃描：已建檔過就沿用（前期資料不會再改動），否則掃描並存檔。回傳 (掃描 dict, 說明)。"""
+        """一期檢測的唯讀掃描：已建檔且健康檢查通過就沿用，否則掃描並驗證完整後才存檔。回傳 (掃描 dict, 說明)。"""
         saved = self.prebuilt_prior(record, bridge)
         if saved is not None:
             return saved, f'前期 {record.date} 已建檔，不重新掃描'
@@ -389,6 +454,9 @@ class ScanPipelineMixin:
         for key, value in (('管理機關', getattr(record, 'agency', '')), ('所在地', getattr(record, 'place', ''))):
             if value and not scan['header'].get(key):
                 scan['header'][key] = value                       # 歷史紀錄的管理機關：存放到正確的縣市資料夾
+        ok, reason = validate_prior_scan(scan, expected_inventory_id=getattr(record, 'inventory_id', ''))
+        if not ok:
+            raise FetchError(f'前期 {record.date} 掃描不完整（{reason}），未存入快取且未寫入總表，請重新掃描')
         self.save_json(scan['header'], '前期', scan)
         return scan, f"前期 {record.date} 建檔完成（缺失 {sum(len(r.get('defects', [])) for r in scan.get('rows', []))} 筆）"
 
@@ -412,6 +480,9 @@ class ScanPipelineMixin:
             for key, value in (('管理機關', getattr(latest, 'agency', '')), ('所在地', getattr(latest, 'place', ''))):
                 if value and not prior['header'].get(key):
                     prior['header'][key] = value
+            ok, reason = validate_prior_scan(prior, expected_inventory_id=getattr(latest, 'inventory_id', ''))
+            if not ok:
+                raise FetchError(f'前期 {latest.date} 掃描不完整（{reason}），未存入快取，請重新掃描')
             self.save_json(prior['header'], '前期', prior)
             self.log(f"前期建檔完成：{latest.date}，缺失 {sum(len(r.get('defects', [])) for r in prior.get('rows', []))} 筆")
         self.log('重新讀取歷史定期檢測紀錄，確認是否已有本年度紀錄')
@@ -419,7 +490,10 @@ class ScanPipelineMixin:
         return next((r for r in history if r.date.startswith(year)), None)
 
     def progress(self, index, total, label):
-        self.statusBar().showMessage(f'掃描中 {index}／{total}：{label}')
+        msg = f'掃描中 {index}／{total}：{label}'
+        self.statusBar().showMessage(msg)
+        if hasattr(self, '_set_batch_substep'):
+            self._set_batch_substep(msg)
 
     def open_saved(self):
         start = str(self.temp_dir if self.temp_dir.exists() else APP_DIR)

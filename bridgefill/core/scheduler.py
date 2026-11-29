@@ -22,10 +22,110 @@ from openpyxl import load_workbook
 from .bridge_list import DONE_HEAD, key as header_key
 
 DEMOLISHED_RE = re.compile(r'已拆除|拆除|已廢除|廢棄|停用')
+EXEMPT_KEYWORDS = ('已拆除', '已損毀', '解除管養', '待移交', '免檢')
+EMPTY_MARKERS = frozenset({'', '無', '無新增', '-', '—', '–', 'N/A', 'n/a', 'NA', 'na'})
 TOWNSHIP_SUFFIX_RE = re.compile(r'(?:鄉|鎮|市|區)$')
 SHEET_NOISE_RE = re.compile(r'[\(（][^()（）]*[\)）]|\d+年?|\s+')
 TOWNSHIP_PREFIX_RE = re.compile(r'^\s*(?:[\(（]\s*\d+\s*[\)）]|\d+\s*[.．、\-_－\s]+)\s*')
 SKIP_SHEETS = frozenset({'範本', '說明', '總計', '統計', '摘要', '下拉選單', '參數'})
+
+
+def is_green_fill(rgb_or_hex):
+    """判斷儲存格底色是否為綠色系（含程式綠底 #b7e1cd 與同事常用綠底 #92d050、#d9ead3 等）。"""
+    s = str(rgb_or_hex or '').strip().lstrip('#')
+    if len(s) == 8:
+        s = s[2:]
+    if len(s) != 6:
+        return False
+    try:
+        r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError:
+        return False
+    return g >= 120 and g >= r + 10 and g >= b + 10
+
+
+def has_meaningful_value(val):
+    """欄位值非空白且不是「無／無新增／-」等佔位文字。"""
+    text = str(val if val is not None else '').strip()
+    return bool(text) and text not in EMPTY_MARKERS
+
+
+def find_exempt_reason(special_note='', name='', serial=''):
+    """若備註／橋名／序號標示已拆除、已損毀、解除管養、待移交或免檢，回傳該關鍵字。"""
+    hay = ' '.join(str(x or '') for x in (special_note, name, serial))
+    for kw in EXEMPT_KEYWORDS:
+        if kw in hay:
+            return kw
+    return ''
+
+
+def classify_bridge_status(done_val='', name_bg='', height_now='', new_defects=(),
+                           special_note='', name='', serial=''):
+    """綜合判斷一座橋的填報狀態：
+    - exempt：已拆除／已損毀／解除管養／待移交／免檢（不應出現在未完成待辦清單）
+    - program：「系統填寫完成」有值
+    - manual：系統填寫完成為空，但橋名綠底、已填本期梁下淨高、或本期新增劣化任一欄有實質內容（同事手動處理）
+    - ''：尚未完成
+    """
+    exempt_reason = find_exempt_reason(special_note, name, serial)
+    if exempt_reason:
+        return {
+            'done': False,
+            'done_kind': 'exempt',
+            'done_reason': '',
+            'exempt': True,
+            'exempt_reason': exempt_reason,
+        }
+    if str(done_val if done_val is not None else '').strip():
+        return {
+            'done': True,
+            'done_kind': 'program',
+            'done_reason': '系統填寫完成',
+            'exempt': False,
+            'exempt_reason': '',
+        }
+    reasons = []
+    if is_green_fill(name_bg):
+        reasons.append('橋名綠底')
+    if has_meaningful_value(height_now):
+        reasons.append('本期淨高')
+    if any(has_meaningful_value(v) for v in (new_defects or ())):
+        reasons.append('新增劣化')
+    if reasons:
+        return {
+            'done': True,
+            'done_kind': 'manual',
+            'done_reason': '、'.join(reasons),
+            'exempt': False,
+            'exempt_reason': '',
+        }
+    return {
+        'done': False,
+        'done_kind': '',
+        'done_reason': '',
+        'exempt': False,
+        'exempt_reason': '',
+    }
+
+
+def _cell_rgb(cell):
+    fill = getattr(cell, 'fill', None)
+    if not fill or getattr(fill, 'fill_type', None) != 'solid':
+        return ''
+    fg = getattr(fill, 'fgColor', None)
+    if fg is None or getattr(fg, 'type', None) != 'rgb':
+        return ''
+    return str(getattr(fg, 'rgb', '') or '')
+
+
+def _find_special_idx(col_map):
+    exact = col_map.get(header_key('其他檢測特殊情形\nex:水深無法檢測..'))
+    if exact is not None:
+        return exact
+    for k, idx in col_map.items():
+        if '特殊情形' in k:
+            return idx
+    return None
 
 
 def display_township(text):
@@ -80,35 +180,64 @@ def load_list_bridges(local_path=None, google_client=None):
             items = list(raw or [])
 
         has_spans_key = any(isinstance(b, dict) and 'spans' in b for b in items)
+        has_done_kind = any(isinstance(b, dict) and 'done_kind' in b for b in items)
         spans_by_row, spans_by_id, spans_by_name = {}, {}, {}
-        if not has_spans_key and items and hasattr(google_client, 'export_all'):
-            # 既部署之舊版 Code.gs 的 list_bridges 尚未回傳 spans 欄時，自動以 export_all 讀取 G 欄（跨數）
+        status_by_row, status_by_id, status_by_name = {}, {}, {}
+        if (not has_spans_key or not has_done_kind) and items and hasattr(google_client, 'export_all'):
+            # 既部署之舊版 Code.gs 尚未回傳 spans 或 done_kind 時，自動以 export_all 補齊跨數與同事手填／免檢判讀
             try:
                 exported = google_client.export_all()
                 spans_keys = {header_key('跨數'), header_key('總橋孔數'), header_key('橋孔數')}
                 id_k = header_key('二代系統ID')
                 name_k = header_key('橋梁名稱')
+                serial_k = header_key('序號')
+                done_k = header_key(DONE_HEAD)
+                height_k = header_key('本期梁下/橋下淨高(m)')
+                n1_k = header_key('新增劣化(U=1)')
+                n2_k = header_key('新增劣化(U=2)')
+                n3_k = header_key('新增劣化(U≧3)')
+                path_k = header_key('下橋路徑(ABCD)')
                 for sh in (exported.get('sheets') or []) if isinstance(exported, dict) else []:
                     sname = str(sh.get('name') or '').strip()
                     hdrs = [header_key(h) for h in (sh.get('headers') or [])]
+                    col_map = {h: i for i, h in enumerate(hdrs) if h}
                     si = next((i for i, h in enumerate(hdrs) if h in spans_keys), None)
-                    if si is None:
-                        continue
-                    ii = hdrs.index(id_k) if id_k in hdrs else None
-                    ni = hdrs.index(name_k) if name_k in hdrs else None
+                    ii = col_map.get(id_k)
+                    ni = col_map.get(name_k)
+                    seri = col_map.get(serial_k)
+                    di = col_map.get(done_k)
+                    hi = col_map.get(height_k)
+                    n_idxs = [c for c in (col_map.get(n1_k), col_map.get(n2_k), col_map.get(n3_k)) if c is not None]
+                    spi = _find_special_idx(col_map)
+                    pi = col_map.get(path_k)
                     for offset, rvals in enumerate(sh.get('rows') or [], start=2):
-                        sv = _clean_spans(rvals[si]) if si < len(rvals) else ''
-                        if not sv:
-                            continue
-                        spans_by_row[(sname, offset)] = sv
-                        if ii is not None and ii < len(rvals):
-                            bid = _clean_id(rvals[ii])
+                        def _v(idx):
+                            return rvals[idx] if idx is not None and idx < len(rvals) else ''
+                        bid = _clean_id(_v(ii)) if ii is not None else ''
+                        bn = str(_v(ni) or '').strip() if ni is not None else ''
+                        if si is not None:
+                            sv = _clean_spans(_v(si))
+                            if sv:
+                                spans_by_row[(sname, offset)] = sv
+                                if bid:
+                                    spans_by_id[(sname, bid)] = sv
+                                if bn:
+                                    spans_by_name[(sname, bn)] = sv
+                        if not has_done_kind and (bn or bid):
+                            st = classify_bridge_status(
+                                done_val=_v(di),
+                                height_now=_v(hi),
+                                new_defects=[_v(c) for c in n_idxs],
+                                special_note=_v(spi),
+                                name=bn,
+                                serial=_v(seri),
+                            )
+                            st['access_path'] = str(_v(pi) or '').strip()
+                            status_by_row[(sname, offset)] = st
                             if bid:
-                                spans_by_id[(sname, bid)] = sv
-                        if ni is not None and ni < len(rvals):
-                            bn = str(rvals[ni] or '').strip()
+                                status_by_id[(sname, bid)] = st
                             if bn:
-                                spans_by_name[(sname, bn)] = sv
+                                status_by_name[(sname, bn)] = st
             except Exception:
                 pass
 
@@ -129,13 +258,51 @@ def load_list_bridges(local_path=None, google_client=None):
                     or spans_by_name.get((sheet, name))
                     or ''
                 )
+            raw_done = b.get('done') if b.get('done') not in (None, '') else str(b.get(DONE_HEAD) or '').strip()
+            access_path = str(b.get('access_path') or '').strip()
+            if 'done_kind' in b:
+                done_kind = str(b.get('done_kind') or '').strip()
+                done_reason = str(b.get('done_reason') or '').strip()
+                exempt = bool(b.get('exempt') or done_kind == 'exempt')
+                exempt_reason = str(b.get('exempt_reason') or '').strip()
+                done_flag = (not exempt) and (done_kind in ('program', 'manual') or bool(raw_done))
+            else:
+                extra_st = (
+                    status_by_row.get((sheet, row_no))
+                    or (status_by_id.get((sheet, inv_id)) if inv_id else None)
+                    or status_by_name.get((sheet, name))
+                )
+                if extra_st is not None:
+                    done_flag = bool(extra_st['done'] or (raw_done and not extra_st['exempt']))
+                    done_kind = extra_st['done_kind'] or ('program' if raw_done and not extra_st['exempt'] else '')
+                    done_reason = extra_st['done_reason'] or ('系統填寫完成' if done_kind == 'program' else '')
+                    exempt = bool(extra_st['exempt'])
+                    exempt_reason = extra_st['exempt_reason']
+                    access_path = access_path or extra_st.get('access_path', '')
+                else:
+                    st = classify_bridge_status(
+                        done_val=raw_done,
+                        name=name,
+                        serial=b.get('serial') or '',
+                    )
+                    done_flag = st['done']
+                    done_kind = st['done_kind']
+                    done_reason = st['done_reason']
+                    exempt = st['exempt']
+                    exempt_reason = st['exempt_reason']
             bridges.append({
                 'sheet': sheet,
                 'township': display_township(sheet),
                 'name': name,
+                'code': str(b.get('code') or '').strip(),
                 'spans': spans_val,
                 'inventory_id': inv_id,
-                'done': bool(b.get('done') or str(b.get(DONE_HEAD) or '').strip()),
+                'done': done_flag,
+                'done_kind': done_kind,
+                'done_reason': done_reason,
+                'exempt': exempt,
+                'exempt_reason': exempt_reason,
+                'access_path': access_path,
                 'row': row_no,
             })
         return {'sheets': sheets, 'bridges': bridges}
@@ -152,18 +319,29 @@ def load_list_bridges(local_path=None, google_client=None):
     try:
         name_k = header_key('橋梁名稱')
         id_k = header_key('二代系統ID')
+        code_k = header_key('橋梁編號')
+        serial_k = header_key('序號')
         done_k = header_key(DONE_HEAD)
         spans_k = header_key('跨數')
         spans_alt_k = header_key('總橋孔數')
+        height_k = header_key('本期梁下/橋下淨高(m)')
+        n1_k = header_key('新增劣化(U=1)')
+        n2_k = header_key('新增劣化(U=2)')
+        n3_k = header_key('新增劣化(U≧3)')
+        path_k = header_key('下橋路徑(ABCD)')
         for ws in wb.worksheets:
             if ws.title.strip() in SKIP_SHEETS:
                 continue
-            rows = list(ws.iter_rows(values_only=True))
+            rows = list(ws.iter_rows(values_only=False))
             if not rows:
                 continue
             header_idx, col_map = None, {}
             for ridx, row in enumerate(rows[:5]):
-                mapped = {header_key(c): i for i, c in enumerate(row) if c not in (None, '')}
+                mapped = {
+                    header_key(getattr(c, 'value', None)): i
+                    for i, c in enumerate(row)
+                    if getattr(c, 'value', None) not in (None, '')
+                }
                 if name_k in mapped:
                     header_idx, col_map = ridx, mapped
                     break
@@ -171,23 +349,47 @@ def load_list_bridges(local_path=None, google_client=None):
                 continue
             ni = col_map[name_k]
             ii = col_map.get(id_k)
+            ci = col_map.get(code_k)
+            seri = col_map.get(serial_k)
             di = col_map.get(done_k)
             si = col_map.get(spans_k) if spans_k in col_map else col_map.get(spans_alt_k)
+            hi = col_map.get(height_k)
+            n_idxs = [c for c in (col_map.get(n1_k), col_map.get(n2_k), col_map.get(n3_k)) if c is not None]
+            spi = _find_special_idx(col_map)
+            pi = col_map.get(path_k)
             sheet_entries = []
             for offset, row in enumerate(rows[header_idx + 1:], header_idx + 2):
-                bname = str(row[ni] or '').strip() if ni < len(row) else ''
+                def _val(idx):
+                    return getattr(row[idx], 'value', None) if idx is not None and idx < len(row) else None
+                name_cell = row[ni] if ni < len(row) else None
+                bname = str(getattr(name_cell, 'value', None) or '').strip()
                 if not bname or bname in ('橋梁名稱', '合計', '總計'):
                     continue
-                bid = _clean_id(row[ii]) if ii is not None and ii < len(row) else ''
-                done = bool(str(row[di] or '').strip()) if di is not None and di < len(row) else False
-                spans_val = _clean_spans(row[si]) if si is not None and si < len(row) else ''
+                bid = _clean_id(_val(ii))
+                bcode = str(_val(ci) or '').strip()
+                spans_val = _clean_spans(_val(si))
+                st = classify_bridge_status(
+                    done_val=_val(di),
+                    name_bg=_cell_rgb(name_cell),
+                    height_now=_val(hi),
+                    new_defects=[_val(c) for c in n_idxs],
+                    special_note=_val(spi),
+                    name=bname,
+                    serial=_val(seri),
+                )
                 sheet_entries.append({
                     'sheet': ws.title,
                     'township': display_township(ws.title),
                     'name': bname,
+                    'code': bcode,
                     'spans': spans_val,
                     'inventory_id': bid,
-                    'done': done,
+                    'done': st['done'],
+                    'done_kind': st['done_kind'],
+                    'done_reason': st['done_reason'],
+                    'exempt': st['exempt'],
+                    'exempt_reason': st['exempt_reason'],
+                    'access_path': str(_val(pi) or '').strip(),
                     'row': offset,
                 })
             if sheet_entries:

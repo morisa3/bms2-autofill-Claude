@@ -5,16 +5,17 @@ import re
 from ..core import bridge_list, list_template
 from ..core.editing import split_remark
 from ..core.fill import DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW
-from ..core.local_files import APP_DIR
+from ..core.local_files import (
+    APP_DIR, REPORTS_DIR, REVIEW_CACHE_DIR, SCAN_STORE_DIR, TEMP_DIR, TEMP_SCAN_DIR,
+)
 from ..core.review import ACCEPTED, CHANGED, PENDING
 from ..core.storage import BASIC_FOLDER, PRIOR_FOLDER
 from ..version import VERSION as APP_RELEASE
 VERSION = f'v{APP_RELEASE}'
-TEMP_DIR = APP_DIR / 'temp'
-SCAN_DIR = TEMP_DIR / 'scan'
-STORE_DIR = APP_DIR / 'scan'          # 總表用的前期、基本資料：scan\{縣市政府}\{表中鄉鎮市}\pre-brigdedata／pre-brigdeFEdata
-REVIEW_DIR = TEMP_DIR / 'review'
-OUTPUT_DIR = APP_DIR / '判讀結果'
+SCAN_DIR = TEMP_SCAN_DIR
+STORE_DIR = SCAN_STORE_DIR            # workspace\scan\{縣市政府}\{表中鄉鎮市}\pre-brigdedata／pre-brigdeFEdata
+REVIEW_DIR = REVIEW_CACHE_DIR         # user_data\review（下橋路徑／照片安排／自訂項目快取）
+OUTPUT_DIR = REPORTS_DIR              # output\reports（⑤ 前後期比對 Excel）
 SITE_MODES = {'current': '只顯示本期網站', 'prior': '只顯示前期網站', 'both': '前期＋本期網站並排'}
 SITE_SHARE = {'both': 0.73, 'current': 0.58, 'prior': 0.58}     # 網站區佔左右寬度的比例（其餘為工作區）
 SITE_LABELS = {'current': '網站：本期', 'prior': '網站：前期', 'both': '網站：前期＋本期', 'none': '網站：已隱藏'}

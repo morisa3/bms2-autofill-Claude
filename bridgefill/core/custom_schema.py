@@ -11,9 +11,9 @@ from openpyxl import Workbook
 
 from . import bridge_list as bl
 from .list_template import add_formulas, add_guide, add_notes, style_template
-from .local_files import APP_DIR
+from .local_files import SHEETS_DIR
 
-SHEET_DIR = APP_DIR / 'sheet'
+SHEET_DIR = SHEETS_DIR
 SCHEMA_FILE_NAME = 'custom_sheet_schemas.json'
 
 # 自訂欄位類型代碼
@@ -255,14 +255,12 @@ def load_schema_store(path):
 
 
 def save_schema_store(path, store):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from .storage import atomic_write_json
     payload = {
         'active': store.get('active') or '',
         'schemas': {name: sc.to_dict() for name, sc in (store.get('schemas') or {}).items()},
     }
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
-    return path
+    return atomic_write_json(path, payload, indent=2, ensure_ascii=False)
 
 
 def custom_values_path(folder, bridge, date=''):
@@ -280,7 +278,6 @@ def load_custom_values(folder, bridge, date=''):
 
 
 def save_custom_values(folder, bridge, date, values):
+    from .storage import atomic_write_json
     target = custom_values_path(folder, bridge, date)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(dict(values or {}), ensure_ascii=False, indent=2), encoding='utf-8')
-    return target
+    return atomic_write_json(target, dict(values or {}), indent=2, ensure_ascii=False)

@@ -71,7 +71,7 @@ class CustomSchemaAndV412FixesTest(unittest.TestCase):
             self.assertEqual(wb2['西螺']['H2'].value, '水深無法檢測')
 
     def test_code_gs_removes_serial_green_and_adds_two_stage_bridge_color(self):
-        gs_src = (Path(__file__).resolve().parent.parent / 'tools' / 'google_sheets' / 'Code.gs').read_text(encoding='utf-8')
+        gs_src = (Path(__file__).resolve().parent.parent / 'templates' / 'scripts' / 'Code.gs').read_text(encoding='utf-8')
         self.assertNotIn('COLOR_SERIAL', gs_src)
         self.assertIn("const COLOR_PATH = '#ffff00'", gs_src)
         self.assertIn("const COLOR_DONE = '#b7e1cd'", gs_src)

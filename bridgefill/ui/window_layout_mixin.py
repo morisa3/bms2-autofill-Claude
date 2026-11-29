@@ -14,7 +14,7 @@ from ..core import list_template
 from ..core.bridge_photos import load_custom
 from ..core.editing import RULES_NAME, load_rules_checked, rules_file
 from ..core.inspection import supervisors
-from ..core.local_files import APP_DIR
+from ..core.local_files import APP_DIR, LAYOUT_FILE, RULES_DIR, resolve_existing
 from ..core.opinion import STYLE_COMPACT, STYLE_DETAILED
 from ..core.rule_add import migrate_auto_rules
 from ..core.scheduler import WatchQueue
@@ -118,9 +118,9 @@ class WindowLayoutMixin:
         settings_menu.addSeparator()
         self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
         self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
-        self.photo_titles_path = (Path(supervisor_path).parent if supervisor_path else APP_DIR / 'data') / 'photo_titles.json'
+        self.photo_titles_path = (Path(supervisor_path).parent if supervisor_path else RULES_DIR) / 'photo_titles.json'
         load_custom(self.photo_titles_path)                  # 各縣市政府自訂的六張照片標題（設定入口在 ④ 基本照片頁）
-        self.init_custom_schema(Path(supervisor_path).parent if supervisor_path else APP_DIR / 'data')
+        self.init_custom_schema(Path(supervisor_path).parent if supervisor_path else RULES_DIR)
         self.site_window = None                              # 副螢幕獨立網站視窗
         self.more.addSeparator()
 
@@ -142,6 +142,8 @@ class WindowLayoutMixin:
 
         dev_menu = self.more.addMenu('開發人員選項')
         self.menu_actions['open'] = dev_menu.addAction('開啟掃描檔…', self.open_saved)
+        self.menu_actions['open_completed'] = dev_menu.addAction('開啟核對完成檔（now-output 離線檢視／同步）…',
+                                                                 lambda: self.open_completed_output_dialog())
         self.menu_actions['temp'] = dev_menu.addAction('開啟暫存資料夾', self.open_folder)
 
         self.schedules, self.schedule_alive = [], True       # 排程清單：[{at: 時間, names: [橋名…]}]（可多筆累加）
@@ -355,13 +357,13 @@ class WindowLayoutMixin:
         self.migrated_rules, self.migrate_problems = 0, []
         self.declined_rules = set()                  # 使用者選擇不新增到規則表的新劣化（本次執行不再詢問）
         for name in OLD_RULES:                       # 舊規則表中程式自動新增的規則搬進使用中的規則表，舊檔移到 backup
-            old = APP_DIR / 'data' / name
+            old = resolve_existing(RULES_DIR / name, APP_DIR / 'data' / name)
             if rules_path is None and self.rules_path and self.rules_path.name == RULES_NAME and old.exists():
                 try:
                     self.migrated_rules += migrate_auto_rules(old, self.rules_path)
                 except Exception as error:  # 規則表開啟中等：不影響啟動，畫面建好後在紀錄提示
                     self.migrate_problems.append(f'{name}：{error}')
-        self.supervisor_path = Path(supervisor_path) if supervisor_path else APP_DIR / 'data' / 'supervisors.json'
+        self.supervisor_path = Path(supervisor_path) if supervisor_path else RULES_DIR / 'supervisors.json'
         self.rules, self.rules_error = load_rules_checked(self.rules_path)
         self.card.set_rules(self.rules)
 
@@ -435,7 +437,9 @@ class WindowLayoutMixin:
                  '可送出、送出待確認或失敗的才會送出）', lambda: self.fill_selected()),
                 ('send_all', '整批送出', '填寫全部「已確認可送出」：逐筆送出並回讀核對；遇到結果不明立即停止', lambda: self.fill_all()),
                 ('verify_pending', '核對待確認', '網路恢復後只重新讀取網站、不送出：已寫入的改為已完成，'
-                 '沒寫入的改回可再送出，其他維持待確認', lambda: self.verify_pending())):
+                 '沒寫入的改回可再送出，其他維持待確認', lambda: self.verify_pending()),
+                ('fill_changes_diff', '檢視已寫入變更…', '檢視本次已寫入網站的所有欄位前後對照表（原值 → 新值），方便複查或複製留存',
+                 lambda: self.show_fill_changes_summary())):
             button = QPushButton(text)
             button.setToolTip(tip)
             button.clicked.connect(slot)
@@ -727,7 +731,8 @@ class WindowLayoutMixin:
         self.splitter.addWidget(self.sites)
         self.splitter.addWidget(self.work)
         self.splitter.setSizes([980, 700])
-        self.layout_file = self.scan_dir.parent / 'layout.json'
+        from .ui_constants import SCAN_DIR
+        self.layout_file = LAYOUT_FILE if Path(self.scan_dir) == SCAN_DIR else self.scan_dir.parent / 'layout.json'
         self.migrate_tokens()
         self.load_list_settings()
         self.refresh_screens()
