@@ -516,6 +516,14 @@ class ListBatchMixin:
                 failed_count += 1
                 self.log(f'{title}：{label}：{error}')
                 bridge_list.mark_failed(book, ident, name, only)
+            except Exception as error:                          # 程式沒預料到的錯誤：這座標失敗、記下位置，繼續下一座
+                import traceback
+                where = traceback.extract_tb(error.__traceback__)[-1]
+                results[label] = f'失敗（程式錯誤）：{type(error).__name__}: {error}'
+                failed_count += 1
+                self.log(f'{title}：{label}：程式錯誤 {type(error).__name__}: {error}'
+                         f'（{Path(where.filename).name} 第 {where.lineno} 行），已略過這座、繼續下一座')
+                bridge_list.mark_failed(book, ident, name, only)
             finally:
                 self.set_busy(False)
             processed_count += 1

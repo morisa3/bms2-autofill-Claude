@@ -828,6 +828,13 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(sheet_now['A3'].fill.fgColor.rgb, 'FFFFFF00')            # 未完成黃色
             again = window.batch_prior_only('莿桐', ask=False)                         # 接續：跳過綠色
             self.assertEqual(list(again), ['不存在的橋'])
+            original = window.list_sources                                            # 程式沒預料到的錯誤：標失敗、繼續下一座
+            window.list_sources = lambda ident, name, basic: (_ for _ in ()).throw(TypeError('測試錯誤'))
+            crashed = window.run_list_batch([('8', '測試橋'), ('', '不存在的橋')], '建立前期劣化資料', False, path, None, '莿桐')
+            window.list_sources = original
+            self.assertEqual(len(crashed), 2)
+            self.assertIn('程式錯誤', crashed['測試橋'])
+            self.assertIn('TypeError', window.output.toPlainText())
             sessions = screen.saved_sessions(window.scan_dir, window.review_dir)
             self.assertEqual(window.batch_sync_sessions(sessions, ask=False), {'測試橋': '完成'})
             self.assertTrue(load_workbook(path).active[2][4].value)                   # 本期新增已寫入
