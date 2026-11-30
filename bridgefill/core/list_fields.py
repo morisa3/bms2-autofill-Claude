@@ -220,7 +220,10 @@ def heights_value(opinion):
     if at < 0:
         return ''
     found = format_height(text[at:])
-    return found if isinstance(found, str) and found != text[at:] else ''
+    if isinstance(found, str) and found != text[at:]:
+        return found
+    plain = re.match(r'淨高\s*(?:\(m\))?\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*(?:m|M|公尺)?', text[at:])   # 單跨只寫「橋下淨高:2.55m」
+    return f'{Decimal(plain[1]):.2f}' if plain else ''
 
 
 def same_value(a, b):
