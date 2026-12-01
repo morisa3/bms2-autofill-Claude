@@ -1,4 +1,5 @@
 """② 橋梁照片：六格照片（跨水橋／陸橋），拖曳放入、格子間拖曳交換、自動產生可選拍照日期。"""
+import html as html_mod
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
@@ -8,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridL
 
 from . import theme
 from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices, exif_date, is_image, iso, latest_dates,
-                                  mark_uploaded, rename_plan)
+                                  mark_uploaded, rename_plan, title_key, year_photos)
 
 SLOT_MIME = 'application/x-bridgefill-slot'
 THUMB = (220, 150)
@@ -136,7 +137,8 @@ class SlotWidget(QFrame):
 
     def browse(self):
         start = str(Path(self.panel.last_folder or Path.home()))
-        paths, _ = QFileDialog.getOpenFileNames(self, f'選擇「{self.title.text()}」照片', start,
+        slot_title = self.panel.plan.slots[self.index].title if self.index < len(self.panel.plan.slots) else self.title.text()
+        paths, _ = QFileDialog.getOpenFileNames(self, f'選擇「{slot_title}」照片', start,
                                                 '照片 (*.jpg *.jpeg *.png *.bmp *.gif)')
         if paths:
             self.panel.place(paths, self.index)
@@ -145,40 +147,69 @@ class SlotWidget(QFrame):
         if self.loading:
             return
         slot = self.panel.plan.slots[self.index]
+        if slot.is_remote_preview:
+            return
         slot.date, slot.note = self.date.currentText().strip(), self.note.text().strip()
         self.date.setStyleSheet('' if not slot.path or iso(slot.date) else 'background:#f8cbad;')
         self.panel.changed.emit()
 
     def show_slot(self, slot, choices):
         self.loading = True
-        self.title.setText(slot.title)
+        remote_title = str(getattr(slot, 'remote_title', '') or '').strip()
+        mismatched = bool(remote_title and title_key(remote_title) != title_key(slot.title))
+        if mismatched:
+            self.title.setTextFormat(Qt.TextFormat.RichText)
+            self.title.setText(
+                f"{html_mod.escape(slot.title)} "
+                f"<span style='color:#b45309; font-weight:normal;'>（{html_mod.escape(remote_title)}）</span>"
+            )
+            self.title.setToolTip(
+                f'目標標題：{slot.title}\n網站目前標題：{remote_title}（與目標不同，可拖曳調整位置後按「修正照片標題…」）'
+            )
+        else:
+            self.title.setTextFormat(Qt.TextFormat.PlainText)
+            self.title.setText(slot.title)
+            self.title.setToolTip('')
         self.box.has_photo = bool(slot.path)
         picture = thumbnail(slot.path) if slot.path else None
         if picture is not None:
             self.box.setPixmap(picture)
-            self.box.setToolTip(f'{slot.path}\n拖到其他格子可交換；點一下可換照片')
+            if getattr(slot, 'is_remote_preview', False):
+                self.box.setToolTip(
+                    f'網站照片簿回讀預覽（暫存檔，修正標題後自動清除）\n'
+                    f'網站標題：{remote_title or slot.title}\n'
+                    '拖到其他格子可調整對應方向，再按「修正照片標題…」會自動帶入目標標題'
+                )
+            else:
+                self.box.setToolTip(f'{slot.path}\n拖到其他格子可交換；點一下可換照片')
         else:
             self.box.clear()
             self.box.setText(('讀不到照片：' + Path(slot.path).name) if slot.path else '把照片拖到這裡\n（或點一下選擇）')
             self.box.setToolTip('可從檔案總管拖入；一次拖多張會依序放進空的格子')
         self.box.highlight(False)
         self.date.clear()
-        own = [exif_date(slot.path)] if slot.path else []
+        own = [exif_date(slot.path)] if slot.path and not getattr(slot, 'is_remote_preview', False) else []
         self.date.addItems(date_choices(self.panel.inspection_date, own + choices))
         self.date.setCurrentText(slot.date)
-        self.date.setEnabled(bool(slot.path))
+        self.date.setEnabled(bool(slot.path) and not getattr(slot, 'is_remote_preview', False))
         self.note.setText(slot.note)
+        self.note.setReadOnly(bool(getattr(slot, 'is_remote_preview', False)))
         self.status.setText(slot.status)
-        done = slot.status.startswith(('已上傳', '網站已有'))
-        self.status.setStyleSheet('color:#2e7d32;' if done else ('color:#c00000;' if slot.status else ''))
+        done = slot.status.startswith(('已上傳', '網站已有')) or bool(getattr(slot, 'is_remote_preview', False))
+        self.status.setStyleSheet('color:#b45309;' if mismatched else ('color:#2e7d32;' if done else ('color:#c00000;' if slot.status else '')))
         usable = slot.ready and not done
         self.pick.blockSignals(True)
         self.pick.setEnabled(usable)
         self.pick.setChecked(usable and self.index in self.panel.picked)
         self.pick.blockSignals(False)
-        self.setStyleSheet('SlotWidget{border:2px solid #0078d7;}' if self.pick.isChecked() else '')
+        if self.pick.isChecked():
+            self.setStyleSheet('SlotWidget{border:2px solid #0078d7;}')
+        elif mismatched:
+            self.setStyleSheet('SlotWidget{border:2px solid #f59e0b; background:#fffbeb;}')
+        else:
+            self.setStyleSheet('')
         self.loading = False
-        self.date.setStyleSheet('' if not slot.path or iso(slot.date) else 'background:#f8cbad;')
+        self.date.setStyleSheet('' if not slot.path or getattr(slot, 'is_remote_preview', False) or iso(slot.date) else 'background:#f8cbad;')
 
 
 class PhotoPanel(QWidget):
@@ -186,6 +217,7 @@ class PhotoPanel(QWidget):
     upload = Signal()
     choose = Signal()                 # 選擇橋梁（輸入橋名或二代系統ID，不需掃描）
     choose_list = Signal()            # 從橋梁總表選擇橋梁（不需掃描）
+    pull = Signal()                   # 從網站照片簿回讀本年度照片預覽（修正標題後自動清除暫存）
     rename = Signal()                 # 修正照片標題（照片簿本年度標題手動或自動修正）
     edit_titles = Signal()            # 各縣市政府自訂六張基本照片標題設定
 
@@ -236,6 +268,10 @@ class PhotoPanel(QWidget):
         pick_list.clicked.connect(self.choose_list.emit)
         self.pick_button = pick
         self.pick_list_button = pick_list
+        self.pull_button = QPushButton('回讀本期照片')
+        self.pull_button.setToolTip('從網站照片簿下載本年度照片到暫存區預覽，若標題與目標不同會於上方括號顯示；修正照片標題後自動清除暫存檔')
+        self.pull_button.clicked.connect(self.pull.emit)
+        self.pull_button.setEnabled(False)
         self.rename_button = QPushButton('修正照片標題…')
         self.rename_button.setToolTip('檢視並修正網站照片簿本年度照片的標題（日期、說明、照片不動，不刪除）')
         self.rename_button.clicked.connect(self.rename.emit)
@@ -243,7 +279,7 @@ class PhotoPanel(QWidget):
         self.titles_button = QPushButton('各縣市標題設定…')
         self.titles_button.setToolTip('自訂各縣市政府跨水橋／陸橋的六張基本照片標題')
         self.titles_button.clicked.connect(self.edit_titles.emit)
-        for btn in (apply, self.upload_button, pick_all, pick_none, pick, pick_list, self.rename_button, self.titles_button):
+        for btn in (apply, self.upload_button, pick_all, pick_none, pick, pick_list, self.pull_button, self.rename_button, self.titles_button):
             btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.book_photos, self.book_year = [], ''
         which = QHBoxLayout()
@@ -265,6 +301,7 @@ class PhotoPanel(QWidget):
         dg.addWidget(apply)
         actions = theme.FlowLayout(hspacing=6, vspacing=6)
         actions.addWidget(date_group)
+        actions.addWidget(self.pull_button)
         actions.addWidget(self.rename_button)
         actions.addWidget(pick_all)
         actions.addWidget(pick_none)
@@ -316,7 +353,11 @@ class PhotoPanel(QWidget):
     def set_bridge(self, text):
         self.bridge_label.setText(text)
         self.book_dates = {}
+        self.book_photos = []
+        self.book_year = ''
         self.book_label.setText('')
+        self.pull_button.setText('回讀本期照片')
+        self.pull_button.setEnabled(False)
 
     def set_book(self, photos, year, error=''):
         """網站照片簿：顯示最新照片的拍照日期與各標題最新日期；本年度已有的標「網站已有」並取消勾選。"""
@@ -328,7 +369,10 @@ class PhotoPanel(QWidget):
         self.book_dates, newest = latest_dates(photos)
         self.book_photos, self.book_year = list(photos), str(year)
         renames = rename_plan(photos, year, self.plan.kind or self.kind.currentText())
-        has_year = any(str(p.get('date') or '').startswith(str(year)) for p in photos)
+        yr_items = year_photos(photos, year)
+        has_year = bool(yr_items)
+        self.pull_button.setText(f'回讀本期照片（{len(yr_items)} 張）' if yr_items else '回讀本期照片')
+        self.pull_button.setEnabled(has_year)
         self.rename_button.setText(f'修正照片標題（建議 {len(renames)} 張）…' if renames else '修正照片標題…')
         self.rename_button.setEnabled(bool(renames or has_year))
         self.rename_button.setVisible(True)
@@ -389,8 +433,21 @@ class PhotoPanel(QWidget):
     def clear(self, index):
         slot = self.plan.slots[index]
         slot.path, slot.date, slot.note, slot.status = '', '', '', ''
+        slot.remote_title, slot.remote_id, slot.is_remote_preview = '', '', False
         self.refresh()
         self.changed.emit()
+
+    def clear_remote_previews(self):
+        """清除所有網站回讀暫存預覽格（不影響使用者自行放入的本機照片）。"""
+        changed = False
+        for slot in self.plan.slots:
+            if slot.is_remote_preview:
+                slot.path, slot.date, slot.note = '', '', ''
+                slot.remote_title, slot.remote_id, slot.is_remote_preview = '', '', False
+                changed = True
+        if changed:
+            self.refresh()
+        return changed
 
     def usable(self, index):
         slot = self.plan.slots[index]

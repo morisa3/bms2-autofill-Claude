@@ -7,10 +7,13 @@
 - 每次讀取後暫停 delay_ms 毫秒，避免對網站造成負擔。
 """
 import json
+from pathlib import Path
+from urllib.parse import urlparse
 
 import shiboken6
 
 from PySide6.QtCore import QEventLoop, QTimer, QUrl
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest
 
 from ..site.pages import resolve
 from ..site.scan import is_read_only_ajax, is_read_only_url
@@ -51,6 +54,20 @@ def absolute(url):
     return resolve(url)
 
 
+def is_read_only_image_url(url: str) -> bool:
+    """只允許從 BMS2（或本機測試伺服器）唯讀下載照片檔，拒絕任何寫入／刪除路徑。"""
+    parsed = urlparse(str(url or '').strip())
+    if parsed.scheme not in ('http', 'https'):
+        return False
+    host = (parsed.hostname or '').lower()
+    if host not in ('bms2.iot.gov.tw', '127.0.0.1', 'localhost'):
+        return False
+    low_path = (parsed.path or '').lower()
+    if any(bad in low_path for bad in ('/delete', '/update', '/insert', '/save', '/remove', '/edit/')):
+        return False
+    return bool(low_path and low_path != '/')
+
+
 def no_images(page):
     """背景頁面只讀網頁文字：不下載圖片（照片簿列表的縮圖是原尺寸照片，每次開啟都會下載整頁照片）。"""
     from PySide6.QtWebEngineCore import QWebEngineSettings
@@ -59,6 +76,7 @@ def no_images(page):
 
 class PageFetcher:
     def __init__(self, profile, parent=None, delay_ms=500, timeout_ms=30000, rewrite=None):
+        self.profile = profile
         self.page = SitePage(profile, parent, quiet=True)
         no_images(self.page)
         self.delay_ms = delay_ms
@@ -116,17 +134,102 @@ class PageFetcher:
         return box['html']
 
     # ------------------------------------------------------------ 讀取
-    def get(self, url):
+    def get(self, url, retries=2):
         url = absolute(url)
         if not is_read_only_url(url):
             raise PermissionError(f'不在唯讀清單，拒絕開啟：{url}')
+        last_error = None
+        for attempt in range(max(0, int(retries)) + 1):
+            self.requests.append(url)
+            try:
+                final, content = self.load(url)
+                self.remember(url, content, final)
+                if is_login_redirect(final, content, url):
+                    raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
+                self.pause(self.delay_ms)
+                return content
+            except SessionExpiredError:
+                raise
+            except FetchError as err:
+                last_error = err
+                msg = str(err)
+                # 頁面已關閉不重試；網路瞬斷或連線逾時自動短暫退避重試
+                if '已關閉' in msg or attempt >= max(0, int(retries)):
+                    raise
+                wait_ms = min(2000 * (attempt + 1), max(self.delay_ms * 4, 1000))
+                self.pause(wait_ms)
+        raise last_error
+
+    def download_file(self, url, dest_path):
+        """沿用目前已登入的瀏覽器 Session，唯讀下載單張照片至 dest_path（供 ④ 基本照片回讀預覽用）。"""
+        url = absolute(url)
+        if not is_read_only_image_url(url):
+            raise PermissionError(f'不在唯讀照片下載清單，拒絕下載：{url}')
+        dest = Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+        target = self.rewrite(url)
         self.requests.append(url)
-        final, content = self.load(url)
-        self.remember(url, content, final)
-        if is_login_redirect(final, content, url):
-            raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
-        self.pause(self.delay_ms)
-        return content
+        loop = QEventLoop()
+        timer = QTimer(singleShot=True)
+        timer.timeout.connect(loop.quit)
+        box = {'req': None, 'done': False}
+
+        def on_download(req):
+            if box['req'] is not None:
+                return
+            box['req'] = req
+            req.setDownloadDirectory(str(dest.parent))
+            req.setDownloadFileName(dest.name)
+
+            def on_finished():
+                if req.isFinished():
+                    box['done'] = True
+                    loop.quit()
+
+            req.isFinishedChanged.connect(on_finished)
+            req.accept()
+            if req.isFinished():
+                on_finished()
+
+        self.profile.downloadRequested.connect(on_download)
+        try:
+            self.page.download(QUrl(target), dest.name)
+            timer.start(self.timeout_ms)
+            loop.exec()
+        finally:
+            try:
+                self.profile.downloadRequested.disconnect(on_download)
+            except RuntimeError:
+                pass
+        req = box['req']
+        if req is None or not box['done']:
+            raise FetchError(f'下載照片逾時：{url}')
+        if req.state() != QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+            raise FetchError(f'下載照片失敗（狀態 {req.state().name}）：{url}')
+        saved = Path(req.downloadDirectory()) / req.downloadFileName()
+        if saved != dest and saved.is_file():
+            try:
+                saved.replace(dest)
+            except OSError:
+                dest = saved
+        if not dest.is_file() or dest.stat().st_size == 0:
+            raise FetchError(f'下載照片為空檔：{url}')
+        head = dest.read_bytes()[:512].lstrip().lower()
+        if head.startswith((b'<!doctype', b'<html', b'<head', b'<script')):
+            html_snip = head.decode('utf-8', errors='ignore')
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+            if 'id="user"' in html_snip or "id='user'" in html_snip or 'login' in html_snip:
+                raise SessionExpiredError('BMS2 網站登入已逾時（下載照片被導向登入頁），請重新登入後再試')
+            raise FetchError(f'下載到的不是照片檔：{url}')
+        return dest
 
     def load(self, url):
         self.page.load(QUrl(self.rewrite(url)))

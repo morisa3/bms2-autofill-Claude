@@ -1,6 +1,8 @@
 """④ 上傳基本照片與 ⑤ 比對資料輸出／下橋路徑 Mixin。"""
 import json
+import shutil
 from pathlib import Path
+from urllib.parse import urlparse
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -11,8 +13,8 @@ from PySide6.QtWidgets import (
 
 from ..core import access as access_mod, bridge_list
 from ..core.bridge_photos import (
-    BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, parse_photo_list, photo_list_url, rename_plan,
-    save_custom, year_photos,
+    BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, match_year_photos_to_slots, parse_photo_list,
+    photo_list_url, rename_plan, rename_plan_from_slots, save_custom, title_key, year_photos,
 )
 from ..core.fill import FillLog, fill_log_path
 from ..core.google_sync import GoogleSyncError
@@ -23,8 +25,9 @@ from ..core.report import report_name, write_report
 from ..core.review import Review
 from ..site.pages import parse_basic_data
 from ..site.scan import basic_urls, inventory_id
+from ..site.session import LOGIN_URL
 from . import theme
-from .fetcher import FetchError
+from .fetcher import FetchError, SessionExpiredError
 from .filler import FillError, SiteFiller
 from .review_card import WheelSafeCombo
 from .ui_constants import is_bridge_id
@@ -661,11 +664,144 @@ class PhotoExportMixin:
         self.set_photo_bridge(bridge, plan)
 
     def set_photo_bridge(self, bridge, plan=None):
+        prev_inv = (getattr(self, 'photo_bridge', None) or {}).get('inventory')
+        if prev_inv and prev_inv != (bridge or {}).get('inventory'):
+            self.cleanup_photo_previews(clear_slots=False)
         self.photo_bridge = bridge
         self.photo_panel.set_context(bridge.get('river_cross', ''), bridge.get('date', ''), plan, bridge.get('agency', ''))
         scanned = '' if bridge.get('date') else '（未掃描，只讀基本資料）'
         self.photo_panel.set_bridge(f"{bridge.get('name', '')}｜橋梁系統ID {bridge.get('inventory') or '—'}{scanned}")
         self.update_step_badges()
+
+    def photo_preview_root(self):
+        base = getattr(self, 'temp_dir', None) or (self.review_dir.parent / 'temp')
+        return Path(base) / 'photo-preview'
+
+    def cleanup_photo_previews(self, clear_slots=True, all_bridges=False):
+        """清除網站回讀照片的暫存檔案（修正標題後、換橋或關閉程式時自動呼叫）。"""
+        removed = False
+        if all_bridges:
+            target = self.photo_preview_root()
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+                removed = True
+            self._photo_preview_dir = None
+        else:
+            cur_dir = getattr(self, '_photo_preview_dir', None)
+            if cur_dir is not None and Path(cur_dir).exists():
+                shutil.rmtree(cur_dir, ignore_errors=True)
+                removed = True
+            self._photo_preview_dir = None
+            root = self.photo_preview_root()
+            if root.is_dir():
+                try:
+                    if not any(root.iterdir()):
+                        root.rmdir()
+                except OSError:
+                    pass
+        if clear_slots and hasattr(self, 'photo_panel'):
+            self.photo_panel.clear_remote_previews()
+        return removed
+
+    def pull_current_photos(self, ask=True):
+        """回讀網站照片簿本年度照片至暫存區預覽：
+        - 依標題與版本對應放入六格（若網站標題與格子名稱不同，上方標題旁以括號顯示網站原標題）
+        - 支援拖曳交換格子位置，再按「修正照片標題…」自動帶入新標題
+        - 修正照片標題完成後立即清除暫存檔案。"""
+        if self.busy:
+            return 0
+        bridge = self.photo_bridge or {}
+        inventory = bridge.get('inventory') or ''
+        if not inventory:
+            if ask:
+                QMessageBox.information(self, '回讀本期照片', '請先選擇橋梁或完成掃描。')
+            return 0
+        panel = self.photo_panel
+        if not panel.book_photos:
+            self.check_photo_book(force=True)
+        year = panel.book_year or (bridge.get('date') or '')[:4] or self.this_year()
+        matches = match_year_photos_to_slots(panel.plan, panel.book_photos, year)
+        if not matches:
+            if ask:
+                QMessageBox.information(self, '回讀本期照片', f'網站照片簿中沒有 {year} 年的照片可回讀。')
+            return 0
+        # 過濾掉已有「未上傳本機照片」的格子，保護使用者已拖入的本機檔案
+        targets = [
+            (idx, photo) for idx, photo in matches
+            if photo.get('image_url') and (
+                not panel.plan.slots[idx].path
+                or panel.plan.slots[idx].is_remote_preview
+                or panel.plan.slots[idx].status.startswith(('已上傳', '網站已有'))
+            )
+        ]
+        if not targets:
+            if ask:
+                QMessageBox.information(self, '回讀本期照片', '本年度照片尚未包含可下載的圖片網址（或六格皆已有尚未上傳的本機照片）。')
+            return 0
+
+        self.cleanup_photo_previews(clear_slots=False)
+        bname = self.safe_name(bridge.get('name') or f'bridge-{inventory}')
+        preview_dir = self.photo_preview_root() / f'{bname}-{inventory}'
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        self._photo_preview_dir = preview_dir
+
+        loaded = 0
+        mismatched = []
+        failed = []
+        self.set_busy(True)
+        try:
+            for number, (idx, photo) in enumerate(targets, 1):
+                img_url = photo['image_url']
+                ext = Path(urlparse(img_url).path).suffix.lower()
+                if ext not in ('.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp'):
+                    ext = '.jpg'
+                pid = photo.get('id') or f'slot{idx}'
+                dest = preview_dir / f'{idx + 1}_{pid}{ext}'
+                self.statusBar().showMessage(f"回讀本期照片 {number}／{len(targets)}：{photo.get('title', '')}")
+                try:
+                    saved = self.fetcher.download_file(img_url, dest)
+                except SessionExpiredError as error:
+                    self.log(f'回讀本期照片：{error}')
+                    if hasattr(self, 'show_site'):
+                        self.show_site(True)
+                    if hasattr(self, 'view'):
+                        self.view.open(LOGIN_URL)
+                    if ask:
+                        QMessageBox.warning(self, '網站登入已逾時', str(error))
+                    break
+                except (FetchError, PermissionError, OSError) as error:
+                    failed.append(f"{photo.get('title', '')}（{error}）")
+                    self.log(f"回讀本期照片「{photo.get('title', '')}」失敗：{error}")
+                    continue
+                slot = panel.plan.slots[idx]
+                slot.path = str(saved)
+                slot.date = photo.get('date', '') or slot.date
+                slot.note = photo.get('note', '')
+                slot.remote_title = photo.get('title', '')
+                slot.remote_id = photo.get('id', '')
+                slot.is_remote_preview = True
+                if not slot.status.startswith(('已上傳', '網站已有')):
+                    slot.status = f"網站已有（照片簿 {photo.get('date', '')}）"
+                loaded += 1
+                if title_key(slot.remote_title) != title_key(slot.title):
+                    mismatched.append(f"{slot.title}（{slot.remote_title}）")
+        finally:
+            self.set_busy(False)
+
+        if loaded == 0:
+            self.cleanup_photo_previews(clear_slots=False)
+            if ask and failed:
+                QMessageBox.warning(self, '回讀本期照片', '無法回讀照片：\n' + '\n'.join(f'・{x}' for x in failed[:6]))
+            return 0
+
+        panel.refresh()
+        msg = f'✓ 已回讀 {loaded} 張本期照片（暫存預覽）'
+        if mismatched:
+            msg += f'，其中 {len(mismatched)} 張標題與目標不同（已於上方括號標示）'
+        self.log(f'回讀本期照片：{msg}' + (f"：{'、'.join(mismatched)}" if mismatched else ''))
+        self.statusBar().showMessage(msg, 10000)
+        theme.show_toast(self, msg, kind='info', ms=4000)
+        return loaded
 
     def _apply_photo_bridge_lookup(self, name, inventory_id='', township=''):
         """依橋名／二代系統ID 查詢並讀取基本資料，切換 ④ 基本照片目標橋梁並核對照片簿。"""
@@ -815,7 +951,7 @@ class PhotoExportMixin:
         if chosen is not None:
             items = chosen
         else:
-            auto_plan = rename_plan(panel.book_photos, panel.book_year, kind)
+            auto_plan = rename_plan_from_slots(panel.plan, panel.book_photos, panel.book_year, kind)
             if not auto_plan:
                 # 若自動偵測無異版標題，仍列出本年度全部照片供使用者直接手動修改任一張標題
                 auto_plan = [
@@ -850,7 +986,16 @@ class PhotoExportMixin:
                 self.log(f"修正照片標題「{item['old']}」→「{item['new']}」：{results[item['old']]}")
         finally:
             self.set_busy(False)
+        cleaned = self.cleanup_photo_previews(clear_slots=True)
+        if cleaned:
+            self.log('修正照片標題完成，已自動清除回讀照片暫存資料')
         self.check_photo_book(force=True)
+        if results and all(not str(v).startswith('失敗') for v in results.values()):
+            theme.show_toast(
+                self,
+                f'✓ 已完成修正 {len(results)} 張照片標題' + ('並清除暫存照片' if cleaned else ''),
+                kind='success',
+            )
         return results
 
     def photo_titles_dialog(self):

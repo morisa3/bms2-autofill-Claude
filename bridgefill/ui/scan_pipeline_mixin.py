@@ -444,13 +444,15 @@ class ScanPipelineMixin:
         atomic_write_json(path, prior, indent=2, ensure_ascii=False)
         return prior
 
-    def cached_scan(self, record, bridge):
+    def cached_scan(self, record, bridge, *, repair_trigger: bool = False):
         """一期檢測的唯讀掃描：已建檔且健康檢查通過就沿用，否則掃描並驗證完整後才存檔。回傳 (掃描 dict, 說明)。"""
         saved = self.prebuilt_prior(record, bridge)
         if saved is not None:
             return saved, f'前期 {record.date} 已建檔，不重新掃描'
         scan = scan_record(record, self.fetcher, progress=self.progress, stopped=lambda: self.stop_requested).to_dict()
         scan['prebuilt'] = True
+        if repair_trigger:
+            scan['repair_trigger'] = True
         for key, value in (('管理機關', getattr(record, 'agency', '')), ('所在地', getattr(record, 'place', ''))):
             if value and not scan['header'].get(key):
                 scan['header'][key] = value                       # 歷史紀錄的管理機關：存放到正確的縣市資料夾
@@ -543,9 +545,16 @@ class ScanPipelineMixin:
         self.list_sheet = head.get('總表鄉鎮', '')      # 開啟的橋沒有記錄工作表時不沿用上一座的
         self.current_header, self.prior_header = dict(head), dict(prior_scan.get('header', {}))
         self.current_header.update(self.written_opinion(self.current_header))   # 已寫入網站的意見為準
-        self.opinion_items = []
+        if hasattr(self, 'reset_opinion_panel'):
+            self.reset_opinion_panel()
+        else:
+            self.opinion_items = []
         self.inventory = current_keys.get('inventory_id', '')
         self.load_photo_plan(head)
+        if hasattr(self, 'update_current_bridge_banner'):
+            self.update_current_bridge_banner()
+        if hasattr(self, 'update_site_headers'):
+            self.update_site_headers()
         county = resolve_county(head.get('管理機關', ''), head, fallback=self.login_agency)
         township = resolve_township_folder(self.list_sheet, head)
         new_check = check_file_path(self.temp_dir, county, township, head.get('檢測日期', ''), head.get('橋梁名稱', ''))

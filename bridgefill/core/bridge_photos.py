@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
@@ -148,10 +149,13 @@ class Slot:
     date: str = ''
     note: str = ''
     status: str = ''          # 已上傳／網站已有／失敗訊息
+    remote_title: str = ''    # 網站照片簿回讀時的實際標題（與 title 不同時括號顯示）
+    remote_id: str = ''       # 網站照片簿回讀時的照片 ID（供拖曳交換後直接對應修正標題）
+    is_remote_preview: bool = False  # True 表示 path 為網站回讀暫存檔（不寫入審查檔、不上傳、修正後自動清除）
 
     @property
     def ready(self):
-        return bool(self.path and self.title and iso(self.date))
+        return bool(self.path and not self.is_remote_preview and self.title and iso(self.date))
 
 
 @dataclass
@@ -174,14 +178,21 @@ class PhotoPlan:
                 slots.append(old[name])
             elif index < len(before) and before[index].title not in names:
                 s = before[index]
-                slots.append(Slot(name, s.path, s.date, s.note))
+                slots.append(Slot(name, s.path, s.date, s.note,
+                                  s.status if s.is_remote_preview else '',
+                                  s.remote_title, s.remote_id, s.is_remote_preview))
             else:
                 slots.append(Slot(name))
         return cls(river_cross, slots, kind)
 
     def to_dict(self):
         return {'river_cross': self.river_cross, 'kind': self.kind,
-                'slots': [dict(title=s.title, path=s.path, date=s.date, note=s.note, status=s.status) for s in self.slots]}
+                'slots': [dict(title=s.title,
+                               path='' if s.is_remote_preview else s.path,
+                               date='' if s.is_remote_preview else s.date,
+                               note='' if s.is_remote_preview else s.note,
+                               status=s.status)
+                          for s in self.slots]}
 
     @classmethod
     def from_dict(cls, data):
@@ -192,13 +203,14 @@ class PhotoPlan:
     def place(self, paths, inspection_date='', start=0):
         """把多張照片依序放進空的格子（從 start 開始）；回傳沒有位置放的照片。"""
         paths = [p for p in paths if is_image(p)]
-        empty = [i for i in range(start, len(self.slots)) if not self.slots[i].path] + \
-                [i for i in range(0, start) if not self.slots[i].path]
+        empty = [i for i in range(start, len(self.slots)) if not self.slots[i].path or self.slots[i].is_remote_preview] + \
+                [i for i in range(0, start) if not self.slots[i].path or self.slots[i].is_remote_preview]
         if len(paths) == 1 and start < len(self.slots):
             empty = [start]                      # 單張：放在拖入的那一格（取代原照片）
         for index, path in zip(empty, paths):
             slot = self.slots[index]
             slot.path, slot.date, slot.status = str(path), default_date(path, inspection_date), ''
+            slot.remote_title, slot.remote_id, slot.is_remote_preview = '', '', False
         return paths[len(empty):]
 
     def swap(self, a, b):
@@ -206,7 +218,13 @@ class PhotoPlan:
         first.path, second.path = second.path, first.path
         first.date, second.date = second.date, first.date
         first.note, second.note = second.note, first.note
-        first.status = second.status = ''
+        first.remote_title, second.remote_title = second.remote_title, first.remote_title
+        first.remote_id, second.remote_id = second.remote_id, first.remote_id
+        first.is_remote_preview, second.is_remote_preview = second.is_remote_preview, first.is_remote_preview
+        if first.is_remote_preview or second.is_remote_preview:
+            first.status, second.status = second.status, first.status
+        else:
+            first.status = second.status = ''
 
 
 # ---------------------------------------------------------------- 網站照片簿
@@ -219,9 +237,13 @@ def text(node):
     return re.sub(r'\s+', ' ', node.text_content() if node is not None else '').strip()
 
 
-def parse_photo_list(source):
-    """照片簿列表：依表頭「拍照日期、照片標題、照片說明」讀出已上傳的照片 [{date, title, note}]。"""
+def parse_photo_list(source, base_url='https://bms2.iot.gov.tw/bms3/'):
+    """照片簿列表：依表頭「拍照日期、照片標題、照片說明」讀出已上傳的照片 [{date, title, note, id, edit_url, image_url}]。"""
     doc = lxml_html.fromstring(source or '<html></html>')
+    base_nodes = doc.xpath('//base[@href]/@href')
+    effective_base = str(base_nodes[0]).strip() if base_nodes else base_url
+    if effective_base and not effective_base.startswith('http'):
+        effective_base = urljoin('https://bms2.iot.gov.tw/', effective_base)
     for table in doc.xpath('//table'):
         rows = table.xpath('./tr|./tbody/tr|./thead/tr')
         for y, row in enumerate(rows):
@@ -243,9 +265,14 @@ def parse_photo_list(source):
                     if edit and not edit.startswith('http'):
                         edit = 'https://bms2.iot.gov.tw' + ('' if edit.startswith('/') else '/') + edit
                     ident = re.search(r'/inventory_photo/edit/(\d+)', edit)
+                    img_cell = cells[col['照片']] if '照片' in col and col['照片'] < len(cells) else line
+                    img_srcs = [s.strip() for s in img_cell.xpath('.//img/@src') if str(s or '').strip()]
+                    if not img_srcs:
+                        img_srcs = [s.strip() for s in line.xpath('.//img/@src') if str(s or '').strip()]
+                    img_url = urljoin(effective_base, img_srcs[0]) if img_srcs else ''
                     found.append({'date': iso(text(cells[col['拍照日期']])), 'title': title,
                                   'note': text(cells[col['照片說明']]) if '照片說明' in col and col['照片說明'] < len(cells) else '',
-                                  'id': ident[1] if ident else '', 'edit_url': edit})
+                                  'id': ident[1] if ident else '', 'edit_url': edit, 'image_url': img_url})
                 return found
     return []
 
@@ -349,6 +376,76 @@ def rename_plan(photos, year, target):
     plan += list(zip(others, missing))                    # 其餘依序補缺少的標題（使用者確認時可改選）
     return [{'id': p['id'], 'edit_url': p.get('edit_url', ''), 'date': p['date'], 'old': p['title'], 'new': new}
             for p, new in plan]
+
+
+def match_year_photos_to_slots(plan, photos, year):
+    """將照片簿本年度照片對應到六個格子索引：回傳 [(slot_index, photo_dict)]。
+    優先序：① 標題完全相同（忽略空白／全半形）；② 依 rename_plan() 的異版建議對應（橋頭／橋尾等）；
+    ③ 剩餘尚無對應的本年度照片依序填入其餘空格（方便使用者看圖拖曳調整再修正標題）。"""
+    present = year_photos(photos, year)
+    if not present or not plan or not plan.slots:
+        return []
+    slots = plan.slots
+    assigned = {}       # slot_index -> photo
+    used_keys = set()   # id or title_key of assigned photo
+
+    def _pkey(p):
+        return p.get('id') or f"{p.get('date', '')}:{title_key(p.get('title', ''))}"
+
+    # 1. 精準同標題對應
+    by_title = {title_key(p['title']): p for p in present}
+    for idx, slot in enumerate(slots):
+        photo = by_title.get(title_key(slot.title))
+        if photo is not None and _pkey(photo) not in used_keys:
+            assigned[idx] = photo
+            used_keys.add(_pkey(photo))
+
+    # 2. 異版建議對應（橋頭近照↔橋頭近端、橋尾遠照↔橋尾遠端等）
+    kind = plan.kind if plan.kind in VERSIONS else ''
+    if kind:
+        by_id = {p['id']: p for p in present if p.get('id')}
+        slot_by_title = {title_key(s.title): i for i, s in enumerate(slots)}
+        for item in rename_plan(photos, year, kind):
+            photo = by_id.get(item.get('id', '')) or by_title.get(title_key(item.get('old', '')))
+            idx = slot_by_title.get(title_key(item.get('new', '')))
+            if photo is not None and idx is not None and idx not in assigned and _pkey(photo) not in used_keys:
+                assigned[idx] = photo
+                used_keys.add(_pkey(photo))
+
+    # 3. 剩餘本年度照片依序放入尚未佔用的格子
+    free_slots = [i for i in range(len(slots)) if i not in assigned]
+    leftover = [p for p in present if _pkey(p) not in used_keys]
+    for idx, photo in zip(free_slots, leftover):
+        assigned[idx] = photo
+        used_keys.add(_pkey(photo))
+
+    return sorted(assigned.items())
+
+
+def rename_plan_from_slots(plan, photos, year, target):
+    """若使用者已回讀網站照片（並可能拖曳調整格子位置），優先依目前各格擺放產生修正標題計畫；
+    否則退回標準 rename_plan()。回傳 [{id, edit_url, date, old, new}]。"""
+    if plan and any(s.is_remote_preview and s.remote_id for s in plan.slots):
+        by_id = {p['id']: p for p in year_photos(photos, year) if p.get('id')}
+        items = []
+        for slot in plan.slots:
+            if not (slot.is_remote_preview and slot.remote_id):
+                continue
+            photo = by_id.get(slot.remote_id)
+            if not photo or not photo.get('edit_url'):
+                continue
+            old_title = slot.remote_title or photo.get('title', '')
+            if title_key(old_title) != title_key(slot.title):
+                items.append({
+                    'id': photo['id'],
+                    'edit_url': photo['edit_url'],
+                    'date': photo.get('date', ''),
+                    'old': old_title,
+                    'new': slot.title,
+                })
+        if items:
+            return items
+    return rename_plan(photos, year, target)
 
 
 def parse_photo_edit(source):

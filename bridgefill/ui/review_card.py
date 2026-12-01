@@ -120,17 +120,24 @@ class ReviewCard(QWidget):
         self.photo_buttons['main'].clicked.connect(lambda: self.photos.emit('main'))
         for button in self.photo_buttons.values():
             button.setMinimumWidth(40)
-        self.photo_checks = {'current': QCheckBox('本期'), 'prior': QCheckBox('前期'), 'auto': QCheckBox('自動開啟')}
+        self.photo_checks = {
+            'current': QCheckBox('本期'),
+            'prior': QCheckBox('前期'),
+            'auto': QCheckBox('自動開啟'),
+            'photos_only': QCheckBox('只看照片'),
+        }
         self.photo_checks['current'].setChecked(True)
         self.photo_checks['current'].setToolTip('開啟本期第二級編輯頁，捲到損壞照片（可直接刪照片）')
         self.photo_checks['prior'].setToolTip('開啟前期第二級檢視頁，捲到損壞照片；本期、前期都勾＝兩期網站並排比對')
         self.photo_checks['auto'].setToolTip('每換一筆自動依勾選的期別開啟照片（這筆沒有的期別略過）')
+        self.photo_checks['photos_only'].setChecked(False)
+        self.photo_checks['photos_only'].setToolTip('勾選後隱藏第二級頁面的文字欄位、只顯示損壞照片（預設不勾＝保留完整文字說明）')
         for key in ('current', 'prior'):
             self.photo_checks[key].toggled.connect(lambda _on: self.photo_sides_changed.emit(self.photo_sides()))
         self.photo_checks['auto'].toggled.connect(lambda on: self.auto_photos.emit(bool(on)))
         self.edit_toggle = QPushButton('修改本期')
         self.edit_toggle.setCheckable(True)
-        self.edit_toggle.setToolTip('修改本期的 DERU、劣化類型、樣態、維修工法、數量、單價等（快捷鍵 Ctrl+E；② 回填網站時寫入）')
+        self.edit_toggle.setToolTip('修改本期的 DERU、劣化類型、樣態、維修工法、數量、單價等（快捷鍵 Alt+→、F2 或 Ctrl+E；修改中按 Ctrl+Enter 直接存檔並下一筆）')
         self.edit_toggle.toggled.connect(self.set_editing)
         heading = QHBoxLayout()
         heading.addWidget(self.title, 1)
@@ -214,18 +221,12 @@ class ReviewCard(QWidget):
         self.import_button = QPushButton('套用前期＋規則')
         self.import_button.setToolTip('帶入前期資料並依 Excel 規則自動修正工法、單位與單價；再點樣態按鈕只會換掉備註中間的敘述')
         self.import_button.clicked.connect(self.import_prior)
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 2, 0, 0)
-        buttons.setSpacing(6)
-        buttons.addWidget(self.tag_button)
-        buttons.addStretch()
-        buttons.addWidget(self.import_button)
-        buttons.addWidget(suggest)
-        buttons.addWidget(restore)            # 儲存改由「確認並下一筆」（換筆時也會自動儲存）
-        for widget in (self.import_button, suggest, restore):
-            widget.setMinimumWidth(40)
         button_box = QWidget()
-        button_box.setLayout(buttons)
+        button_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        buttons = theme.FlowLayout(button_box, hspacing=6, vspacing=4)
+        buttons.setContentsMargins(0, 2, 0, 0)
+        for widget in (self.tag_button, self.import_button, suggest, restore):
+            buttons.addWidget(widget)         # 儲存改由「確認並下一筆」（換筆時也會自動儲存）
         grid.addWidget(button_box, extra, 0, 1, 3)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(3)
@@ -259,15 +260,19 @@ class ReviewCard(QWidget):
         self.pending_only = QCheckBox('只在待處理之間移動')
         self.pending_only.setToolTip('只在還要處理的項目之間移動：篩選「可送出」時為未確認的可送出，篩選「待處理」時為待處理')
         self.pending_only.setChecked(True)
-        for button in (relink, back, forward, accept):
-            button.setMinimumWidth(40)
-        actions = QHBoxLayout()               # 判定與移動合成一列
+        # 判定與移動改用 FlowLayout 自動換行，避免「工作區放右側」較窄時將「確認並下一筆／上一筆／改配對」截字
+        decision_box = QWidget()
+        decision_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        actions = theme.FlowLayout(decision_box, hspacing=6, vspacing=4)
         actions.setContentsMargins(0, 0, 0, 0)
-        for widget in (QLabel('判定'), self.kind, relink, back, forward, self.pending_only):
+        kind_group = QWidget()
+        kg_lay = QHBoxLayout(kind_group)
+        kg_lay.setContentsMargins(0, 0, 0, 0)
+        kg_lay.setSpacing(4)
+        kg_lay.addWidget(QLabel('判定'))
+        kg_lay.addWidget(self.kind)
+        for widget in (kind_group, relink, back, forward, self.pending_only, self.status, accept):
             actions.addWidget(widget)
-        actions.addStretch()
-        actions.addWidget(self.status)
-        actions.addWidget(accept)
         # 填寫狀態（與填寫清單同步）：需確認時在核對當下就能處理
         self.fill_banner = QFrame()
         banner = QHBoxLayout(self.fill_banner)
@@ -276,8 +281,6 @@ class ReviewCard(QWidget):
         self.fill_text.setWordWrap(True)
         banner.addWidget(self.fill_text, 1)          # 只說明情況；要填的值直接顯示在本期欄
         self.fill_banner.hide()
-        decision_box = QWidget()
-        decision_box.setLayout(actions)
         grid.setVerticalSpacing(2)
         grid.setContentsMargins(0, 0, 0, 0)
         self.reasons.setWordWrap(False)       # 理由一行（完整內容看滑鼠提示），節省高度

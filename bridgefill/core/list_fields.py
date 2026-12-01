@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from .opinion import Entry, compress, display_name, locations, number, pattern_of
+from .opinion import Entry, compress, display_name, expansion_prefix, locations, number, pattern_of
 
 DONE_HEAD = '系統填寫完成'
 CHECK_FILL = 'FFF8CBAD'          # 與系統不同、本期淨高有變化：橘底
@@ -75,11 +75,12 @@ def described(entry, prior=None):
 
 
 def member_lines(entries):
-    """缺失 → 「A1河道混凝土裂縫」（位置＋構件＋樣態，同檢測員意見寫法；不標年份）。"""
+    """缺失 → 「A1河道混凝土裂縫」（位置＋構件＋樣態，同檢測員意見寫法；擴建橋加左側／右側前綴；不標年份）。"""
     lines = []
     for entry in entries:
         pattern, codes = pattern_of(entry), locations(entry)
-        lines.append(compress(codes) + display_name(entry.component, pattern, codes, entry.context) + pattern)
+        exp = expansion_prefix(entry.context)
+        lines.append(exp + compress(codes) + display_name(entry.component, pattern, codes, entry.context) + pattern)
     return lines
 
 
@@ -89,14 +90,15 @@ def u_bucket(u):
 
 def defect_lines(items):
     """[(Entry, 年度)] → {1: 'U=1 文字', 2: ..., 3: ...}；檢測員意見的寫法去掉建議：同 U 分欄、同樣態合併、
-    位置縮寫（S1~S3），每條標年份（合併的取最早年份）。沒有的欄位為「無」。"""
+    位置縮寫（S1~S3），擴建橋自動保留左側／右側前綴避免與主結構重名混淆，每條標年份（合併的取最早年份）。沒有的欄位為「無」。"""
     groups = {1: {}, 2: {}, 3: {}}
     for entry, year in items:
         pattern = pattern_of(entry)
         codes = locations(entry)
+        exp = expansion_prefix(entry.context)
         group = groups[u_bucket(entry.u)].setdefault(pattern, {'parts': {}, 'years': set()})
         name = display_name(entry.component, pattern, codes, entry.context)
-        part = group['parts'].setdefault(name, [])
+        part = group['parts'].setdefault((exp, name), [])
         part += [c for c in codes if c not in part]
         if year:
             group['years'].add(year)
@@ -104,7 +106,9 @@ def defect_lines(items):
     for bucket, found in groups.items():
         lines = []
         for pattern, group in found.items():
-            subject = '、'.join(compress(codes) + name for name, codes in group['parts'].items() if codes or name)
+            subject = '、'.join(
+                f'{exp}{compress(codes)}{name}' for (exp, name), codes in group['parts'].items() if codes or name
+            )
             year = f"({min(group['years'])}年)" if group['years'] else ''
             lines.append(f'{subject}{pattern}{year}')
         result[bucket] = numbered(lines)
@@ -193,37 +197,54 @@ def short_codes(defect):
 
 PIER_HEIGHT = re.compile(r'(?i)\bP\s*0*(\d+)\s*[=:]\s*(\d+(?:\.\d+)?)')
 SPAN_HEIGHT = re.compile(r'(?i)\bH\s*[=:]\s*(\d+(?:\.\d+)?)')
+# 單跨橋常見無 H= 寫法（例：橋下淨高:2.55m、梁下淨高：2.55、橋下淨高(m)：約2.55m）
+DIRECT_HEIGHT = re.compile(
+    r'淨高[ \t]*(?:\([^)]*\))?[ \t]*(?:[:=][ \t]*(?:約[ \t]*)?|[約為][ \t]*|[ \t]+)(\d+(?:\.\d+)?)[ \t]*(?:m|公尺)?(?![A-Za-z0-9.])',
+    re.I,
+)
 HEIGHT_FORMAT = '0.00'
+
+
+def height_placeholder(spans):
+    """前期梁下淨高未讀到數值時的標準格式佔位：單孔「H=_m」，兩孔以上「P1=_m … P(X-1)=_m」。"""
+    n = number(spans)
+    if n == 1:
+        return 'H=_m'
+    if n >= 2:
+        return '\n'.join(f'P{i}=_m' for i in range(1, n))
+    return ''
+
+
+def is_height_placeholder(value):
+    """判斷是否為未填寫淨高的格式佔位文字（例：H=_m、P1=_m）。"""
+    return '=_m' in str(value or '').replace(' ', '').lower()
 
 
 def format_height(value):
     """淨高統一寫法：多跨「P01=3.50 換行 P02=3.40」（P 補兩位數、兩位小數，有 P 就不讀 H）；
-    單跨數字取兩位小數（數字儲存格用 0.00 格式顯示）。讀不懂原樣回傳。"""
+    單跨數字取兩位小數（支援 H=2.55m、橋下淨高:2.55m 或純數字）。讀不懂原樣回傳。"""
     if isinstance(value, (int, float)):
         return round(float(value), 2)
     text = unicodedata.normalize('NFKC', str(value or '')).strip()
     piers = PIER_HEIGHT.findall(text)
     if piers:
         return '\n'.join(f'P{int(n):02d}={Decimal(v):.2f}' for n, v in piers)
-    span = SPAN_HEIGHT.search(text)
-    plain = re.fullmatch(r'(\d+(?:\.\d+)?)\s*m?', text, re.I)
+    span = SPAN_HEIGHT.search(text) or DIRECT_HEIGHT.search(text)
+    plain = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:m|公尺)?', text, re.I)
     if span or plain:
         return f'{Decimal((span or plain)[1]):.2f}'
     return value
 
 
 def heights_value(opinion):
-    """意見中的淨高（只讀「淨高」之後的文字，避免讀到「基礎裸露(H=0.45m)」）：多跨只取 P、單跨取 H；
+    """意見中的淨高（只讀「淨高」之後的文字，避免讀到「基礎裸露(H=0.45m)」）：多跨只取 P、單跨取 H 或「淨高:2.55m」；
     寫法依 format_height。沒有回傳空白。"""
     text = unicodedata.normalize('NFKC', str(opinion or ''))
     at = text.find('淨高')
     if at < 0:
         return ''
     found = format_height(text[at:])
-    if isinstance(found, str) and found != text[at:]:
-        return found
-    plain = re.match(r'淨高\s*(?:\(m\))?\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*(?:m|M|公尺)?', text[at:])   # 單跨只寫「橋下淨高:2.55m」
-    return f'{Decimal(plain[1]):.2f}' if plain else ''
+    return found if isinstance(found, str) and found != text[at:] else ''
 
 
 def same_value(a, b):
@@ -248,8 +269,8 @@ def compute_railing_to_bed(height_value, railing, slab, girder):
     piers = PIER_HEIGHT.findall(text)
     if piers:
         return '\n'.join(f'P{int(n):02d}={Decimal(v) + extra:.2f}' for n, v in piers)
-    span = SPAN_HEIGHT.search(text)
-    plain = re.fullmatch(r'(\d+(?:\.\d+)?)\s*m?', text, re.I)
+    span = SPAN_HEIGHT.search(text) or DIRECT_HEIGHT.search(text)
+    plain = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:m|公尺)?', text, re.I)
     if span or plain:
         return round(float(Decimal((span or plain)[1]) + extra), 2)
     return ''
@@ -260,7 +281,7 @@ def heights_differ(listed, current):
         text = unicodedata.normalize('NFKC', str(text or ''))
         pairs = {f'P{int(n)}': v for n, v in PIER_HEIGHT.findall(text)}
         if not pairs:
-            span = SPAN_HEIGHT.search(text) or re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*', text)
+            span = SPAN_HEIGHT.search(text) or DIRECT_HEIGHT.search(text) or re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*', text)
             pairs = {'H': span[1]} if span else {}
         return {k: Decimal(v) for k, v in pairs.items()}
     return bool(current) and parse(listed) != parse(current)
@@ -432,15 +453,27 @@ def build(sources):
         values['repaired'], more_notes = reappeared(sources.repairs, sources.later_defects, sources.before_year,
                                                     sources.triggers)
         notes.extend(more_notes)
-    if sources.prior_height and not sources.current_only:
-        values['height_prior'] = sources.prior_height
+    if not sources.current_only:
+        if sources.prior_height:
+            values['height_prior'] = sources.prior_height
+        else:
+            ph = height_placeholder(system.get('spans'))
+            if ph:
+                values['height_prior'] = ph
     if sources.current_height:
         values['height_now'] = sources.current_height
-    if sources.new_items is not None:
-        urgent = [e for e in sources.current_entries if e.u >= 3]
-        names = [display_name(e.component, '', locations(e), e.context) or e.component for e in urgent]
+    urgent_source = sources.current_entries if sources.new_items is not None else [e for e, _ in (sources.prior_items or [])]
+    urgent = [e for e in urgent_source if e.u >= 3]
+    if sources.new_items is not None or urgent:
+        names = [
+            expansion_prefix(e.context) + (display_name(e.component, '', locations(e), e.context) or e.component)
+            for e in urgent
+        ]
         values['members'] = '、'.join(dict.fromkeys(n for n in names if n)) or ''
-        values['advice'] = '、'.join(dict.fromkeys(e.fields.get('method', '') for e in urgent if e.fields.get('method')))
+        values['advice'] = '、'.join(dict.fromkeys(
+            str(e.fields.get('method', '') or '').strip() for e in urgent if str(e.fields.get('method', '') or '').strip()
+        ))
+    if sources.new_items is not None:
         river = [e for e in sources.current_entries if e.component in RIVER_PARTS
                  or any(w in e.remark for w in RIVER_TEXT)]
         values['river'] = numbered(member_lines(river), '')
@@ -543,7 +576,7 @@ def audit_before_sync(pairs, review=None, current_header=None, current_year=None
             if huge_piers:
                 warnings.append(f"檢測員意見橋下淨高數值偏大（{'、'.join(huge_piers)}），請確認是否漏寫小數點")
         else:
-            m_span = SPAN_HEIGHT.search(opinion_txt)
+            m_span = SPAN_HEIGHT.search(opinion_txt) or DIRECT_HEIGHT.search(opinion_txt)
             if m_span:
                 try:
                     if Decimal(m_span.group(1)) > Decimal('30'):

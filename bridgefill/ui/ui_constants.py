@@ -297,9 +297,43 @@ def row_detail_url(row):
             f'component_form,{form}/component_id,{cid}/inspect_id,{iid}/inventory_id,{inv}/from,result/view,/')
 
 
+def run_bg(fn, *args, **kwargs):
+    """在背景執行緒執行阻塞式網路呼叫（如 Google 試算表 Apps Script），期間保持 Qt 介面流暢不凍結。"""
+    import threading
+    from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
+
+    if QCoreApplication.instance() is None:
+        return fn(*args, **kwargs)
+
+    class _Done(QObject):
+        finished = Signal()
+
+    emitter = _Done()
+    loop = QEventLoop()
+    emitter.finished.connect(loop.quit, Qt.ConnectionType.QueuedConnection)
+    box = {'done': False}
+
+    def worker():
+        try:
+            box['value'] = fn(*args, **kwargs)
+        except BaseException as err:
+            box['error'] = err
+        finally:
+            box['done'] = True
+            emitter.finished.emit()
+
+    threading.Thread(target=worker, daemon=True).start()
+    if not box['done']:
+        loop.exec()
+    if 'error' in box:
+        raise box['error']
+    return box.get('value')
+
+
 def open_photos(view, url, photos_only=False):
-    """開啟第二級缺失頁，載入後捲到下方的「損壞照片」；photos_only：只留照片（前後期比對用）。
-    先解除前一次未觸發的 loadFinished 掛鉤並改用 leave_to(url) 強制中止舊載入，避免快速換筆或比對時兩期照片錯位。"""
+    """開啟第二級缺失頁，載入後捲到下方的「損壞照片」；photos_only：只留照片（使用者勾選時才隱藏文字）。
+    若目前檢視器已停留在相同網址，直接捲動至照片區不強制重載，大幅減少等待延遲。"""
+    from PySide6.QtCore import QUrl
     prev = getattr(view, '_pending_photo_scroll', None)
     if prev is not None:
         try:
@@ -307,6 +341,12 @@ def open_photos(view, url, photos_only=False):
         except (RuntimeError, TypeError):
             pass
         view._pending_photo_scroll = None
+
+    target_url = QUrl.fromUserInput(str(url))
+    if hasattr(view, 'url') and view.url() == target_url and not target_url.isEmpty():
+        if hasattr(view, 'probe'):
+            view.probe(PHOTOS_ONLY_JS if photos_only else SCROLL_TO_PHOTOS, lambda _: None)
+        return
 
     def scroll(ok):
         if getattr(view, '_pending_photo_scroll', None) is scroll:

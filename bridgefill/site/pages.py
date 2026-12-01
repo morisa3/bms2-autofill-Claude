@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 from lxml import html as lxml_html
 
-from ..core.config import COMPONENTS, COMPONENT_SECTIONS
+from ..core.config import ALIASES, COMPONENTS, COMPONENT_FORMS, COMPONENT_SECTIONS
 from ..core.deru import deru_records
 
 REPAIR_STATES = ('已維修', '部分未維修', '未維修')
@@ -124,14 +124,34 @@ def deru_status(value):
 
 
 def component_name(table, table_id):
-    """table id 對應構件；鋼纜等共用 id 的表格以前方區段標題區分。"""
+    """table id 對應構件；鋼纜／吊材等共用 id 的表格依連結 component_form、區段標題與 x_* 錨點精準區分。"""
     names = [name for name, identity in COMPONENTS.items() if identity == table_id]
     if len(names) <= 1:
         return names[0] if names else table_id
+    cforms = [url_params(href).get('component_form', '') for href in table.xpath('.//a[contains(@href,"component_form,")]/@href')]
+    # 1. 最可靠：表內連結的專屬 component_form（與共用 table_id 不同，例：arch_susp_cover / arch_susp_anchor）
+    for cform in cforms:
+        if cform and cform != table_id:
+            mapped = COMPONENT_FORMS.get(cform)
+            if mapped in names:
+                return mapped
+    # 2. 次佳：緊鄰前方的 <span class="header"> 區段標題文字
+    headers = table.xpath('preceding::span[@class="header"][1]')
+    if headers:
+        title = text(headers[0])
+        canon = ALIASES.get(title, title)
+        if canon in names:
+            return canon
+    # 3. 區段 x_* 錨點（相容斜張鋼纜共用 stay_cable table_id／form 的頁面）
     marks = table.xpath('preceding::*[starts-with(@id,"x_")][1]/@id')
     for name in names:
         if marks and marks[0] in COMPONENT_SECTIONS.get(name, ()):
             return name
+    # 4. 最後才用與 table_id 同名的 component_form（例：arch_susp / stay_cable 主表）
+    for cform in cforms:
+        mapped = COMPONENT_FORMS.get(cform)
+        if mapped in names:
+            return mapped
     return ''
 
 
@@ -600,10 +620,17 @@ def parse_girders(source):
 # ---------------------------------------------------------------- 淨高
 
 def parse_clearance(comment):
-    """檢測員意見中的淨高：單跨 `H=7.5m`，多跨 `P1=7.5m`。空白值（`P1=m`）回傳 None。"""
+    """檢測員意見中的淨高：單跨 `H=7.5m` 或無 `H=` 之 `橋下淨高:2.55m`，多跨 `P1=7.5m`。空白值（`P1=m`）回傳 None。"""
     found = {}
-    for key, value in re.findall(r'(?<![A-Za-z0-9])(H|P\d+)\s*[=＝]\s*([\d.]*)\s*m', comment or '', flags=re.I):
+    for key, value in re.findall(r'(?<![A-Za-z0-9])(H|P\d+)\s*[=＝:：]\s*([\d.]*)\s*m', comment or '', flags=re.I):
         found[key.upper()] = number(value) if value else None
+    if not found:
+        m = re.search(
+            r'淨高[ \t]*(?:[\(（][^\)）]*[\)）])?[ \t]*(?:[:：=＝][ \t]*(?:約[ \t]*)?|[約為][ \t]*|[ \t]+)(\d+(?:\.\d+)?)[ \t]*(?:m|公尺)?(?![A-Za-z0-9.])',
+            comment or '', re.I,
+        )
+        if m:
+            found['H'] = number(m[1])
     return found
 
 

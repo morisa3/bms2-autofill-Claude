@@ -1,5 +1,6 @@
-"""劣化規則與維修單價：規則表讀取、管理視窗、未命中規則處置視窗與 Google 規則管理表同步 Mixin。"""
+"""劣化規則與維修單價：規則表讀取、雲端新規則合併、管理視窗與 Google 規則管理表同步 Mixin。"""
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +15,10 @@ from PySide6.QtWidgets import (
 from ..core.editing import load_rules_checked
 from ..core.local_files import APP_DIR, LAYOUT_FILE, RULES_DIR, USER_DATA_DIR
 from . import theme
+from .ui_constants import run_bg
+
+
+CLOUD_RULES_TTL_SEC = 300.0
 
 
 class RulesMixin:
@@ -42,7 +47,12 @@ class RulesMixin:
         for rule in self.rules:
             name = str(rule.get('source', '')).split()[0] if rule.get('source') else '（未知）'
             sheets[name] = sheets.get(name, 0) + 1
-        lines.append(f'✔ 已讀取 {len(self.rules)} 條規則（{len(sheets)} 個工作表）')
+        cloud_cnt = int(getattr(self, 'cloud_rules_count', 0) or 0)
+        local_cnt = max(0, len(self.rules) - cloud_cnt)
+        if cloud_cnt > 0:
+            lines.append(f'✔ 已讀取 {len(self.rules)} 條規則（本機 {local_cnt} 條 ＋ 雲端新規則 {cloud_cnt} 條，{len(sheets)} 個分類）')
+        else:
+            lines.append(f'✔ 已讀取 {len(self.rules)} 條規則（{len(sheets)} 個工作表）')
         lines.append('、'.join(f'{k} {v}' for k, v in sheets.items()))
         tables = read_tables(path) if path else {'patterns': [], 'locations': []}
         lines.append(f"樣態同義詞 {len(tables['patterns'])} 筆、位置代碼對照 {len(tables['locations'])} 筆")
@@ -50,14 +60,77 @@ class RulesMixin:
             lines.append(f'啟動時從舊規則表搬入 {self.migrated_rules} 條程式自動新增的規則')
         return '\n'.join(lines)
 
-    def reload_rules_file(self, path=None):
-        """重新讀取規則表（或改用 path）；回傳是否讀到規則。"""
+    def load_cloud_rules(self, force=False, quiet=False):
+        """從 Google 試算表「新增規則清單」讀取雲端新規則並快取（5 分鐘 TTL）。回傳 (ok, rules, msg)。"""
+        from ..core.rule_cloud import RulesCloudError, cloud_rows_to_rules
+        cfg = self.rules_cloud_config()
+        client = self.rules_cloud_client()
+        if client is None:
+            return False, list(getattr(self, '_cloud_rules_cache', ())), '尚未設定 Google 規則管理表連線'
+        if not force and not cfg.get('auto', True):
+            return False, list(getattr(self, '_cloud_rules_cache', ())), '未啟用自動同步雲端'
+        now = time.monotonic()
+        last_ts = float(getattr(self, '_cloud_rules_ts', 0.0) or 0.0)
+        if not force and last_ts > 0 and (now - last_ts) < CLOUD_RULES_TTL_SEC:
+            cached = list(getattr(self, '_cloud_rules_cache', ()))
+            return True, cached, f'沿用雲端快取（{len(cached)} 條）'
+        try:
+            res = run_bg(client.list_rules)
+        except RulesCloudError as error:
+            if not quiet:
+                self.log(f'讀取 Google 規則管理表失敗：{error}')
+            return False, list(getattr(self, '_cloud_rules_cache', ())), str(error)
+        rows = res.get('rows') or []
+        cloud_rules = cloud_rows_to_rules(rows)
+        self._cloud_rules_cache = cloud_rules
+        self._cloud_rules_ts = time.monotonic()
+        if res.get('sheet_url'):
+            cfg['sheet_url'] = res['sheet_url']
+            self.remember_setting('rules_cloud', cfg)
+        return True, cloud_rules, f'已讀取雲端新規則 {len(cloud_rules)} 條'
+
+    def apply_merged_rules(self, rebuild_plan=False):
+        """將本機 v3 規則與雲端新規則快取合併後套用到主視窗與審查卡。"""
+        from ..core.rule_cloud import merge_local_and_cloud_rules
+        # 已重新讀過本機規則表時以那次結果為準（讀不到就是空的），不可退回舊規則，否則換錯檔仍顯示「已讀取」
+        local_rules = list(self._local_rules if hasattr(self, '_local_rules') else (self.rules or ()))
+        cloud_rules = list(getattr(self, '_cloud_rules_cache', ()) or ())
+        merged = merge_local_and_cloud_rules(local_rules, cloud_rules)
+        self.rules = merged
+        self.cloud_rules_count = max(0, len(merged) - len(local_rules))
+        if hasattr(self, 'card') and self.card is not None:
+            self.card.set_rules(self.rules)
+        if rebuild_plan and getattr(self, 'pairs', None):
+            self.build_fill_plan()
+        return self.cloud_rules_count
+
+    def refresh_cloud_rules_bg(self, force=False):
+        """背景同步 Google 試算表「新增規則清單」並合併至目前規則集合（不阻塞畫面）。"""
+        if self.rules_cloud_client() is None:
+            return False
+        ok, cloud_rules, msg = self.load_cloud_rules(force=force, quiet=True)
+        if not ok:
+            if force:
+                self.log(f'雲端規則同步失敗：{msg}')
+            return False
+        prev_cnt = int(getattr(self, 'cloud_rules_count', 0) or 0)
+        new_cnt = self.apply_merged_rules(rebuild_plan=bool(getattr(self, 'pairs', None)))
+        if new_cnt or force or new_cnt != prev_cnt:
+            self.log(f'規則表雲端同步：已合併 {new_cnt} 條雲端新規則（總計 {len(self.rules)} 條規則）')
+        return True
+
+    def reload_rules_file(self, path=None, sync_cloud=True):
+        """重新讀取本機規則表（或改用 path）並同步合併 Google 雲端新規則；回傳是否讀到規則。"""
         if path:
             self.rules_path = Path(path)
-        self.rules, self.rules_error = load_rules_checked(self.rules_path)
-        self.card.set_rules(self.rules)
+        local_rules, self.rules_error = load_rules_checked(self.rules_path)
+        self._local_rules = list(local_rules)
+        if sync_cloud and self.rules_cloud_client() is not None and self.rules_cloud_config().get('auto', True):
+            self.load_cloud_rules(force=False, quiet=True)
+        self.apply_merged_rules(rebuild_plan=False)
         if self.rules:
-            self.log(f'規則表：已讀取 {self.rules_path.name}（{len(self.rules)} 條規則）')
+            cloud_note = f' ＋ 雲端新規則 {self.cloud_rules_count} 條' if self.cloud_rules_count else ''
+            self.log(f'規則表：已讀取 {self.rules_path.name}（本機 {len(self._local_rules)} 條{cloud_note}，共 {len(self.rules)} 條）')
             if self.pairs:
                 self.build_fill_plan()                     # 依新規則重新整理填寫清單
         else:
@@ -75,7 +148,7 @@ class RulesMixin:
         return RulesCloudClient(url, str(cfg.get('token') or '').strip()) if url else None
 
     def sync_rules_to_cloud(self, added, source_label='程式手動新增', force=False):
-        """將剛寫入本機規則表的新規則自動同步匯入 Google 規則管理試算表。回傳 (ok, message)。"""
+        """將新規則自動同步匯入 Google 規則管理試算表「新增規則清單」。回傳 (ok, message)。"""
         from ..core.rule_cloud import RulesCloudError, build_cloud_rule_row
         cfg = self.rules_cloud_config()
         if not force and not cfg.get('auto', True):
@@ -87,14 +160,39 @@ class RulesMixin:
         if not rows:
             return True, ''
         try:
-            res = client.append_rules(rows)
+            res = run_bg(client.append_rules, rows)
         except RulesCloudError as error:
             self.log(f'規則同步至 Google 試算表失敗：{error}')
             return False, str(error)
         if res.get('sheet_url'):
             cfg['sheet_url'] = res['sheet_url']
             self.remember_setting('rules_cloud', cfg)
-        msg = f"已同步至 Google 規則表（新增 {res.get('added', 0)} 條" + (
+        msg = f"已同步至 Google「新增規則清單」（新增 {res.get('added', 0)} 條" + (
+            f"，略過重複 {res.get('skipped', 0)} 條" if res.get('skipped') else ''
+        ) + '）'
+        self.log(f'規則表雲端同步：{msg}')
+        return True, msg
+
+    def sync_expansions_to_cloud(self, exp_rows, force=False):
+        """將相似既有規則的新劣化寫法自動寫入 Google 試算表「既有規則擴建」。回傳 (ok, message)。"""
+        from ..core.rule_cloud import RulesCloudError
+        cfg = self.rules_cloud_config()
+        if not force and not cfg.get('auto', True):
+            return False, '未啟用自動同步雲端'
+        client = self.rules_cloud_client()
+        if client is None:
+            return False, '尚未設定 Google 規則管理表連線'
+        if not exp_rows:
+            return True, ''
+        try:
+            res = run_bg(client.append_expansions, exp_rows)
+        except RulesCloudError as error:
+            self.log(f'既有規則擴建同步至 Google 試算表失敗：{error}')
+            return False, str(error)
+        if res.get('sheet_url'):
+            cfg['sheet_url'] = res['sheet_url']
+            self.remember_setting('rules_cloud', cfg)
+        msg = f"已同步至 Google「既有規則擴建」（新增 {res.get('added', 0)} 條" + (
             f"，略過重複 {res.get('skipped', 0)} 條" if res.get('skipped') else ''
         ) + '）'
         self.log(f'規則表雲端同步：{msg}')
@@ -107,7 +205,7 @@ class RulesMixin:
         from openpyxl import load_workbook
         from ..core.data import repair_components
         from ..core.rule_add import add_rules, remark_template, rule_sheets, sheet_for, writable_rules_file
-        from ..core.rule_cloud import RulesCloudClient, RulesCloudError
+        from ..core.rule_cloud import RulesCloudClient, RulesCloudError, generate_rules_cloud_template
         from ..core.synonyms import read_tables
 
         dialog = QDialog(self)
@@ -117,8 +215,8 @@ class RulesMixin:
         outer.setSpacing(8)
 
         intro = QLabel(
-            '可直接於「＋ 新增新規則」寫入本機規則表（並自動同步至團隊 Google 規則管理表）；'
-            '若以 Excel 手動編輯，存檔關閉後按「重新讀取」即可立即套用，不需重開程式。'
+            '掃描遇到本機表單未收錄的劣化時，系統會自動靜默寫入 Google 試算表「新增規則清單」（檢核時同步合併生效）；'
+            '若判讀與既有規則相似，則自動寫入「既有規則擴建」，不更動既有 Excel 亦不彈窗打斷。'
         )
         intro.setWordWrap(True)
         intro.setStyleSheet('color:#334155;')
@@ -156,8 +254,8 @@ class RulesMixin:
         sheet_table.setColumnWidth(1, 96)
         ti_lay.addWidget(sheet_table, 1)
 
-        # Google 試算表雲端新規則管理區
-        cloud_box = QGroupBox('Google 試算表規則管理（自動匯入新增缺失，方便團隊統一維護）')
+        # Google 試算表雲端規則管理區
+        cloud_box = QGroupBox('Google 試算表雲端規則管理（新規則自動寫入並同步讀取／相似寫法寫入「既有規則擴建」）')
         cb_lay = QGridLayout(cloud_box)
         cb_lay.setContentsMargins(10, 10, 10, 8)
         cb_lay.setHorizontalSpacing(8)
@@ -168,7 +266,7 @@ class RulesMixin:
         cloud_token = QLineEdit(str(cfg.get('token') or ''))
         cloud_token.setPlaceholderText('對應 RulesCode.gs 的 SECRET_TOKEN 金鑰')
         cloud_token.setEchoMode(QLineEdit.EchoMode.Password)
-        cloud_auto = QCheckBox('新增規則時自動同步匯入 Google 試算表')
+        cloud_auto = QCheckBox('掃描遇新劣化／相似寫法時自動靜默寫入 Google 試算表，並於檢核時同步讀取「新增規則清單」')
         cloud_auto.setChecked(bool(cfg.get('auto', True)))
         cloud_status = QLabel('')
         cloud_status.setWordWrap(True)
@@ -178,11 +276,15 @@ class RulesMixin:
             cloud_status.setText('⚠ 金鑰儲存於原電腦的 Windows 認證管理員，本機尚未建立；請按「匯入連線…」或重新貼上金鑰')
             cloud_status.setStyleSheet('color:#b45309; font-weight:bold; font-size:8.5pt;')
         elif cfg.get('url'):
-            cloud_status.setText('已設定雲端連線網址（可按「測試連線」確認或點「開啟雲端規則表」檢視）')
+            cloud_status.setText('已設定雲端連線網址（可按「測試連線」、「立即同步雲端規則」或「開啟雲端規則表」）')
 
         btn_test_cloud = QPushButton('儲存並測試連線')
         btn_open_cloud = QPushButton('開啟雲端規則表')
         btn_open_cloud.setEnabled(bool(cfg.get('sheet_url')))
+        btn_sync_cloud = QPushButton('☁ 立即同步雲端規則')
+        btn_sync_cloud.setToolTip('立即從 Google 試算表「新增規則清單」讀取最新規則並與本機 v3 規則表合併生效')
+        btn_gen_tpl = QPushButton('📄 產生雲端管理表範本 (.xlsx)…')
+        btn_gen_tpl.setToolTip('產生含「新增規則清單」、「既有規則擴建」、「使用與雲端連線說明」三個工作表的標準範本檔，可直接上傳至 Google 雲端硬碟建立試算表')
         btn_export_cfg = QPushButton('匯出連線…')
         btn_export_cfg.setToolTip('將 Google 規則管理表的 Apps Script 網址與金鑰匯出成設定檔，供團隊成員直接匯入共用')
         btn_import_cfg = QPushButton('匯入連線…')
@@ -202,8 +304,10 @@ class RulesMixin:
                 cloud_status.setText('請先貼入 Apps Script 網頁應用程式網址。')
                 cloud_status.setStyleSheet('color:#b91c1c; font-size:8.5pt;')
                 return
+            cloud_status.setText('⏳ 測試連線中…')
+            cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
             try:
-                res = RulesCloudClient(c['url'], c['token']).ping()
+                res = run_bg(RulesCloudClient(c['url'], c['token']).ping)
             except RulesCloudError as error:
                 cloud_status.setText(f'連線失敗：{error}')
                 cloud_status.setStyleSheet('color:#b91c1c; font-size:8.5pt;')
@@ -214,9 +318,49 @@ class RulesMixin:
                 btn_open_cloud.setEnabled(True)
             from ..core.google_sync import script_version_warning
             warn = script_version_warning(res, 'RulesCode.gs')
-            cloud_status.setText(f"✓ 連線成功：{res.get('title', 'Google 試算表')}（工作表「{res.get('sheet', '')}」目前 {res.get('count', 0)} 條紀錄）"
-                                 + (f'\n⚠ {warn}' if warn else ''))
+            exp_part = f"｜「{res.get('expand_sheet', '既有規則擴建')}」{res.get('expand_count', 0)} 條" if 'expand_count' in res else ''
+            cloud_status.setText(
+                f"✓ 連線成功：{res.get('title', 'Google 試算表')}（"
+                f"「{res.get('sheet', '新增規則清單')}」{res.get('count', 0)} 條{exp_part}）"
+                + (f'\n⚠ {warn}' if warn else '')
+            )
             cloud_status.setStyleSheet(('color:#b45309;' if warn else 'color:#1b5e20;') + ' font-weight:bold; font-size:8.5pt;')
+
+        def sync_cloud_now():
+            c = save_cloud_cfg()
+            if not c['url']:
+                cloud_status.setText('請先貼入 Apps Script 網頁應用程式網址。')
+                cloud_status.setStyleSheet('color:#b91c1c; font-size:8.5pt;')
+                return
+            cloud_status.setText('⏳ 正在從 Google 試算表讀取「新增規則清單」…')
+            cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
+            ok, _rules, msg = self.load_cloud_rules(force=True, quiet=False)
+            if not ok:
+                cloud_status.setText(f'同步失敗：{msg}')
+                cloud_status.setStyleSheet('color:#b91c1c; font-size:8.5pt;')
+                return
+            new_cnt = self.apply_merged_rules(rebuild_plan=bool(getattr(self, 'pairs', None)))
+            refresh_overview()
+            cloud_status.setText(f'✓ 同步完成：已合併 {new_cnt} 條雲端新規則（總計 {len(self.rules)} 條規則立即生效）')
+            cloud_status.setStyleSheet('color:#1b5e20; font-weight:bold; font-size:8.5pt;')
+            self.log(f'規則表雲端同步：手動同步完成，共合併 {new_cnt} 條雲端新規則')
+            theme.show_toast(dialog, f'☁ 已同步 {new_cnt} 條雲端新規則')
+
+        def generate_cloud_tpl():
+            default_out = str(USER_DATA_DIR / '橋梁劣化新規則管理表範本.xlsx')
+            target, _ = QFileDialog.getSaveFileName(
+                dialog, '另存 Google 雲端規則管理表範本（三工作表）', default_out, 'Excel 活頁簿 (*.xlsx)'
+            )
+            if not target:
+                return
+            try:
+                out_path = generate_rules_cloud_template(target)
+            except Exception as error:
+                QMessageBox.warning(dialog, '產生範本失敗', str(error))
+                return
+            cloud_status.setText(f'✓ 已產生三工作表雲端範本：{out_path.name}（上傳至 Google 雲端硬碟開啟並部署 RulesCode.gs v5.5 即可使用）')
+            cloud_status.setStyleSheet('color:#00549e; font-weight:bold; font-size:8.5pt;')
+            theme.show_toast(dialog, f'✓ 已產生範本：{out_path.name}')
 
         def open_cloud_sheet():
             url = str(self.rules_cloud_config().get('sheet_url') or '').strip()
@@ -280,6 +424,8 @@ class RulesMixin:
         cloud_auto.toggled.connect(lambda *_: save_cloud_cfg())
         btn_test_cloud.clicked.connect(test_cloud)
         btn_open_cloud.clicked.connect(open_cloud_sheet)
+        btn_sync_cloud.clicked.connect(sync_cloud_now)
+        btn_gen_tpl.clicked.connect(generate_cloud_tpl)
         btn_export_cfg.clicked.connect(export_cloud_cfg)
         btn_import_cfg.clicked.connect(import_cloud_cfg)
 
@@ -289,10 +435,16 @@ class RulesMixin:
         cb_lay.addWidget(cloud_token, 1, 1)
         cb_lay.addWidget(btn_test_cloud, 1, 2)
         cb_lay.addWidget(btn_open_cloud, 1, 3)
-        cb_lay.addWidget(cloud_auto, 2, 0, 1, 2)
-        cb_lay.addWidget(btn_export_cfg, 2, 2)
-        cb_lay.addWidget(btn_import_cfg, 2, 3)
-        cb_lay.addWidget(cloud_status, 3, 0, 1, 4)
+        cb_lay.addWidget(cloud_auto, 2, 0, 1, 4)
+        cloud_tools_row = QHBoxLayout()
+        cloud_tools_row.setSpacing(6)
+        cloud_tools_row.addWidget(btn_sync_cloud)
+        cloud_tools_row.addWidget(btn_gen_tpl)
+        cloud_tools_row.addStretch()
+        cloud_tools_row.addWidget(btn_export_cfg)
+        cloud_tools_row.addWidget(btn_import_cfg)
+        cb_lay.addLayout(cloud_tools_row, 3, 0, 1, 4)
+        cb_lay.addWidget(cloud_status, 4, 0, 1, 4)
         cb_lay.setColumnStretch(1, 1)
         ti_lay.addWidget(cloud_box)
 
@@ -566,10 +718,16 @@ class RulesMixin:
                 name = str(rule.get('source', '')).split()[0] if rule.get('source') else '（未知）'
                 sheets[name] = sheets.get(name, 0) + 1
             tables = read_tables(path) if path else {'patterns': [], 'locations': []}
+            cloud_cnt = int(getattr(self, 'cloud_rules_count', 0) or 0)
+            local_cnt = max(0, len(self.rules) - cloud_cnt)
+            cnt_html = (
+                f'✓ 已讀取 {len(self.rules)} 條規則（本機 {local_cnt} 條 ＋ 雲端新規則 {cloud_cnt} 條）'
+                if cloud_cnt else f'✓ 已讀取 {len(self.rules)} 條規則（{len(sheets)} 個工作表）'
+            )
             sum_lbl.setText(
                 f'<b>使用中規則表</b>：{path}<br>'
                 f'<b>修改時間</b>：{mtime}　｜　'
-                f'<span style="color:#1b5e20;"><b>✓ 已讀取 {len(self.rules)} 條規則（{len(sheets)} 個工作表）</b></span>'
+                f'<span style="color:#1b5e20;"><b>{cnt_html}</b></span>'
                 f"　｜　樣態同義詞 {len(tables['patterns'])} 筆、位置代碼對照 {len(tables['locations'])} 筆"
             )
             sheet_table.setRowCount(len(sheets))

@@ -21,7 +21,7 @@ from ..site.scan import Stopped, history_url, inventory_id
 from ..site.session import LOGIN_URL
 from . import theme
 from .fetcher import FetchError, SessionExpiredError
-from .ui_constants import BridgeChoice, KEEP_ALIVE_SECONDS, SEARCH_URL, is_bridge_id, split_names
+from .ui_constants import BridgeChoice, KEEP_ALIVE_SECONDS, SEARCH_URL, is_bridge_id, run_bg, split_names
 
 
 class ScheduleMixin:
@@ -137,6 +137,58 @@ class ScheduleMixin:
                                     + '\n\n第一座已開啟；其他從「歷史紀錄」點選開始審查。')
         return results
 
+    def get_scheduled_bridges(self):
+        """回傳目前排程掃描（模式 A 已加入清單＋模式 B 監看佇列）中的橋梁清單，供建立前期資料優先勾選。"""
+        out, seen = [], set()
+        for item in getattr(getattr(self, 'watch_queue', None), 'items', None) or ():
+            key = (str(getattr(item, 'inventory_id', '') or '').strip(), str(getattr(item, 'name', '') or '').strip())
+            if not any(key) or key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                'sheet': getattr(item, 'sheet', '') or '',
+                'township': display_township(getattr(item, 'sheet', '') or getattr(item, 'township', '') or ''),
+                'serial': str(getattr(item, 'serial', '') or '').strip(),
+                'name': str(getattr(item, 'name', '') or '').strip(),
+                'inventory_id': str(getattr(item, 'inventory_id', '') or '').strip(),
+                'spans': str(getattr(item, 'spans', '') or '').strip(),
+                'source': '監看排程',
+            })
+        for e in getattr(self, '_schedule_mode_a_entries', None) or ():
+            key = (str(e.get('inventory_id') or '').strip(), str(e.get('name') or '').strip())
+            if not any(key) or key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                'sheet': e.get('sheet', ''),
+                'township': e.get('township') or display_township(e.get('sheet', '')),
+                'serial': str(e.get('serial') or '').strip(),
+                'name': str(e.get('name') or '').strip(),
+                'inventory_id': str(e.get('inventory_id') or '').strip(),
+                'spans': str(e.get('spans') or '').strip(),
+                'source': '排程掃描',
+            })
+        return out
+
+    def _read_bridge_catalog(self, use_cloud, client, local_path, force_refresh=False):
+        """讀取橋梁總表目錄；Google 模式以背景執行緒呼叫＋5 分鐘快取避免畫面卡頓凍結。"""
+        if not use_cloud:
+            return load_list_bridges(local_path=local_path, google_client=None)
+        cache = self.__dict__.setdefault('_google_catalog_cache', {})
+        url = getattr(client, 'url', '') or ''
+        entry = cache.get(url)
+        if not force_refresh and isinstance(entry, dict):
+            age = (datetime.now() - entry['ts']).total_seconds()
+            if age < 300:
+                return entry['data']
+        if hasattr(self, 'statusBar'):
+            self.statusBar().showMessage('☁ 正在背景讀取 Google 試算表橋梁清單…')
+        data = run_bg(load_list_bridges, local_path=None, google_client=client)
+        cache[url] = {'ts': datetime.now(), 'data': data}
+        if hasattr(self, 'statusBar'):
+            self.statusBar().showMessage(f"☁ 已載入 Google 試算表（共 {len(data.get('bridges') or [])} 座）", 4000)
+        return data
+
     def pick_from_bridge_list(self, parent=None, single=False, title=None):
         """從橋梁總表（本機 .xlsx 或 Google 試算表）依鄉鎮工作表勾選／挑選橋梁（對齊表格版面）。
         single=True：單選模式（用於 ④ 基本照片、⑤ 下橋路徑），點選或雙擊即選取；
@@ -157,9 +209,9 @@ class ScheduleMixin:
             self.remember_setting('list_path', str(local_path))
             self.refresh_list_status()
 
-        def read_catalog(path_override=None):
+        def read_catalog(path_override=None, force_refresh=False):
             target = path_override if path_override is not None else local_path
-            return load_list_bridges(local_path=None if use_cloud else target, google_client=client)
+            return self._read_bridge_catalog(use_cloud, client, target, force_refresh=force_refresh)
 
         try:
             catalog = read_catalog()
@@ -178,7 +230,7 @@ class ScheduleMixin:
             return []
 
         dlg = QDialog(parent)
-        dlg.setWindowTitle(title or ('從橋梁總表選擇橋梁' if single else '從橋梁總表勾選橋梁（含鄉鎮與二代系統ID）'))
+        dlg.setWindowTitle(title or ('從橋梁總表選擇橋梁' if single else '從橋梁總表勾選橋梁（含鄉鎮、序號與二代系統ID）'))
 
         # ── 頂部整合篩選卡（來源＋鄉鎮＋關鍵字＋狀態收成一張卡片） ──
         header_card = QFrame()
@@ -188,22 +240,26 @@ class ScheduleMixin:
         hc_lay.setSpacing(7)
 
         source_lbl = QLabel(
-            '<b>總表來源</b>：Google 試算表' if use_cloud else f'<b>總表來源</b>：{Path(local_path).name}'
+            '<b>總表來源</b>：Google 試算表（已啟用背景讀取與 5 分鐘快取）' if use_cloud else f'<b>總表來源</b>：{Path(local_path).name}'
         )
         source_lbl.setStyleSheet('color:#334155;')
         switch_file = QPushButton('換選總表…')
         switch_file.setVisible(not use_cloud)
         switch_file.setToolTip('切換其他本機 Excel 橋梁總表檔')
+        refresh_cloud_btn = QPushButton('🔄 重新整理')
+        refresh_cloud_btn.setVisible(use_cloud)
+        refresh_cloud_btn.setToolTip('重新向 Google 試算表抓回最新進度與清單（不使用快取）')
         src_row = QHBoxLayout()
         src_row.setSpacing(8)
         src_row.addWidget(source_lbl, 1)
+        src_row.addWidget(refresh_cloud_btn)
         src_row.addWidget(switch_file)
         hc_lay.addLayout(src_row)
 
         sheet_box = QComboBox()
         sheet_box.setMinimumWidth(130)
         search = QLineEdit()
-        search.setPlaceholderText('搜尋橋名、編號或二代系統 ID…')
+        search.setPlaceholderText('搜尋序號、橋名、編號或二代系統 ID…')
         search.setClearButtonEnabled(True)
         only_undone = QCheckBox('只顯示尚未完成')
         only_undone.setChecked(not single)  # 排程預設只看未完成；單選照片／下橋路徑預設看全部橋梁
@@ -216,11 +272,11 @@ class ScheduleMixin:
         filter_row.addWidget(only_undone)
         hc_lay.addLayout(filter_row)
 
-        # ── 對齊式橋梁表格（鄉鎮在前、中間附跨數；鄉鎮僅顯示純文字、去前綴歸類數字） ──
+        # ── 對齊式橋梁表格（鄉鎮｜序號｜橋梁名稱｜跨數｜二代系統 ID｜填報狀態） ──
         cols = (
-            ('鄉鎮', '橋梁名稱', '跨數', '二代系統 ID', '填報狀態')
+            ('鄉鎮', '序號', '橋梁名稱', '跨數', '二代系統 ID', '填報狀態')
             if single else
-            ('選取', '鄉鎮', '橋梁名稱', '跨數', '二代系統 ID', '填報狀態')
+            ('選取', '鄉鎮', '序號', '橋梁名稱', '跨數', '二代系統 ID', '填報狀態')
         )
         table = QTableWidget(0, len(cols))
         table.setHorizontalHeaderLabels(cols)
@@ -235,26 +291,30 @@ class ScheduleMixin:
         hh.setStretchLastSection(False)
         if single:
             hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-            hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-            hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-            hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-            table.setColumnWidth(0, 94)
-            table.setColumnWidth(2, 72)
-            table.setColumnWidth(3, 108)
-            table.setColumnWidth(4, 104)
-        else:
-            hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
             hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
             hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
             hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
             hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-            table.setColumnWidth(0, 48)
-            table.setColumnWidth(1, 94)
-            table.setColumnWidth(3, 72)
-            table.setColumnWidth(4, 108)
+            table.setColumnWidth(0, 90)
+            table.setColumnWidth(1, 58)
+            table.setColumnWidth(3, 68)
+            table.setColumnWidth(4, 104)
             table.setColumnWidth(5, 104)
+        else:
+            hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+            hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+            hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+            hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+            hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+            hh.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+            table.setColumnWidth(0, 48)
+            table.setColumnWidth(1, 90)
+            table.setColumnWidth(2, 58)
+            table.setColumnWidth(4, 68)
+            table.setColumnWidth(5, 104)
+            table.setColumnWidth(6, 104)
 
         checked_keys = set()
         visible_entries = []
@@ -309,8 +369,10 @@ class ScheduleMixin:
                 if undone_only and (entry.get('done') or entry.get('exempt')):
                     continue
                 town_text = entry.get('township') or display_township(entry['sheet'])
+                serial_text = str(entry.get('serial') or '').strip()
                 if kw and kw not in entry['name'].lower() and kw not in entry['inventory_id'].lower() \
-                        and kw not in town_text.lower() and kw not in str(entry.get('code') or '').lower():
+                        and kw not in town_text.lower() and kw not in str(entry.get('code') or '').lower() \
+                        and kw not in serial_text.lower():
                     continue
                 visible_entries.append(entry)
             table.setRowCount(len(visible_entries))
@@ -326,6 +388,11 @@ class ScheduleMixin:
                 town_text = entry.get('township') or display_township(entry['sheet'])
                 town_it = QTableWidgetItem(town_text or '—')
                 town_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                serial_raw = str(entry.get('serial') or '').strip()
+                serial_it = QTableWidgetItem(serial_raw or '—')
+                serial_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if not serial_raw:
+                    serial_it.setForeground(QColor('#94a3b8'))
                 name_it = QTableWidgetItem(entry['name'] or '—')
                 name_it.setFont(bold_font)
                 spans_raw = str(entry.get('spans') or '').strip()
@@ -361,14 +428,33 @@ class ScheduleMixin:
                     status_it.setForeground(QColor('#64748b'))
                 status_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 table.setItem(r, c0, town_it)
-                table.setItem(r, c0 + 1, name_it)
-                table.setItem(r, c0 + 2, spans_it)
-                table.setItem(r, c0 + 3, id_it)
-                table.setItem(r, c0 + 4, status_it)
+                table.setItem(r, c0 + 1, serial_it)
+                table.setItem(r, c0 + 2, name_it)
+                table.setItem(r, c0 + 3, spans_it)
+                table.setItem(r, c0 + 4, id_it)
+                table.setItem(r, c0 + 5, status_it)
             if single and visible_entries:
                 table.selectRow(0)
             table.blockSignals(False)
             update_counts()
+
+        def refresh_cloud_catalog():
+            refresh_cloud_btn.setEnabled(False)
+            refresh_cloud_btn.setText('讀取中…')
+            try:
+                new_cat = read_catalog(force_refresh=True)
+            except Exception as error:
+                QMessageBox.warning(dlg, '重新整理總表', f'無法讀取 Google 試算表：{error}')
+                return
+            finally:
+                refresh_cloud_btn.setText('🔄 重新整理')
+                refresh_cloud_btn.setEnabled(True)
+            state['bridges'] = new_cat.get('bridges') or []
+            state['sheets'] = new_cat.get('sheets') or []
+            populate_sheets()
+            rebuild()
+
+        refresh_cloud_btn.clicked.connect(refresh_cloud_catalog)
 
         def change_excel():
             start = str(Path(local_path).parent if local_path else APP_DIR)
@@ -499,48 +585,71 @@ class ScheduleMixin:
         self.stop_requested = False
         prev_sheet = self.list_sheet
         paused = False
+        retry_entries = []
         try:
-            for number, entry in enumerate(entries, 1):
-                name = str(entry.get('name') or entry.get('inventory_id') or '').strip()
-                inv = str(entry.get('inventory_id') or '').strip()
-                sheet = str(entry.get('sheet') or '').strip()
-                self.list_sheet = sheet
-                if self.stop_requested:
-                    results[name] = '已停止'
-                    continue
-                self.statusBar().showMessage(f'依總表掃描 {number}／{len(entries)}：{name}')
-                self.set_busy(True)
-                try:
-                    bridge = self.find_bridge(name, unattended=unattended, inventory_id=inv, township=sheet)
-                except SessionExpiredError:
-                    self.pause_for_session_expired('batch_entries', remaining=entries[number - 1:], context=f'依總表掃描（剩餘 {len(entries) - number + 1} 座）')
-                    paused = True
-                    break
-                except (FetchError, PermissionError, ValueError) as error:
-                    self.log(f'依總表掃描：{name}：{error}')
-                    results[name] = f'失敗：{error}'
-                    continue
-                finally:
-                    self.set_busy(False)
-                if bridge is None:
-                    results[name] = '已取消'
-                    continue
-                self.agency, self.place = bridge.agency or '', bridge.place or ''
-                try:
-                    outcome = self.process_bridge(bridge, show=False, sheet=sheet or None)
-                except SessionExpiredError:
-                    self.pause_for_session_expired('batch_entries', remaining=entries[number - 1:], context=f'依總表掃描（剩餘 {len(entries) - number + 1} 座）')
-                    paused = True
-                    break
-                results[bridge.name or name] = {
-                    'scanned': '已掃描',
-                    'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
-                    'failed': '失敗（見紀錄）',
-                }[outcome]
+            def _scan_one_pass(pass_entries, pass_tag=''):
+                nonlocal paused
+                pass_failed = []
+                for number, entry in enumerate(pass_entries, 1):
+                    name = str(entry.get('name') or entry.get('inventory_id') or '').strip()
+                    inv = str(entry.get('inventory_id') or '').strip()
+                    sheet = str(entry.get('sheet') or '').strip()
+                    self.list_sheet = sheet
+                    if self.stop_requested:
+                        results[name] = '已停止'
+                        continue
+                    self.statusBar().showMessage(f'依總表掃描{pass_tag} {number}／{len(pass_entries)}：{name}')
+                    self.set_busy(True)
+                    try:
+                        bridge = self.find_bridge(name, unattended=unattended, inventory_id=inv, township=sheet)
+                    except SessionExpiredError:
+                        self.pause_for_session_expired('batch_entries', remaining=pass_entries[number - 1:], context=f'依總表掃描（剩餘 {len(pass_entries) - number + 1} 座）')
+                        paused = True
+                        break
+                    except FetchError as error:
+                        self.log(f'依總表掃描{pass_tag}：{name} 連線逾時／失敗：{error}')
+                        results[name] = f'失敗：{error}'
+                        pass_failed.append(entry)
+                        continue
+                    except (PermissionError, ValueError) as error:
+                        self.log(f'依總表掃描{pass_tag}：{name}：{error}')
+                        results[name] = f'失敗：{error}'
+                        continue
+                    finally:
+                        self.set_busy(False)
+                    if bridge is None:
+                        results[name] = '已取消'
+                        continue
+                    self.agency, self.place = bridge.agency or '', bridge.place or ''
+                    try:
+                        outcome = self.process_bridge(bridge, show=False, sheet=sheet or None)
+                    except SessionExpiredError:
+                        self.pause_for_session_expired('batch_entries', remaining=pass_entries[number - 1:], context=f'依總表掃描（剩餘 {len(pass_entries) - number + 1} 座）')
+                        paused = True
+                        break
+                    b_label = bridge.name or name
+                    if outcome == 'failed':
+                        pass_failed.append(entry)
+                    results[b_label] = {
+                        'scanned': '已掃描',
+                        'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
+                        'failed': '失敗（見紀錄）',
+                    }[outcome]
+                return pass_failed
+
+            retry_entries = _scan_one_pass(entries)
+            if retry_entries and not paused and not self.stop_requested:
+                retry_names = '、'.join(str(e.get('name') or e.get('inventory_id') or '') for e in retry_entries)
+                self.log(f'依總表掃描：有 {len(retry_entries)} 座連線逾時或失敗（{retry_names}），3 秒後自動進行尾段補掃…')
+                if hasattr(self, 'fetcher') and hasattr(self.fetcher, 'pause'):
+                    self.fetcher.pause(3000)
+                retry_entries = _scan_one_pass(retry_entries, pass_tag='（自動重試）')
         finally:
             self.list_sheet = prev_sheet
         if paused:
             return results
+        if retry_entries:
+            self._schedule_mode_a_entries = list(retry_entries)
         summary = '、'.join(f'{k}：{v}' for k, v in results.items())
         self.log(f'依總表掃描完成：{summary}')
         self.statusBar().showMessage('依總表掃描完成', 8000)
@@ -552,11 +661,20 @@ class ScheduleMixin:
         self.summary.setText(f'依總表掃描完成：{summary}。從「歷史紀錄」點選橋名開始審查。')
         theme.show_toast(self, f'✓ 依總表掃描完成（已掃描 {len(scanned)}/{len(entries)} 座）')
         if not unattended:
-            QMessageBox.information(
-                self, '依總表掃描完成',
-                '依總表掃描完成：\n' + '\n'.join(f'・{k}：{v}' for k, v in results.items())
-                + '\n\n第一座已自動開啟；其餘可從「歷史紀錄」點選開始核對。',
-            )
+            msg_box = QMessageBox(self)
+            msg_box.setIcon(QMessageBox.Icon.Warning if retry_entries else QMessageBox.Icon.Information)
+            msg_box.setWindowTitle('依總表掃描完成')
+            body = '依總表掃描完成：\n' + '\n'.join(f'・{k}：{v}' for k, v in results.items())
+            if retry_entries:
+                body += f'\n\n⚠ 經自動補掃後仍有 {len(retry_entries)} 座未完成（已自動保留於模式 A 清單，免重新挑橋）。'
+            else:
+                body += '\n\n第一座已自動開啟；其餘可從「歷史紀錄」點選開始核對。'
+            msg_box.setText(body)
+            retry_btn = msg_box.addButton(f'🔄 僅重掃失敗的 {len(retry_entries)} 座', QMessageBox.ButtonRole.AcceptRole) if retry_entries else None
+            msg_box.addButton('關閉', QMessageBox.ButtonRole.RejectRole)
+            msg_box.exec()
+            if retry_btn is not None and msg_box.clickedButton() is retry_btn:
+                return self.run_batch_entries(list(retry_entries), unattended=False)
         return results
 
     def schedule_dialog(self, initial_tab=0):
@@ -591,7 +709,7 @@ class ScheduleMixin:
         tip_a.setStyleSheet('color:#475569; font-size:9pt;')
         la.addWidget(tip_a)
 
-        immediate_entries = []
+        immediate_entries = list(getattr(self, '_schedule_mode_a_entries', None) or [])
         pick_a_btn = QPushButton('從橋梁總表勾選橋梁…')
         theme.primary(pick_a_btn)
         manual_a = QLineEdit()
@@ -618,19 +736,21 @@ class ScheduleMixin:
         ia_lay.addWidget(hint_a_lbl)
         la.addWidget(info_a_card)
 
-        list_a = QTableWidget(0, 5)
-        list_a.setHorizontalHeaderLabels(('鄉鎮', '橋梁名稱', '跨數', '二代系統 ID', '總表狀態'))
+        list_a = QTableWidget(0, 6)
+        list_a.setHorizontalHeaderLabels(('鄉鎮', '序號', '橋梁名稱', '跨數', '二代系統 ID', '總表狀態'))
         style_table(list_a)
         ha = list_a.horizontalHeader()
         ha.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        ha.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        ha.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        ha.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        ha.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         ha.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         ha.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        list_a.setColumnWidth(0, 110)
-        list_a.setColumnWidth(2, 74)
-        list_a.setColumnWidth(3, 110)
-        list_a.setColumnWidth(4, 92)
+        ha.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        list_a.setColumnWidth(0, 96)
+        list_a.setColumnWidth(1, 56)
+        list_a.setColumnWidth(3, 68)
+        list_a.setColumnWidth(4, 106)
+        list_a.setColumnWidth(5, 92)
         la.addWidget(list_a, 1)
 
         scan_a_btn = QPushButton('▶ 立即依序掃描（0 座）')
@@ -759,7 +879,10 @@ class ScheduleMixin:
         manage_b = QHBoxLayout()
         manage_b.setSpacing(6)
         manage_b.addWidget(run_now)
+        retry_failed_b = QPushButton('🔄 重試失敗項目')
+        retry_failed_b.setToolTip('將連線逾時或失敗的監看項目重新排回等待佇列並立刻開始掃描')
         manage_b.addWidget(drift_btn)
+        manage_b.addWidget(retry_failed_b)
         manage_b.addStretch()
         manage_b.addWidget(remove_b)
         manage_b.addWidget(clear_b)
@@ -787,6 +910,7 @@ class ScheduleMixin:
             return f'{s} 跨' if s.isdigit() else (s or '—')
 
         def refresh_a():
+            self._schedule_mode_a_entries = list(immediate_entries)
             list_a.setRowCount(len(immediate_entries))
             for r, entry in enumerate(immediate_entries):
                 town = entry.get('township') or display_township(entry.get('sheet', ''))
@@ -794,6 +918,12 @@ class ScheduleMixin:
                 town_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if not town:
                     town_it.setForeground(QColor('#94a3b8'))
+
+                serial_raw = str(entry.get('serial') or '').strip()
+                serial_it = QTableWidgetItem(serial_raw or '—')
+                serial_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if not serial_raw:
+                    serial_it.setForeground(QColor('#94a3b8'))
 
                 name_it = QTableWidgetItem(entry.get('name') or entry.get('inventory_id') or '—')
                 name_it.setFont(bold_font)
@@ -816,10 +946,11 @@ class ScheduleMixin:
                 st_it.setForeground(QColor('#1b5e20') if done else QColor('#00549e'))
 
                 list_a.setItem(r, 0, town_it)
-                list_a.setItem(r, 1, name_it)
-                list_a.setItem(r, 2, spans_it)
-                list_a.setItem(r, 3, id_it)
-                list_a.setItem(r, 4, st_it)
+                list_a.setItem(r, 1, serial_it)
+                list_a.setItem(r, 2, name_it)
+                list_a.setItem(r, 3, spans_it)
+                list_a.setItem(r, 4, id_it)
+                list_a.setItem(r, 5, st_it)
 
             n = len(immediate_entries)
             towns_seen = list(dict.fromkeys(
@@ -885,6 +1016,7 @@ class ScheduleMixin:
             clear_b.setEnabled(has_any)
             run_now.setEnabled(bool(self.schedules or self.watch_queue.pending_items()))
             drift_btn.setEnabled(any(i.status == STATUS_DONE for i in self.watch_queue.items))
+            retry_failed_b.setEnabled(any(i.status == STATUS_FAILED for i in self.watch_queue.items))
 
         def apply_watch_settings():
             st, et = start_edit.time(), end_edit.time()
@@ -1018,8 +1150,17 @@ class ScheduleMixin:
         names_b.returnPressed.connect(add_watch_manual_b)
         remove_b.clicked.connect(remove_selected_b)
         clear_b.clicked.connect(lambda: (self.cancel_schedule(), refresh_b()))
+        def trigger_retry_failed_b():
+            cnt = self.watch_queue.retry_failed()
+            if cnt:
+                self.log(f'監看掃描：已將 {cnt} 座失敗項目重新排回監看佇列')
+                apply_watch_settings()
+                run_action['mode'] = 'watch_now'
+                dialog.accept()
+
         run_now.clicked.connect(trigger_now_b)
         drift_btn.clicked.connect(trigger_drift_b)
+        retry_failed_b.clicked.connect(trigger_retry_failed_b)
         for ctrl in (watch_enable, start_edit, end_edit, interval_spin, stabilize_chk, stabilize_spin, alive):
             if hasattr(ctrl, 'toggled'):
                 ctrl.toggled.connect(lambda *_: apply_watch_settings())
@@ -1200,7 +1341,11 @@ class ScheduleMixin:
                 self.watch_queue.mark_ambiguous(item, str(error))
                 self.log(f'監看掃描需人工確認：{label}：{error}')
                 continue
-            except (FetchError, PermissionError, ValueError) as error:
+            except FetchError as error:
+                will_retry = self.watch_queue.mark_timeout(item, str(error))
+                self.log(f'監看掃描{"逾時（下輪自動重試）" if will_retry else "連續逾時已暫停"}：{label}：{error}')
+                continue
+            except (PermissionError, ValueError) as error:
                 self.watch_queue.mark_failed(item, str(error))
                 self.log(f'監看掃描失敗：{label}：{error}')
                 continue
@@ -1226,9 +1371,11 @@ class ScheduleMixin:
                 self.watch_queue.mark_done(item, now=datetime.now(), fingerprint=fp)
                 results[bridge.name] = '已掃描'
                 self.log(f'監看掃描完成：{bridge.name}（ID {bridge.inventory_id}）')
+            elif self.stop_requested:
+                results[bridge.name] = '已停止'
             else:
-                self.watch_queue.mark_failed(item, '掃描中斷或失敗（見紀錄）')
-                results[bridge.name] = '失敗（見紀錄）'
+                will_retry = self.watch_queue.mark_timeout(item, '掃描中斷或逾時（見紀錄）')
+                results[bridge.name] = '逾時待自動重試' if will_retry else '失敗（見紀錄）'
             self.update_schedule_label()
 
         self.update_schedule_label()

@@ -584,7 +584,7 @@ class GoogleListMixin:
             ans = QMessageBox.question(
                 dlg, '確認寫入 Google 試算表',
                 f'確定將勾選的 {len(chosen)} 座橋（共 {total_cells} 個差異欄位）寫入 Google 試算表「{profile_combo.currentText()}」？\n\n'
-                '（身分識別欄、公式欄與 Excel 空白格均已自動排除；已填「系統填寫完成」的橋名將同步上綠底）',
+                '（身分識別欄、公式欄與 Excel 空白格均已自動排除；已填「系統填寫完成」或下橋路徑的橋名於 Google 試算表將顯示黃底）',
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes,
             )

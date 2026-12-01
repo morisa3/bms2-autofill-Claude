@@ -195,6 +195,8 @@ def make_profile(directory=PROFILE_DIR, parent=None):
     profile = QWebEngineProfile(PROFILE_NAME, parent)
     profile.setPersistentStoragePath(str(directory / 'storage'))
     profile.setCachePath(str(directory / 'cache'))
+    profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.DiskHttpCache)
+    profile.setHttpCacheMaximumSize(200 * 1024 * 1024)   # 200 MB 磁碟快取：重看同構件／照片免重複下載
     profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
     profile.setHttpAcceptLanguage('zh-TW,zh;q=0.9,en;q=0.8')
     profile.setHttpUserAgent(clean_user_agent(profile.httpUserAgent()))

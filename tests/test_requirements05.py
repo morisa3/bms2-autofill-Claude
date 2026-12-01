@@ -54,9 +54,9 @@ class Requirements05Tests(unittest.TestCase):
         self.assertFalse(plan.review,plan.reason)
 
     def test_shared_future_cable_sheets_map_to_both_components(self):
-        self.assertEqual(repair_components('鋼纜錨碇裝置'),['鋼纜錨碇裝置(橋塔端)','鋼纜錨碇裝置(主梁端)'])
+        self.assertEqual(repair_components('鋼纜錨碇裝置'),['鋼纜錨碇裝置(橋塔端)','鋼纜錨碇裝置(主梁端)','鋼纜錨定裝置(吊材)'])
         self.assertEqual(repair_components('鋼纜錨碇裝置（橋塔端）'),['鋼纜錨碇裝置(橋塔端)'])
-        self.assertEqual(repair_components('斜張鋼纜'),['鋼纜(吊索)-斜張鋼纜','鋼纜保護套管-斜張鋼纜'])
+        self.assertEqual(repair_components('斜張鋼纜'),['鋼纜(吊索)-斜張鋼纜','鋼纜保護套管-斜張鋼纜','鋼纜(吊索)-吊材','鋼纜保護套管-吊材'])
 
     def test_previous_good_and_uninspectable_rows_are_not_auto_imported(self):
         with tempfile.TemporaryDirectory() as folder:

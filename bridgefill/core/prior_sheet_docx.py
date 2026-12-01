@@ -196,9 +196,11 @@ def _add_header_table(doc: Document, plan: PriorSheetPlan):
     for row in tbl.rows:
         _set_row_cant_split(row)
 
-    # Row 0: 橋梁名稱 | 橋梁編號
+    # Row 0: 橋梁名稱 | 二代系統ID | 橋梁編號
     put(0, 0, 0, '橋梁名稱', is_label=True)
-    put(0, 1, 5, h['橋梁名稱'], bold=True)
+    put(0, 1, 3, h['橋梁名稱'], bold=True)
+    put(0, 4, 4, '二代系統ID', is_label=True)
+    put(0, 5, 5, h.get('二代系統ID', ''))
     put(0, 6, 6, '橋梁編號', is_label=True)
     put(0, 7, 7, h['橋梁編號'])
 
@@ -272,18 +274,18 @@ def _add_header_table(doc: Document, plan: PriorSheetPlan):
 
 
 def _component_col_widths(id_count: int, include_check_col: bool) -> list[float]:
-    """回傳總寬度精準為 18.6 cm 的各欄寬度。"""
-    check_w = 1.35 if include_check_col else 0.0
+    """回傳總寬度精準為 18.6 cm 的各欄寬度（含「維修」狀態／勾選欄）。"""
+    check_w = 1.30 if include_check_col else 0.0
     if id_count == 1:
-        base = [1.75, 0.52, 0.52, 0.52, 0.52, 3.15, 4.05, 1.02, 1.25, 5.30]
+        base = [1.70, 0.50, 0.50, 0.50, 0.50, 2.95, 3.80, 0.95, 1.15, 4.90, 1.15]
     elif id_count == 2:
-        base = [1.45, 1.30, 0.50, 0.50, 0.50, 0.50, 2.95, 3.80, 1.00, 1.22, 4.88]
+        base = [1.40, 1.28, 0.48, 0.48, 0.48, 0.48, 2.75, 3.55, 0.92, 1.13, 4.50, 1.15]
     else:
-        base = [1.10, 1.15, 1.35, 0.48, 0.48, 0.48, 0.48, 2.75, 3.55, 0.95, 1.18, 4.65]
+        base = [1.05, 1.10, 1.30, 0.46, 0.46, 0.46, 0.46, 2.55, 3.30, 0.88, 1.10, 4.33, 1.15]
     if include_check_col:
         # 從維修工法與備註均勻騰出核對欄寬度
-        base[-4] = round(base[-4] - 0.55, 2)
-        base[-1] = round(base[-1] - 0.80, 2)
+        base[-5] = round(base[-5] - 0.50, 2)
+        base[-2] = round(base[-2] - 0.80, 2)
         base.append(check_w)
     return base
 
@@ -292,7 +294,7 @@ def _add_component_table(doc: Document, block: ComponentBlock, include_check_col
     id_cols = block.id_columns or ['位置']
     id_count = len(id_cols)
     widths = _component_col_widths(id_count, include_check_col)
-    headers = [_short_col_header(c) for c in id_cols] + ['D', 'E', 'R', 'U', '劣化類型', '維修工法', '數量', '單位', '備註']
+    headers = [_short_col_header(c) for c in id_cols] + ['D', 'E', 'R', 'U', '劣化類型', '維修工法', '數量', '單位', '備註', '維修']
     if include_check_col:
         headers.append('現場核對')
 
@@ -329,12 +331,14 @@ def _add_component_table(doc: Document, block: ComponentBlock, include_check_col
         _write_cell(cell, htxt, size_pt=8.4, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, keep_next=True)
 
     # Data rows（純黑文字、無底色）
+    repair_col_idx = id_count + 9
     for r_idx, entry in enumerate(block.entries, start=2):
         row_obj = tbl.rows[r_idx]
         _set_row_cant_split(row_obj)
         row_vals = [str(entry.columns.get(c) or '').strip() for c in id_cols] + [
             entry.d, entry.e, entry.r, entry.u,
             entry.deterioration, entry.method, entry.amount, entry.unit, entry.remark,
+            entry.repair_status or ('未修／□' if entry.is_defect else ''),
         ]
         if include_check_col:
             row_vals.append('□ 維持\n□ 異動' if entry.is_defect else '□ 正常')
@@ -345,10 +349,11 @@ def _add_component_table(doc: Document, block: ComponentBlock, include_check_col
             is_deru_col = id_count <= c_idx < id_count + 4
             is_num_col = c_idx in (id_count + 6, id_count + 7)
             is_id_col = c_idx < id_count
+            is_repair = c_idx == repair_col_idx
             is_check = include_check_col and c_idx == total_cols - 1
 
-            align = WD_ALIGN_PARAGRAPH.CENTER if (is_deru_col or is_num_col or is_id_col or is_check) else WD_ALIGN_PARAGRAPH.LEFT
-            _write_cell(cell, val, size_pt=8.2 if not is_check else 7.5, bold=False, align=align)
+            align = WD_ALIGN_PARAGRAPH.CENTER if (is_deru_col or is_num_col or is_id_col or is_repair or is_check) else WD_ALIGN_PARAGRAPH.LEFT
+            _write_cell(cell, val, size_pt=8.2 if not (is_check or is_repair) else 7.6, bold=False, align=align)
 
     # 表格下方留微距避免跟下張表黏合
     sp = doc.add_paragraph()
@@ -624,7 +629,7 @@ def export_prior_xlsx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
 
         mode_tag = '分跨' if plan.mode == 'span' else '不分跨'
         span_tag = f'多跨・{plan.span_count} 跨' if plan.is_multi_span else '單跨'
-        max_cols = 8 if include_check_col else 7
+        max_cols = 9 if include_check_col else 8
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max_cols)
         c1 = ws.cell(1, 1, f'橋梁定期檢測前期資料表（{mode_tag}）— {plan.bridge_name}（前期日期：{plan.prior_date or "未記錄"}｜{span_tag}｜缺失 {plan.total_defects} 筆）')
@@ -635,8 +640,8 @@ def export_prior_xlsx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
         row_i = 2
         h = plan.header
         meta_rows = [
-            ('橋梁名稱', h.get('橋梁名稱', ''), '橋梁編號', h.get('橋梁編號', ''), '所在位置', f"{h.get('所在縣市', '')}{h.get('所在鄉區', '')}"),
-            ('總長／淨寬', f"{h.get('橋梁總長', '')}／{h.get('橋梁淨寬', '')}", '跨數／結構', f"{h.get('總橋孔數', '')}／{h.get('結構型式', '')}", '路線／等級', f"{h.get('路線', '')}（{h.get('道路等級', '')}）"),
+            ('橋梁名稱', h.get('橋梁名稱', ''), '二代系統ID', h.get('二代系統ID', ''), '橋梁編號', h.get('橋梁編號', '')),
+            ('所在位置', f"{h.get('所在縣市', '')}{h.get('所在鄉區', '')}", '總長／淨寬', f"{h.get('橋梁總長', '')}／{h.get('橋梁淨寬', '')}", '路線／等級', f"{h.get('路線', '')}（{h.get('道路等級', '')}）"),
             ('下橋路徑', h.get('下橋路徑', '') or '—', '輔助設備', h.get('輔助設備', '') or '—', '單位主管', h.get('單位主管', '')),
         ]
         for k1, v1, k2, v2, k3, v3 in meta_rows:
@@ -649,7 +654,7 @@ def export_prior_xlsx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
             row_i += 1
         row_i += 1
 
-        headers = ['區段', '分類', '構件', '位置／編號', 'D E R U', '劣化項目', '備註／損壞說明']
+        headers = ['區段', '分類', '構件', '位置／編號', 'D E R U', '劣化項目', '備註／損壞說明', '維修']
         if include_check_col:
             headers.append('現場核對')
         for ci, title in enumerate(headers, 1):
@@ -669,17 +674,18 @@ def export_prior_xlsx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
                             f'{c}:{entry.columns.get(c, "")}' for c in block.id_columns if entry.columns.get(c)
                         )
                         deru_str = ' '.join(v or '_' for v in (entry.d, entry.e, entry.r, entry.u))
-                        row_vals = [ztitle, grp.title, block.display_name, id_str or '—', deru_str, entry.deterioration or '—', entry.remark or '']
+                        rep_str = entry.repair_status or ('未修／□' if entry.is_defect else '')
+                        row_vals = [ztitle, grp.title, block.display_name, id_str or '—', deru_str, entry.deterioration or '—', entry.remark or '', rep_str]
                         if include_check_col:
                             row_vals.append('□維持 □異動')
                         for ci, val in enumerate(row_vals, 1):
                             cell = ws.cell(row_i, ci, val)
                             cell.font = f_body
                             cell.border = border
-                            cell.alignment = Alignment(horizontal='center' if ci in (5, 8) else 'left', vertical='center', wrap_text=True)
+                            cell.alignment = Alignment(horizontal='center' if ci in (5, 8, 9) else 'left', vertical='center', wrap_text=True)
                         row_i += 1
 
-        widths = [12, 16, 16, 18, 12, 22, 42, 14]
+        widths = [12, 16, 16, 18, 12, 22, 40, 11, 14]
         for ci, w in enumerate(widths[:max_cols], 1):
             ws.column_dimensions[get_column_letter(ci)].width = w
         ws.freeze_panes = 'A6'

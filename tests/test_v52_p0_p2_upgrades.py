@@ -80,11 +80,12 @@ class P0GoogleSyncRepairsTests(unittest.TestCase):
         self.assertTrue(any('已維修' in n for n in payload['notes']))
 
     def test_apps_scripts_version_and_batch_write_features(self):
+        from bridgefill.core.google_sync import RULES_SCRIPT_VERSION
         root = Path(__file__).resolve().parents[1]
         code_gs = (root / 'templates' / 'scripts' / 'Code.gs').read_text(encoding='utf-8')
         rules_gs = (root / 'templates' / 'scripts' / 'RulesCode.gs').read_text(encoding='utf-8')
         self.assertIn(f"SCRIPT_VERSION = '{SCRIPT_VERSION}'", code_gs)
-        self.assertIn(f"SCRIPT_VERSION = '{SCRIPT_VERSION}'", rules_gs)
+        self.assertIn(f"SCRIPT_VERSION = '{RULES_SCRIPT_VERSION}'", rules_gs)
         for marker in ('getFormulas()', 'rowRange.setValues', 'force_update', 'append_repairs', 'prior_if_blank', 'handleStats'):
             self.assertIn(marker, code_gs)
 

@@ -477,6 +477,18 @@ class ReviewTableMixin:
             if self.card.edit_toggle.isEnabled():
                 self.card.edit_toggle.toggle()
 
+    def _shortcut_save_accept_next(self):
+        """修改模式下按 Ctrl+Enter：自動儲存目前修改並直接確認跳下一筆。"""
+        if self.tabs.currentWidget() is self.check_page and self.pairs and not self.busy and 0 <= self.index < len(self.pairs):
+            if self.card.edit_toggle.isChecked():
+                self.card.save_clicked()
+            self.card.accept_button.click()
+
+    def _shortcut_open_photos(self):
+        """Alt+←：快速開啟目前這筆的缺失照片。"""
+        if self.tabs.currentWidget() is self.check_page and self.pairs and not self.busy and 0 <= self.index < len(self.pairs):
+            self.card.open_clicked()
+
     def _update_next_step_banner(self, counts, unconfirmed_send=None):
         banner = getattr(self, 'next_step_banner', None)
         if banner is None:

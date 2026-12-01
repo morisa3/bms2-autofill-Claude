@@ -114,8 +114,8 @@ class DialogsMixin:
 
         tc_lay.addWidget(QLabel('<b>一、表格與總表底色意義</b>'))
         color_specs = (
-            ('黃底', '#fff2cc', '#8a5a00', '#e6c25a', '待人工處理：需人工判讀、配對未確認、填寫需確認，或總表前期尚未建檔。'),
-            ('淺綠底', '#e2efda', '#1b5e20', '#9ccc65', '程式高信心建議（待確認）／可送出；在橋梁總表中橋名變綠代表 ①②③ 全數完成。'),
+            ('黃底', '#fff2cc', '#8a5a00', '#e6c25a', '待人工處理：需人工判讀、配對未確認、填寫需確認；Google 試算表橋名黃底代表已完成／已填下橋路徑。'),
+            ('淺綠底', '#e2efda', '#1b5e20', '#9ccc65', '程式高信心建議（待確認）／可送出；本機 Excel 橋梁總表中橋名綠底代表 ①②③ 全數完成。'),
             ('藍底', '#ddebf7', '#00549e', '#64b5f6', '已送出並回讀一致；在核對卡片中代表「已修改、與網站現值不同」的欄位。'),
             ('橘底', '#f8cbad', '#9a3412', '#f4a261', '異常／特別注意：送出待確認或失敗、精簡版意見 E≧3 需人工判斷、或總表與系統資料不符。'),
         )
@@ -181,12 +181,14 @@ class DialogsMixin:
             ('Enter', '在頂部「橋名」欄輸入橋名或純數字二代系統 ID 後按 Enter，直接開始查詢掃描'),
             ('Alt + ↓', '① 核對缺失：確認目前這一筆並自動跳到下一筆待處理缺失'),
             ('Alt + ↑', '① 核對缺失：回到上一筆缺失'),
-            ('Ctrl + E', '① 核對缺失：快速開啟／關閉目前卡片的「修改本期」編輯模式'),
+            ('Alt + → / F2', '① 核對缺失：開啟／關閉「修改本期」編輯模式（單手方向鍵順手切換，亦保留 Ctrl + E）'),
+            ('Ctrl + Enter', '① 核對缺失（編輯中）：直接儲存修改、確認本筆並跳下一筆'),
+            ('Alt + ←', '① 核對缺失：依目前勾選期別快速開啟缺失照片'),
         )
         for r, (ktxt, desc) in enumerate(shortcuts):
             cap = QLabel(ktxt)
             cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cap.setFixedWidth(88)
+            cap.setFixedWidth(108)
             cap.setStyleSheet(
                 'background:#f1f5f9; color:#0f172a; border:1px solid #94a3b8; border-bottom:2px solid #64748b; '
                 'border-radius:5px; padding:3px 8px; font-family:Consolas; font-weight:bold;'

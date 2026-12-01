@@ -37,19 +37,35 @@ COMPONENTS.update({
     "鋼纜錨碇裝置(主梁端)":"stay_cable",
     "鋼纜(吊索)-斜張鋼纜":"stay_cable",
     "鋼纜保護套管-斜張鋼纜":"stay_cable",
+    "鋼纜(吊索)-吊材":"arch_susp",
+    "鋼纜保護套管-吊材":"arch_susp",
+    "鋼纜錨定裝置(吊材)":"arch_susp",
 })
 # 箱涵構件
 COMPONENTS.update({"端牆": "headwall", "中隔板": "midwall", "頂板": "top_slab", "底板": "bottom_slab"})
 # 拱橋構件：規則共用「主梁或橫隔梁或橋面版」「墩柱與帽梁」工作表，以「適用構件」列出
 COMPONENTS.update({"拱肋": "arch", "立柱": "arch_column", "斜撐": "lateral_bracing", "橫桿": "crossbeam"})
-ALIASES.update({"拱肋(拱圈)": "拱肋", "拱圈": "拱肋"})
+ALIASES.update({"拱肋(拱圈)": "拱肋", "拱圈": "拱肋", "鋼纜錨碇裝置(吊材)": "鋼纜錨定裝置(吊材)"})
 COMPONENT_SECTIONS={
     "鋼纜錨碇裝置(橋塔端)":['x_pylon_anchor'],
     "鋼纜錨碇裝置(主梁端)":['x_girder_anchor','x_stay_cable_anchor'],
     "鋼纜(吊索)-斜張鋼纜":['x_stay_cable'],
     "鋼纜保護套管-斜張鋼纜":['x_stay_cable_cover'],
+    "鋼纜(吊索)-吊材":['x_arch'],
+    "鋼纜保護套管-吊材":['x_arch_susp'],
+    "鋼纜錨定裝置(吊材)":['x_arch_susp_cover'],
+}
+COMPONENT_FORMS={
+    "arch_susp":"鋼纜(吊索)-吊材",
+    "arch_susp_cover":"鋼纜保護套管-吊材",
+    "arch_susp_anchor":"鋼纜錨定裝置(吊材)",
+    "stay_cable":"鋼纜(吊索)-斜張鋼纜",
+    "stay_cable_cover":"鋼纜保護套管-斜張鋼纜",
+    "stay_cable_anchor":"鋼纜錨碇裝置(主梁端)",
+    "girder_anchor":"鋼纜錨碇裝置(主梁端)",
+    "pylon_anchor":"鋼纜錨碇裝置(橋塔端)",
 }
 SHARED_REPAIR_SHEETS={
-    "鋼纜錨碇裝置":["鋼纜錨碇裝置(橋塔端)","鋼纜錨碇裝置(主梁端)"],
-    "斜張鋼纜":["鋼纜(吊索)-斜張鋼纜","鋼纜保護套管-斜張鋼纜"],
+    "鋼纜錨碇裝置":["鋼纜錨碇裝置(橋塔端)","鋼纜錨碇裝置(主梁端)","鋼纜錨定裝置(吊材)"],
+    "斜張鋼纜":["鋼纜(吊索)-斜張鋼纜","鋼纜保護套管-斜張鋼纜","鋼纜(吊索)-吊材","鋼纜保護套管-吊材"],
 }

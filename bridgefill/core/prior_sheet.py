@@ -45,8 +45,11 @@ UPPER_COMMON_ORDER = (
 UPPER_SPECIAL_ORDER = (
     '鋼纜錨碇裝置(橋塔端)',
     '鋼纜錨碇裝置(主梁端)',
+    '鋼纜錨定裝置(吊材)',
     '鋼纜(吊索)-斜張鋼纜',
     '鋼纜保護套管-斜張鋼纜',
+    '鋼纜(吊索)-吊材',
+    '鋼纜保護套管-吊材',
     '立柱',
     '拱肋',
     '斜撐',
@@ -262,6 +265,7 @@ class SheetEntry:
     remark: str = ''
     is_defect: bool = False
     status: str = ''
+    repair_status: str = ''    # 現場比對用：「已維修」或「未修／□」或空白（無缺失）
 
 
 @dataclass
@@ -306,16 +310,23 @@ def _clean_match_id(value) -> str:
     return txt
 
 
-def load_access_lookup_from_excel(xlsx_path: str | Path) -> dict:
-    """從前期／現行橋梁總表 Excel（.xlsx）自動讀取每座橋的「下橋路徑(ABCD)」與「輔助設備(A/B)」。
+def _display_sheet_township(sheet_name: str) -> str:
+    raw = str(sheet_name or '').strip()
+    cleaned = re.sub(r'^\s*(?:[\(（]\s*\d+\s*[\)）]|\d+\s*[.．、\-_－\s]+)\s*', '', raw).strip()
+    return cleaned or raw
 
-    回傳 {'by_id': {id: (path, aux)}, 'by_code': {code: (path, aux)}, 'by_name': {name: (path, aux)},
-          'total_rows': int, 'with_access': int, 'source': str}。"""
+
+def load_access_lookup_from_excel(xlsx_path: str | Path) -> dict:
+    """從前期／現行橋梁總表 Excel（.xlsx）自動讀取每座橋的「下橋路徑(ABCD)」「輔助設備(A/B)」與基本資料後援
+    （二代系統ID、鄉鎮、道路等級、路線、橋長、最大淨寬、跨數）。"""
     p = Path(xlsx_path)
     wb = load_workbook(p, read_only=True, data_only=True)
     by_id: dict[str, tuple[str, str]] = {}
     by_code: dict[str, tuple[str, str]] = {}
     by_name: dict[str, tuple[str, str]] = {}
+    meta_by_id: dict[str, dict] = {}
+    meta_by_code: dict[str, dict] = {}
+    meta_by_name: dict[str, dict] = {}
     total_rows = 0
     with_access = 0
     skip_sheets = {'範本', '說明', '總計', '統計', '摘要', '下拉選單', '參數'}
@@ -323,6 +334,14 @@ def load_access_lookup_from_excel(xlsx_path: str | Path) -> dict:
     id_k = bl.key('二代系統ID')
     code_k = bl.key('橋梁編號')
     name_k = bl.key('橋梁名稱')
+    grade_k = bl.key('道路等級')
+    route_k = bl.key('路線')
+    spans_k = bl.key('跨數')
+    spans_alt_k = bl.key('總橋孔數')
+    len_k = bl.key('橋長')
+    len_alt_k = bl.key('橋梁總長')
+    wid_k = bl.key('最大淨寬')
+    wid_alt_k = bl.key('橋梁淨寬')
     path_keys = {bl.key('下橋路徑(ABCD)'), bl.key('下橋路徑')}
     aux_keys = {bl.key('輔助設備(A/B)'), bl.key('輔助設備')}
 
@@ -344,26 +363,49 @@ def load_access_lookup_from_excel(xlsx_path: str | Path) -> dict:
             ii = col_map.get(id_k)
             ci = col_map.get(code_k)
             ni = col_map.get(name_k)
+            gi = col_map.get(grade_k)
+            ri = col_map.get(route_k)
+            si = col_map.get(spans_k) if spans_k in col_map else col_map.get(spans_alt_k)
+            li = col_map.get(len_k) if len_k in col_map else col_map.get(len_alt_k)
+            wi = col_map.get(wid_k) if wid_k in col_map else col_map.get(wid_alt_k)
             pi = next((col_map[k] for k in path_keys if k in col_map), None)
             if pi is None:
                 pi = next((idx for hk, idx in col_map.items() if hk.startswith('下橋路徑')), None)
             ai = next((col_map[k] for k in aux_keys if k in col_map), None)
             if ai is None:
                 ai = next((idx for hk, idx in col_map.items() if hk.startswith('輔助設備')), None)
-            if pi is None and ai is None:
-                continue
+            town_txt = _display_sheet_township(ws.title)
 
             for row in rows[header_idx + 1:]:
-                bname = str(row[ni] or '').strip() if ni is not None and ni < len(row) else ''
+                def _v(idx):
+                    return str(row[idx] or '').strip() if idx is not None and idx < len(row) else ''
+                bname = _v(ni)
                 bid = _clean_match_id(row[ii]) if ii is not None and ii < len(row) else ''
-                bcode = str(row[ci] or '').strip() if ci is not None and ci < len(row) else ''
+                bcode = _v(ci)
                 if not bname and not bid and not bcode:
                     continue
                 if bname in ('橋梁名稱', '合計', '總計'):
                     continue
                 total_rows += 1
-                apath = str(row[pi] or '').strip() if pi is not None and pi < len(row) else ''
-                aaux = str(row[ai] or '').strip() if ai is not None and ai < len(row) else ''
+                meta = {
+                    'inventory_id': bid,
+                    'code': bcode,
+                    'township': town_txt,
+                    'road_lv': _v(gi),
+                    'route': _v(ri),
+                    'spans': _v(si),
+                    'total_length': _v(li),
+                    'width_max': _v(wi),
+                }
+                if bid:
+                    meta_by_id[bid] = meta
+                if bcode:
+                    meta_by_code[bcode] = meta
+                if bname:
+                    meta_by_name[bname] = meta
+
+                apath = _v(pi)
+                aaux = _v(ai)
                 if not apath and not aaux:
                     continue
                 with_access += 1
@@ -381,6 +423,9 @@ def load_access_lookup_from_excel(xlsx_path: str | Path) -> dict:
         'by_id': by_id,
         'by_code': by_code,
         'by_name': by_name,
+        'meta_by_id': meta_by_id,
+        'meta_by_code': meta_by_code,
+        'meta_by_name': meta_by_name,
         'total_rows': total_rows,
         'with_access': with_access,
         'source': p.name,
@@ -388,12 +433,15 @@ def load_access_lookup_from_excel(xlsx_path: str | Path) -> dict:
 
 
 def load_access_lookup_from_google(google_client) -> dict:
-    """從 Google 試算表讀取每座橋的「下橋路徑(ABCD)」與「輔助設備(A/B)」供前期資料匹配。"""
+    """從 Google 試算表讀取每座橋的「下橋路徑(ABCD)」「輔助設備(A/B)」與基本資料後援（鄉鎮、跨數、二代系統ID、道路等級、橋長、淨寬）。"""
     raw = google_client.list_bridges()
     items = raw.get('bridges') or [] if isinstance(raw, dict) else []
     by_id: dict[str, tuple[str, str]] = {}
     by_code: dict[str, tuple[str, str]] = {}
     by_name: dict[str, tuple[str, str]] = {}
+    meta_by_id: dict[str, dict] = {}
+    meta_by_code: dict[str, dict] = {}
+    meta_by_name: dict[str, dict] = {}
     total_rows = 0
     with_access = 0
     for b in items:
@@ -405,6 +453,18 @@ def load_access_lookup_from_google(google_client) -> dict:
         if not bname and not bid and not bcode:
             continue
         total_rows += 1
+        meta = {
+            'inventory_id': bid,
+            'code': bcode,
+            'township': _display_sheet_township(b.get('sheet') or ''),
+            'spans': str(b.get('spans') or '').strip(),
+        }
+        if bid:
+            meta_by_id[bid] = meta
+        if bcode:
+            meta_by_code[bcode] = meta
+        if bname:
+            meta_by_name[bname] = meta
         apath = str(b.get('access_path') or '').strip()
         aaux = str(b.get('access_aux') or '').strip()
         if not apath and not aaux:
@@ -417,14 +477,74 @@ def load_access_lookup_from_google(google_client) -> dict:
             by_code[bcode] = pair
         if bname:
             by_name[bname] = pair
+    # 若 client 支援 export_all，順帶補齊道路等級、路線、橋長、最大淨寬（即使試算表隱藏該欄仍可完整讀取）
+    if hasattr(google_client, 'export_all') and total_rows > 0:
+        try:
+            exported = google_client.export_all()
+            id_k, code_k, name_k = bl.key('二代系統ID'), bl.key('橋梁編號'), bl.key('橋梁名稱')
+            grade_k, route_k = bl.key('道路等級'), bl.key('路線')
+            len_k, wid_k, spans_k = bl.key('橋長'), bl.key('最大淨寬'), bl.key('跨數')
+            for sh in (exported.get('sheets') or []) if isinstance(exported, dict) else []:
+                sname = _display_sheet_township(sh.get('name') or '')
+                col_map = {bl.key(h): i for i, h in enumerate(sh.get('headers') or []) if h}
+                ii, ci, ni = col_map.get(id_k), col_map.get(code_k), col_map.get(name_k)
+                gi, ri = col_map.get(grade_k), col_map.get(route_k)
+                li, wi, si = col_map.get(len_k), col_map.get(wid_k), col_map.get(spans_k)
+                for rvals in sh.get('rows') or []:
+                    def _gv(idx):
+                        return str(rvals[idx] or '').strip() if idx is not None and idx < len(rvals) else ''
+                    bid = _clean_match_id(rvals[ii]) if ii is not None and ii < len(rvals) else ''
+                    bcode = _gv(ci)
+                    bname = _gv(ni)
+                    if not (bid or bcode or bname):
+                        continue
+                    extra = {
+                        'inventory_id': bid, 'code': bcode, 'township': sname,
+                        'road_lv': _gv(gi), 'route': _gv(ri),
+                        'total_length': _gv(li), 'width_max': _gv(wi), 'spans': _gv(si),
+                    }
+                    for store, key in ((meta_by_id, bid), (meta_by_code, bcode), (meta_by_name, bname)):
+                        if key:
+                            cur = dict(store.get(key) or {})
+                            for k, v in extra.items():
+                                if v and not cur.get(k):
+                                    cur[k] = v
+                            store[key] = cur
+        except Exception:
+            pass
     return {
         'by_id': by_id,
         'by_code': by_code,
         'by_name': by_name,
+        'meta_by_id': meta_by_id,
+        'meta_by_code': meta_by_code,
+        'meta_by_name': meta_by_name,
         'total_rows': total_rows,
         'with_access': with_access,
         'source': 'Google 試算表',
     }
+
+
+def lookup_meta_for_scan(access_lookup: dict | None, scan: dict, basic: dict | None = None) -> dict:
+    """依優先序（二代系統ID → 橋梁編號 → 橋梁名稱）從總表查找該橋基本資料後援。"""
+    if not access_lookup:
+        return {}
+    header = (scan or {}).get('header') or {}
+    basic = basic or {}
+    inv_id = next(
+        (_clean_match_id((r.get('keys') or {}).get('inventory_id'))
+         for r in ((scan or {}).get('rows') or []) if (r.get('keys') or {}).get('inventory_id')),
+        '',
+    )
+    code = str(header.get('橋梁編號') or '').strip()
+    name = str(header.get('橋梁名稱') or basic.get('bridge_name') or '').strip()
+    if inv_id and inv_id in (access_lookup.get('meta_by_id') or {}):
+        return dict(access_lookup['meta_by_id'][inv_id])
+    if code and code in (access_lookup.get('meta_by_code') or {}):
+        return dict(access_lookup['meta_by_code'][code])
+    if name and name in (access_lookup.get('meta_by_name') or {}):
+        return dict(access_lookup['meta_by_name'][name])
+    return {}
 
 
 def lookup_access_for_scan(access_lookup: dict | None, scan: dict, basic: dict | None = None) -> tuple[str, str]:
@@ -450,10 +570,12 @@ def lookup_access_for_scan(access_lookup: dict | None, scan: dict, basic: dict |
     return '', ''
 
 
-def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', access_aux: str = '') -> dict:
-    """整合前期掃描 header 與基本資料（嚴格排除檢測人員與開始／結束照片）。"""
+def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', access_aux: str = '',
+                  list_meta: dict | None = None, fallback_township: str = '', inventory_id: str = '') -> dict:
+    """整合前期掃描 header、基本資料與總表後援（嚴格排除檢測人員與開始／結束照片）。"""
     h = dict(scan.get('header') or {})
     b = dict(basic or {})
+    m_meta = dict(list_meta or {})
 
     def pick(*keys, fallback=''):
         for k in keys:
@@ -463,7 +585,7 @@ def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', 
         return str(fallback or '').strip()
 
     width_min = str(b.get('width_min') or '').strip()
-    width_max = str(b.get('width_max') or '').strip()
+    width_max = str(b.get('width_max') or m_meta.get('width_max') or '').strip()
     width_fallback = ''
     if width_min and width_max and width_min != width_max:
         width_fallback = f'{width_min}~{width_max}M'
@@ -471,7 +593,7 @@ def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', 
         w = width_min or width_max
         width_fallback = w if w.upper().endswith('M') else f'{w}M'
 
-    length_raw = str(b.get('total_length') or '').strip()
+    length_raw = str(b.get('total_length') or m_meta.get('total_length') or '').strip()
     length_fallback = (length_raw if length_raw.upper().endswith('M') else f'{length_raw}M') if length_raw else ''
 
     # 所在地拆分輔助（例：'雲林縣 斗六市'）
@@ -481,22 +603,33 @@ def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', 
         m = re.match(r'^(.+?[縣市])\s*(.*)$', place)
         if m:
             county_guess, town_guess = m.group(1), m.group(2).strip()
+    town_fallback = town_guess or str(m_meta.get('township') or '').strip() or str(fallback_township or '').strip()
+    if not town_fallback and h.get('總表鄉鎮'):
+        town_fallback = _display_sheet_township(h.get('總表鄉鎮'))
+
+    row_inv = next(
+        (_clean_match_id((r.get('keys') or {}).get('inventory_id'))
+         for r in (scan.get('rows') or []) if (r.get('keys') or {}).get('inventory_id')),
+        '',
+    )
+    inv_final = _clean_match_id(inventory_id) or row_inv or _clean_match_id(m_meta.get('inventory_id')) or _clean_match_id(h.get('二代系統ID'))
 
     return {
         '橋梁名稱': pick('橋梁名稱', fallback=b.get('bridge_name', '')),
-        '橋梁編號': pick('橋梁編號'),
+        '二代系統ID': inv_final,
+        '橋梁編號': pick('橋梁編號', fallback=m_meta.get('code', '')),
         '管理機關': pick('管理機關', '負責機關'),
         '轄下機關': pick('轄下機關'),
         '竣工年月': pick('竣工年月'),
         '所在縣市': pick('所在縣市', fallback=b.get('county', '') or county_guess),
-        '所在鄉區': pick('所在鄉區', '所在區鄉', fallback=town_guess),
+        '所在鄉區': pick('所在鄉區', '所在區鄉', fallback=town_fallback),
         '參考地標': pick('參考地標', '所在地標'),
-        '道路等級': pick('道路等級', fallback=b.get('road_lv', '')),
-        '路線': pick('路線', fallback=b.get('route', '')),
+        '道路等級': pick('道路等級', fallback=b.get('road_lv', '') or m_meta.get('road_lv', '')),
+        '路線': pick('路線', fallback=b.get('route', '') or m_meta.get('route', '')),
         '里程樁號': pick('里程樁號', '里程標號'),
         '橋梁總長': pick('橋梁總長', fallback=length_fallback),
         '橋梁淨寬': pick('橋梁淨寬', fallback=width_fallback),
-        '總橋孔數': pick('總橋孔數', fallback=b.get('spans', '')),
+        '總橋孔數': pick('總橋孔數', fallback=b.get('spans', '') or m_meta.get('spans', '')),
         '結構型式': pick('結構型式'),
         '檢測日期': pick('檢測日期'),
         '檢測單位': pick('檢測單位'),
@@ -513,7 +646,9 @@ def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', 
 
 
 def _select_id_columns(component: str, rows_data: list[dict]) -> list[str]:
-    """決定每個構件表左側識別欄位（1～3 欄，比照 BMS2 定期檢測表並保持簡潔）。"""
+    """決定每個構件表左側識別欄位（1～3 欄，比照 BMS2 定期檢測表並保持簡潔）。
+    針對擴建橋（位置欄含「主」以外如左側／右側，或前 2 欄出現重複組合）：
+    保留第 1 欄「位置」，第 2 欄自動優先選用更具辨識度的「橋台編號／編號／橋孔編號」取代重複的「橋台位置」。"""
     all_keys: list[str] = []
     for r in rows_data:
         for k in (r.get('columns') or {}).keys():
@@ -531,10 +666,28 @@ def _select_id_columns(component: str, rows_data: list[dict]) -> list[str]:
     picked = [k for k in all_keys if any(p in k for p in priority_patterns)]
     if not picked:
         picked = all_keys[:2]
-    # 最多保留 3 欄（例：立柱 位置＋拱肋＋編號；多數為 1～2 欄）
     if canon == '立柱':
         return picked[:3]
-    return picked[:2]
+
+    # 擴建橋智慧判讀：位置含非「主」（如左側／右側）或前 2 欄無法唯一區分各列時，第 2 欄優先顯示「橋台編號／編號」
+    pos_vals = {str((r.get('columns') or {}).get('位置') or '').strip() for r in rows_data} - {''}
+    has_expansion = any(v != '主' for v in pos_vals)
+    base_two = picked[:2]
+    row_tuples = [tuple(str((r.get('columns') or {}).get(c) or '').strip() for c in base_two) for r in rows_data]
+    has_ambiguous = len(row_tuples) > len(set(row_tuples))
+    if (has_expansion or has_ambiguous) and '位置' in all_keys:
+        second_prefs = ('橋台編號', '編號', '橋面板編號', '所屬橋台編號', '橋孔編號')
+        best_second = next(
+            (k for pref in second_prefs for k in all_keys if k != '位置' and k == pref),
+            None,
+        )
+        if best_second is None:
+            best_second = next((k for k in all_keys if k != '位置' and '編號' in k), None)
+        if best_second and best_second not in base_two:
+            # 確保該編號欄確實有值才取代（例如橋面板擴建若編號全空則退回橋孔編號）
+            if any(str((r.get('columns') or {}).get(best_second) or '').strip() for r in rows_data):
+                return ['位置', best_second]
+    return base_two
 
 
 def _short_col_header(col_name: str) -> str:
@@ -554,11 +707,14 @@ def _short_col_header(col_name: str) -> str:
 def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
     cols = dict(row.get('columns') or {})
     defects = [d for d in (row.get('defects') or []) if d.get('status') == '缺失' or (d.get('fields') or {}).get('deterioration') or d.get('deterioration')]
+    row_rep_raw = str(row.get('repair_status') or row.get('維修狀態') or '').strip()
     entries: list[SheetEntry] = []
     if defects:
         for d in defects:
             f = d.get('fields') or {}
             dv, ev, rv, uv = _split_deru(d.get('deru') or row.get('deru') or '', '缺失')
+            d_rep = bool(d.get('repaired') or row.get('repaired')) or ('已維修' in row_rep_raw)
+            rep_label = '已維修' if d_rep else '未修／□'
             entries.append(SheetEntry(
                 columns=cols,
                 d=dv, e=ev, r=rv, u=uv,
@@ -569,6 +725,7 @@ def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
                 remark=str(f.get('remark') or '').strip(),
                 is_defect=True,
                 status='缺失',
+                repair_status=rep_label,
             ))
     elif not defects_only:
         dv, ev, rv, uv = _split_deru(row.get('deru') or '', row.get('status') or '')
@@ -577,6 +734,7 @@ def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
             d=dv, e=ev, r=rv, u=uv,
             is_defect=False,
             status=str(row.get('status') or ''),
+            repair_status='',
         ))
     return entries
 
@@ -643,10 +801,14 @@ def _zone_title(zone_key: str) -> str:
 
 
 def build_prior_plan(scan: dict, basic: dict | None = None, mode: str = 'flat', defects_only: bool = False,
-                     access_path: str = '', access_aux: str = '') -> PriorSheetPlan:
+                     access_path: str = '', access_aux: str = '', list_meta: dict | None = None,
+                     fallback_township: str = '', inventory_id: str = '') -> PriorSheetPlan:
     """將前期掃描 JSON 轉換為優化後的排版結構（PriorSheetPlan）。"""
     mode = 'span' if mode == 'span' else 'flat'
-    header = _merge_header(scan, basic, access_path=access_path, access_aux=access_aux)
+    header = _merge_header(
+        scan, basic, access_path=access_path, access_aux=access_aux,
+        list_meta=list_meta, fallback_township=fallback_township, inventory_id=inventory_id,
+    )
     is_multi, span_count = detect_multi_span(scan, basic)
     raw_rows = list(scan.get('rows') or [])
 

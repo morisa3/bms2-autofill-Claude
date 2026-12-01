@@ -62,15 +62,18 @@ def load_rules_checked(path=None):
 
 
 def split_remark(remark):
-    """「A1-上下游 植生 (2處)」→ ('A1-上下游', '植生', ' (2處)')；找不到位置時位置為空。"""
-    text = re.sub(r'\s*[\r\n]+\s*', ' ', (remark or '')).strip()   # 網站備註可能有換行（例：「…外露\n (8M*1M)」）
-    found = re.match(r'^(\S+)\s+(.*)$', text)
+    """「A1-上下游 植生 (2處)」→ ('A1-上下游', '植生', ' (2處)')；找不到位置時位置為空。
+    備註含換行（如網站人工輸入換行後才寫尺寸）先正規化為單一空白，避免 regex 不匹配報錯。"""
+    text = re.sub(r'[\r\n]+', ' ', str(remark or '')).strip()
+    found = re.match(r'^(\S+)\s+(.*)$', text, re.S)
     if found and (LOCATION_CODE.match(found[1]) or re.search(r'[\-－]|整體|上下游|橋頭|橋尾', found[1])):
         location, rest = found[1], found[2]
     else:
         glued = re.match(r'^([A-Za-z]*\d[A-Za-z0-9,，、~～\-_.]*)(?=[\u4e00-\u9fff])', text)   # 「P2、P3掛淤」
         location, rest = (glued[1], text[glued.end():]) if glued else ('', text)
     body = re.match(r'^(.*?)([。(（].*)?$', rest, re.S)
+    if body is None:
+        return location, rest.strip(), ''
     return location, body[1].strip(), body[2] or ''
 
 
