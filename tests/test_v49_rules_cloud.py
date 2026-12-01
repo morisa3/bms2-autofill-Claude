@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 from bridgefill.core.rule_add import add_rules
 from bridgefill.core.rule_cloud import (
-    GUIDE_SHEET, TEMPLATE_HEADERS, TEMPLATE_SHEET, RulesCloudClient, build_cloud_rule_row,
+    EXPAND_SHEET, GUIDE_SHEET, TEMPLATE_HEADERS, TEMPLATE_SHEET, RulesCloudClient, build_cloud_rule_row,
     generate_rules_cloud_template,
 )
 
@@ -20,7 +20,7 @@ class RulesCloudAndDirectAddTest(unittest.TestCase):
             generate_rules_cloud_template(out)
             self.assertTrue(out.is_file())
             wb = load_workbook(out)
-            self.assertEqual(wb.sheetnames, [TEMPLATE_SHEET, GUIDE_SHEET])
+            self.assertEqual(wb.sheetnames, [TEMPLATE_SHEET, EXPAND_SHEET, GUIDE_SHEET])
             headers = [c.value for c in wb[TEMPLATE_SHEET][1]]
             self.assertEqual(tuple(headers), TEMPLATE_HEADERS)
             self.assertGreaterEqual(wb[TEMPLATE_SHEET].max_row, 3)  # 表頭 + 2 條範例列

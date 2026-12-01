@@ -25,15 +25,18 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '5.2.1'      # templates/scripts/Code.gs、RulesCode.gs 至少要這個版本（ping 回傳 version）
+SCRIPT_VERSION = '5.2.1'        # templates/scripts/Code.gs 至少要這個版本（ping 回傳 version）
+RULES_SCRIPT_VERSION = '5.5.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含「既有規則擴建」工作表）
 
 
 def _version_tuple(text):
     return tuple(int(x) for x in re.findall(r'\d+', str(text or ''))[:3]) or (0,)
 
 
-def script_version_warning(ping_result, script='Code.gs', required=SCRIPT_VERSION):
+def script_version_warning(ping_result, script='Code.gs', required=None):
     """ping 回傳的 Apps Script 版本比程式需要的舊（或沒有版本）時回傳提醒文字，否則空白。"""
+    if required is None:
+        required = RULES_SCRIPT_VERSION if script == 'RulesCode.gs' else SCRIPT_VERSION
     found = str((ping_result or {}).get('version') or '').strip()
     if found and _version_tuple(found) >= _version_tuple(required):
         return ''

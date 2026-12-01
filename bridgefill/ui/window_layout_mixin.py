@@ -247,7 +247,7 @@ class WindowLayoutMixin:
         pg_lay.setContentsMargins(4, 2, 4, 2)
         pg_lay.setSpacing(6)
         pg_lay.addWidget(self.card.photo_buttons['open'])
-        for key in ('current', 'prior', 'auto'):
+        for key in ('current', 'prior', 'auto', 'photos_only'):
             pg_lay.addWidget(self.card.photo_checks[key])
         pg_lay.addWidget(self.card.photo_buttons['main'])
         toolbar.addWidget(photo_group)
@@ -270,7 +270,7 @@ class WindowLayoutMixin:
         fg_lay.addWidget(self.filter_label)
         fg_lay.addWidget(self.filter)
         toolbar.addWidget(filter_group)
-        self.card.photo_sides_changed.connect(lambda sides: self.remember_setting('photo_sides', list(sides)))
+        self.card.photo_sides_changed.connect(self.photo_sides_updated)
         self.card.decided.connect(self.decide)
         self.card.moved.connect(self.move)
         self.card.relink.connect(self.relink)
@@ -365,6 +365,11 @@ class WindowLayoutMixin:
                     self.migrate_problems.append(f'{name}：{error}')
         self.supervisor_path = Path(supervisor_path) if supervisor_path else RULES_DIR / 'supervisors.json'
         self.rules, self.rules_error = load_rules_checked(self.rules_path)
+        self._local_rules = list(self.rules)
+        self._cloud_rules_cache = []
+        self._cloud_rules_ts = 0.0
+        self._cloud_reported_rules = set()
+        self.cloud_rules_count = 0
         self.card.set_rules(self.rules)
 
     def _build_fill_tab(self):
@@ -463,7 +468,7 @@ class WindowLayoutMixin:
         opinion = QWidget()
         box = QVBoxLayout(opinion)
         box.setSpacing(6)
-        row = QHBoxLayout()
+        row = theme.FlowLayout(hspacing=6, vspacing=4)     # 自動換行：窄螢幕不撐寬工作區（兩個網站時網站區才夠寬）
         self.opinion_style_combo = QComboBox()
         self.opinion_style_combo.addItem('詳細版（含位置）', STYLE_DETAILED)
         self.opinion_style_combo.addItem('精簡版（跨構件合併、E≧3獨立判斷）', STYLE_COMPACT)
@@ -483,9 +488,16 @@ class WindowLayoutMixin:
             self.buttons[key] = button
         self.buttons['skip_opinion'] = self.skip_button('opinion')
         row.addWidget(self.buttons['skip_opinion'])
+
+        status_row = QHBoxLayout()
+        status_row.setSpacing(10)
+        self.opinion_target_label = QLabel('')
+        self.opinion_target_label.setStyleSheet('color:#0f4c81; font-weight:bold; font-size:9pt;')
+        self.opinion_target_label.setWordWrap(True)
+        status_row.addWidget(self.opinion_target_label)
         self.opinion_status = QLabel('')
         self.opinion_status.setWordWrap(True)
-        row.addWidget(self.opinion_status, 1)
+        status_row.addWidget(self.opinion_status, 1)
 
         self.opinion_list = QListWidget()
         self.opinion_list.setWordWrap(True)                 # 長文字自動換行，不用左右捲動
@@ -578,6 +590,7 @@ class WindowLayoutMixin:
         parts.addWidget(right)
         parts.setSizes([310, 560])
         box.addLayout(row)
+        box.addLayout(status_row)
         box.addWidget(self.build_basic_box())
         box.addWidget(parts, 1)
         self.opinion_items, self.opinion_inputs, self.opinion_values, self.opinion_loading = [], {}, {}, False
@@ -590,6 +603,7 @@ class WindowLayoutMixin:
         self.photo_panel.upload.connect(self.upload_photos)
         self.photo_panel.choose.connect(self.photo_choose_bridge)
         self.photo_panel.choose_list.connect(self.photo_choose_from_list)
+        self.photo_panel.pull.connect(self.pull_current_photos)
         self.photo_panel.rename.connect(self.rename_photo_titles)
         self.photo_panel.edit_titles.connect(self.photo_titles_dialog)
         self.photo_bridge = None          # 照片的橋：{name, date, inventory, agency, river_cross}（可不掃描，只選橋）
@@ -719,15 +733,61 @@ class WindowLayoutMixin:
         self.log_toggle.toggled.connect(self.set_log_visible)
         log_layout.addWidget(self.log_toggle)
         log_layout.addWidget(self.output)
+        # 常駐目前作業橋梁資訊條（於 ①②③④⑤⑥ 全分頁上方一目了然顯示正在檢核／填寫的橋梁）
+        self.current_bridge_bar = QFrame()
+        self.current_bridge_bar.setStyleSheet(
+            'QFrame{background:#e8f1fb; border:1px solid #bfdbfe; border-radius:5px;}'
+        )
+        cb_lay = QHBoxLayout(self.current_bridge_bar)
+        cb_lay.setContentsMargins(10, 4, 10, 4)
+        self.current_bridge_label = QLabel('尚未開啟橋梁')
+        self.current_bridge_label.setStyleSheet('color:#0f2c4c; font-weight:bold; font-size:9.3pt; border:none;')
+        self.current_bridge_label.setWordWrap(True)
+        cb_lay.addWidget(self.current_bridge_label, 1)
+        self.current_bridge_bar.hide()
+
+        tabs_host = QWidget()
+        th_lay = QVBoxLayout(tabs_host)
+        th_lay.setContentsMargins(0, 0, 0, 0)
+        th_lay.setSpacing(4)
+        th_lay.addWidget(self.current_bridge_bar)
+        th_lay.addWidget(self.tabs, 1)
+
         self.work = QSplitter(Qt.Orientation.Vertical)     # 右側工作區：上步驟、下紀錄（可拖拉高度）
-        self.work.addWidget(self.tabs)
+        self.work.addWidget(tabs_host)
         self.work.addWidget(log_box)
         self.work.setSizes([820, 100])
 
+        # 左右網站各自加上原生期別標題條（換頁不消失，一眼分辨前期／本期與載入狀態）
+        self.prior_site_box = QWidget()
+        ps_lay = QVBoxLayout(self.prior_site_box)
+        ps_lay.setContentsMargins(0, 0, 0, 0)
+        ps_lay.setSpacing(0)
+        self.prior_site_banner = QLabel('【前期網站】尚未載入前期資料')
+        self.prior_site_banner.setStyleSheet(
+            'background:#fef3c7; color:#92400e; font-weight:bold; font-size:9pt; '
+            'padding:4px 8px; border-bottom:1px solid #f59e0b;'
+        )
+        ps_lay.addWidget(self.prior_site_banner)
+        ps_lay.addWidget(self.prior_view, 1)
+        self.prior_site_box.hide()
+
+        self.current_site_box = QWidget()
+        cs_lay = QVBoxLayout(self.current_site_box)
+        cs_lay.setContentsMargins(0, 0, 0, 0)
+        cs_lay.setSpacing(0)
+        self.current_site_banner = QLabel('【本期網站】尚未載入本期資料')
+        self.current_site_banner.setStyleSheet(
+            'background:#e0f2fe; color:#075985; font-weight:bold; font-size:9pt; '
+            'padding:4px 8px; border-bottom:1px solid #38bdf8;'
+        )
+        cs_lay.addWidget(self.current_site_banner)
+        cs_lay.addWidget(self.view, 1)
+
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.sites = QSplitter(Qt.Orientation.Horizontal)
-        self.sites.addWidget(self.prior_view)
-        self.sites.addWidget(self.view)
+        self.sites.addWidget(self.prior_site_box)
+        self.sites.addWidget(self.current_site_box)
         self.splitter.addWidget(self.sites)
         self.splitter.addWidget(self.work)
         self.splitter.setSizes([980, 700])

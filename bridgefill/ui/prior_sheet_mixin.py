@@ -26,7 +26,7 @@ from ..core import access as access_mod
 from ..core.prior_sheet import (
     PRIOR_DOC_DIR, build_prior_plan, check_mode_compatibility, detect_multi_span,
     PdfConvertError, export_prior_docx, export_prior_pdf, export_prior_pdfs, export_prior_xlsx,
-    load_access_lookup_from_excel, load_access_lookup_from_google, lookup_access_for_scan,
+    load_access_lookup_from_excel, load_access_lookup_from_google, lookup_access_for_scan, lookup_meta_for_scan,
 )
 from ..core.scheduler import display_township
 from ..core.storage import discover_completed_outputs
@@ -34,6 +34,7 @@ from ..site.pages import previous_inspection
 from ..site.scan import Stopped
 from . import theme
 from .fetcher import FetchError
+from .ui_constants import run_bg
 
 
 def _extract_clean_township(header: dict, folder_parts: tuple[str, ...] = ()) -> str:
@@ -93,8 +94,10 @@ class PriorSheetMixin:
                         return ap, ax
         return '', ''
 
-    def _discover_prior_entries(self):
-        """掃描本機已建檔之 *-前期.json（scan\\ 與 temp\\scan\\），回傳清單供對話框勾選。"""
+    def _discover_prior_entries(self, latest_only: bool = True):
+        """掃描本機已建檔之 *-前期.json（scan\\ 與 temp\\scan\\），回傳清單供對話框勾選。
+        預設 latest_only=True：同一座橋若因維修紀錄追溯而存有多個年度（例 2018／2020／2024），
+        自動排除維修追溯快取並只保留「最新檢測日期」那一期，避免誤輸出更前期舊資料。"""
         entries = []
         seen = set()
 
@@ -106,6 +109,8 @@ class PriorSheetMixin:
                 return
             if data.get('first_inspection') or not isinstance(data.get('rows'), list):
                 return
+            if latest_only and data.get('repair_trigger'):
+                return
             header = data.get('header') or {}
             bname = str(header.get('橋梁名稱') or '').strip()
             pdate = str(header.get('檢測日期') or '').strip()
@@ -114,7 +119,12 @@ class PriorSheetMixin:
                 if len(parts) >= 4 and parts[-1] == '前期':
                     pdate = pdate or '-'.join(parts[:3])
                     bname = '-'.join(parts[3:-1])
-            key = (bname, pdate)
+            inv_id = next(
+                (str((r.get('keys') or {}).get('inventory_id') or '').strip()
+                 for r in (data.get('rows') or []) if (r.get('keys') or {}).get('inventory_id')),
+                str(header.get('二代系統ID') or '').strip(),
+            )
+            key = (inv_id or bname, pdate)
             if key in seen:
                 return
             seen.add(key)
@@ -126,11 +136,16 @@ class PriorSheetMixin:
                 len([d for d in (r.get('defects') or []) if d.get('status') == '缺失' or d.get('deterioration')])
                 for r in (data.get('rows') or [])
             )
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
             entries.append({
                 'path': path,
                 'township': township,
                 'bridge': bname or path.stem,
                 'date': pdate,
+                'inventory_id': inv_id,
                 'span_count': span_cnt,
                 'is_multi': is_multi,
                 'defects': defects,
@@ -139,6 +154,7 @@ class PriorSheetMixin:
                 'basic': basic,
                 'access_path': ap,
                 'access_aux': ax,
+                '_mtime': mtime,
             })
 
         # 1. 優先讀取正式前期存放區 scan\
@@ -159,19 +175,36 @@ class PriorSheetMixin:
             for p in sorted(self.scan_dir.glob('*-前期.json'), key=lambda x: x.stat().st_mtime, reverse=True):
                 add_file(p, '暫存掃描')
 
+        # 同一座橋有多年度前期檔（例：維修紀錄追溯出 2018／2020 與最新 2024）→ 只保留檢測日期最新的一筆
+        if latest_only:
+            best_by_bridge: dict[tuple[str, str], dict] = {}
+            for e in entries:
+                bkey = ('id', e['inventory_id']) if e.get('inventory_id') else ('name', f"{e['township']}::{e['bridge']}")
+                prev = best_by_bridge.get(bkey)
+                if prev is None or (e['date'], e['_mtime']) > (prev['date'], prev['_mtime']):
+                    best_by_bridge[bkey] = e
+            entries = list(best_by_bridge.values())
+
         cur_bridge = getattr(getattr(self, 'review', None), 'bridge', '') or ''
+        # 日期一律由新到舊（即使未來改為顯示歷年，最新期也在最前）
+        entries.sort(key=lambda e: (e['date'], e['_mtime']), reverse=True)
         if cur_bridge:
-            entries.sort(key=lambda e: (0 if e['bridge'] == cur_bridge else 1, e['township'], e['bridge'], e['date']))
+            entries.sort(key=lambda e: (0 if e['bridge'] == cur_bridge else 1, e['township'], e['bridge']))
         else:
-            entries.sort(key=lambda e: (e['township'], e['bridge'], e['date']))
+            entries.sort(key=lambda e: (e['township'], e['bridge']))
         return entries
 
     def _find_cached_basic(self, bridge_name: str) -> dict:
-        """從 scan\\...\\pre-brigdeFEdata 找對應橋名的 *-基本資料.json（補齊總長／淨寬／路線／跨數等）。"""
-        if not bridge_name or not hasattr(self, 'store_dir') or not self.store_dir.is_dir():
+        """從 scan\\...\\pre-brigdeFEdata 與 temp\\scan 找對應橋名的最新 *-基本資料.json（補齊總長／淨寬／路線／跨數等）。"""
+        if not bridge_name:
             return {}
         safe = self.safe_name(bridge_name) if hasattr(self, 'safe_name') else bridge_name
-        for p in self.store_dir.rglob(f'*-{safe}-基本資料.json'):
+        roots = [d for d in (getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None)) if d and Path(d).is_dir()]
+        candidates: list[Path] = []
+        for base in roots:
+            candidates.extend(Path(base).rglob(f'*-{safe}-基本資料.json'))
+        candidates.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0.0, reverse=True)
+        for p in candidates:
             try:
                 data = json.loads(p.read_text(encoding='utf-8'))
                 if isinstance(data, dict):
@@ -240,6 +273,56 @@ class PriorSheetMixin:
         # 篩選與來源操作列
         entries = self._discover_prior_entries()
         cur_bridge = getattr(getattr(self, 'review', None), 'bridge', '') or ''
+        scheduled_keys = set()
+
+        def inject_scheduled_bridges(precheck=True):
+            """將目前已進入排程掃描（模式 A／模式 B）的橋梁置頂於清單；本機尚未建檔者標示「★ 排程中（輸出時自動掃描）」。"""
+            sched = self.get_scheduled_bridges() if hasattr(self, 'get_scheduled_bridges') else []
+            added_cnt = 0
+            for sb in reversed(sched):
+                sname = str(sb.get('name') or '').strip()
+                sinv = str(sb.get('inventory_id') or '').strip()
+                stown = str(sb.get('township') or '').strip()
+                sspans = int(sb['spans']) if str(sb.get('spans') or '').isdigit() else 0
+                if not sname and not sinv:
+                    continue
+                existing = next(
+                    (e for e in entries if (sinv and str(e.get('inventory_id') or '') == sinv) or (sname and e['bridge'] == sname)),
+                    None,
+                )
+                if existing is not None:
+                    existing['scheduled'] = True
+                    if sinv and not existing.get('inventory_id'):
+                        existing['inventory_id'] = sinv
+                    if stown and not existing.get('township'):
+                        existing['township'] = stown
+                    if not existing['source'].startswith('★ 排程'):
+                        existing['source'] = f"★ 排程・{existing['source']}"
+                    entries.remove(existing)
+                    entries.insert(0, existing)
+                    key = str(existing['path'])
+                    scheduled_keys.add(key)
+                    if precheck and is_entry_allowed(existing):
+                        checked_keys.add(key)
+                else:
+                    vkey = f'sched::{sinv or sname}'
+                    if any(str(e['path']) == vkey for e in entries):
+                        continue
+                    is_m = (sspans >= 2) if sspans else (mode == 'span')
+                    ap, ax = self._local_saved_access(sname, '')
+                    entry = {
+                        'path': vkey, 'township': stown, 'bridge': sname or sinv, 'date': '',
+                        'inventory_id': sinv, 'span_count': sspans, 'is_multi': is_m,
+                        'defects': 0, 'source': f"★ {sb.get('source') or '排程'}（輸出時自動掃描）",
+                        'scan': None, 'basic': {}, 'access_path': ap, 'access_aux': ax,
+                        'scheduled': True, 'sheet': sb.get('sheet', ''),
+                    }
+                    entries.insert(0, entry)
+                    scheduled_keys.add(vkey)
+                    if precheck and is_entry_allowed(entry):
+                        checked_keys.add(vkey)
+                    added_cnt += 1
+            return len(sched), added_cnt
 
         def is_entry_allowed(entry) -> bool:
             if mode == 'span':
@@ -249,7 +332,7 @@ class PriorSheetMixin:
         def resolve_entry_access(entry) -> tuple[str, str]:
             """優先取已匯入總表的下橋路徑／輔助設備，無則沿用本機暫存。"""
             if access_state['lookup'] is not None:
-                ap, ax = lookup_access_for_scan(access_state['lookup'], entry['scan'], entry['basic'])
+                ap, ax = lookup_access_for_scan(access_state['lookup'], entry.get('scan') or {'header': {'橋梁名稱': entry['bridge']}}, entry.get('basic'))
                 if ap or ax:
                     return ap, ax
             return entry.get('access_path', ''), entry.get('access_aux', '')
@@ -265,7 +348,8 @@ class PriorSheetMixin:
         cb_only_fit.setToolTip('防呆篩選：僅顯示符合分跨模式之多跨橋梁（單跨橋梁無法使用分跨）')
         btn_all = QPushButton('全選適用' if mode == 'span' else '全選顯示')
         btn_none = QPushButton('全不選')
-        btn_import = QPushButton('匯入前期掃描 (.json)…')
+        btn_sched = QPushButton('★ 優先選取排程橋梁')
+        btn_sched.setToolTip('自動帶入目前已加入「排程掃描／監看佇列」的橋梁並優先勾選；尚未掃描者於輸出時自動掃描前期並產出')
         btn_online = QPushButton('從網站即時讀取單座橋…')
         btn_online.setToolTip('已登入 BMS2 時，輸入橋名或二代系統ID 唯讀讀取前期資料並加入清單')
         top_bar.addWidget(QLabel('篩選：'))
@@ -273,7 +357,7 @@ class PriorSheetMixin:
         top_bar.addWidget(cb_only_fit)
         top_bar.addWidget(btn_all)
         top_bar.addWidget(btn_none)
-        top_bar.addWidget(btn_import)
+        top_bar.addWidget(btn_sched)
         top_bar.addWidget(btn_online)
         layout.addLayout(top_bar)
 
@@ -305,7 +389,8 @@ class PriorSheetMixin:
         bold_font.setBold(True)
 
         checked_keys = set()
-        if cur_bridge:
+        inject_scheduled_bridges(precheck=True)
+        if cur_bridge and not checked_keys:
             for e in entries:
                 if e['bridge'] == cur_bridge and is_entry_allowed(e):
                     ok_strict, _ = check_mode_compatibility(e['is_multi'], mode)
@@ -382,12 +467,16 @@ class PriorSheetMixin:
                         span_txt = f"{e['span_count']} 跨（僅不分跨）"
                     else:
                         span_txt = f"{e['span_count']} 跨（{'多跨' if e['is_multi'] else '單跨'}）"
+                elif e.get('scheduled') and e.get('scan') is None:
+                    span_txt = '待掃描'
                 else:
                     span_txt = '—'
                 it_span = QTableWidgetItem(span_txt)
                 it_span.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if not allowed:
                     it_span.setForeground(QColor('#b91c1c'))
+                elif e.get('scheduled') and e.get('scan') is None:
+                    it_span.setForeground(QColor('#9a4d00'))
                 else:
                     it_span.setForeground(QColor('#0f4c81') if e['is_multi'] else QColor('#1b5e20'))
                 table.setItem(r, 3, it_span)
@@ -409,13 +498,14 @@ class PriorSheetMixin:
                     it_acc.setForeground(QColor('#94a3b8'))
                 table.setItem(r, 4, it_acc)
 
-                it_date = QTableWidgetItem(e['date'] or '—')
+                it_date = QTableWidgetItem(e['date'] or ('待掃描' if e.get('scheduled') and e.get('scan') is None else '—'))
                 it_date.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if not allowed:
                     it_date.setForeground(QColor('#94a3b8'))
                 table.setItem(r, 5, it_date)
 
-                it_def = QTableWidgetItem(f"{e['defects']} 筆")
+                def_txt = '待掃描' if e.get('scheduled') and e.get('scan') is None else f"{e['defects']} 筆"
+                it_def = QTableWidgetItem(def_txt)
                 it_def.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if not allowed:
                     it_def.setForeground(QColor('#94a3b8'))
@@ -435,7 +525,10 @@ class PriorSheetMixin:
                 access_status.setText('尚未匯入前期總表（可匯入 Excel 或從目前總表帶入下橋路徑與輔助設備）')
                 access_status.setStyleSheet('color:#475569; font-size:9pt;')
             else:
-                hit = sum(1 for e in entries if any(lookup_access_for_scan(lookup_dict, e['scan'], e['basic'])))
+                hit = sum(
+                    1 for e in entries
+                    if any(lookup_access_for_scan(lookup_dict, e.get('scan') or {'header': {'橋梁名稱': e['bridge']}}, e.get('basic')))
+                )
                 access_status.setText(
                     f"✓ 已載入《{lookup_dict['source']}》（含 {lookup_dict['with_access']} 筆下橋路徑，已匹配本清單 {hit}／{len(entries)} 座）"
                 )
@@ -459,28 +552,40 @@ class PriorSheetMixin:
                 QMessageBox.information(dlg, '匯入前期總表', f'已讀取《{lk["source"]}》，但表中「下橋路徑／輔助設備」皆為空白。')
             apply_lookup(lk)
 
-        def load_from_current_list():
+        def load_from_current_list(silent: bool = False):
             use_cloud = getattr(self, 'list_mode_google', None) is not None and self.list_mode_google.isChecked()
             try:
                 if use_cloud:
                     client = self.google_client()
                     if client is None:
-                        QMessageBox.information(dlg, '目前總表', '尚未設定 Google 試算表連線，請先到「⑥ 橋梁總表」設定。')
+                        if not silent:
+                            QMessageBox.information(dlg, '目前總表', '尚未設定 Google 試算表連線，請先到「⑥ 橋梁總表」設定。')
                         return
-                    lk = load_access_lookup_from_google(client)
+                    cache = self.__dict__.setdefault('_prior_google_lookup_cache', {})
+                    cached = cache.get(client.url)
+                    if silent and cached and (datetime.now() - cached[0]).total_seconds() < 300:
+                        apply_lookup(cached[1])
+                        return
+                    access_status.setText('☁ 正在背景讀取 Google 試算表基本資料與下橋路徑…')
+                    lk = run_bg(load_access_lookup_from_google, client)
+                    cache[client.url] = (datetime.now(), lk)
                 else:
                     lpath = self.list_path() if hasattr(self, 'list_path') else None
                     if not lpath or not Path(lpath).is_file():
-                        QMessageBox.information(dlg, '目前總表', '尚未選擇本機總表 Excel，請先使用左側「匯入前期總表 Excel」挑選檔案。')
+                        if not silent:
+                            QMessageBox.information(dlg, '目前總表', '尚未選擇本機總表 Excel，請先使用左側「匯入前期總表 Excel」挑選檔案。')
                         return
                     lk = load_access_lookup_from_excel(lpath)
             except Exception as err:
-                QMessageBox.warning(dlg, '讀取失敗', f'無法從目前總表讀取下橋路徑：{err}')
+                if not silent:
+                    QMessageBox.warning(dlg, '讀取失敗', f'無法從目前總表讀取下橋路徑：{err}')
+                else:
+                    access_status.setText('尚未自動帶入總表基本資料（可手動點「從目前總表帶入」重試）')
                 return
             apply_lookup(lk)
 
         btn_import_excel.clicked.connect(import_prior_excel)
-        btn_from_current_list.clicked.connect(load_from_current_list)
+        btn_from_current_list.clicked.connect(lambda: load_from_current_list(silent=False))
         btn_clear_access.clicked.connect(lambda: apply_lookup(None))
 
         def on_item_changed(item):
@@ -528,52 +633,23 @@ class PriorSheetMixin:
                     checked_keys.discard(key)
             populate_table()
 
-        def import_external_json():
-            start = str(getattr(self, 'store_dir', PRIOR_DOC_DIR))
-            paths, _ = QFileDialog.getOpenFileNames(dlg, '選擇前期掃描檔', start, '前期掃描檔 (*-前期.json *.json)')
-            if not paths:
+        def pick_scheduled_bridges():
+            """重新從排程掃描／監看佇列載入橋梁，優先置頂並只勾選排程內的橋梁。"""
+            checked_keys.clear()
+            total_sched, _ = inject_scheduled_bridges(precheck=True)
+            if total_sched == 0:
+                QMessageBox.information(
+                    dlg, '排程橋梁清單',
+                    '目前「排程掃描／監看佇列」內沒有橋梁。\n'
+                    '請先至頂部「總表／排程掃描」挑選橋梁（模式 A 或模式 B），即可於此一鍵帶入並優先選取。',
+                )
                 return
-            added, blocked = 0, []
-            for raw_p in paths:
-                p = Path(raw_p)
-                try:
-                    data = json.loads(p.read_text(encoding='utf-8'))
-                except Exception as err:
-                    QMessageBox.warning(dlg, '讀取失敗', f'{p.name}：{err}')
-                    continue
-                header = data.get('header') or {}
-                bname = str(header.get('橋梁名稱') or p.stem).strip()
-                pdate = str(header.get('檢測日期') or '').strip()
-                basic = self._find_cached_basic(bname)
-                is_multi, span_cnt = detect_multi_span(data, basic)
-                township = _extract_clean_township(header, (p.parent.name,))
-                ap, ax = self._local_saved_access(bname, pdate)
-                defects = sum(
-                    len([d for d in (r.get('defects') or []) if d.get('status') == '缺失' or d.get('deterioration')])
-                    for r in (data.get('rows') or [])
-                )
-                key = str(p)
-                entry = {
-                    'path': p, 'township': township, 'bridge': bname, 'date': pdate,
-                    'span_count': span_cnt, 'is_multi': is_multi,
-                    'defects': defects, 'source': f'外部：{display_township(p.parent.name)}',
-                    'scan': data, 'basic': basic, 'access_path': ap, 'access_aux': ax,
-                }
-                if not any(str(e['path']) == key for e in entries):
-                    entries.insert(0, entry)
-                if mode == 'span' and not is_multi:
-                    blocked.append(bname)
-                else:
-                    checked_keys.add(key)
-                added += 1
-            if added:
-                populate_table()
-            if blocked:
-                QMessageBox.warning(
-                    dlg, '跨數防呆提醒',
-                    '以下橋梁為單跨橋梁，依防呆規則僅能使用「建立前期資料(不分跨)」，未勾選：\n・'
-                    + '\n・'.join(blocked),
-                )
+            populate_table()
+            QMessageBox.information(
+                dlg, '已優先選取排程橋梁',
+                f'已帶入並優先勾選 {len(checked_keys)} 座排程內橋梁（共偵測到 {total_sched} 座排程橋梁）。\n'
+                '尚未掃描前期資料的橋梁，會在按下「開始建立前期資料」時自動唯讀掃描後輸出。',
+            )
 
         def fetch_online_bridge():
             if getattr(self, 'busy', False):
@@ -639,10 +715,14 @@ class PriorSheetMixin:
         cb_only_fit.toggled.connect(lambda _: populate_table())
         btn_all.clicked.connect(lambda: select_visible(True))
         btn_none.clicked.connect(lambda: select_visible(False))
-        btn_import.clicked.connect(import_external_json)
+        btn_sched.clicked.connect(pick_scheduled_bridges)
         btn_online.clicked.connect(fetch_online_bridge)
 
         populate_table()
+        # 開啟對話框時自動背景帶入目前總表基本資料（橋長／淨寬／道路等級／鄉鎮／二代ID／下橋路徑），
+        # 補齊早期版本（pre-v5.0）前期檔缺少的表頭欄位，免手動按「從目前總表帶入」
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(50, lambda: load_from_current_list(silent=True) if dlg.isVisible() else None)
         layout.addWidget(table, 1)
         layout.addWidget(status_lbl)
 
@@ -745,13 +825,73 @@ class PriorSheetMixin:
             check_col = cb_check_col.isChecked()
             merge_all = cb_merge.isChecked() and len(selected) > 1
 
+            # 若勾選的排程橋梁本機尚未有前期掃描檔，自動先唯讀掃描前期再輸出
+            unscanned = [e for e in selected if e.get('scan') is None]
+            if unscanned:
+                if getattr(self, 'busy', False):
+                    QMessageBox.information(dlg, '忙碌中', '目前正在執行其他掃描任務，請稍候再試。')
+                    return
+                self.set_busy(True)
+                scan_failed = []
+                try:
+                    for idx_u, e in enumerate(unscanned, 1):
+                        if hasattr(self, 'statusBar'):
+                            self.statusBar().showMessage(f"建立前期資料自動掃描 {idx_u}／{len(unscanned)}：{e['bridge']}")
+                        try:
+                            bridge = self.find_bridge(
+                                e['bridge'], unattended=True,
+                                inventory_id=e.get('inventory_id', ''), township=e.get('sheet') or e.get('township', ''),
+                            )
+                            if bridge is None:
+                                scan_failed.append(f"{e['bridge']}（查無橋梁）")
+                                continue
+                            history = self.history_records(bridge.inventory_id)
+                            latest = history[0] if history else None
+                            prior_record = (
+                                previous_inspection(history, latest.inspect_id, latest.date)
+                                if latest and latest.date.startswith(self.this_year())
+                                else latest
+                            )
+                            if prior_record is None:
+                                scan_failed.append(f"{e['bridge']}（系統無前期檢測紀錄）")
+                                continue
+                            scan_data, msg = self.cached_scan(prior_record, bridge.name)
+                            basic = self.fetch_basic_values(bridge.inventory_id, bridge.name, getattr(bridge, 'agency', ''), date=prior_record.date)
+                            e['scan'] = scan_data
+                            e['basic'] = basic
+                            e['inventory_id'] = bridge.inventory_id
+                            e['date'] = prior_record.date
+                            e['is_multi'], e['span_count'] = detect_multi_span(scan_data, basic)
+                            e['township'] = e.get('township') or _extract_clean_township(scan_data.get('header') or {}, ())
+                            self.log(f'建立前期資料（{mode_name}・排程自動掃描）：{bridge.name} — {msg}')
+                        except (FetchError, PermissionError, ValueError, Stopped) as err:
+                            scan_failed.append(f"{e['bridge']}（{err}）")
+                            self.log(f"建立前期資料自動掃描失敗（{e['bridge']}）：{err}")
+                finally:
+                    self.set_busy(False)
+                populate_table()
+                selected = [e for e in selected if e.get('scan') is not None]
+                if mode == 'span':
+                    invalid_after = [e['bridge'] for e in selected if not e['is_multi']]
+                    if invalid_after:
+                        selected = [e for e in selected if e['is_multi']]
+                        scan_failed.extend(f'{b}（單跨僅適用不分跨）' for b in invalid_after)
+                if scan_failed:
+                    QMessageBox.warning(dlg, '部分排程橋梁略過', '以下橋梁未能產出：\n・' + '\n・'.join(scan_failed))
+                if not selected:
+                    return
+
             plans = []
             for e in selected:
                 ap, ax = resolve_entry_access(e)
+                lmeta = lookup_meta_for_scan(access_state['lookup'], e['scan'], e['basic']) if access_state['lookup'] else {}
                 plans.append(
                     build_prior_plan(
                         e['scan'], e['basic'], mode=mode, defects_only=defects_only,
                         access_path=ap, access_aux=ax,
+                        list_meta=lmeta,
+                        fallback_township=e.get('township', ''),
+                        inventory_id=e.get('inventory_id', ''),
                     )
                 )
             created: list[Path] = []

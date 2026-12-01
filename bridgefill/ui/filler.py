@@ -409,9 +409,10 @@ class SiteFiller(PageFetcher):
             state['檢測員意見'] = page_comment(html)
         return state
 
-    def write_opinion(self, main_url, expected, text, log, basic=None, expected_basic=None):
+    def write_opinion(self, main_url, expected, text, log, basic=None, expected_basic=None, expected_bridge=''):
         """把檢測員意見（及基本資料）寫入本期缺失主頁面並送出；送出後回讀核對。
-        expected／expected_basic 為掃描時網站上的值：網站在掃描後被改過就停止，不覆寫。"""
+        expected／expected_basic 為掃描時網站上的值：網站在掃描後被改過就停止，不覆寫。
+        expected_bridge：目標橋名（有提供時強制核對網頁實際橋名，防止換橋殘留誤寫到他橋）。"""
         target = {'檢測員意見': normalize(text), **{k: normalize(v) for k, v in (basic or {}).items()}}
         before = {'檢測員意見': normalize(expected), **{k: normalize(v) for k, v in (expected_basic or {}).items()}}
         keys = tuple(target)
@@ -425,6 +426,10 @@ class SiteFiller(PageFetcher):
             html = self.patient(self.get, main_url)
         except (FetchError, PermissionError) as error:
             fail(f'開啟缺失主頁面失敗：{error}', network=isinstance(error, FetchError))
+        if expected_bridge:
+            live_bridge = str(parse_inspection(html).header.get('橋梁名稱') or '').strip()
+            if live_bridge and live_bridge != str(expected_bridge).strip():
+                fail(f'網站開啟的橋梁為「{live_bridge}」，與目前預定寫入的「{expected_bridge}」不符，已中止送出以防誤寫他橋')
         if page_comment(html) is None:
             fail('缺失主頁面找不到「檢測員意見」欄位，未送出')
         live = self.main_state(html, keys)

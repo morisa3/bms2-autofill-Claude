@@ -27,8 +27,8 @@ from pathlib import Path
 from .list_fields import (
     take_problems, DONE_HEAD, CHECK_FILL, DONE_FILL, key, COLUMNS, TICKS, roc_year, described, member_lines,
     defect_lines, position_code, repair_text, reappeared, PIER_HEIGHT, HEIGHT_FORMAT, format_height, heights_value,
-    same_value, compute_railing_to_bed, heights_differ, railing_height, corrected, prior_items, railing_low,
-    NEW_BRIDGE_TEXT, Sources, build,
+    height_placeholder, is_height_placeholder, same_value, compute_railing_to_bed, heights_differ, railing_height,
+    corrected, prior_items, railing_low, NEW_BRIDGE_TEXT, Sources, build,
 )
 from .list_layout import (
     LINE_HEIGHT, MAX_WIDTH, MIN_WIDTH, cell_lines, fit_columns, STANDARD_LAYOUT, standard_width,
@@ -227,8 +227,13 @@ def write_row(workbook, sources, only=None):
         if locked and state == 'edited':                    # 前期資料：程式產生後人工修正過，保留修正不覆寫
             report.append(f'{COLUMNS[name]}：已人工修正（與程式產生的內容不同），保留不覆寫')
             continue
-        if name == 'height_prior' and cell.value not in (None, '') and state is None:
-            continue                                       # 前期淨高：清單已有（非程式產生）就不改
+        if name == 'height_prior':
+            cur_is_ph = is_height_placeholder(cell.value)
+            new_is_ph = is_height_placeholder(value)
+            if new_is_ph and cell.value not in (None, '') and not cur_is_ph:
+                continue                                   # 總表已有實際前期淨高：不用佔位字樣覆蓋
+            if cell.value not in (None, '') and not cur_is_ph and state is None:
+                continue                                   # 前期淨高：清單已有（非程式產生且非佔位）就不改
         if str(cell.value or '') != str(value):
             cell.value = number_or_text(value)
             if cell.has_style is False and col > 1:

@@ -23,7 +23,7 @@ from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair
 from . import theme
 from .fetcher import FetchError
 from .filler import OPINION_KEY
-from .ui_constants import SKIP_TEXT, repaired_note, roc_year_of, split_names
+from .ui_constants import SKIP_TEXT, repaired_note, roc_year_of, run_bg, split_names
 
 
 class BridgeListMixin:
@@ -135,7 +135,8 @@ class BridgeListMixin:
         self.list_buttons = {}
         step3, box3 = section('每日常用　本期資料寫入總表（寫入本機 Excel 或 Google 試算表）',
                               '核對、送出、寫入 ③ 檢測員意見並 ⑤ 比對資料輸出後按「同步目前開啟的橋」（勾選自動同步則於 ⑤ 輸出後自動執行）；'
-                              '①②③ 都完成的橋，橋名自動標綠底。使用本機 Excel 時寫入前請先關閉檔案，使用 Google 試算表則不鎖檔。')
+                              '①②③ 都完成的橋會寫入「系統填寫完成」日期（Google 試算表橋名顯示黃底；本機 Excel 橋名顯示綠底）。'
+                              '使用本機 Excel 時寫入前請先關閉檔案，使用 Google 試算表則不鎖檔。')
         row3 = QHBoxLayout()
         sync = QPushButton('同步目前開啟的橋')
         sync.clicked.connect(lambda: self.sync_bridge_list())
@@ -205,7 +206,8 @@ class BridgeListMixin:
         help_toggle.setCheckable(True)
         help_toggle.setStyleSheet('QToolButton{color:#555; border:none; padding:4px 0;}')
         help_detail = QLabel(
-            '・顏色意義：橋名黃底＝已填下橋路徑；橋名綠底＝系統填寫完成（①②③皆完成，優先於黃底）；'
+            '・顏色意義：Google 試算表填寫完成（含下橋路徑條件式格式）橋名顯示黃底；'
+            '本機 Excel 橋名黃底＝已填下橋路徑、橋名綠底＝系統填寫完成（①②③皆完成，優先於黃底）；'
             '橘底＝基本資料與系統值不同（保留原值並加附註提醒，不覆寫）。\n'
             '・人工修改保護：程式寫入的前期與維修儲存格皆附帶「填報助手產生」註記與識別碼，人工改過的內容同步時不會覆寫；'
             '本期資料每次以最新掃描核對結果更新。若本期有前期缺失標記為「已維修」，Google 模式也會自動更新前期觀測劣化並追加至過去維修紀錄。\n'
@@ -523,8 +525,10 @@ class BridgeListMixin:
             if hasattr(self, 'list_status'):
                 self.list_status.setText(self._format_cloud_status_text(client))
             return entry
+        if hasattr(self, 'list_status'):
+            self.list_status.setText('☁ 正在背景查詢 Google 試算表全案進度…')
         try:
-            stats = client.get_stats()
+            stats = run_bg(client.get_stats)
         except GoogleSyncError as error:
             self.log(f'Google 試算表進度查詢失敗：{error}')
             if force:
@@ -671,7 +675,7 @@ class BridgeListMixin:
             if found is None:
                 continue
             try:
-                scan, message = self.cached_scan(found, bridge)
+                scan, message = self.cached_scan(found, bridge, repair_trigger=True)
             except (FetchError, PermissionError, ValueError) as error:
                 self.log(f'橋梁總表：{record.year}年維修前的檢測 {found.date} 讀取失敗：{error}')
                 continue
@@ -955,12 +959,13 @@ class BridgeListMixin:
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}
             sources.current_only = is_cloud
             sources.deck = '' if is_cloud else self.read_deck(self.inventory, name)
-            report = client.sync_bridge(sources) if is_cloud else bridge_list.write(path, sources, BACKUP_DIR)
+            report = run_bg(client.sync_bridge, sources) if is_cloud else bridge_list.write(path, sources, BACKUP_DIR)
             if is_cloud:
                 report[1:1] = self.check_script_version(client)
-                cache = self.__dict__.get('_cloud_stats_cache')
-                if isinstance(cache, dict):
-                    cache.pop(client.url, None)
+                for cache_name in ('_cloud_stats_cache', '_google_catalog_cache'):
+                    cache = self.__dict__.get(cache_name)
+                    if isinstance(cache, dict):
+                        cache.pop(client.url, None)
             from ..core.list_fields import audit_before_sync
             for w in audit_before_sync(self.pairs, self.review, head, current_year=self.this_year(), planned=self.planned_values):
                 report.append(f'⚠ 品質快檢提醒：{w}')
@@ -969,8 +974,12 @@ class BridgeListMixin:
             if changed:                                  # 基本資料有變動（例：護欄重建、橋長修正）：提醒人工確認
                 report.insert(1, f'⚠ 基本資料有 {len(changed)} 欄與網站不同（已標橘底、加附註，未覆寫）：請確認後手動修改總表')
             pending = self.session_pending()
-            report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名改為綠色' if not pending else
-                          '橋名尚未改綠色（①②③ 都完成才會）：' + '；'.join(pending))
+            if is_cloud:
+                report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名顯示為黃色' if not pending else
+                              '橋名尚未標記系統填寫完成（①②③ 都完成才會填入完成日期）：' + '；'.join(pending))
+            else:
+                report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名改為綠色' if not pending else
+                              '橋名尚未改綠色（①②③ 都完成才會）：' + '；'.join(pending))
         except (FetchError, PermissionError, ValueError, bridge_list.ListError, Stopped) as error:
             self.log(f'橋梁總表同步失敗：{error}')
             if ask:

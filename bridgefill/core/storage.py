@@ -276,6 +276,7 @@ def sources_from_completed(payload: dict, *, current_only: bool = True):
         p_info = row.get('prior')
         c_info = row.get('current')
         key = str(row.get('key') or f'c_{idx}')
+        pos_ctx = {'位置': str(row.get('position') or '').strip()} if row.get('position') else {}
         if c_info:
             d, e, u = _parse_deru(c_info.get('deru', ''))
             entry = Entry(
@@ -287,7 +288,7 @@ def sources_from_completed(payload: dict, *, current_only: bool = True):
                     'amount': str(c_info.get('amount') or ''),
                     'unit': str(c_info.get('unit') or ''),
                 },
-                d, e, u, {}, {},
+                d, e, u, {}, dict(pos_ctx),
             )
             current_entries.append(entry)
             if not p_info:
@@ -297,7 +298,7 @@ def sources_from_completed(payload: dict, *, current_only: bool = True):
             p_entry = Entry(
                 key + '_p', comp,
                 {'deterioration': str(p_info.get('deterioration') or ''), 'remark': str(p_info.get('remark') or '')},
-                d, e, u, {}, {},
+                d, e, u, {}, dict(pos_ctx),
             )
             if not p_info.get('repaired'):
                 prior_items.append((p_entry, prior_year))
@@ -308,7 +309,7 @@ def sources_from_completed(payload: dict, *, current_only: bool = True):
                 p_entry = Entry(
                     key + '_r', comp,
                     {'deterioration': str(p_info.get('deterioration') or ''), 'remark': str(p_info.get('remark') or '')},
-                    d, e, u, {}, {},
+                    d, e, u, {}, dict(pos_ctx),
                 )
                 lines = bl.member_lines([p_entry])
                 line = lines[0] if lines else f"{comp} {p_info.get('remark', '')}".strip()

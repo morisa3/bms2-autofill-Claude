@@ -196,11 +196,48 @@ class OpinionMixin:
         if self.pairs and not self.busy:
             self.build_opinion(force=True)
 
+    def _current_opinion_owner(self):
+        """目前開啟橋梁的唯一識別鍵（防止換橋殘留將 A 橋意見寫入 B 橋）。"""
+        bridge = (getattr(getattr(self, 'review', None), 'bridge', '') or
+                  (getattr(self, 'current_header', None) or {}).get('橋梁名稱', '')).strip()
+        date = (getattr(getattr(self, 'review', None), 'current_date', '') or
+                (getattr(self, 'current_header', None) or {}).get('檢測日期', '')).strip()
+        return (bridge, date, str(getattr(self, 'current_main', '') or '').strip())
+
+    def reset_opinion_panel(self):
+        """換橋時立即清空 ③ 填寫意見畫面並停用送出鈕，徹底防止 A 橋意見殘留誤寫入 B 橋。"""
+        self.opinion_items = []
+        self.opinion_values = {}
+        self.height_line = ''
+        self._opinion_owner = None
+        self.opinion_loading = True
+        try:
+            if hasattr(self, 'opinion_edit'):
+                self.opinion_edit.clear()
+            if hasattr(self, 'opinion_list'):
+                self.opinion_list.clear()
+            if hasattr(self, 'site_opinion'):
+                self.site_opinion.clear()
+            if hasattr(self, 'prior_opinion'):
+                self.prior_opinion.clear()
+            if hasattr(self, 'opinion_status'):
+                self.opinion_status.setText('切換橋梁後請切至本分頁重新載入意見')
+                self.opinion_status.setStyleSheet('color:#64748b;')
+            if hasattr(self, 'opinion_target_label'):
+                bridge = (getattr(self, 'current_header', None) or {}).get('橋梁名稱', '')
+                date = (getattr(self, 'current_header', None) or {}).get('檢測日期', '')
+                self.opinion_target_label.setText(f'寫入對象：{bridge}（{date}）' if bridge else '')
+            if hasattr(self, 'buttons') and 'opinion_write' in self.buttons:
+                self.buttons['opinion_write'].setEnabled(False)
+        finally:
+            self.opinion_loading = False
+
     def build_opinion(self, force=False):
         """產生意見草稿；已有草稿（含勾選、選項與手動修改）時接續，除非 force（重新產生）。"""
         if not self.pairs or self.busy:
             return
-        if self.opinion_items and not force:
+        owner = self._current_opinion_owner()
+        if self.opinion_items and not force and getattr(self, '_opinion_owner', None) == owner:
             return
         saved = {} if force else self.review.opinion
         girder = any(p.current is not None and p.current.component == '主梁' for p in self.pairs)
@@ -218,6 +255,9 @@ class OpinionMixin:
                                           use_planned, style=self.opinion_style())   # 用工作區本期欄「將填寫的值」
             self.height_line = heights(self.current_header, self.prior_header, girder)
             self.opinion_values = {}
+        self._opinion_owner = owner
+        if hasattr(self, 'opinion_target_label'):
+            self.opinion_target_label.setText(f'寫入對象：{owner[0]}（{owner[1]}）' if owner[0] else '')
         for key in ('opinion_build', 'opinion_write'):
             self.buttons[key].setEnabled(True)
         self.site_opinion.setPlainText(self.current_header.get('檢測員意見', ''))
@@ -433,12 +473,23 @@ class OpinionMixin:
     def confirm_opinion(self, text):
         diff = basic_changes(self.current_header, self.basic_values())
         extra = ('\n\n基本資料一併寫入：' + '、'.join(f'{k}＝{v or "（空白）"}' for k, v in diff.items())) if diff else ''
-        return QMessageBox.question(self, '寫入檢測員意見', f'將把下列意見寫入網站並送出：\n\n{text}{extra}\n\n確定？') \
+        bridge, date, _ = self._current_opinion_owner()
+        target_line = f'【目標橋梁】{bridge}（本期 {date}）\n\n' if bridge else ''
+        return QMessageBox.question(self, '寫入檢測員意見', f'{target_line}將把下列意見寫入網站並送出：\n\n{text}{extra}\n\n確定？') \
             == QMessageBox.StandardButton.Yes
 
     def write_opinion(self):
         text = self.opinion_edit.toPlainText().strip()
         if self.busy or not text:
+            return False
+        owner = self._current_opinion_owner()
+        if getattr(self, '_opinion_owner', None) != owner:
+            self.log(f'⚠ 攔截意見誤寫：畫面意見所屬橋梁（{getattr(self, "_opinion_owner", None)}）與目前橋梁（{owner[0]}）不一致，已重新載入正確橋梁意見')
+            self.build_opinion(force=False)
+            QMessageBox.warning(
+                self, '橋梁已切換，已攔截送出',
+                f'偵測到意見編輯區尚未同步為目前開啟的橋梁「{owner[0]}」，為防止將前一座橋的意見誤寫入本橋，已取消本次送出並重新載入「{owner[0]}」的意見。\n\n請確認內容無誤後再按一次「寫入網站」。',
+            )
             return False
         left = unresolved(text)
         if left:
@@ -459,7 +510,8 @@ class OpinionMixin:
                 basic.pop('沖刷位置/備註', None)           # 無沖刷時網站會停用此欄
             message = self.filler.write_opinion(self.current_main, self.current_header.get('檢測員意見', ''), text,
                                                 self.fill_log, basic,
-                                                {k: self.current_header.get(k, '') for k in basic})
+                                                {k: self.current_header.get(k, '') for k in basic},
+                                                expected_bridge=owner[0])
         except FillError as error:
             self.log(f'寫入檢測員意見失敗：{error}')
             QMessageBox.warning(self, '寫入檢測員意見', str(error))

@@ -353,5 +353,170 @@ class UploadTests(unittest.TestCase):
             self.filler.upload_photo(LIST_URL, self.plan.slots[0], self.log)
         self.assertEqual(Site.posts, [])
 
+
+class PullCurrentPhotosTests(unittest.TestCase):
+    """5.3.000.0：回讀本期照片暫存預覽、異名括號顯示、拖曳調整與修正標題後自動清除暫存。"""
+
+    def test_parse_image_url_and_match_and_swap_and_cleanup(self):
+        from bridgefill.core.bridge_photos import (
+            match_year_photos_to_slots, rename_plan_from_slots,
+        )
+        from bridgefill.ui.fetcher import is_read_only_image_url
+
+        self.assertTrue(is_read_only_image_url('https://bms2.iot.gov.tw/bms3/uploads/photo/123.jpg'))
+        self.assertFalse(is_read_only_image_url('https://bms2.iot.gov.tw/bms3/basic/inventory_photo/delete/1/'))
+        self.assertFalse(is_read_only_image_url('https://evil.example.com/a.jpg'))
+
+        html_page = (
+            '<html><head><base href="https://bms2.iot.gov.tw/bms3/"></head><body>'
+            '<table><tr><th>照片</th><th>拍照日期</th><th>照片標題</th><th>照片說明</th><th></th></tr>'
+            '<tr><td><img src="uploads/p1.jpg"></td><td>2026-11-03</td><td>橋頭近照</td><td>註1</td>'
+            '<td><a href="/bms3/basic/inventory_photo/edit/101/">修改</a></td></tr>'
+            '<tr><td><img src="/bms3/uploads/p2.jpg"></td><td>2026-11-03</td><td>上游側照</td><td></td>'
+            '<td><a href="/bms3/basic/inventory_photo/edit/102/">修改</a></td></tr>'
+            '<tr><td><img src="/bms3/uploads/p3.jpg"></td><td>2026-11-03</td><td>橋右側照</td><td></td>'
+            '<td><a href="/bms3/basic/inventory_photo/edit/103/">修改</a></td></tr>'
+            '</table></body></html>'
+        )
+        photos = parse_photo_list(html_page)
+        self.assertEqual(photos[0]['image_url'], 'https://bms2.iot.gov.tw/bms3/uploads/p1.jpg')
+        self.assertEqual(photos[1]['image_url'], 'https://bms2.iot.gov.tw/bms3/uploads/p2.jpg')
+
+        plan = PhotoPlan.create('是', agency='雲林縣政府')  # 橋頭近端, 橋尾遠端, 橋左側照, 橋右側照, 往外上游, 往外下游
+        matches = dict(match_year_photos_to_slots(plan, photos, 2026))
+        self.assertEqual(matches[0]['title'], '橋頭近照')  # 橋頭近照 → 對應 橋頭近端
+        self.assertEqual(matches[3]['title'], '橋右側照')  # 精準同標題 → 橋右側照
+        self.assertIn('上游側照', {p['title'] for p in matches.values()})
+
+        # 套用回讀暫存預覽並驗證 to_dict 不寫入暫存路徑、ready 為 False、swap 保留預覽資訊
+        for idx, photo in matches.items():
+            s = plan.slots[idx]
+            s.path = f'/tmp/preview_{idx}.jpg'
+            s.date = photo['date']
+            s.remote_title = photo['title']
+            s.remote_id = photo['id']
+            s.is_remote_preview = True
+            s.status = f"網站已有（照片簿 {photo['date']}）"
+        self.assertFalse(plan.slots[0].ready)
+        saved = plan.to_dict()
+        self.assertEqual(saved['slots'][0]['path'], '')
+
+        # 把「上游側照」拖曳換到「往外上游」（第 4 格），再產生修正計畫應直接對準「往外上游」
+        up_idx = next(i for i, s in enumerate(plan.slots) if s.remote_title == '上游側照')
+        plan.swap(up_idx, 4)
+        self.assertEqual(plan.slots[4].remote_title, '上游側照')
+        self.assertTrue(plan.slots[4].is_remote_preview)
+        rplan = rename_plan_from_slots(plan, photos, 2026, '雲林縣')
+        by_old = {item['old']: item['new'] for item in rplan}
+        self.assertEqual(by_old['橋頭近照'], '橋頭近端')
+        self.assertEqual(by_old['上游側照'], '往外上游')
+        self.assertNotIn('橋右側照', by_old)  # 標題已相符不需改
+
+    def test_slot_widget_shows_mismatched_title_in_parentheses_and_cleans_temp_on_rename(self):
+        from types import SimpleNamespace
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QApplication, QWidget
+        from bridgefill.ui.photo_panel import PhotoPanel
+        from bridgefill.ui.photo_export_mixin import PhotoExportMixin
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sample_png = root / 'sample.png'
+            img = QImage(8, 8, QImage.Format.Format_RGB32)
+            img.fill(0x336699)
+            self.assertTrue(img.save(str(sample_png), 'PNG'))
+            png_bytes = sample_png.read_bytes()
+
+            class FakeFetcher:
+                delay_ms = 0
+                rewrite = staticmethod(lambda u: u)
+
+                def download_file(self, url, dest):
+                    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+                    Path(dest).write_bytes(png_bytes)
+                    return Path(dest)
+
+            class FakeFiller:
+                def __init__(self):
+                    self.renamed = []
+
+                def rename_photo(self, url, item, log):
+                    self.renamed.append((item['old'], item['new']))
+                    return '已修正'
+
+            class DummyHost(QWidget, PhotoExportMixin):
+                def __init__(self):
+                    super().__init__()
+                    self.busy = False
+                    self.temp_dir = root / 'temp'
+                    self.review_dir = root / 'review'
+                    self.review_dir.mkdir(parents=True, exist_ok=True)
+                    self.photo_panel = PhotoPanel()
+                    self.photo_bridge = {'name': '莿桐N6', 'date': '2026-11-29', 'inventory': '22454', 'agency': '雲林縣政府', 'river_cross': '是'}
+                    self.photo_panel.set_context('是', '2026-11-29', None, '雲林縣政府')
+                    self.fetcher = FakeFetcher()
+                    self.filler = FakeFiller()
+                    self.logs = []
+                    self._status = SimpleNamespace(showMessage=lambda *a, **k: None)
+
+                def statusBar(self):
+                    return self._status
+
+                def set_busy(self, on):
+                    self.busy = on
+
+                def log(self, msg):
+                    self.logs.append(msg)
+
+                def this_year(self):
+                    return '2026'
+
+                def check_photo_book(self, force=False):
+                    pass
+
+            host = DummyHost()
+            photos = [
+                {'id': '101', 'date': '2026-11-03', 'title': '橋頭近照', 'note': '',
+                 'edit_url': 'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/edit/101/',
+                 'image_url': 'https://bms2.iot.gov.tw/bms3/uploads/p1.png'},
+                {'id': '102', 'date': '2026-11-03', 'title': '橋右側照', 'note': '',
+                 'edit_url': 'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/edit/102/',
+                 'image_url': 'https://bms2.iot.gov.tw/bms3/uploads/p2.png'},
+            ]
+            host.photo_panel.set_book(photos, '2026')
+            self.assertTrue(host.photo_panel.pull_button.isEnabled())
+            self.assertIn('2 張', host.photo_panel.pull_button.text())
+
+            loaded = host.pull_current_photos(ask=False)
+            self.assertEqual(loaded, 2)
+            preview_dir = host._photo_preview_dir
+            self.assertIsNotNone(preview_dir)
+            self.assertTrue(preview_dir.is_dir())
+            self.assertEqual(len(list(preview_dir.glob('*.png'))), 2)
+
+            # 標題不同（橋頭近端 vs 網站 橋頭近照）：上方標題旁應括號顯示
+            self.assertIn('橋頭近端', host.photo_panel.slots[0].title.text())
+            self.assertIn('（橋頭近照）', host.photo_panel.slots[0].title.text())
+            # 標題相同（橋右側照）：不應重複顯示括號
+            self.assertEqual(host.photo_panel.slots[3].title.text(), '橋右側照')
+
+            # 執行修正照片標題 → 應自動清除暫存資料夾與預覽格
+            res = host.rename_photo_titles(chosen=[{
+                'id': '101',
+                'edit_url': 'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/edit/101/',
+                'date': '2026-11-03',
+                'old': '橋頭近照',
+                'new': '橋頭近端',
+            }])
+            self.assertEqual(res['橋頭近照'], '已修正')
+            self.assertFalse(preview_dir.exists())
+            self.assertIsNone(host._photo_preview_dir)
+            self.assertFalse(any(s.is_remote_preview for s in host.photo_panel.plan.slots))
+            self.assertEqual(host.photo_panel.slots[0].title.text(), '橋頭近端')
+
+
 if __name__ == '__main__':
     unittest.main()

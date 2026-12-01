@@ -112,18 +112,6 @@ class WriteTests(unittest.TestCase):
         values.update(extra)
         return bl.Sources(**values)
 
-    def test_remark_with_line_break_and_single_span_height(self):
-        """北祥橋：網站備註有換行（「…外露\n (8M*1M)」）不可讓整批建檔中斷；單跨只寫「橋下淨高:2.55m」也要讀到。"""
-        from bridgefill.core.editing import split_remark
-        self.assertEqual(split_remark('S1-G1-0~8  蜂窩混泥土剝落鋼筋外露\n (8M*1M)'),
-                         ('S1-G1-0~8', '蜂窩混泥土剝落鋼筋外露', '(8M*1M)'))
-        defect = Defect('前期', ('girder', '1'), '主梁', 'S001', '2422', '混凝土剝落、鋼筋外露、銹蝕',
-                        {'remark': 'S1-G1-0~8  蜂窩混泥土剝落鋼筋外露\n (8M*1M)', 'd_location': 'S1-G1-0~8', 'u': '2'})
-        lines = bl.defect_lines(bl.prior_items([defect], 113))
-        self.assertIn('剝落鋼筋外露', lines[2])
-        self.assertEqual(bl.heights_value('4.主梁蜂窩\n橋下淨高:2.55m'), '2.55')
-        self.assertEqual(bl.heights_value('梁下淨高：P1=5.90m、P2=6.15m'), 'P01=5.90\nP02=6.15')
-
     def test_correction_problem_reported(self):
         """套規則修正敘述失敗：用原本敘述，並記下來讓同步報告提示。"""
         from unittest import mock

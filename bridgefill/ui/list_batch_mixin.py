@@ -470,78 +470,91 @@ class ListBatchMixin:
         session_expired = False
         if jobs:
             self._begin_batch_progress(title, len(jobs))
-        for number, (ident, name) in enumerate(jobs, 1):
-            if self.stop_requested:
-                results[name or ident] = '已停止'
-                continue
-            label = name or ident
-            self.statusBar().showMessage(f'{title} {number}／{len(jobs)}：{label}')
-            self._update_batch_progress(
-                number, len(jobs), bridge=label, done=done_count, failed=failed_count,
-                detail=f'目前處理：{label}（讀取網站資料中…）', completed=processed_count,
-            )
-            self.set_busy(True)
-            located = bridge_list.find_row(book, ident, '', name, only)[0]
-            self.list_sheet = only or (located.title if located is not None else '')   # 存放資料夾依工作表分開
-            try:
-                if not ident:
-                    found = self.find_bridge(name, unattended=True)
-                    self.store_folder(PRIOR_FOLDER, found.agency or found.place)        # 記下縣市（存放資料夾）
-                    bridge_list.set_inventory_id(book, name, found.inventory_id, only)
-                    ident = found.inventory_id
-                sources = self.list_sources(ident, name, basic)
-                report = bridge_list.write_row(book, sources, only)
-                results[label] = '完成'
-                done_count += 1
-                for line in report:
-                    self.log(f'橋梁總表：{line}')
-                self.note_demolished(demolished, book, ident, name, sources, only)
-            except SessionExpiredError as error:
-                session_expired = True
-                self.log(f'{title}：BMS2 登入已逾時，已暫停於第 {number}／{len(jobs)} 座（已處理進度立即存檔，不將剩餘橋梁標記失敗）')
-                if hasattr(self, 'show_site'):
-                    self.show_site(True)
-                if hasattr(self, 'view'):
-                    self.view.open(LOGIN_URL)
-                self.stop_requested = True
-                break
-            except BridgeChoice as error:                       # 多座同名／查無且沒有 ID：批次結束後手動配對
-                results[label] = f'待配對：{error}'
-                failed_count += 1
-                unmatched.append((name, error.bridges))
-                self.log(f'{title}：{name}：{error}')
-                bridge_list.mark_failed(book, ident, name, only)
-            except (FetchError, PermissionError, ValueError, bridge_list.ListError, Stopped) as error:
-                results[label] = f'失敗：{error}'
-                failed_count += 1
-                self.log(f'{title}：{label}：{error}')
-                bridge_list.mark_failed(book, ident, name, only)
-            except Exception as error:                          # 程式沒預料到的錯誤：這座標失敗、記下位置，繼續下一座
-                import traceback
-                where = traceback.extract_tb(error.__traceback__)[-1]
-                results[label] = f'失敗（程式錯誤）：{type(error).__name__}: {error}'
-                failed_count += 1
-                self.log(f'{title}：{label}：程式錯誤 {type(error).__name__}: {error}'
-                         f'（{Path(where.filename).name} 第 {where.lineno} 行），已略過這座、繼續下一座')
-                bridge_list.mark_failed(book, ident, name, only)
-            finally:
-                self.set_busy(False)
-            processed_count += 1
-            pending += 1
-            save_note = ''
-            if pending >= LIST_CHECKPOINT:                    # 斷點：每 10 座存檔一次
+        aborted = False
+        try:
+            for number, (ident, name) in enumerate(jobs, 1):
+                if self.stop_requested:
+                    results[name or ident] = '已停止'
+                    continue
+                label = name or ident
+                self.statusBar().showMessage(f'{title} {number}／{len(jobs)}：{label}')
+                self._update_batch_progress(
+                    number, len(jobs), bridge=label, done=done_count, failed=failed_count,
+                    detail=f'目前處理：{label}（讀取網站資料中…）', completed=processed_count,
+                )
+                self.set_busy(True)
+                located = bridge_list.find_row(book, ident, '', name, only)[0]
+                self.list_sheet = only or (located.title if located is not None else '')   # 存放資料夾依工作表分開
+                try:
+                    if not ident:
+                        found = self.find_bridge(name, unattended=True)
+                        self.store_folder(PRIOR_FOLDER, found.agency or found.place)        # 記下縣市（存放資料夾）
+                        bridge_list.set_inventory_id(book, name, found.inventory_id, only)
+                        ident = found.inventory_id
+                    sources = self.list_sources(ident, name, basic)
+                    report = bridge_list.write_row(book, sources, only)
+                    results[label] = '完成'
+                    done_count += 1
+                    for line in report:
+                        self.log(f'橋梁總表：{line}')
+                    self.note_demolished(demolished, book, ident, name, sources, only)
+                except SessionExpiredError as error:
+                    session_expired = True
+                    self.log(f'{title}：BMS2 登入已逾時，已暫停於第 {number}／{len(jobs)} 座（已處理進度立即存檔，不將剩餘橋梁標記失敗）')
+                    if hasattr(self, 'show_site'):
+                        self.show_site(True)
+                    if hasattr(self, 'view'):
+                        self.view.open(LOGIN_URL)
+                    self.stop_requested = True
+                    break
+                except BridgeChoice as error:                       # 多座同名／查無且沒有 ID：批次結束後手動配對
+                    results[label] = f'待配對：{error}'
+                    failed_count += 1
+                    unmatched.append((name, error.bridges))
+                    self.log(f'{title}：{name}：{error}')
+                    bridge_list.mark_failed(book, ident, name, only)
+                except (FetchError, PermissionError, ValueError, bridge_list.ListError, Stopped) as error:
+                    results[label] = f'失敗：{error}'
+                    failed_count += 1
+                    self.log(f'{title}：{label}：{error}')
+                    bridge_list.mark_failed(book, ident, name, only)
+                except Exception as error:                          # 防單座未預期程式例外中斷整批建檔
+                    results[label] = f'失敗（程式異常）：{error}'
+                    failed_count += 1
+                    self.log(f'{title}：{label} 處理異常（已略過並繼續下一座）：{type(error).__name__}: {error}')
+                    try:
+                        bridge_list.mark_failed(book, ident, name, only)
+                    except Exception:
+                        pass
+                finally:
+                    self.set_busy(False)
+                processed_count += 1
+                pending += 1
+                save_note = ''
+                if pending >= LIST_CHECKPOINT:                    # 斷點：每 10 座存檔一次
+                    try:
+                        bridge_list.save_book(book, path)
+                        self.log(f'{title}：已存檔（{number}／{len(jobs)}）')
+                        save_note = f'（已自動存檔斷點 {number}／{len(jobs)}）'
+                        pending = 0
+                    except bridge_list.ListError as error:
+                        self.log(f'{title}：{error}，已停止')
+                        self.stop_requested = True
+                self._update_batch_progress(
+                    number, len(jobs), bridge=label, done=done_count, failed=failed_count,
+                    detail=f'剛完成：{label}（{results.get(label, "")}）{save_note}', completed=processed_count,
+                )
+        except Exception:
+            aborted = True
+            raise
+        finally:
+            self.list_sheet = ''
+            if aborted and jobs:
                 try:
                     bridge_list.save_book(book, path)
-                    self.log(f'{title}：已存檔（{number}／{len(jobs)}）')
-                    save_note = f'（已自動存檔斷點 {number}／{len(jobs)}）'
-                    pending = 0
-                except bridge_list.ListError as error:
-                    self.log(f'{title}：{error}，已停止')
-                    self.stop_requested = True
-            self._update_batch_progress(
-                number, len(jobs), bridge=label, done=done_count, failed=failed_count,
-                detail=f'剛完成：{label}（{results.get(label, "")}）{save_note}', completed=processed_count,
-            )
+                except Exception:
+                    pass
+                self._finish_batch_progress(f'{title}：異常中斷（已處理 {processed_count}／{len(jobs)} 座）', stopped=True)
         self.list_sheet = only or ''
         if unmatched and ask and not self.stop_requested:
             results.update(self.match_by_hand(unmatched, book, only, title, basic))

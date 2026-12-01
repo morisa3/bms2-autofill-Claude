@@ -96,7 +96,7 @@ def entries_from(pairs, review, planned=None):
     """意見依據的本期值：planned(pair) 有值時用它（工作區本期欄「將填寫的值」：程式依規則補齊＋人工修改），
     否則用網站現值＋人工修改。不必先送出、重新掃描，核對完就能產生正確的意見。"""
     result = []
-    keys = ('d', 'e', 'r', 'u', 'deterioration', 'd_location', 'remark', 'amount', 'unit')
+    keys = ('d', 'e', 'r', 'u', 'deterioration', 'd_location', 'method', 'remark', 'amount', 'unit')
     for pair in pairs:
         if pair.current is None:
             continue
@@ -111,6 +111,16 @@ def entries_from(pairs, review, planned=None):
 
 
 # ---------------------------------------------------------------- 位置、名稱、樣態
+
+def expansion_prefix(context=None):
+    """擴建橋梁（如西螺N7）的側別標記：僅當構件列「位置」為左側／右側／擴建時回傳前綴（例：'右側'、'左側'）；
+    一般主橋（位置為「主」或無位置欄）回傳空白，不影響無擴建橋梁輸出。"""
+    pos = str((context or {}).get('位置') or '').strip()
+    if not pos or pos == '主':
+        return ''
+    if pos in ('左側', '右側') or '擴建' in pos:
+        return pos
+    return ''
 
 def locations(entry):
     """主構件位置代碼（可能多個）：A1-下游 → A1，1G1-0,13,26 → S1，P2、P3 → P2、P3，整體 → 無。"""
@@ -326,16 +336,17 @@ def generate(pairs, review, header=None, prior_header=None, planned=None, style=
         if excluded(entry, pattern):
             continue
         codes = locations(entry)
+        exp = expansion_prefix(entry.context)
         name = display_name(entry.component, pattern, codes, entry.context)
         if compact and entry.u == 2 and entry.e >= large_e:
-            bucket = high_e.setdefault((name, pattern), {'codes': [], 'keys': [], 'e': 0})
+            bucket = high_e.setdefault((exp, name, pattern), {'codes': [], 'keys': [], 'e': 0})
             bucket['codes'] += [c for c in codes if c not in bucket['codes']]
             bucket['keys'].append(entry.key)
             bucket['e'] = max(bucket['e'], entry.e)
             continue
         advice = track_advice if (compact and entry.u == 2) else suggestion(entry)
         group = groups.setdefault((pattern, advice), {'parts': {}, 'keys': [], 'minor': True, 'u': 0})
-        part = group['parts'].setdefault(name, [])
+        part = group['parts'].setdefault((exp, name), [])
         if not (compact and entry.u == 2):
             part += [c for c in codes if c not in part]
         group['keys'].append(entry.key)
@@ -347,8 +358,8 @@ def generate(pairs, review, header=None, prior_header=None, planned=None, style=
 
     def format_subject(parts):
         pieces = []
-        for name, codes in parts.items():
-            label = compress(codes) + name
+        for (exp, name), codes in parts.items():
+            label = f'{exp}{compress(codes)}{name}'
             if label and label not in pieces:
                 pieces.append(label)
         return '、'.join(pieces)
@@ -357,8 +368,8 @@ def generate(pairs, review, header=None, prior_header=None, planned=None, style=
         subject = format_subject(group['parts'])
         items.append(OpinionItem(f'{subject}{pattern}，{advice}。', 'defect', not group['minor'], group['keys'],
                                  '小面積、U2：預設不寫入' if group['minor'] else ''))
-    for (name, pattern), group in high_e.items():
-        title = f'{name}{pattern}'
+    for (exp, name, pattern), group in high_e.items():
+        title = f'{exp}{name}{pattern}'
         where = compress(group['codes'])
         note = f'E≧3（最大 E={group["e"]}，位置：{where or "—"}），請人工判斷是否需維修'
         items.append(OpinionItem(f'{title}，建議【{title}｜{HIGH_E_OPTIONS}】。', 'review_e', True, group['keys'], note))
@@ -370,9 +381,18 @@ def generate(pairs, review, header=None, prior_header=None, planned=None, style=
 
 
 def heights(header, prior_header, has_girder, spans=None):
-    """淨高：本期有新值則保留，沒有沿用前期。"""
+    """淨高：本期有新值則保留，沒有沿用前期（支援 H=2.55m、P1=3.5m 及單跨無 H= 之「橋下淨高:2.55m」）。"""
     def parse(text):
-        return {m[1].upper(): m[2] for m in re.finditer(r'(?i)\b(P\d+|H)\s*[=＝]\s*(\d+(?:\.\d+)?)', text or '')}
+        raw = str(text or '')
+        found = {m[1].upper(): m[2] for m in re.finditer(r'(?i)\b(P\d+|H)\s*[=＝:：]\s*(\d+(?:\.\d+)?)', raw)}
+        if not found:
+            m = re.search(
+                r'淨高[ \t]*(?:[\(（][^\)）]*[\)）])?[ \t]*(?:[:：=＝][ \t]*(?:約[ \t]*)?|[約為][ \t]*|[ \t]+)(\d+(?:\.\d+)?)[ \t]*(?:m|公尺)?(?![A-Za-z0-9.])',
+                raw, re.I,
+            )
+            if m:
+                found['H'] = m[1]
+        return found
     values = {**parse(prior_header.get('檢測員意見')), **parse(header.get('檢測員意見'))}
     count = spans or number(header.get('總橋孔數'))
     keys = ['H'] if count == 1 else [f'P{i}' for i in range(1, count)] if count > 1 else sorted(values)

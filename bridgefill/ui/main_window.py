@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDateTime, QEvent, QTime, QUrl, Qt
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QProgressBar,
     QTableWidget, QTableWidgetItem,
@@ -52,7 +52,16 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         super().__init__()
         theme.apply(QApplication.instance())          # 外觀：方案 A（Windows 11 辦公風）
         self.setWindowTitle(f'公路橋梁填報助手 {VERSION}')
-        self.resize(1680, 960)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            w = min(1600, max(1280, avail.width() - 60))
+            h = min(920, max(760, avail.height() - 60))
+            self.resize(w, h)
+            QMainWindow.move(self, avail.x() + max(0, (avail.width() - w) // 2),
+                             avail.y() + max(0, (avail.height() - h) // 2))
+        else:
+            self.resize(1600, 920)
         self.scan_dir, self.review_dir, self.output_dir = Path(scan_dir), Path(review_dir), Path(output_dir)
         migrated_layout = []
         if self.scan_dir == SCAN_DIR:
@@ -123,17 +132,24 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         theme.send(self.confirm_all_button, self.buttons['send_all'], self.buttons['opinion_write'],
                    self.photo_panel.upload_button, self.run_schedule_now_btn)
         theme.danger(self.buttons['stop'])
-        # 鍵盤快捷鍵（於 ① 核對缺失生效）：Alt+↓ 確認並下一筆、Alt+↑ 上一筆、Ctrl+E 修改本期
+        # 鍵盤快捷鍵（於 ① 核對缺失生效）：
+        # Alt+↓ 確認並下一筆、Alt+↑ 上一筆、Alt+→／F2／Ctrl+E 修改本期、
+        # Ctrl+Enter 儲存修改並確認下一筆、Alt+← 開啟缺失照片
         self._shortcuts = []
         for seq, handler in (
             ('Alt+Down', self._shortcut_accept_next),
             ('Alt+Up', self._shortcut_prev),
+            ('Alt+Right', self._shortcut_toggle_edit),
+            ('F2', self._shortcut_toggle_edit),
             ('Ctrl+E', self._shortcut_toggle_edit),
+            ('Ctrl+Return', self._shortcut_save_accept_next),
+            ('Ctrl+Enter', self._shortcut_save_accept_next),
+            ('Alt+Left', self._shortcut_open_photos),
         ):
             sc = QShortcut(QKeySequence(seq), self)
             sc.activated.connect(handler)
             self._shortcuts.append(sc)
-        self.set_sites(current=True)
+        self.set_sites(prior=False, current=True)
         saved = self.layout_ratios()
         self.side_toggle.setChecked(bool(saved.get('work_side')))
         if 'export_auto_open' in saved:
@@ -152,6 +168,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         from PySide6.QtCore import QTimer
         if self.scan_dir == SCAN_DIR:
             QTimer.singleShot(800, self.prompt_unorganized_store)
+        if self.rules_cloud_client() is not None and self.rules_cloud_config().get('auto', True):
+            QTimer.singleShot(1200, lambda: self.refresh_cloud_rules_bg(force=False))
         if self.rules:
             self.log(f'規則表：{Path(self.rules_path).name}（{len(self.rules)} 條規則）')
         else:                                          # 沒讀到規則：明白提示，避免無法導入規則卻不知道
@@ -200,11 +218,12 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         page.loadFinished.connect(lambda _ok: self.show_loading(name, None))
 
     def show_loading(self, name, value):
-        """value=None 表示這個頁面載入完成；全部完成才隱藏進度條。"""
+        """value=None 表示這個頁面載入完成；全部完成才隱藏進度條，並同步更新網站期別標題條。"""
         if value is None or value >= 100:
             self.loading.pop(name, None)
         else:
             self.loading[name] = value
+        self.update_site_headers()
         if not self.loading:
             self.load_bar.hide()
             self.load_label.setText('')
@@ -214,6 +233,54 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.load_bar.setValue(value)
         self.load_bar.show()
 
+    def update_current_bridge_banner(self):
+        """更新分頁頂部「目前作業橋梁」常駐提示條，以及 ③ 填寫意見的目標橋梁提示。"""
+        header = getattr(self, 'current_header', None) or {}
+        bname = str(header.get('橋梁名稱') or '').strip()
+        if not bname:
+            if hasattr(self, 'current_bridge_bar'):
+                self.current_bridge_bar.hide()
+            if hasattr(self, 'opinion_target_label'):
+                self.opinion_target_label.setText('寫入對象：尚未載入橋梁')
+            return
+        inv_id = str(getattr(self, 'inventory', '') or '').strip()
+        township = str(header.get('所在鄉區') or header.get('鄉鎮市區') or getattr(self, 'list_sheet', '') or '').strip()
+        pdate = str((getattr(self, 'prior_header', None) or {}).get('檢測日期') or '').strip()
+        cdate = str(header.get('檢測日期') or '').strip()
+        parts = [f'<b>{bname}</b>']
+        if inv_id:
+            parts.append(f'ID {inv_id}')
+        if township:
+            parts.append(township)
+        if pdate or cdate:
+            parts.append(f'前期 {pdate or "—"} → 本期 {cdate or "—"}')
+        if hasattr(self, 'current_bridge_label'):
+            self.current_bridge_label.setText('📌 目前作業橋梁：' + ' ｜ '.join(parts))
+            self.current_bridge_bar.show()
+        if hasattr(self, 'opinion_target_label'):
+            date_txt = f'（{cdate}）' if cdate else ''
+            self.opinion_target_label.setText(f'寫入對象：{bname}{date_txt}')
+
+    def update_site_headers(self):
+        """更新前期／本期網站上方原生標題條（橋名、期別日期、即時載入百分比）。"""
+        header = getattr(self, 'current_header', None) or {}
+        bname = str(header.get('橋梁名稱') or '').strip()
+        pdate = str((getattr(self, 'prior_header', None) or {}).get('檢測日期') or '').strip()
+        cdate = str(header.get('檢測日期') or '').strip()
+        prior_main = getattr(self, 'prior_main', '')
+        current_main = getattr(self, 'current_main', '')
+        loading = getattr(self, 'loading', None) or {}
+        if hasattr(self, 'prior_site_banner'):
+            p_pct = loading.get('前期網站')
+            p_state = f'｜載入中 {p_pct}%' if p_pct is not None else ('｜✓ 已載入' if prior_main else '')
+            p_info = f'{bname}（{pdate}）' if (bname and pdate) else (bname or '尚未載入前期資料')
+            self.prior_site_banner.setText(f'【前期網站】{p_info}{p_state}')
+        if hasattr(self, 'current_site_banner'):
+            c_pct = loading.get('本期網站')
+            c_state = f'｜載入中 {c_pct}%' if c_pct is not None else ('｜✓ 已載入' if current_main else '')
+            c_info = f'{bname}（{cdate}）' if (bname and cdate) else (bname or '尚未載入本期資料')
+            self.current_site_banner.setText(f'【本期網站】{c_info}{c_state}')
+
     def toggle_lite(self):
         """精簡網頁 ↔ 完整網頁（只改畫面，不重新載入、不影響資料）。"""
         self.lite = not self.lite
@@ -222,7 +289,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.log('網站顯示：' + ('精簡網頁' if self.lite else '完整網頁'))
 
     def site_mode(self):
-        prior, current = self.prior_view.isVisibleTo(self), self.view.isVisibleTo(self)
+        prior = self.prior_site_box.isVisibleTo(self) if hasattr(self, 'prior_site_box') else self.prior_view.isVisibleTo(self)
+        current = self.current_site_box.isVisibleTo(self) if hasattr(self, 'current_site_box') else self.view.isVisibleTo(self)
         return 'both' if prior and current else 'prior' if prior else 'current' if current else 'none'
 
     def set_site_mode(self, mode):
@@ -240,10 +308,16 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.set_sites(current=visible)
 
     def set_sites(self, prior=None, current=None, open_default=True):
-        for view, on in ((self.prior_view, prior), (self.view, current)):
+        boxes = (
+            (getattr(self, 'prior_site_box', self.prior_view), self.prior_view, prior),
+            (getattr(self, 'current_site_box', self.view), self.view, current),
+        )
+        for box, view, on in boxes:
             if on is None:
                 continue
-            view.setVisible(on)
+            box.setVisible(on)
+            if box is not view:
+                view.setVisible(True)
             if open_default and on and view is self.prior_view and self.prior_main and self.prior_view.url().isEmpty():
                 self.prior_view.open(self.prior_main)       # 第一次顯示前期網站時開前期缺失主頁面
         mode = self.site_mode()
@@ -253,6 +327,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.buttons['site_mode'].setText(SITE_LABELS[self.chosen_mode])
         self.buttons['site'].setText('隱藏網站' if mode != 'none' else '顯示網站')
         self.show_zoom()
+        self.update_site_headers()
         if mode != 'none' and self.site_window is None:          # 雙螢幕時網站在另一個視窗，不調整分隔線
             total = max(self.splitter.width(), self.width(), 1000)
             saved = self.layout_ratios().get(mode)
@@ -384,6 +459,17 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             if choice:
                 self.show_photos(choice)
 
+    def photo_sides_updated(self, sides):
+        """切換「本期／前期」照片勾選：記住設定；若已勾選「自動開啟」且停在有該期照片的缺失上，立即開啟對應照片。"""
+        self.remember_setting('photo_sides', list(sides))
+        if not (self.card.photo_checks['auto'].isChecked() and 0 <= self.index < len(self.pairs)):
+            return
+        pair = self.pairs[self.index]
+        choice = self.card.photo_choice(pair)
+        if choice:
+            self.auto_opened = pair
+            self.show_photos(choice)
+
     def show_photos(self, which):
         """本期照片（編輯頁，可直接刪照片）、前期照片（檢視頁）、前後期照片比對（另開視窗並排）。"""
         if not 0 <= self.index < len(self.pairs):
@@ -405,17 +491,25 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             return
         compare = which == 'compare'
         sides = ('prior', 'current') if compare else (which,)
+        targets = []
         for side in sides:
             defect = pair.current if side == 'current' else pair.prior
-            # 比對時本期也用檢視頁（只看照片）；單看本期照片用編輯頁（可直接刪照片）
+            # 比對時兩側都用檢視頁（載入較快、保留文字與照片）；單看本期照片用編輯頁（可直接刪照片）
             url = defect.damage_url(edit=side == 'current' and not compare) if defect else ''
             if not url:
                 QMessageBox.information(self, '照片', '這筆沒有第二級缺失頁的連結（請重新掃描）。')
                 return
-            self.set_sites(**{side: True}, open_default=False)
-            open_photos(self.view if side == 'current' else self.prior_view, url, photos_only=compare)
+            targets.append((side, defect, url))
+        photos_only = bool(self.card.photo_checks.get('photos_only') and self.card.photo_checks['photos_only'].isChecked())
+        # 一次切換兩側容器版面，再同步派發兩邊頁面載入，減少前後期開啟延遲與畫面跳動
+        if compare:
+            self.set_sites(prior=True, current=True, open_default=False)
+        else:
+            self.set_sites(**{which: True}, open_default=False)
+        for side, defect, url in targets:
+            open_photos(self.view if side == 'current' else self.prior_view, url, photos_only=photos_only)
             self.log(f"開啟{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")
-        if compare:                                   # 只看照片：網站區縮到約 45%，工作區按鈕不被壓縮
+        if compare and self.site_window is None:      # 並排比對：網站區維持約 45%，工作區按鈕不被壓縮
             total = max(self.splitter.width(), 1000)
             sites = int(total * COMPARE_SHARE)
             self.splitter.setSizes([sites, total - sites])
@@ -472,6 +566,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         return data.get('values', data) if isinstance(data, dict) else {}
 
     def closeEvent(self, event):
+        if hasattr(self, 'cleanup_photo_previews'):
+            self.cleanup_photo_previews(clear_slots=False, all_bridges=True)
         if self.site_window is not None:
             self.site_window.closing = None
             self.site_window.close()
@@ -499,7 +595,7 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     window = MainWindow()
-    window.showMaximized()          # 依螢幕解析度放到最大，網站與工作區比例、網頁縮放隨之調整
+    window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）
     names = split_names(args.bridges)
     if names and args.at:
         when = QTime.fromString(args.at, 'H:mm')

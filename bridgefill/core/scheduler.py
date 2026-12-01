@@ -293,6 +293,7 @@ def load_list_bridges(local_path=None, google_client=None):
             bridges.append({
                 'sheet': sheet,
                 'township': display_township(sheet),
+                'serial': str(b.get('serial') or b.get('序號') or '').strip(),
                 'name': name,
                 'code': str(b.get('code') or '').strip(),
                 'spans': spans_val,
@@ -377,9 +378,12 @@ def load_list_bridges(local_path=None, google_client=None):
                     name=bname,
                     serial=_val(seri),
                 )
+                raw_serial = _val(seri)
+                serial_txt = str(int(raw_serial)) if isinstance(raw_serial, float) and raw_serial.is_integer() else str(raw_serial or '').strip()
                 sheet_entries.append({
                     'sheet': ws.title,
                     'township': display_township(ws.title),
+                    'serial': serial_txt,
                     'name': bname,
                     'code': bcode,
                     'spans': spans_val,
@@ -620,6 +624,7 @@ class WatchItem:
     stable_hits: int = 0
     scanned_at: datetime | None = None
     scanned_fingerprint: str = ''
+    retry_count: int = 0
     message: str = '等待本期上傳'
 
     @property
@@ -648,6 +653,7 @@ class WatchQueue:
     interval_minutes: int = 10
     stabilize_minutes: int = 5
     fast_poll_minutes: int = 2
+    max_retries: int = 3
     enabled: bool = False
     items: list[WatchItem] = field(default_factory=list)
     last_check: datetime | None = None
@@ -783,6 +789,7 @@ class WatchQueue:
 
     def mark_done(self, item, now=None, message='', fingerprint=''):
         item.status = STATUS_DONE
+        item.retry_count = 0
         item.scanned_at = now or datetime.now()
         if fingerprint:
             item.scanned_fingerprint = fingerprint
@@ -793,6 +800,28 @@ class WatchQueue:
     def mark_ambiguous(self, item, message):
         item.status = STATUS_AMBIGUOUS
         item.message = message
+
+    def mark_timeout(self, item, message):
+        """連線逾時／暫時性網路錯誤：未達重試上限時維持等待，於下輪自動重試，避免單次逾時就永久判失敗。"""
+        item.retry_count += 1
+        if item.retry_count <= self.max_retries:
+            item.status = STATUS_WAITING
+            item.message = f'連線逾時，下輪自動重試（{item.retry_count}/{self.max_retries}）：{message}'
+            return True
+        item.status = STATUS_FAILED
+        item.message = f'連續逾時 {self.max_retries} 次已暫停（可點重試）：{message}'
+        return False
+
+    def retry_failed(self):
+        """將已標記失敗的監看項目重新排回等待狀態（重試計數歸零），回傳重排座數。"""
+        count = 0
+        for item in self.items:
+            if item.status == STATUS_FAILED:
+                item.status = STATUS_WAITING
+                item.retry_count = 0
+                item.message = '已重新排入監看，等待重試'
+                count += 1
+        return count
 
     def mark_failed(self, item, message):
         item.status = STATUS_FAILED

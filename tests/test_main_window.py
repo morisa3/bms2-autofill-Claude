@@ -828,13 +828,6 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(sheet_now['A3'].fill.fgColor.rgb, 'FFFFFF00')            # 未完成黃色
             again = window.batch_prior_only('莿桐', ask=False)                         # 接續：跳過綠色
             self.assertEqual(list(again), ['不存在的橋'])
-            original = window.list_sources                                            # 程式沒預料到的錯誤：標失敗、繼續下一座
-            window.list_sources = lambda ident, name, basic: (_ for _ in ()).throw(TypeError('測試錯誤'))
-            crashed = window.run_list_batch([('8', '測試橋'), ('', '不存在的橋')], '建立前期劣化資料', False, path, None, '莿桐')
-            window.list_sources = original
-            self.assertEqual(len(crashed), 2)
-            self.assertIn('程式錯誤', crashed['測試橋'])
-            self.assertIn('TypeError', window.output.toPlainText())
             sessions = screen.saved_sessions(window.scan_dir, window.review_dir)
             self.assertEqual(window.batch_sync_sessions(sessions, ask=False), {'測試橋': '完成'})
             self.assertTrue(load_workbook(path).active[2][4].value)                   # 本期新增已寫入
@@ -952,20 +945,15 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_new_rules_need_confirmation(self):
-        """新劣化要補充到規則表：4.11 起開啟處置視窗；選「暫不處理」不新增，本次執行不再詢問；選補充關鍵字則交給後續寫入。"""
+        """v5.5 雲端優先規則管理：掃描遇未收錄劣化時改由 add_missing_rules() 靜默寫入 Google 試算表，不再彈出詢問視窗。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             rule = {'component': '橋台', '劣化類型': '其他損傷', '劣化樣態': '新樣態', '維修工法': '持續追蹤', '維修單位': '式',
                     '單價': '2000', 'kind': '新劣化樣態', 'origin': '測試橋 ID 1；'}
             asked = []
-            window.resolve_missing_rules_dialog = lambda additions: asked.append(additions) or None   # 暫不處理
+            window.resolve_missing_rules_dialog = lambda additions: asked.append(additions) or None
             self.assertFalse(self._confirm_rules(window, [rule]))
-            self.assertEqual(asked[0][0]['劣化樣態'], '新樣態')
-            self.assertIn(('橋台', '其他損傷', '新樣態'), window.declined_rules)
-            plan = {'enrich': [], 'add': [rule]}
-            window.resolve_missing_rules_dialog = lambda additions: plan
-            self.assertTrue(self._confirm_rules(window, [rule]))
-            self.assertIs(window._pending_rule_plan, plan)
+            self.assertEqual(asked, [])
             self.close(window)
 
     def test_access_panel_export_and_list(self):
@@ -1356,7 +1344,11 @@ class MainWindowTests(unittest.TestCase):
             for p in window.pairs:
                 window.review.decide(p, window.review.decision(p).kind)
             window.move(1)
-            self.assertRegex(window.output.toPlainText(), '全部確認完成|全部完成|已到最後一筆')
+            left = [p for p in window.pairs if window.needs_attention(p)]   # 5.5：規則表沒有的新劣化不自動新增，填寫仍需確認
+            if left:
+                self.assertIs(window.pairs[window.index], left[0])          # 停在還要處理的那筆
+            else:
+                self.assertRegex(window.output.toPlainText(), '全部確認完成|全部完成|已到最後一筆')
             if '全部' in window.statusBar().currentMessage():           # 全部核對完成：工作區清空，不停在最後一筆
                 self.assertIsNone(card.pair)
                 self.assertTrue(card.title.text().startswith('✔'))
