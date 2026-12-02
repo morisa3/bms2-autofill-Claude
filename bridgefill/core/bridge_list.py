@@ -24,7 +24,10 @@ from pathlib import Path
 
 
 # 欄位整理與版面拆在 list_fields／list_layout；這裡匯出原本的名稱，其他模組照舊用 bridge_list.X
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+
 from .list_fields import (
+    uninspected_lines, with_uninspected,
     take_problems, DONE_HEAD, CHECK_FILL, DONE_FILL, key, COLUMNS, TICKS, roc_year, described, member_lines,
     defect_lines, position_code, repair_text, reappeared, PIER_HEIGHT, HEIGHT_FORMAT, format_height, heights_value,
     height_placeholder, is_height_placeholder, same_value, compute_railing_to_bed, heights_differ, railing_height,
@@ -154,7 +157,7 @@ def open_book(path):
     if not path.is_file():
         raise ListError(f'找不到總表檔：{path}')
     try:
-        return load_workbook(path)
+        return load_workbook(path, rich_text=True)   # 保留儲存格內部分文字格式（例：漏檢紅色粗體）
     except Exception as error:     # 損毀或不是 xlsx
         raise ListError(f'無法開啟總表檔：{error}') from error
 
@@ -184,6 +187,17 @@ def serial_done(sheet, row, heads):
     col = heads.get(key('序號'))
     fill = sheet.cell(row, col).fill if col else None
     return bool(fill and fill.fill_type == 'solid' and str(fill.fgColor.rgb).upper().endswith(SERIAL_DONE[2:]))
+
+
+def rich_lines(text, red):
+    """多行文字中，含 red 內任一段的行改為紅色粗體（其他行維持一般格式）。"""
+    from openpyxl.cell.text import InlineFont
+    lines = str(text).split('\n')
+    parts = []
+    for n, line in enumerate(lines):
+        piece = line + ('\n' if n < len(lines) - 1 else '')
+        parts.append(TextBlock(InlineFont(b=True, color='FFFF0000'), piece) if any(r in line for r in red) else piece)
+    return CellRichText(parts)
 
 
 def write_row(workbook, sources, only=None):
@@ -234,8 +248,9 @@ def write_row(workbook, sources, only=None):
                 continue                                   # 總表已有實際前期淨高：不用佔位字樣覆蓋
             if cell.value not in (None, '') and not cur_is_ph and state is None:
                 continue                                   # 前期淨高：清單已有（非程式產生且非佔位）就不改
-        if str(cell.value or '') != str(value):
-            cell.value = number_or_text(value)
+        red = list(getattr(sources, 'uninspected', None) or []) if name == 'prior2' else []
+        if str(cell.value or '') != str(value) or (red and not isinstance(cell.value, CellRichText)):
+            cell.value = rich_lines(value, red) if red else number_or_text(value)
             if cell.has_style is False and col > 1:
                 cell._style = copy(sheet.cell(row, col - 1)._style)
         if name in ('height_prior', 'height_now'):

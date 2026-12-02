@@ -360,6 +360,25 @@ def joined_pattern(remark, component, rules):
     return ' '.join(x for x in (location, joined + tail) if x)
 
 
+def uninspected_lines(scan, year):
+    """前期掃描中的漏檢列 → ['A2引道路堤護欄未有檢測紀錄(114年)']（寫入前期觀測劣化 U=2，紅色粗體）。"""
+    from .locations import short_code
+    lines = []
+    for row in (scan or {}).get('rows', []) if isinstance(scan, dict) else []:
+        if isinstance(row, dict) and row.get('uninspected'):
+            code = short_code(row.get('component', ''), row.get('columns') or {})
+            line = f"{code}{row.get('component', '')}未有檢測紀錄" + (f'({year}年)' if year else '')
+            if line not in lines:
+                lines.append(line)
+    return lines
+
+
+def with_uninspected(text, extra):
+    """把漏檢文字接在前期觀測劣化 U=2 後面並重新編號（原本「無」時只留漏檢）。"""
+    lines = [re.sub(r'^\d+\.', '', line) for line in str(text or '').split('\n') if line.strip() and line.strip() != '無']
+    return numbered(lines + [line for line in extra if line not in lines])
+
+
 def prior_items(defects, prior_year, rules=()):
     """前期觀測劣化：前期缺失（已維修除外），套 Excel 規則修正敘述，標前期年份。"""
     return [(corrected(d, rules), prior_year) for d in defects if not repaired_mark(d)]
@@ -412,6 +431,7 @@ class Sources:
     new_bridge: bool = False             # 沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫 NEW_BRIDGE_TEXT
     special_note: str = ''               # 下橋路徑補充備註 → 同步寫入「其他檢測特殊情形」
     custom_values: dict = field(default_factory=dict)   # ⑤ 區塊二自訂欄位：{表頭名稱: 填寫值}
+    uninspected: list = field(default_factory=list)   # 前期漏檢列文字（寫入前期觀測劣化 U=2，紅色粗體）
     current_only: bool = False           # Google 總表：只寫本期資料與基本資料核對，不寫前期觀測劣化、前期淨高與維修紀錄
 
 
@@ -444,6 +464,8 @@ def build(sources):
         prior = {b: NEW_BRIDGE_TEXT for b in (1, 2, 3)} if sources.new_bridge else defect_lines(sources.prior_items)
         for bucket in (1, 2, 3):
             values[f'prior{bucket}'] = prior[bucket]
+        if sources.uninspected:
+            values['prior2'] = with_uninspected(values['prior2'], sources.uninspected)
     if sources.new_items is not None:
         new = defect_lines(sources.new_items)
         for bucket in (1, 2, 3):
