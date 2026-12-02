@@ -107,3 +107,12 @@ class ViewOnlyListTests(unittest.TestCase):
         row = result.rows[0]
         self.assertTrue(row.ok and row.mixed_good)
         self.assertEqual(bl.uninspected_lines(result.to_dict(), 114), ['A1引道路堤護欄有良好與劣化並存之檢測紀錄(114年)'])
+
+    def test_many_entries_not_skipped(self):
+        """每一列都要讀到（曾因用 id() 判斷同一列，lxml 物件位址重用而跳過第二筆：網站 2 筆只讀到 1 筆）。"""
+        from bridgefill.site.pages import parse_defect_list
+        head, *rows = self.HTML.split('<tr>')
+        body = ''.join('<tr>' + r.split('</tbody>')[0] for r in rows)
+        for n in (1, 5, 40):
+            html = '<html><body><table><tbody>' + body * n + '</tbody></table></body></html>'
+            self.assertEqual(len(parse_defect_list(html)), 2 * n)
