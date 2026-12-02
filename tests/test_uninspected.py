@@ -116,3 +116,35 @@ class ViewOnlyListTests(unittest.TestCase):
         for n in (1, 5, 40):
             html = '<html><body><table><tbody>' + body * n + '</tbody></table></body></html>'
             self.assertEqual(len(parse_defect_list(html)), 2 * n)
+
+
+class PhotoRecordEntryTests(unittest.TestCase):
+    """實際網頁（四湖N16 前期 2025-06-09 引道路堤護欄橋頭）：良好照片紀錄的按鈕是 inspect_photo/view、inspect_photo/list。"""
+
+    HTML = '''<html><body><table class="simple"><tbody><tr>
+      <td><div><span class="der_h">D:</span><span class="der_v">1</span><span class="der_h">E:</span><span class="der_v"></span>
+      <span class="der_h">R:</span><span class="der_v"></span><span class="der_h">U:</span><span class="der_v"></span>
+      <span class="der_h">劣化類型：</span><span class="der_i"></span></div>
+      <div><span class="der_h">建議維修工法ID：</span><span class="der_v"></span></div></td>
+      <td><a href="/bms3/inspect/inspect_photo/view/der_id,5699422/inspect_id,135182/component_form,approach_guard/component_id,30858/_popup,1/">檢視</a>
+      <a href="/bms3/inspect/inspect_photo/list/der_id,5699422/inspect_id,135182/component_form,approach_guard/component_id,30858/_popup,1/">編輯</a>
+      <a href="/bms3/inspect/der/delete/5699422/del_from,der_list/" onclick="return confirmDelete('')">刪除</a></td></tr>
+      <tr><td><div><span class="der_h">D:</span><span class="der_v">2</span><span class="der_h">E:</span><span class="der_v">1</span>
+      <span class="der_h">R:</span><span class="der_v">2</span><span class="der_h">U:</span><span class="der_v">2</span>
+      <span class="der_h">劣化類型：</span><span class="der_i">混凝土剝落、破碎、鋼筋外露、銹蝕</span></div>
+      <div><span class="der_h">建議維修工法ID：</span><span class="der_v">1892199</span></div></td>
+      <td><a href="inspect/damage/view_damage/der_id,5699438/inspect_id,135182/component_form,approach_guard/component_id,30858/_popup,1/">檢視</a>
+      <a href="inspect/damage/edit_damage/der_id,5699438/inspect_id,135182/component_form,approach_guard/component_id,30858/_popup,1/">編輯</a>
+      <a href="/bms3/inspect/der/delete/5699438/del_from,der_list/" onclick="return confirmDelete('')">刪除</a></td></tr>
+    </tbody></table></body></html>'''
+
+    def test_photo_record_counted(self):
+        from bridgefill.site.pages import DEFECT, GOOD, check_count, parse_defect_list
+        found = parse_defect_list(self.HTML)
+        self.assertEqual([(d.status, d.der_id) for d in found], [(GOOD, '5699422'), (DEFECT, '5699438')])
+        self.assertIn('inspect_photo/view', found[0].view_url)
+        self.assertEqual(found[0].edit_url, '')                          # 照片紀錄不是劣化表單
+        self.assertIn('edit_damage', found[1].edit_url)
+        self.assertFalse(any('delete' in (d.view_url + d.edit_url) for d in found))
+        main = ComponentRow('引道路堤護欄', 'approach_guard', {'引道路堤護欄位置': '橋頭'}, '2 1 2 2', DEFECT, 2, '', {})
+        self.assertTrue(check_count(main, found).ok)

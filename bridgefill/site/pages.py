@@ -281,7 +281,10 @@ def parse_defect_list(source):
     doc = tree(source)
     base = page_base(doc)
     found, seen = [], []
-    for link in doc.xpath('//a[contains(@href,"edit_damage/") or contains(@href,"view_damage/")]'):
+    # 良好（D=1）的照片紀錄按鈕連到 inspect_photo/view、inspect_photo/list，不是 view_damage／edit_damage，也要算一筆
+    # （四湖N16 前期 2025-06-09 引道路堤護欄橋頭：照片紀錄＋劣化共 2 筆）
+    for link in doc.xpath('//a[contains(@href,"edit_damage/") or contains(@href,"view_damage/")'
+                          ' or contains(@href,"inspect_photo/view/") or contains(@href,"inspect_photo/list/")]'):
         row = link.xpath('ancestor::tr[1]')[0]
         # 同一列（同時有檢視與編輯）只算一筆。不可用 id()：lxml 元素物件用完即釋放，下一列可能重用同一位址而被誤跳過；
         # 保留參考後 lxml 對同一節點會回傳同一物件，可用 is 比對
@@ -293,7 +296,10 @@ def parse_defect_list(source):
             nxt = h.getnext()                              # 值是緊接的下一個 span；空值時下一個可能已是另一個標籤
             values[text(h).rstrip(':：')] = '' if nxt is None or nxt.get('class') == 'der_h' else text(nxt)
         edit = row.xpath('.//a[contains(@href,"edit_damage/")]/@href')
-        view = row.xpath('.//a[contains(@href,"view_damage/")]/@href')
+        view = row.xpath('.//a[contains(@href,"view_damage/")]/@href') or \
+            row.xpath('.//a[contains(@href,"inspect_photo/view/")]/@href')
+        if not edit and not view:
+            view = row.xpath('.//a[contains(@href,"inspect_photo/list/")]/@href')
         href = (edit or view)[0]
         deru = ''.join(values.get(k, '_') or '_' for k in 'DERU')
         found.append(DefectSummary(deru, values.get('劣化類型', ''), values.get('建議維修工法ID', ''),
