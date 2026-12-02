@@ -1,0 +1,94 @@
+"""前期漏檢列（主頁該列沒有狀態、DERU 空白、「詳細資料」沒有筆數）：不算讀取失敗；
+總表前期觀測劣化 U=2 寫「A2引道路堤護欄未有檢測紀錄(114年)」紅色粗體（四湖N16 前期 2025-06-09）。"""
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.cell.rich_text import CellRichText
+
+from bridgefill.core import bridge_list as bl
+from bridgefill.site.pages import ComponentRow
+from bridgefill.site.scan import is_uninspected, validate_prior_scan
+
+
+def row(deru, count):
+    return ComponentRow('引道路堤護欄', 'approach_guard', {'引道路堤護欄位置': '橋尾', '護欄型式': '實心式'}, deru,
+                        '', count, 'https://bms2.iot.gov.tw/x', {})
+
+
+class UninspectedTests(unittest.TestCase):
+    def test_detect_row(self):
+        self.assertTrue(is_uninspected(row('', None)))
+        self.assertTrue(is_uninspected(row('_ _ _ _', None)))
+        self.assertFalse(is_uninspected(row('2 1 2 2', 2)))
+        self.assertFalse(is_uninspected(row('', 1)))          # 有筆數：照常讀取
+
+    def scan(self):
+        return {'header': {'橋梁名稱': '四湖N16', '檢測日期': '2025-06-09'}, 'rows': [
+            {'component': '引道路堤護欄', 'label': '引道路堤護欄位置：橋頭', 'columns': {'引道路堤護欄位置': '橋頭'},
+             'keys': {'inventory_id': '22489'}, 'ok': True, 'check': '', 'defects': []},
+            {'component': '引道路堤護欄', 'label': '引道路堤護欄位置：橋尾', 'columns': {'引道路堤護欄位置': '橋尾'},
+             'keys': {'inventory_id': '22489'}, 'ok': True, 'check': '未有檢測紀錄（漏檢），未開啟', 'defects': [],
+             'uninspected': True}]}
+
+    def test_validate_and_lines(self):
+        self.assertEqual(validate_prior_scan(self.scan(), '22489'), (True, ''))
+        self.assertEqual(bl.uninspected_lines(self.scan(), 114), ['A2引道路堤護欄未有檢測紀錄(114年)'])
+        self.assertEqual(bl.with_uninspected('無', ['A2引道路堤護欄未有檢測紀錄(114年)']), '1.A2引道路堤護欄未有檢測紀錄(114年)')
+        self.assertEqual(bl.with_uninspected('1.A1伸縮縫滲水(114年)', ['X']), '1.A1伸縮縫滲水(114年)\n2.X')
+
+    def test_written_red_bold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / '總表.xlsx'
+            wb = Workbook()
+            sheet = wb.active
+            sheet.title = '四湖'
+            sheet.append(['序號', '二代系統ID', '橋梁名稱', '前期觀測劣化\n(U=2)', '系統填寫完成'])
+            sheet.append([1, 22489, '四湖N16', None, None])
+            wb.save(path)
+            sources = bl.Sources('22489', {'橋梁名稱': '四湖N16'}, {}, [], None)
+            sources.uninspected = bl.uninspected_lines(self.scan(), 114)
+            book = bl.open_book(path)
+            bl.write_row(book, sources, '四湖')
+            bl.save_book(book, path)
+            cell = load_workbook(path, rich_text=True)['四湖']['D2']
+            self.assertIsInstance(cell.value, CellRichText)
+            self.assertEqual(str(cell.value), '1.A2引道路堤護欄未有檢測紀錄(114年)')
+            block = cell.value[0]
+            self.assertTrue(block.font.b)
+            self.assertEqual(str(block.font.color.rgb), 'FFFF0000')
+            self.assertEqual(bl.generated_state(cell), 'same')              # 程式產生、未人工修改
+            again = bl.open_book(path)                                     # 再同步：維持紅字，不當成人工修改
+            bl.write_row(again, sources, '四湖')
+            self.assertIsInstance(again['四湖']['D2'].value, CellRichText)
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class ViewOnlyListTests(unittest.TestCase):
+    """前期第一級列表只有「檢視」按鈕、第一筆是 D=1 的良好紀錄（四湖N16 前期 2025-06-09 引道路堤護欄橋頭）。"""
+
+    HTML = '''<html><body><table class="simple"><tbody>
+    <tr><td><div><span class="der_h">D:</span><span class="der_v">1</span>
+      <span class="der_h">E:</span><span class="der_v"></span><span class="der_h">R:</span><span class="der_v"></span>
+      <span class="der_h">U:</span><span class="der_v"></span><span class="der_h">劣化類型：</span><span class="der_i"></span></div>
+      <div><span class="der_h">建議維修工法ID：</span><span class="der_v"></span></div></td>
+      <td><a href="/bms3/inspect/damage/view_damage/der_id,111/inspect_id,9/component_form,approach_guard/component_id,1/_popup,1/">檢視</a></td></tr>
+    <tr><td><div><span class="der_h">D:</span><span class="der_v">2</span>
+      <span class="der_h">E:</span><span class="der_v">1</span><span class="der_h">R:</span><span class="der_v">2</span>
+      <span class="der_h">U:</span><span class="der_v">2</span><span class="der_h">劣化類型：</span><span class="der_i">混凝土剝落、破碎、鋼筋外露、銹蝕</span></div>
+      <div><span class="der_h">建議維修工法ID：</span><span class="der_v">1892199</span></div></td>
+      <td><a href="/bms3/inspect/damage/view_damage/der_id,222/inspect_id,9/component_form,approach_guard/component_id,1/_popup,1/">檢視</a></td></tr>
+    </tbody></table></body></html>'''
+
+    def test_both_entries_read(self):
+        from bridgefill.site.pages import DEFECT, GOOD, check_count, parse_defect_list
+        found = parse_defect_list(self.HTML)
+        self.assertEqual([(d.deru, d.status, d.der_id, d.method_id) for d in found],
+                         [('1___', GOOD, '111', ''), ('2122', DEFECT, '222', '1892199')])
+        self.assertTrue(all(d.view_url and not d.edit_url for d in found))
+        main = ComponentRow('引道路堤護欄', 'approach_guard', {'引道路堤護欄位置': '橋頭'}, '2 1 2 2', DEFECT, 2, '', {})
+        self.assertTrue(check_count(main, found).ok)                      # 網站 2 筆，讀到 2 筆

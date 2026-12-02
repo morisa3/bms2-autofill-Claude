@@ -275,17 +275,28 @@ class DefectSummary:
 
 
 def parse_defect_list(source):
+    """第一級「此構件檢測資料」：每一筆（一列）讀 D／E／R／U、劣化類型、建議維修工法ID 與檢視／編輯連結。
+    以「有編輯或檢視連結的那一列」認列每一筆：前期（已結案）列表有時只有「檢視」沒有「編輯」，
+    只認編輯連結會少讀（例：四湖N16 前期 2025-06-09 引道路堤護欄橋頭，網站 2 筆只讀到 1 筆）。"""
     doc = tree(source)
     base = page_base(doc)
-    found = []
-    for edit in doc.xpath('//a[contains(@href,"edit_damage/")]'):
-        row = edit.xpath('ancestor::tr[1]')[0]
-        values = {text(h).rstrip(':：'): text(h.getnext()) for h in row.xpath('.//span[@class="der_h"]')}
+    found, seen = [], set()
+    for link in doc.xpath('//a[contains(@href,"edit_damage/") or contains(@href,"view_damage/")]'):
+        row = link.xpath('ancestor::tr[1]')[0]
+        if id(row) in seen:
+            continue
+        seen.add(id(row))
+        values = {}
+        for h in row.xpath('.//span[@class="der_h"]'):
+            nxt = h.getnext()                              # 值是緊接的下一個 span；空值時下一個可能已是另一個標籤
+            values[text(h).rstrip(':：')] = '' if nxt is None or nxt.get('class') == 'der_h' else text(nxt)
+        edit = row.xpath('.//a[contains(@href,"edit_damage/")]/@href')
         view = row.xpath('.//a[contains(@href,"view_damage/")]/@href')
+        href = (edit or view)[0]
         deru = ''.join(values.get(k, '_') or '_' for k in 'DERU')
         found.append(DefectSummary(deru, values.get('劣化類型', ''), values.get('建議維修工法ID', ''),
-                                   url_params(edit.get('href')).get('der_id', ''),
-                                   resolve(view[0], base) if view else '', resolve(edit.get('href'), base),
+                                   url_params(href).get('der_id', ''),
+                                   resolve(view[0], base) if view else '', resolve(edit[0], base) if edit else '',
                                    any(text(a) == '已維修' for a in row.xpath('.//a'))))
     return found
 

@@ -57,6 +57,7 @@ class RowResult:
     check: str = ''
     ok: bool = True
     detail_url: str = ''                            # 詳細資料連結（良好／無法檢測照片處理用）
+    uninspected: bool = False                       # 漏檢：主頁該列沒有狀態、DERU 空白、「詳細資料」沒有筆數
 
 
 @dataclass
@@ -75,6 +76,11 @@ class ScanResult:
     def to_dict(self):
         return {'header': self.header, 'summary': self.summary, 'problems': self.problems,
                 'rows': [asdict(r) for r in self.rows]}
+
+
+def is_uninspected(row):
+    """漏檢列：主頁該列沒有狀態圖示、DERU 空白，「詳細資料」也沒有筆數（例：四湖N16 前期 2025-06-09 引道路堤護欄橋尾）。"""
+    return not re.sub(r'[\s_＿]', '', str(row.deru or '')) and row.count is None
 
 
 def needs_detail(row):
@@ -103,6 +109,10 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
             item.ok = False
             item.check = '；'.join(m for m in (item.check, message) if m)
 
+        if is_uninspected(row):                      # 漏檢列（網站上這一列沒有檢測紀錄）：不是讀取失敗，記下來寫入總表
+            item.uninspected = True
+            item.check = '未有檢測紀錄（漏檢），未開啟'
+            continue
         if not needs_detail(row):
             item.check = item.check or f'{row.status}，未開啟'
             continue
@@ -193,7 +203,7 @@ def validate_prior_scan(data, expected_inventory_id=''):
         if r.get('ok') is False:
             chk = str(r.get('check') or '')
             if any(tok in chk for tok in TRANSIENT_SCAN_ERRORS):
-                failed_reads.append(f"{r.get('component', '')}{r.get('label', '')}")
+                failed_reads.append(f"{r.get('component', '')}{r.get('label', '')}：{chk}")
         for d in (r.get('defects') or []):
             if isinstance(d, dict) and d.get('status') == DEFECT and not (d.get('fields') or {}):
                 empty_defect_fields += 1

@@ -955,6 +955,7 @@ class BridgeListMixin:
                 bridge_list.heights_value(head.get('檢測員意見')), bridge_list.railing_height(current_scan),
                 photos, self.session_done())
             sources.access_path, sources.access_aux = self.access_texts()
+            sources.uninspected = bridge_list.uninspected_lines(getattr(self, 'prior_scan', None), prior_year)
             sources.special_note = self.access_note.text().strip() if hasattr(self, 'access_note') else ''
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}
             sources.current_only = is_cloud
