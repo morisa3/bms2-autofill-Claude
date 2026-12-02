@@ -280,12 +280,14 @@ def parse_defect_list(source):
     只認編輯連結會少讀（例：四湖N16 前期 2025-06-09 引道路堤護欄橋頭，網站 2 筆只讀到 1 筆）。"""
     doc = tree(source)
     base = page_base(doc)
-    found, seen = [], set()
+    found, seen = [], []
     for link in doc.xpath('//a[contains(@href,"edit_damage/") or contains(@href,"view_damage/")]'):
         row = link.xpath('ancestor::tr[1]')[0]
-        if id(row) in seen:
+        # 同一列（同時有檢視與編輯）只算一筆。不可用 id()：lxml 元素物件用完即釋放，下一列可能重用同一位址而被誤跳過；
+        # 保留參考後 lxml 對同一節點會回傳同一物件，可用 is 比對
+        if any(row is r for r in seen):
             continue
-        seen.add(id(row))
+        seen.append(row)
         values = {}
         for h in row.xpath('.//span[@class="der_h"]'):
             nxt = h.getnext()                              # 值是緊接的下一個 span；空值時下一個可能已是另一個標籤

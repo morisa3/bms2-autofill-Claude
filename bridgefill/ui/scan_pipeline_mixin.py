@@ -458,9 +458,27 @@ class ScanPipelineMixin:
                 scan['header'][key] = value                       # 歷史紀錄的管理機關：存放到正確的縣市資料夾
         ok, reason = validate_prior_scan(scan, expected_inventory_id=getattr(record, 'inventory_id', ''))
         if not ok:
-            raise FetchError(f'前期 {record.date} 掃描不完整（{reason}），未存入快取且未寫入總表，請重新掃描')
+            saved = self.dump_failed_pages(scan, bridge, record.date)
+            raise FetchError(f'前期 {record.date} 掃描不完整（{reason}），未存入快取且未寫入總表，請重新掃描'
+                             + (f'；網頁已存供診斷：{saved}' if saved else ''))
         self.save_json(scan['header'], '前期', scan)
         return scan, f"前期 {record.date} 建檔完成（缺失 {sum(len(r.get('defects', [])) for r in scan.get('rows', []))} 筆）"
+
+    def dump_failed_pages(self, scan, bridge, date):
+        """掃描不完整時，把讀取失敗那幾列的第一級網頁原始碼存到 user_data\\log\\（供診斷網頁結構；只存檔，不送出任何資料）。"""
+        from ..core.local_files import LOG_DIR
+        pages = getattr(getattr(self, 'fetcher', None), 'pages', {}) or {}
+        urls = [r.get('detail_url') for r in scan.get('rows', []) if isinstance(r, dict) and r.get('ok') is False]
+        saved = []
+        try:
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+            for n, url in enumerate(u for u in urls if u in pages):
+                path = LOG_DIR / self.safe_name(f'診斷-{date}-{bridge}-第一級-{n + 1}.html')
+                path.write_text(f'<!-- {url} -->\n' + str(pages[url][1]), encoding='utf-8')
+                saved.append(path.name)
+        except OSError:
+            return ''
+        return '、'.join(saved)
 
     def this_year(self):
         return str(datetime.now().year)
