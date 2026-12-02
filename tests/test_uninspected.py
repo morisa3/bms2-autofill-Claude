@@ -92,3 +92,18 @@ class ViewOnlyListTests(unittest.TestCase):
         self.assertTrue(all(d.view_url and not d.edit_url for d in found))
         main = ComponentRow('引道路堤護欄', 'approach_guard', {'引道路堤護欄位置': '橋頭'}, '2 1 2 2', DEFECT, 2, '', {})
         self.assertTrue(check_count(main, found).ok)                      # 網站 2 筆，讀到 2 筆
+
+    def test_mixed_good_and_defect_flagged(self):
+        """同一構件良好與劣化並存：劣化為正式紀錄，前期 U=2 提醒「A1引道路堤護欄有良好與劣化並存之檢測紀錄(114年)」。"""
+        from unittest import mock
+        from bridgefill.site import scan as scan_mod
+        from bridgefill.site.pages import DEFECT, InspectionPage
+        main = ComponentRow('引道路堤護欄', 'approach_guard', {'引道路堤護欄位置': '橋頭'}, '2 1 2 2', DEFECT, 2,
+                            'https://bms2.iot.gov.tw/bms3/inspect/inspect/der_list/component_form,approach_guard/'
+                            'component_id,1/inspect_id,9/inventory_id,22489/from,result/view,/', {})
+        page = InspectionPage({'橋梁名稱': '四湖N16', '檢測日期': '2025-06-09'}, [main])
+        with mock.patch.object(scan_mod, 'parse_inspection', return_value=page):
+            result = scan_mod.scan_inspection('', lambda url: self.HTML, read_forms=False, mode='view')
+        row = result.rows[0]
+        self.assertTrue(row.ok and row.mixed_good)
+        self.assertEqual(bl.uninspected_lines(result.to_dict(), 114), ['A1引道路堤護欄有良好與劣化並存之檢測紀錄(114年)'])
