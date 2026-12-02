@@ -361,15 +361,20 @@ def joined_pattern(remark, component, rules):
 
 
 def uninspected_lines(scan, year):
-    """前期掃描中的漏檢列 → ['A2引道路堤護欄未有檢測紀錄(114年)']（寫入前期觀測劣化 U=2，紅色粗體）。"""
+    """前期掃描中要提醒的構件列 → 寫入前期觀測劣化 U=2（紅色粗體）：
+    漏檢列 → 'A2引道路堤護欄未有檢測紀錄(114年)'；
+    同一構件良好（D=1）與劣化紀錄並存 → 'A1引道路堤護欄有良好與劣化並存之檢測紀錄(114年)'（劣化為正式紀錄，良好那筆應刪除）。"""
     from .locations import short_code
     lines = []
     for row in (scan or {}).get('rows', []) if isinstance(scan, dict) else []:
-        if isinstance(row, dict) and row.get('uninspected'):
-            code = short_code(row.get('component', ''), row.get('columns') or {})
-            line = f"{code}{row.get('component', '')}未有檢測紀錄" + (f'({year}年)' if year else '')
-            if line not in lines:
-                lines.append(line)
+        if not isinstance(row, dict):
+            continue
+        for flag, words in (('uninspected', '未有檢測紀錄'), ('mixed_good', '有良好與劣化並存之檢測紀錄')):
+            if row.get(flag):
+                code = short_code(row.get('component', ''), row.get('columns') or {})
+                line = f"{code}{row.get('component', '')}{words}" + (f'({year}年)' if year else '')
+                if line not in lines:
+                    lines.append(line)
     return lines
 
 
@@ -431,7 +436,7 @@ class Sources:
     new_bridge: bool = False             # 沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫 NEW_BRIDGE_TEXT
     special_note: str = ''               # 下橋路徑補充備註 → 同步寫入「其他檢測特殊情形」
     custom_values: dict = field(default_factory=dict)   # ⑤ 區塊二自訂欄位：{表頭名稱: 填寫值}
-    uninspected: list = field(default_factory=list)   # 前期漏檢列文字（寫入前期觀測劣化 U=2，紅色粗體）
+    uninspected: list = field(default_factory=list)   # 前期漏檢、良好與劣化並存的提醒文字（寫入前期觀測劣化 U=2，紅色粗體）
     current_only: bool = False           # Google 總表：只寫本期資料與基本資料核對，不寫前期觀測劣化、前期淨高與維修紀錄
 
 

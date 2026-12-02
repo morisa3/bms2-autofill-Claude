@@ -209,7 +209,7 @@ class ListBatchMixin:
             bridge_list.heights_value(header.get('檢測員意見')), '', bridge_list.railing_height(prior_scan))
         sources.uninspected = bridge_list.uninspected_lines(prior_scan, prior_year)
         for line in sources.uninspected:
-            self.log(f'橋梁總表：{name} 前期漏檢：{line}（寫入前期觀測劣化 U=2，紅色粗體）')
+            self.log(f'橋梁總表：{name} 前期提醒：{line}（寫入前期觀測劣化 U=2，紅色粗體）')
         self.add_report_data(sources, name, prior_year)
         sources.photos_done = self.photos_uploaded(inventory, basic, f'{self.this_year()}-01-01', header.get('管理機關', ''))
         sources.deck = self.read_deck(inventory, name)

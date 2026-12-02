@@ -58,6 +58,7 @@ class RowResult:
     ok: bool = True
     detail_url: str = ''                            # 詳細資料連結（良好／無法檢測照片處理用）
     uninspected: bool = False                       # 漏檢：主頁該列沒有狀態、DERU 空白、「詳細資料」沒有筆數
+    mixed_good: bool = False                        # 同一構件同時有良好（D=1）與劣化紀錄：劣化為正式紀錄，良好那筆應刪除
 
 
 @dataclass
@@ -131,6 +132,8 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
         counted = check_count(row, defects)
         if not counted.ok:
             fail(counted.message)
+        if any(d.status == GOOD for d in defects) and any(d.status == DEFECT for d in defects):
+            item.mixed_good = True                       # 良好與劣化並存：以劣化為正式紀錄，提醒刪除良好那筆（程式不刪）
         for summary in defects:
             record = {'deru': summary.deru, 'status': summary.status, 'deterioration': summary.deterioration,
                       'method_id': summary.method_id, 'der_id': summary.der_id, 'repaired': summary.repaired,
