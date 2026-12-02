@@ -106,9 +106,21 @@ def main():
         return run([a for a in sys.argv[1:] if a != '--self-test'])
     except SystemExit:
         raise
+    except ModuleNotFoundError as error:         # 原始碼版：Python 環境沒有裝好套件（多半是第一次安裝失敗或 Python 版本不對）
+        show_error(traceback.format_exc() + missing_package_help(error))
+        return 1
     except BaseException:
         show_error(traceback.format_exc())
         return 1
+
+
+def missing_package_help(error):
+    version = '.'.join(map(str, sys.version_info[:3]))
+    return (f'\n\n【原始碼版缺少套件 {error.name}】目前使用的 Python 是 {version}（{sys.executable}）。\n'
+            '請改雙擊「填報助手.bat」，畫面會顯示套件安裝的錯誤訊息。\n'
+            '常見原因：Python 不是 3.12（例如 3.13／3.14 沒有對應的套件版本），或第一次安裝時網路中斷。\n'
+            '處理方式：安裝 Python 3.12（勾選 Add to PATH）→ 刪除程式資料夾內的「.venv」資料夾 → 再雙擊「填報助手.bat」重新建立。\n'
+            '不想安裝 Python 的話，請改用封裝好的 exe。')
 
 
 if __name__ == '__main__':
