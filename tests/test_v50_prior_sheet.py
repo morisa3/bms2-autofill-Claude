@@ -178,13 +178,14 @@ class PriorSheetV5Tests(unittest.TestCase):
             self.assertEqual(plan.zones[0].title, '')
             groups = plan.zones[0].groups
             self.assertEqual([g.key for g in groups], ['upper', 'lower'])
+            # v5.6：伸縮縫僅漏水／滲水歸下構，所有構件維持原本標準表格版型不合併「無法檢測（E=0）」
             self.assertEqual(
                 [b.display_name for b in groups[0].blocks],
-                ['引道路堤', '引道路堤護欄', '橋護欄', '引道路堤保護措施', '河道', '護床工', '伸縮縫', '其他'],
+                ['引道路堤', '引道路堤護欄', '引道路堤保護措施', '橋護欄', '河道', '護床工', '其他'],
             )
             self.assertEqual(
                 [b.display_name for b in groups[1].blocks],
-                ['橋台基礎', '橋台', '支承／支承墊／阻尼裝置', '橋面板'],
+                ['橋台基礎', '橋台', '支承／支承墊／阻尼裝置', '橋面板', '伸縮縫'],
             )
 
     def test_multi_span_split_order_and_special_arch_in_upper(self):
@@ -193,31 +194,42 @@ class PriorSheetV5Tests(unittest.TestCase):
         self.assertTrue(is_multi)
         self.assertEqual(count, 3)
 
-        # 分跨模式：橋頭側 → 橋尾側 → 整體構件 → 第 1 跨 → 第 2 跨 → 第 3 跨
+        # v5.6 分跨模式：一、上構部分（橋頭側 → 橋尾側 → 整體構件 → 第2跨特殊橋上構）→ 二、下構部分（橋頭側 → 第1~3跨 → 橋尾側）
         plan = build_prior_plan(scan, mode='span')
-        self.assertEqual(
-            [z.title for z in plan.zones],
-            ['橋頭側', '橋尾側', '整體構件（無法歸類）', '第 1 跨', '第 2 跨', '第 3 跨'],
-        )
-        # 橋頭側：上構（引道路堤護欄、伸縮縫）→ 下構（橋台基礎、橋台）
-        head = plan.zones[0]
-        self.assertEqual([g.key for g in head.groups], ['upper', 'lower'])
-        self.assertEqual([b.display_name for b in head.groups[0].blocks], ['引道路堤護欄', '伸縮縫'])
-        self.assertEqual([b.display_name for b in head.groups[1].blocks], ['橋台基礎', '橋台'])
+        self.assertEqual([z.title for z in plan.zones], ['一、上構部分', '二、下構部分'])
 
-        # 整體構件：河道 → 護床工 → 橋梁排水設施 → 橋護欄 → 其他（依上構順序）
-        overall = plan.zones[2]
+        upper_zone, lower_zone = plan.zones[0], plan.zones[1]
         self.assertEqual(
-            [b.display_name for b in overall.groups[0].blocks],
-            ['橋護欄', '河道', '護床工', '橋梁排水設施', '其他'],
+            [g.key for g in upper_zone.groups],
+            ['upper_head', 'upper_tail', 'upper_overall', 'upper_span_2'],
         )
+        self.assertEqual([b.display_name for b in upper_zone.groups[0].blocks], ['引道路堤護欄', '伸縮縫'])
+        self.assertEqual([b.display_name for b in upper_zone.groups[1].blocks], ['伸縮縫'])
+        self.assertEqual(
+            [b.display_name for b in upper_zone.groups[2].blocks],
+            ['橋梁排水設施', '橋護欄', '河道', '護床工', '其他'],
+        )
+        # 第 2 跨上構：伸縮縫為純漏水已歸下構，僅留特殊拱橋構件（立柱 → 拱肋 → 橫桿）
+        self.assertEqual([b.display_name for b in upper_zone.groups[3].blocks], ['立柱', '拱肋', '橫桿'])
 
-        # 第 2 跨：一般上構（伸縮縫）→ 1.1 特殊橋構件（立柱 → 拱肋 → 橫桿）→ 下構（橋墩基礎 → 主梁）
-        span2 = plan.zones[4]
-        self.assertEqual([g.key for g in span2.groups], ['upper', 'upper_special', 'lower'])
-        self.assertEqual([b.display_name for b in span2.groups[0].blocks], ['伸縮縫'])
-        self.assertEqual([b.display_name for b in span2.groups[1].blocks], ['立柱', '拱肋', '橫桿'])
-        self.assertEqual([b.display_name for b in span2.groups[2].blocks], ['橋墩基礎', '主梁'])
+        self.assertEqual(
+            [g.key for g in lower_zone.groups],
+            ['lower_head', 'lower_span_1', 'lower_span_2', 'lower_span_3', 'lower_tail'],
+        )
+        # 橋頭側下構：橋台基礎 → 橋台（維持原版型與指定順序，不合併為無法檢測）
+        self.assertEqual([b.display_name for b in lower_zone.groups[0].blocks], ['橋台基礎', '橋台'])
+        # 第 1 跨下構：主梁 → 伸縮縫（漏水） → 墩柱與帽梁
+        self.assertEqual(
+            [b.display_name for b in lower_zone.groups[1].blocks],
+            ['主梁', '伸縮縫', '墩柱與帽梁'],
+        )
+        # 第 2 跨下構：主梁 → 橋墩基礎 → 伸縮縫（漏水）
+        self.assertEqual(
+            [b.display_name for b in lower_zone.groups[2].blocks],
+            ['主梁', '橋墩基礎', '伸縮縫'],
+        )
+        # 橋尾側下構：橋台
+        self.assertEqual([b.display_name for b in lower_zone.groups[4].blocks], ['橋台'])
 
         # 不分跨模式：單一區段，含 1.1 特殊橋構件放上構
         flat_plan = build_prior_plan(scan, mode='flat')
@@ -239,7 +251,7 @@ class PriorSheetV5Tests(unittest.TestCase):
         }
         plan = build_prior_plan(scan, mode='flat')
         groups = {g.key: [b.display_name for b in g.blocks] for g in plan.zones[0].groups}
-        self.assertEqual(groups['upper_special'], ['鋼纜錨碇裝置(橋塔端)', '鋼纜(吊索)-斜張鋼纜', '斜撐'])
+        self.assertEqual(groups['upper_special'], ['斜撐', '鋼纜錨碇裝置(橋塔端)', '鋼纜(吊索)-斜張鋼纜'])
         self.assertEqual(groups['lower'], ['端牆', '頂板', '底板'])
 
     def test_export_docx_and_pdf_exclude_inspector_and_support_options(self):
@@ -259,11 +271,14 @@ class PriorSheetV5Tests(unittest.TestCase):
             self.assertNotIn('檢測開始照片', all_text)
             self.assertNotIn('檢測結束照片', all_text)
             # 確認包含多跨區段與現場核對欄
+            self.assertIn('一、上構部分', all_text)
+            self.assertIn('二、下構部分', all_text)
             self.assertIn('橋頭側', all_text)
             self.assertIn('橋尾側', all_text)
-            self.assertIn('整體構件（無法歸類）', all_text)
+            self.assertIn('整體構件', all_text)
             self.assertIn('第 2 跨', all_text)
-            self.assertIn('1.1 特殊橋構件', all_text)
+            self.assertNotIn('無法檢測（E=0）', all_text)
+            self.assertIn('橋墩基礎', all_text)
             self.assertIn('現場核對', all_text)
             # 確認純黑白無底色（零 w:shd 陰影元素）
             from docx.oxml.ns import qn

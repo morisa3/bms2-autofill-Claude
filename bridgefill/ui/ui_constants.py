@@ -72,9 +72,15 @@ FILL_SHORT_FIELD = {
 def format_fill_changes(item):
     """將 FillItem.changes 轉為人性化逐行純文字與色標 HTML（一欄一行：灰字原值 ➜ 粗藍新值）。"""
     from html import escape
+    from . import theme as _theme
+    t = _theme.tokens()
+    tag_fg = _theme.adapt_fg('#334155')
+    old_fg = t['text_muted']
+    arr_fg = t['accent']
+    new_fg = t['accent_fg']
     changes = getattr(item, 'changes', None) or {}
     if not changes:
-        return '—', '<span style="color:#888;">（無變更）</span>'
+        return '—', f'<span style="color:{old_fg};">（無變更）</span>'
     plain_lines, html_lines = [], []
     # 合併 D/E/R/U 變更為單行「【DERU】」，避免四行佔空間
     deru_keys = [k for k in ('d', 'e', 'r', 'u') if k in changes]
@@ -83,10 +89,10 @@ def format_fill_changes(item):
         new_d = ''.join(str(item.target.get(k, '') or '_') for k in ('d', 'e', 'r', 'u'))
         plain_lines.append(f'【DERU】{old_d} ➜ {new_d}')
         html_lines.append(
-            f'<div style="margin:1px 0;"><b style="color:#334155;">【DERU】</b>'
-            f'<span style="color:#6b7280;">{escape(old_d)}</span>'
-            f' <span style="color:#0067c0; font-weight:bold;">➜</span> '
-            f'<b style="color:#00549e;">{escape(new_d)}</b></div>'
+            f'<div style="margin:1px 0;"><b style="color:{tag_fg};">【DERU】</b>'
+            f'<span style="color:{old_fg};">{escape(old_d)}</span>'
+            f' <span style="color:{arr_fg}; font-weight:bold;">➜</span> '
+            f'<b style="color:{new_fg};">{escape(new_d)}</b></div>'
         )
     for k, (old, new) in changes.items():
         if k in ('d', 'e', 'r', 'u'):
@@ -95,13 +101,13 @@ def format_fill_changes(item):
         old_s, new_s = (old or '（空）'), (new or '（空）')
         only_fmt = bool(old and new and re.sub(r'[\s。．.（）()＊×]', '', old) == re.sub(r'[\s。．.（）()＊×]', '', new))
         suffix_plain = '（格式整理）' if only_fmt else ''
-        suffix_html = ' <span style="color:#7c8594; font-size:8.5pt;">(格式整理)</span>' if only_fmt else ''
+        suffix_html = f' <span style="color:{old_fg}; font-size:8.5pt;">(格式整理)</span>' if only_fmt else ''
         plain_lines.append(f'【{tag}】{old_s} ➜ {new_s}{suffix_plain}')
         html_lines.append(
-            f'<div style="margin:1px 0;"><b style="color:#334155;">【{escape(tag)}】</b>'
-            f'<span style="color:#6b7280;">{escape(old_s)}</span>'
-            f' <span style="color:#0067c0; font-weight:bold;">➜</span> '
-            f'<b style="color:#00549e;">{escape(new_s)}</b>{suffix_html}</div>'
+            f'<div style="margin:1px 0;"><b style="color:{tag_fg};">【{escape(tag)}】</b>'
+            f'<span style="color:{old_fg};">{escape(old_s)}</span>'
+            f' <span style="color:{arr_fg}; font-weight:bold;">➜</span> '
+            f'<b style="color:{new_fg};">{escape(new_s)}</b>{suffix_html}</div>'
         )
     return '\n'.join(plain_lines), ''.join(html_lines)
 

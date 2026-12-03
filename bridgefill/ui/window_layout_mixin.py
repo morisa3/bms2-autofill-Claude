@@ -118,6 +118,8 @@ class WindowLayoutMixin:
         settings_menu.addSeparator()
         self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
         self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
+        settings_menu.addSeparator()
+        self.menu_actions['theme_toggle'] = settings_menu.addAction('切換日間／夜間模式', self.toggle_theme_mode)
         self.photo_titles_path = (Path(supervisor_path).parent if supervisor_path else RULES_DIR) / 'photo_titles.json'
         load_custom(self.photo_titles_path)                  # 各縣市政府自訂的六張照片標題（設定入口在 ④ 基本照片頁）
         self.init_custom_schema(Path(supervisor_path).parent if supervisor_path else RULES_DIR)
@@ -165,11 +167,16 @@ class WindowLayoutMixin:
         help_btn.setToolTip('查看 30 秒作業流程圖與顏色意義速查表')
         help_btn.clicked.connect(self.show_quick_guide)
         self.buttons['help'] = help_btn
+        theme_btn = QPushButton('🌙 夜間')
+        theme_btn.setToolTip('即時切換日間模式／夜間模式（自動記住偏好，並徹底隔絕 Windows 深色模式文字異常）')
+        theme_btn.clicked.connect(self.toggle_theme_mode)
+        self.buttons['theme'] = theme_btn
         bar.addWidget(more)
+        bar.addWidget(theme_btn)
         bar.addWidget(help_btn)
         self.summary = QLabel('登入網站後，輸入橋名按「開始」：程式自動查詢、找出本期與前期、掃描並配對。目前全程唯讀，不修改網站。')
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet('background:#eef4fb; padding:6px; border-radius:6px;')
+        self.summary.setObjectName('SummaryBar')
         return bar
 
     def _build_check_tab(self, rules_path, supervisor_path):
@@ -468,7 +475,9 @@ class WindowLayoutMixin:
         opinion = QWidget()
         box = QVBoxLayout(opinion)
         box.setSpacing(6)
-        row = theme.FlowLayout(hspacing=6, vspacing=4)     # 自動換行：窄螢幕不撐寬工作區（兩個網站時網站區才夠寬）
+        row_host = QWidget()
+        row_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        row = theme.FlowLayout(row_host, hspacing=6, vspacing=4)   # 自動換行：窄螢幕不撐寬工作區（並排網站時網站區才夠寬）
         self.opinion_style_combo = QComboBox()
         self.opinion_style_combo.addItem('詳細版（含位置）', STYLE_DETAILED)
         self.opinion_style_combo.addItem('精簡版（跨構件合併、E≧3獨立判斷）', STYLE_COMPACT)
@@ -589,7 +598,7 @@ class WindowLayoutMixin:
         parts.addWidget(left_box)
         parts.addWidget(right)
         parts.setSizes([310, 560])
-        box.addLayout(row)
+        box.addWidget(row_host)
         box.addLayout(status_row)
         box.addWidget(self.build_basic_box())
         box.addWidget(parts, 1)

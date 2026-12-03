@@ -320,6 +320,7 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
                 except Exception as error:
                     problems.append(f'主梁明細讀取失敗（{span.code}）：{error}')
             span_rows.append({'code': span.code, 'length': str(span.length or ''),
+                              'net_width': str(span.net_width or ''),
                               'full_width': str(span.full_width or ''), 'girders': girders})
         structures.append({'extended_id': ext, 'spans': span_rows})
     table_count = sum(len(s['spans']) for s in structures)
@@ -334,16 +335,17 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
 
 def deck_thickness(inventory_id, fetch, call):
     """橋面板厚（橋梁總表用）：構件／擴建列表 → 各結構的橋孔資料表 → 各孔「橋面板(n)」明細的橋面板厚度。
-    只讀取（網站列表函式）。回傳 {'value': 公尺（兩位小數，各孔不同時取最多孔的值）, 'spans': {孔: 公尺}, 'problems': []}。"""
+    只讀取（網站列表函式）。回傳 {'value': 公尺（兩位小數，各孔不同時取最多孔的值）, 'spans': {孔: 公尺}, 'problems': [],
+    'structures': [{'extended_id', 'spans': [{code, length, net_width, full_width}]}]}（橋孔資料表各孔跨距與全寬，前期資料分跨用）。"""
     from collections import Counter
     from decimal import Decimal
-    problems, spans = [], {}
+    problems, spans, structures = [], {}, []
     try:
         structure_ids = extended_ids(fetch(basic_urls(inventory_id)['extended']))
     except Stopped:
         raise
     except Exception as error:
-        return {'value': '', 'spans': {}, 'problems': [f'構件／擴建列表讀取失敗：{error}']}
+        return {'value': '', 'spans': {}, 'problems': [f'構件／擴建列表讀取失敗：{error}'], 'structures': []}
     for ext in structure_ids:
         member = f'https://bms2.iot.gov.tw/bms3/basic/member/list/extended_id,{ext}/'
         try:
@@ -353,6 +355,9 @@ def deck_thickness(inventory_id, fetch, call):
         except Exception as error:
             problems.append(f'橋孔資料表讀取失敗（結構 {ext}）：{error}')
             continue
+        structures.append({'extended_id': ext, 'spans': [
+            {'code': span.code, 'length': str(span.length or ''), 'net_width': str(span.net_width or ''),
+             'full_width': str(span.full_width or '')} for span in rows]})
         for span in rows:
             action = re.search(r"'([^']*slab/list/[^']*)'", span.slab_url or '')
             if not action or not is_read_only_ajax(action[1]):
@@ -367,7 +372,7 @@ def deck_thickness(inventory_id, fetch, call):
             if slabs:
                 spans[span.code] = f'{(max(v for _, v in slabs) / Decimal(100)):.2f}'
     value = Counter(spans.values()).most_common(1)[0][0] if spans else ''
-    return {'value': value, 'spans': spans, 'problems': problems}
+    return {'value': value, 'spans': spans, 'problems': problems, 'structures': structures}
 
 
 def inventory_id(result_or_page):

@@ -357,17 +357,22 @@ class ReviewCard(QWidget):
                 after = planned.get(key, site) if planned else site
             changed = pair.prior is not None and pair.current is not None and before != after
             prior_cell, current_cell = self.cells[(label, 1)], self.cells[(label, 2)]
+            prior_cell._skip_retheme = True
+            current_cell._skip_retheme = True
+            t = theme.tokens()
             prior_cell.setText(before or ('（無）' if pair.prior is None else ''))
-            p_bg = DIFFERENT if changed else '#ffffff'
+            p_bg = theme.adapt_bg(DIFFERENT) if changed else t['surface']
+            prior_cell.setProperty('_cell_kind', 'diff' if changed else 'plain')
             prior_cell.setStyleSheet(
-                f'QLabel{{background:{p_bg}; border:1px solid #d5dce6; border-radius:4px; padding:0 6px;}}'
+                f"QLabel{{background:{p_bg}; color:{t['text']}; border:1px solid {t['border']}; border-radius:4px; padding:0 6px;}}"
             )
             current_cell.setText(after or ('（無）' if pair.current is None else ''))
             filled = pair.current is not None and after.replace(' ', '') != site.replace(' ', '')
-            c_bg = EDITED if filled else (DIFFERENT if changed else '#ffffff')
-            c_bd = '#8ab4e0' if filled else '#d5dce6'
+            c_bg = theme.adapt_bg(EDITED) if filled else (theme.adapt_bg(DIFFERENT) if changed else t['surface'])
+            c_bd = t['accent'] if filled else t['border']
+            current_cell.setProperty('_cell_kind', 'edited' if filled else ('diff' if changed else 'plain'))
             current_cell.setStyleSheet(
-                f'QLabel{{background:{c_bg}; border:1px solid {c_bd}; border-radius:4px; padding:0 6px;}}'
+                f"QLabel{{background:{c_bg}; color:{t['text']}; border:1px solid {c_bd}; border-radius:4px; padding:0 6px;}}"
             )
             if filled:
                 current_cell.setToolTip(f'{after}\n網站現值：{site or "（空白）"}')
@@ -545,17 +550,45 @@ class ReviewCard(QWidget):
 
     def set_fill_status(self, item):
         """說明這一筆的填寫情況（不放按鈕）：需確認（黃）、會修改網站（綠）、已送出（藍）。要填的值在本期欄。"""
+        self._last_fill_item = item
         if item is None or item.status not in (REVIEW, KEPT, READY, DONE):
             self.fill_banner.hide()
             return
-        color = {REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status]
+        raw_color = {REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status]
+        color = theme.adapt_bg(raw_color)
+        t = theme.tokens()
         text = {REVIEW: f'需確認：{item.reason}。本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」',
                 KEPT: f'已確認維持網站現值',
                 READY: f'將修改網站：{item.reason}',
                 DONE: f'已送出：{item.message}'}[item.status]
-        self.fill_banner.setStyleSheet(f'QFrame{{background:{color}; border-radius:4px;}}')
+        self.fill_banner._skip_retheme = True
+        self.fill_banner.setStyleSheet(f"QFrame{{background:{color}; border-radius:4px;}}")
+        self.fill_text._skip_retheme = True
+        self.fill_text.setStyleSheet(f"color:{t['text']}; border:none;")
         self.fill_text.setText(text)
         self.fill_banner.show()
+
+    def refresh_theme(self):
+        """切換日間／夜間模式時即時重繪卡片各儲存格、狀態橫幅與修改欄底色。"""
+        t = theme.tokens()
+        for cell in self.cells.values():
+            kind = cell.property('_cell_kind')
+            if not kind:
+                continue
+            cell._skip_retheme = True
+            if kind == 'edited':
+                bg, bd = theme.adapt_bg(EDITED), t['accent']
+            elif kind == 'diff':
+                bg, bd = theme.adapt_bg(DIFFERENT), t['border']
+            else:
+                bg, bd = t['surface'], t['border']
+            cell.setStyleSheet(
+                f"QLabel{{background:{bg}; color:{t['text']}; border:1px solid {bd}; border-radius:4px; padding:0 6px;}}"
+            )
+        if getattr(self, '_last_fill_item', None) is not None and not self.fill_banner.isHidden():
+            self.set_fill_status(self._last_fill_item)
+        if getattr(self, 'site_values', None):
+            self.mark()
 
     # ------------------------------------------------------------ 修改
     def load(self, values):
@@ -574,13 +607,17 @@ class ReviewCard(QWidget):
     def mark(self, *_):
         """與網站現值不同的欄位標藍。"""
         values, changed = self.values(), 0
+        edited_bg = theme.adapt_bg(EDITED)
+        fg = theme.tokens()['text']
         for combo, letter in zip(self.deru, 'deru'):
+            combo._skip_retheme = True
             diff = values[letter] != self.site_values.get(letter, '_')
-            combo.setStyleSheet(f'background:{EDITED};' if diff else '')
+            combo.setStyleSheet(f'background:{edited_bg}; color:{fg};' if diff else '')
             changed += diff
         for key, editor in self.editors.items():
+            editor._skip_retheme = True
             diff = values[key] != self.site_values.get(key, '')
-            editor.setStyleSheet(f'background:{EDITED};' if diff else '')
+            editor.setStyleSheet(f'background:{edited_bg}; color:{fg};' if diff else '')
             changed += diff
         self.edit_status.setText(f'與網站不同 {changed} 欄' if changed else '與網站相同')
 

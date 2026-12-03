@@ -1760,7 +1760,7 @@ class MainWindowTests(unittest.TestCase):
                                                          'prior_doc_flat', 'prior_doc_span',
                                                          'open', 'open_completed', 'temp', 'chiefs', 'login',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
-                                                         'excel_to_google', 'custom_schema', 'rules'})
+                                                         'excel_to_google', 'custom_schema', 'rules', 'theme_toggle'})
             self.assertFalse(window.buttons['export'].isEnabled())      # 尚未配對不能輸出
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫
             self.close(window)

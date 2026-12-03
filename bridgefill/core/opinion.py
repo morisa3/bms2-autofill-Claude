@@ -265,9 +265,34 @@ def water_paragraph(river, foundations):
     return '本橋' + '；'.join(parts) + (WATER_TAIL if river else FOUNDATION_TAIL)
 
 
-def standard_items(entries, header, everything=()):
+def detect_sidewalk(entries=(), everything=(), current_scan=None):
+    """判讀「其他」構件中是否含「人行道」字樣（同時涵蓋有缺失的項目與本期良好 D=1 的其他構件列）。"""
+    for e in (*entries, *everything):
+        if str(getattr(e, 'component', '') or '').strip() != '其他':
+            continue
+        ctx_vals = ' '.join(str(v or '') for v in (getattr(e, 'context', None) or {}).values())
+        det = str((getattr(e, 'fields', None) or {}).get('deterioration') or '')
+        if '人行道' in ctx_vals or '人行道' in str(getattr(e, 'remark', '') or '') or '人行道' in det:
+            return True
+    for row in ((current_scan or {}).get('rows') or ()) if isinstance(current_scan, dict) else ():
+        if not isinstance(row, dict) or str(row.get('component') or '').strip() != '其他':
+            continue
+        col_vals = ' '.join(str(v or '') for v in (row.get('columns') or {}).values())
+        if '人行道' in col_vals or '人行道' in str(row.get('label') or ''):
+            return True
+        for d in (row.get('defects') or ()):
+            if not isinstance(d, dict):
+                continue
+            f = d.get('fields') or {}
+            if '人行道' in str(d.get('deterioration') or '') or '人行道' in str(f.get('deterioration') or '') or '人行道' in str(f.get('remark') or ''):
+                return True
+    return False
+
+
+def standard_items(entries, header, everything=(), current_scan=None):
     """6 個標準文字一律列出：符合條件的自動帶入並勾選；不符合的原樣列出、不勾選。
-    護岸與基礎同時符合時合併成一段（研判、建議只寫一次），第 3 項不再另列。"""
+    護岸與基礎同時符合時合併成一段（研判、建議只寫一次），第 3 項不再另列。
+    若「其他」構件判讀到「人行道」字樣，護欄高度不足標準文字直接帶入「有人行道」。"""
     def item(index, text, found, merged=''):
         note = STANDARD_NAMES[index] + ('：' + merged if merged else '：符合條件，已自動帶入' if found
                                         else '：未偵測到，需要時勾選')
@@ -275,7 +300,11 @@ def standard_items(entries, header, everything=()):
     items = []
     guard = [e for e in entries if '護欄' in e.component and '高度不足' in e.remark]
     grade = header.get('道路等級')
-    items.append(item(0, TEMPLATES[0].replace('【道路等級】', grade) if grade else TEMPLATES[0], guard))
+    guard_text = TEMPLATES[0].replace('【道路等級】', grade) if grade else TEMPLATES[0]
+    has_sidewalk = detect_sidewalk(entries, everything, current_scan)
+    if has_sidewalk:
+        guard_text = guard_text.replace('【有／無】人行道', '有人行道')
+    items.append(item(0, guard_text, guard, '符合條件，已自動帶入（由「其他」構件判讀有人行道）' if (guard and has_sidewalk) else ''))
     river = [e for e in entries if has(e, RIVER, RIVER_WORDS) or ('護岸' in e.remark and has(e, ('',), RIVER_WORDS))]
     foundations = [e for e in entries if e not in river and has(e, FOUNDATION, FOUNDATION_WORDS)
                    and ('基礎' in e.component or '基礎' in e.remark or '保護設施' in e.component)]
@@ -314,7 +343,7 @@ def standard_items(entries, header, everything=()):
 
 # ---------------------------------------------------------------- 產生
 
-def generate(pairs, review, header=None, prior_header=None, planned=None, style=STYLE_DETAILED):
+def generate(pairs, review, header=None, prior_header=None, planned=None, style=STYLE_DETAILED, current_scan=None):
     """產生意見條目。
     style='detailed'（預設）：依構件位置列出並壓縮連號（S1~S3主梁…）。
     style='compact'（精簡版）：U=2 且 E<3 不列位置、跨構件合併同樣態（橫隔梁、橋面板、主梁混凝土剝落鋼筋外露，建議持續追蹤。）；
@@ -322,7 +351,7 @@ def generate(pairs, review, header=None, prior_header=None, planned=None, style=
     header, prior_header = header or {}, prior_header or {}
     everything = entries_from(pairs, review, planned)
     entries = [e for e in everything if e.u >= 2]
-    items = standard_items(entries, header, everything)
+    items = standard_items(entries, header, everything, current_scan=current_scan)
     covered = {key for item in items if item.checked for key in item.sources}
     from .excel_config import opinion_advice, param_value
     compact = style == STYLE_COMPACT

@@ -381,13 +381,16 @@ class ReviewTableMixin:
             label = OVERALL_LABELS.get(key, key)
             button.setText(f'{label} {number}')
             button.setChecked(key == self.overall_filter)
-            color = OVERALL_COLORS.get(key, '#f3f5f8')
-            border = '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else '#c5ccd6')
-            fg = '#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328')
+            color = theme.adapt_bg(OVERALL_COLORS.get(key, '#f3f5f8'))
+            border = '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else theme.tokens()['border_strong'])
+            fg = theme.adapt_fg('#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328'))
+            checked_bd = theme.tokens()['accent']
+            checked_fg = theme.tokens()['accent_fg']
+            button._skip_retheme = True
             button.setStyleSheet(
                 f'QPushButton{{background:{color}; border:1px solid {border}; border-radius:13px;'
                 f' padding:3px 10px; font-weight:bold; font-size:9pt; color:{fg};}}'
-                f' QPushButton:checked{{border:2px solid #0067c0; color:#00549e;}}'
+                f' QPushButton:checked{{border:2px solid {checked_bd}; color:{checked_fg};}}'
             )
         self._update_next_step_banner(counts, unconfirmed_send)
 
@@ -409,10 +412,13 @@ class ReviewTableMixin:
                     str(row_data.get('check', '') or ''),
                     '點選此列即在左側開啟網站頁管理照片（不影響送出）',
                 )
-                bg = '#e8f4f8' if row_data.get('status') == '良好' else '#f3f0fa'
+                bg = theme.adapt_bg('#e8f4f8' if row_data.get('status') == '良好' else '#f3f0fa')
+                if theme.is_dark():
+                    bg = '#153243' if row_data.get('status') == '良好' else '#2a2040'
                 for col, value in enumerate(vals):
                     item = QTableWidgetItem(value)
                     item.setBackground(QColor(bg))
+                    item.setForeground(QColor(theme.tokens()['text']))
                     item.setToolTip(f'{vals[0]} {vals[1]}｜{vals[3]}｜點選開啟網站頁面處理照片')
                     self.table.setItem(r_idx, col, item)
             self.table.blockSignals(False)
@@ -443,11 +449,12 @@ class ReviewTableMixin:
                 values = (component_label(pair) + (' ✎' if edits else ''), pair.code or '—',
                           remark_lines(pair.prior.remark) if pair.prior else '—',
                           ('✎ ' if 'remark' in edits else '') + remark_lines(remark), kind, pair.confidence, detail)
-                color = OVERALL_COLORS.get(CONFIRMED_SENDABLE if (status == SENDABLE and self.confirmed(pair)) else status)
+                color = theme.adapt_bg(OVERALL_COLORS.get(CONFIRMED_SENDABLE if (status == SENDABLE and self.confirmed(pair)) else status))
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(value)
                     if color:
                         item.setBackground(QColor(color))
+                    item.setForeground(QColor(theme.tokens()['text']))
                     item.setToolTip(f'{status}：{detail}' if col == 0 else f'{status}\n{value}')
                     self.table.setItem(row, col, item)
             current = self.pairs[self.index] if 0 <= self.index < len(self.pairs) else None

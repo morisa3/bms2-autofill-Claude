@@ -327,6 +327,8 @@ class DeckThicknessTests(unittest.TestCase):
                 return self.SPANS
             return self.slab(thickness[re.search(r'span_id,(\d+)', action)[1]])
         found = deck_thickness('8', lambda url: '<a href="/bms3/basic/member/list/extended_id,7/">結構</a>', call)
+        structures = found.pop('structures')                               # 橋孔資料表各孔跨距與全寬（前期資料分跨用）
+        self.assertEqual([s['code'] for s in structures[0]['spans']], ['S001', 'S002', 'S003'])
         self.assertEqual(found, {'value': '0.30', 'spans': {'S001': '0.30', 'S002': '0.30', 'S003': '0.25'}, 'problems': []})
         self.assertFalse([a for a in calls if 'girder' in a])                 # 只讀橋面板明細
         thickness['3'] = '不詳'

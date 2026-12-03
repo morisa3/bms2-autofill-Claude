@@ -48,8 +48,10 @@ class PhotoBox(QLabel):
         self.highlight(False)
 
     def highlight(self, on):
-        border = '2px solid #0078d7' if on else ('1px solid #c8c8c8' if self.has_photo else '2px dashed #9aa7b5')
-        self.setStyleSheet(f'QLabel{{border:{border}; border-radius:4px; background:#fafafa; color:#666;}}')
+        t = theme.tokens()
+        border = f"2px solid {t['accent']}" if on else (f"1px solid {t['border_strong']}" if self.has_photo else f"2px dashed {t['border_strong']}")
+        self._skip_retheme = True
+        self.setStyleSheet(f"QLabel{{border:{border}; border-radius:4px; background:{t['surface_alt']}; color:{t['text_muted']};}}")
 
     def dragEnterEvent(self, event):
         mime = event.mimeData()
@@ -196,20 +198,32 @@ class SlotWidget(QFrame):
         self.note.setReadOnly(bool(getattr(slot, 'is_remote_preview', False)))
         self.status.setText(slot.status)
         done = slot.status.startswith(('已上傳', '網站已有')) or bool(getattr(slot, 'is_remote_preview', False))
-        self.status.setStyleSheet('color:#b45309;' if mismatched else ('color:#2e7d32;' if done else ('color:#c00000;' if slot.status else '')))
+        self.status._skip_retheme = True
+        self.status.setStyleSheet(
+            f"color:{theme.adapt_fg('#b45309')};" if mismatched else (
+                f"color:{theme.adapt_fg('#2e7d32')};" if done else (
+                    f"color:{theme.adapt_fg('#c00000')};" if slot.status else ''
+                )
+            )
+        )
         usable = slot.ready and not done
         self.pick.blockSignals(True)
         self.pick.setEnabled(usable)
         self.pick.setChecked(usable and self.index in self.panel.picked)
         self.pick.blockSignals(False)
+        self._skip_retheme = True
         if self.pick.isChecked():
-            self.setStyleSheet('SlotWidget{border:2px solid #0078d7;}')
+            self.setStyleSheet(f"SlotWidget{{border:2px solid {theme.tokens()['accent']};}}")
         elif mismatched:
-            self.setStyleSheet('SlotWidget{border:2px solid #f59e0b; background:#fffbeb;}')
+            self.setStyleSheet(f"SlotWidget{{border:2px solid {theme.tokens()['warn_bd']}; background:{theme.tokens()['warn_bg']};}}")
         else:
             self.setStyleSheet('')
         self.loading = False
-        self.date.setStyleSheet('' if not slot.path or getattr(slot, 'is_remote_preview', False) or iso(slot.date) else 'background:#f8cbad;')
+        self.date._skip_retheme = True
+        self.date.setStyleSheet(
+            '' if not slot.path or getattr(slot, 'is_remote_preview', False) or iso(slot.date)
+            else f"background:{theme.adapt_bg('#f8cbad')}; color:{theme.tokens()['text']};"
+        )
 
 
 class PhotoPanel(QWidget):

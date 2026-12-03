@@ -252,6 +252,19 @@ class V55CloudRulesTest(unittest.TestCase):
         self.assertEqual(len(uploaded_new), 1)
         self.assertEqual(len(uploaded_exp), 1)
 
+    def test_apply_merged_rules_does_not_fallback_to_stale_rules_when_local_empty(self):
+        """v5.5.001.0 回歸測試：改選讀不到的規則表使 _local_rules 為空時，不可退回舊的 self.rules。"""
+        local_rules, err = load_rules_checked(rules_file())
+        self.assertEqual(err, '')
+        host = _FakeCloudHost(local_rules, None)
+        self.assertGreater(len(host.rules), 400)
+        # 模擬 reload_rules_file 讀到壞檔：_local_rules 變 []
+        host._local_rules = []
+        host.apply_merged_rules(rebuild_plan=False)
+        self.assertEqual(host.rules, [])
+        self.assertEqual(host.card.rules, [])
+        self.assertEqual(host.cloud_rules_count, 0)
+
 
 if __name__ == '__main__':
     unittest.main()
