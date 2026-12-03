@@ -504,7 +504,7 @@ def previous_inspection(history, inspect_id, date=''):
 
 def comment_list_url(inventory_id):
     """基本資料頁「歷年檢測員意見」列表（只讀取）。"""
-    return f'{SITE_BASE}/inspect/inspect/comment_list/inventory_id,{inventory_id}/from,inventory/'
+    return f"{SITE_BASE.rstrip('/')}/inspect/inspect/comment_list/inventory_id,{inventory_id}/from,inventory/"
 
 
 def parse_comment_list(source):
