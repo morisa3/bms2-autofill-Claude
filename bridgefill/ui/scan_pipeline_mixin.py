@@ -431,6 +431,7 @@ class ScanPipelineMixin:
             stamp = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
             label = self.safe_name(f"{stamp}-{values.get('bridge_name') or name}-基本資料.json")
             atomic_write_json(folder / label, values, indent=2, ensure_ascii=False)
+            self._last_basic_file, self._last_basic_inventory = folder / label, str(inventory)   # 橋孔資料表讀到後補存
         except OSError as error:
             self.log(f'基本資料存檔失敗：{error}')
         return values

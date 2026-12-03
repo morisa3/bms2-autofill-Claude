@@ -33,3 +33,6 @@ data/*.xlsm
 data/supervisors.json
 data/supervisors.tmp
 fixtures/private/
+
+# 匯出的連線設定（含 Apps Script 網址與金鑰）不納入版控
+*連線設定*.json

@@ -151,6 +151,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self._shortcuts.append(sc)
         self.set_sites(prior=False, current=True)
         saved = self.layout_ratios()
+        self.apply_theme_mode(saved.get('theme_mode', 'light'), save=False)
         self.side_toggle.setChecked(bool(saved.get('work_side')))
         if 'export_auto_open' in saved:
             self.export_auto_open.setChecked(bool(saved.get('export_auto_open')))
@@ -280,6 +281,97 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             c_state = f'｜載入中 {c_pct}%' if c_pct is not None else ('｜✓ 已載入' if current_main else '')
             c_info = f'{bname}（{cdate}）' if (bname and cdate) else (bname or '尚未載入本期資料')
             self.current_site_banner.setText(f'【本期網站】{c_info}{c_state}')
+
+    def toggle_theme_mode(self):
+        """頂部工具列／設定選單：一鍵即時切換日間模式 ↔ 夜間模式。"""
+        next_mode = 'light' if theme.is_dark() else 'dark'
+        self.apply_theme_mode(next_mode, save=True)
+        label = '夜間模式' if next_mode == 'dark' else '日間模式'
+        self.log(f'介面外觀：已切換為{label}')
+        if self.isVisible():
+            theme.show_toast(self, f'{"🌙" if next_mode == "dark" else "☀"} 已切換為{label}', kind='info')
+
+    def apply_theme_mode(self, mode='light', save=True):
+        """套用日間／夜間雙主題（Fusion＋QPalette＋QSS），同步更新所有動態色塊、表格與橫幅。"""
+        actual = theme.apply(QApplication.instance(), mode)
+        t = theme.tokens(actual)
+        if hasattr(self, 'buttons') and 'theme' in self.buttons:
+            self.buttons['theme'].setText('☀ 日間' if actual == 'dark' else '🌙 夜間')
+        if hasattr(self, 'menu_actions') and 'theme_toggle' in self.menu_actions:
+            self.menu_actions['theme_toggle'].setText(
+                '切換為日間模式（目前夜間）' if actual == 'dark' else '切換為夜間模式（目前日間）'
+            )
+        # 1) 全視窗靜態局部 QSS 自動轉譯（保留原日間樣式以便切回）
+        theme.retheme_tree(self)
+        # 2) 動態橫幅與標籤改用明確語意色票
+        if hasattr(self, 'summary'):
+            self.summary._skip_retheme = True
+            self.summary.setStyleSheet(
+                f"background:{t['anchor_bg']}; color:{t['text']}; border:1px solid {t['border']};"
+                f" padding:6px; border-radius:6px;"
+            )
+        if hasattr(self, 'current_bridge_bar'):
+            self.current_bridge_bar._skip_retheme = True
+            self.current_bridge_bar.setStyleSheet(
+                f"QFrame{{background:{t['anchor_bg']}; border:1px solid {t['anchor_bd']}; border-radius:5px;}}"
+            )
+        if hasattr(self, 'current_bridge_label'):
+            self.current_bridge_label._skip_retheme = True
+            self.current_bridge_label.setStyleSheet(
+                f"color:{t['accent_fg']}; font-weight:bold; font-size:9.3pt; border:none;"
+            )
+        if hasattr(self, 'confirm_bar'):
+            self.confirm_bar._skip_retheme = True
+            self.confirm_bar.setStyleSheet(
+                f"QFrame{{background:{t['warn_bg']}; border:1px solid {t['warn_bd']}; border-radius:6px;}}"
+            )
+        if hasattr(self, 'prior_site_banner'):
+            self.prior_site_banner._skip_retheme = True
+            self.prior_site_banner.setStyleSheet(
+                f"background:{'#3b2b12' if actual == 'dark' else '#fff3cd'};"
+                f" color:{'#fbbf24' if actual == 'dark' else '#8a4b00'};"
+                f" border-bottom:1px solid {'#b45309' if actual == 'dark' else '#e6c25a'};"
+                f" font-weight:bold; padding:4px 8px; font-size:9pt;"
+            )
+        if hasattr(self, 'current_site_banner'):
+            self.current_site_banner._skip_retheme = True
+            self.current_site_banner.setStyleSheet(
+                f"background:{'#172c47' if actual == 'dark' else '#e0f2fe'};"
+                f" color:{'#7dd3fc' if actual == 'dark' else '#0c4a6e'};"
+                f" border-bottom:1px solid {'#1d4ed8' if actual == 'dark' else '#7dd3fc'};"
+                f" font-weight:bold; padding:4px 8px; font-size:9pt;"
+            )
+        if hasattr(self, 'opinion_target_label'):
+            self.opinion_target_label._skip_retheme = True
+            self.opinion_target_label.setStyleSheet(f"color:{t['accent_fg']}; font-weight:bold; font-size:9pt;")
+        if hasattr(self, 'schedule_label'):
+            self.schedule_label._skip_retheme = True
+            self.schedule_label.setStyleSheet(f"color:{theme.adapt_fg('#8a4500')};")
+        # 3) 重繪所有動態表格、核對卡片、意見清單、照片格
+        if hasattr(self, 'pairs') and self.pairs:
+            self.refresh_table()
+            if hasattr(self, 'fill_items') and self.fill_items:
+                self.refresh_fill_table()
+        if hasattr(self, 'card') and hasattr(self.card, 'refresh_theme'):
+            self.card.refresh_theme()
+        if hasattr(self, 'opinion_items') and self.opinion_items:
+            self.fill_opinion_list()
+            if hasattr(self, '_update_choice_card'):
+                self._update_choice_card()
+        if hasattr(self, 'update_basic_summary'):
+            try:
+                self.update_basic_summary()
+            except Exception:
+                pass
+        if hasattr(self, 'photo_panel') and hasattr(self.photo_panel, 'slots'):
+            for slot_w in self.photo_panel.slots:
+                try:
+                    slot_w.refresh()
+                except Exception:
+                    pass
+        if save and hasattr(self, 'remember_setting'):
+            self.remember_setting('theme_mode', actual)
+        return actual
 
     def toggle_lite(self):
         """精簡網頁 ↔ 完整網頁（只改畫面，不重新載入、不影響資料）。"""

@@ -208,7 +208,14 @@ class PriorSheetMixin:
             try:
                 data = json.loads(p.read_text(encoding='utf-8'))
                 if isinstance(data, dict):
-                    return data.get('values', data) if isinstance(data.get('values'), dict) else data
+                    if isinstance(data.get('values'), dict):
+                        merged = dict(data['values'])
+                        if data.get('structures'):
+                            merged['structures'] = data['structures']
+                        if data.get('distribution'):
+                            merged['distribution'] = data['distribution']
+                        return merged
+                    return data
             except (OSError, ValueError) as error:
                 self.log(f'建立前期資料：基本資料檔讀不到，略過 {p.name}：{error}')
                 continue
@@ -239,7 +246,7 @@ class PriorSheetMixin:
             desc = (
                 '<b>模式：建立前期資料（分跨）</b> — 純黑白標題加粗排版（<b>不輸出檢測人員與開始／結束照片</b>，基本資料下方含下橋路徑與輔助設備）<br>'
                 '・<b>防呆規則</b>：<b>僅限多跨橋梁（2 跨以上）勾選輸出</b>；單跨橋梁已自動鎖定不可勾選，請改用「建立前期資料(不分跨)」。<br>'
-                '・依「<b>橋頭側 → 橋尾側 → 整體構件（河道、護床工、排水設施、橋護欄、其他）→ 第 1 跨 → 第 2 跨…</b>」排列，每區段內按單跨上下構排版。'
+                '・依「<b>一、上構部分（橋頭側 → 橋尾側 → 整體構件 → 第 1 跨～第 n 跨上構／吊索構件）→ 二、下構部分（橋頭側 → 第 1 跨～第 n 跨（含長度／寬度與漏水伸縮縫）→ 橋尾側）</b>」排列。'
             )
         lbl_desc = QLabel(desc)
         lbl_desc.setWordWrap(True)

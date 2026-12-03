@@ -129,7 +129,8 @@ class OpinionMixin:
                 f"沖刷 [{values.get('有無沖刷現象') or '未填'}]",
                 f"主管 [{values.get('單位主管') or '未填'}]",
             ]
-            warn = f"　<span style='color:#b45309; font-weight:bold;'>⚠ 尚缺：{'、'.join(missing)}</span>" if missing else ''
+            warn_fg = theme.adapt_fg('#b45309')
+            warn = f"　<span style='color:{warn_fg}; font-weight:bold;'>⚠ 尚缺：{'、'.join(missing)}</span>" if missing else ''
             self.basic_summary_label.setText('<b>基本資料：</b>' + '　'.join(short) + warn)
         if save:
             self.save_opinion()
@@ -251,8 +252,11 @@ class OpinionMixin:
                 self.build_fill_plan()
             # 認可已完成（跳過①②）模式：直接依網站目前實際填寫的資料產生檢測員意見，不套用未送出的規則修改
             use_planned = None if 'fix' in (getattr(self.review, 'skipped', {}) or {}) else self.planned_values
-            self.opinion_items = generate(self.pairs, self.review, self.current_header, self.prior_header,
-                                          use_planned, style=self.opinion_style())   # 用工作區本期欄「將填寫的值」
+            self.opinion_items = generate(
+                self.pairs, self.review, self.current_header, self.prior_header,
+                use_planned, style=self.opinion_style(),
+                current_scan=getattr(self, 'current_scan', None),
+            )   # 用工作區本期欄「將填寫的值」，並由 current_scan 判讀其他構件是否含人行道
             self.height_line = heights(self.current_header, self.prior_header, girder)
             self.opinion_values = {}
         self._opinion_owner = owner
@@ -283,12 +287,13 @@ class OpinionMixin:
             row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             row.setCheckState(Qt.CheckState.Checked if item.checked else Qt.CheckState.Unchecked)
             row.setToolTip(item.note or shown)
+            row.setForeground(QColor(theme.tokens()['text']))
             if item.kind == 'standard':
-                row.setBackground(QColor('#eef4fb'))
+                row.setBackground(QColor(theme.adapt_bg('#eef4fb')))
             elif item.kind == 'review_e':
-                row.setBackground(QColor('#fce4d6'))
+                row.setBackground(QColor(theme.adapt_bg('#fce4d6')))
             elif item.kind == 'manual':
-                row.setBackground(QColor('#fff2cc'))
+                row.setBackground(QColor(theme.adapt_bg('#fff2cc')))
             self.opinion_list.addItem(row)
         self.opinion_loading = False
 
@@ -347,11 +352,17 @@ class OpinionMixin:
         head = getattr(self, 'choice_heading', None)
         toggle = getattr(self, 'choice_toggle_btn', None)
         scroll = getattr(self, 'choice_scroll', None)
+        t = theme.tokens()
+        card._skip_retheme = True
+        if head is not None:
+            head._skip_retheme = True
         if left:
             if head is not None:
                 head.setText(f'★ 待選與待填【…】（尚有 {len(left)} 處未填，點選後下方意見即時更新）')
-                head.setStyleSheet('color:#9a4d00; font-weight:bold; border:none;')
-            card.setStyleSheet('QFrame#ChoiceCard { background:#fff8ed; border:1.5px solid #e69500; border-radius:8px; }')
+                head.setStyleSheet(f"color:{theme.adapt_fg('#9a4d00')}; font-weight:bold; border:none;")
+            card.setStyleSheet(
+                f"QFrame#ChoiceCard {{ background:{t['choice_bg']}; border:1.5px solid {t['choice_bd']}; border-radius:8px; }}"
+            )
             if expand_if_unresolved and toggle is not None and not toggle.isChecked():
                 toggle.setChecked(True)
             elif scroll is not None and toggle is not None:
@@ -359,8 +370,10 @@ class OpinionMixin:
         else:
             if head is not None:
                 head.setText('✓ 【…】待選與待填已全部完成（已自動收合，可點右側展開修改）')
-                head.setStyleSheet('color:#1b5e20; font-weight:bold; border:none;')
-            card.setStyleSheet('QFrame#ChoiceCard { background:#e7f6ea; border:1px solid #81c784; border-radius:8px; }')
+                head.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold; border:none;")
+            card.setStyleSheet(
+                f"QFrame#ChoiceCard {{ background:{t['next_bg']}; border:1px solid {t['next_bd']}; border-radius:8px; }}"
+            )
             if toggle is not None and toggle.isChecked():
                 toggle.setChecked(False)
 
@@ -407,12 +420,13 @@ class OpinionMixin:
 
     def opinion_state(self):
         left = unresolved(self.opinion_edit.toPlainText())
+        self.opinion_status._skip_retheme = True
         if left:
             self.opinion_status.setText(f'⚠ 尚有 {len(left)} 處【…】未選填（請於右上方橘色卡片點選）')
-            self.opinion_status.setStyleSheet('color:#b45309; font-weight:bold;')
+            self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
         else:
             self.opinion_status.setText('✓ 可以寫入網站。')
-            self.opinion_status.setStyleSheet('color:#1b5e20; font-weight:bold;')
+            self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold;")
         self._update_choice_card(expand_if_unresolved=False)
 
     def opinion_changed(self):
@@ -523,7 +537,8 @@ class OpinionMixin:
         self.basic_changed(save=False)
         self.site_opinion.setPlainText(text)
         self.opinion_status.setText('✓ 已寫入網站：' + message)
-        self.opinion_status.setStyleSheet('color:#1b5e20; font-weight:bold;')
+        self.opinion_status._skip_retheme = True
+        self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold;")
         self.log(f'寫入檢測員意見：{message}')
         self.update_step_badges()
         theme.show_toast(self, '✓ 檢測員意見已寫入網站')

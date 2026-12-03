@@ -570,10 +570,11 @@ class Span:
     girder_url: str
     span_id: str
     slab_url: str = ''        # 「橋面板(n)」按鈕（橋面板厚度）
+    net_width: Decimal | None = None   # 淨寬(M)（網站橋孔表有提供時一併擷取）
 
 
 def parse_spans(source):
-    """橋孔資料表：依表頭找「橋孔編號、跨距(M)、全寬(M)」，主梁明細連結取自同列「主梁(n)」按鈕。"""
+    """橋孔資料表：依表頭找「橋孔編號、跨距(M)、淨寬(M)、全寬(M)」，主梁明細連結取自同列「主梁(n)」按鈕。"""
     doc = tree(source)
     for table in doc.xpath('//table'):
         rows, cells = grid(table)
@@ -583,6 +584,7 @@ def parse_spans(source):
                 col = {h: i for i, h in enumerate(heads)}
                 length = next(i for i, h in enumerate(heads) if h.startswith('跨距'))
                 width = next((i for i, h in enumerate(heads) if h.startswith('全寬')), None)
+                net_w = next((i for i, h in enumerate(heads) if h.startswith('淨寬')), None)
                 spans = []
                 for row_cells, row in zip(cells[y + 1:], rows[y + 1:]):
                     code = text(row_cells[col['橋孔編號']])
@@ -596,7 +598,8 @@ def parse_spans(source):
                                       number(text(row_cells[length])),
                                       number(text(row_cells[width])) if width is not None else None,
                                       girder, re.search(r'span_id,(\d+)', girder)[1] if 'span_id,' in girder else '',
-                                      slab))
+                                      slab,
+                                      number(text(row_cells[net_w])) if net_w is not None else None))
                 return spans
     return []
 

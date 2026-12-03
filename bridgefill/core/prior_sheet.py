@@ -26,23 +26,47 @@ from .local_files import PRIOR_SHEETS_DIR
 
 PRIOR_DOC_DIR = PRIOR_SHEETS_DIR
 
-# ---------------------------------------------------------------- 構件排序與分類規則
+# ---------------------------------------------------------------- 構件排序與分類規則（v5.6 上下構現場動線版）
 
-# 1. 上構部分（一般構件）
-UPPER_COMMON_ORDER = (
+# 1. 上構部分（依現場動線：橋頭側／橋尾側 → 整體構件 → 各跨上構與特殊橋構件）
+UPPER_END_ORDER = (
     '引道路堤',
     '引道路堤護欄',
-    '橋護欄',
     '引道道路堤保護措施',
+    '伸縮縫',
+)
+
+UPPER_OVERALL_ORDER = (
+    '橋梁排水設施',
+    '橋護欄',
     '河道',
     '護床工',
-    '伸縮縫',
-    '橋梁排水設施',
     '其他',
 )
 
-# 1.1 特殊橋構件（若有，放到上構部分中）
+UPPER_SPAN_ORDER = (
+    '伸縮縫',
+)
+
+# 不分跨（單跨／全橋）上構排序
+UPPER_COMMON_ORDER = (
+    '引道路堤',
+    '引道路堤護欄',
+    '引道道路堤保護措施',
+    '伸縮縫',
+    '橋梁排水設施',
+    '橋護欄',
+    '河道',
+    '護床工',
+    '其他',
+)
+
+# 1.1 特殊橋／吊索構件（依橋跨位置置於上構）
 UPPER_SPECIAL_ORDER = (
+    '立柱',
+    '拱肋',
+    '斜撐',
+    '橫桿',
     '鋼纜錨碇裝置(橋塔端)',
     '鋼纜錨碇裝置(主梁端)',
     '鋼纜錨定裝置(吊材)',
@@ -50,33 +74,62 @@ UPPER_SPECIAL_ORDER = (
     '鋼纜保護套管-斜張鋼纜',
     '鋼纜(吊索)-吊材',
     '鋼纜保護套管-吊材',
-    '立柱',
-    '拱肋',
-    '斜撐',
-    '橫桿',
 )
 
-# 2. 下構部分
-LOWER_ORDER = (
-    '橋台基礎',
-    '橋墩基礎',
-    '橋台',
+# 2. 下構部分（依現場動線：橋頭側 → 第1跨～第n跨 → 橋尾側）
+LOWER_END_ORDER = (
     '翼牆／擋土牆',
+    '橋台基礎',
+    '橋台',
+    '端牆',
     '支承／支承墊／阻尼裝置',
     '防落設施',
-    '墩柱與帽梁',
-    '橋墩／橋基保護設施',
+)
+
+LOWER_SPAN_ORDER = (
     '主梁',
     '橫隔梁',
     '橋面板',
-    '端牆',
+    '橋墩基礎',
+    '伸縮縫',             # 僅漏水、滲水放到下構；若無此劣化則不放
+    '支承／支承墊／阻尼裝置',
+    '墩柱與帽梁',
     '中隔板',
+    '橋墩／橋基保護設施',
     '頂板',
     '底板',
 )
 
-# 多跨橋無法歸類之整體構件（依使用者指定）
-OVERALL_COMPONENTS = frozenset({'河道', '護床工', '橋梁排水設施', '橋護欄', '其他'})
+# 不分跨下構排序
+LOWER_ORDER = (
+    '翼牆／擋土牆',
+    '橋台基礎',
+    '橋台',
+    '端牆',
+    '支承／支承墊／阻尼裝置',
+    '防落設施',
+    '主梁',
+    '橫隔梁',
+    '橋面板',
+    '橋墩基礎',
+    '伸縮縫',
+    '墩柱與帽梁',
+    '中隔板',
+    '橋墩／橋基保護設施',
+    '頂板',
+    '底板',
+)
+
+# 多跨橋整體構件（依使用者指定順序）
+OVERALL_COMPONENTS = frozenset({'橋梁排水設施', '橋護欄', '河道', '護床工', '其他'})
+
+# 伸縮縫漏水／滲水判讀關鍵字（僅漏水／滲水放各跨下構；有非漏水／滲水劣化者放上構）
+_LEAK_WORDS = ('漏水', '滲水')
+_NON_LEAK_JOINT_WORDS = (
+    '阻塞', '淤積', '破損', '破裂', '斷裂', '老化', '脫落', '剝落', '鬆動',
+    '變形', '高低差', '高低落差', '間距', '間隙', '生鏽', '銹蝕', '鏽蝕',
+    '龜裂', '裂縫', '損壞', '脫膠', '沉陷', '異物', '積土',
+)
 
 # 顯示名稱美化（網站內部叫「引道道路堤保護措施」，表單顯示「引道路堤保護措施」）
 DISPLAY_NAMES = {
@@ -85,8 +138,13 @@ DISPLAY_NAMES = {
 }
 
 _UPPER_COMMON_IDX = {name: idx for idx, name in enumerate(UPPER_COMMON_ORDER)}
+_UPPER_END_IDX = {name: idx for idx, name in enumerate(UPPER_END_ORDER)}
+_UPPER_OVERALL_IDX = {name: idx for idx, name in enumerate(UPPER_OVERALL_ORDER)}
+_UPPER_SPAN_IDX = {name: idx for idx, name in enumerate(UPPER_SPAN_ORDER)}
 _UPPER_SPECIAL_IDX = {name: idx for idx, name in enumerate(UPPER_SPECIAL_ORDER)}
 _LOWER_IDX = {name: idx for idx, name in enumerate(LOWER_ORDER)}
+_LOWER_END_IDX = {name: idx for idx, name in enumerate(LOWER_END_ORDER)}
+_LOWER_SPAN_IDX = {name: idx for idx, name in enumerate(LOWER_SPAN_ORDER)}
 
 
 def canonical_component(name: str) -> str:
@@ -646,9 +704,7 @@ def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', 
 
 
 def _select_id_columns(component: str, rows_data: list[dict]) -> list[str]:
-    """決定每個構件表左側識別欄位（1～3 欄，比照 BMS2 定期檢測表並保持簡潔）。
-    針對擴建橋（位置欄含「主」以外如左側／右側，或前 2 欄出現重複組合）：
-    保留第 1 欄「位置」，第 2 欄自動優先選用更具辨識度的「橋台編號／編號／橋孔編號」取代重複的「橋台位置」。"""
+    """決定每個構件表左側識別欄位（1～3 欄，比照 BMS2 定期檢測表並保持簡潔）。"""
     all_keys: list[str] = []
     for r in rows_data:
         for k in (r.get('columns') or {}).keys():
@@ -668,26 +724,7 @@ def _select_id_columns(component: str, rows_data: list[dict]) -> list[str]:
         picked = all_keys[:2]
     if canon == '立柱':
         return picked[:3]
-
-    # 擴建橋智慧判讀：位置含非「主」（如左側／右側）或前 2 欄無法唯一區分各列時，第 2 欄優先顯示「橋台編號／編號」
-    pos_vals = {str((r.get('columns') or {}).get('位置') or '').strip() for r in rows_data} - {''}
-    has_expansion = any(v != '主' for v in pos_vals)
-    base_two = picked[:2]
-    row_tuples = [tuple(str((r.get('columns') or {}).get(c) or '').strip() for c in base_two) for r in rows_data]
-    has_ambiguous = len(row_tuples) > len(set(row_tuples))
-    if (has_expansion or has_ambiguous) and '位置' in all_keys:
-        second_prefs = ('橋台編號', '編號', '橋面板編號', '所屬橋台編號', '橋孔編號')
-        best_second = next(
-            (k for pref in second_prefs for k in all_keys if k != '位置' and k == pref),
-            None,
-        )
-        if best_second is None:
-            best_second = next((k for k in all_keys if k != '位置' and '編號' in k), None)
-        if best_second and best_second not in base_two:
-            # 確保該編號欄確實有值才取代（例如橋面板擴建若編號全空則退回橋孔編號）
-            if any(str((r.get('columns') or {}).get(best_second) or '').strip() for r in rows_data):
-                return ['位置', best_second]
-    return base_two
+    return picked[:2]
 
 
 def _short_col_header(col_name: str) -> str:
@@ -739,20 +776,138 @@ def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
     return entries
 
 
-def _build_zone_groups(rows_in_zone: list[dict], defects_only: bool) -> list[GroupSection]:
-    """將同一區段內的構件列依 1.上構部分（含 1.1 特殊橋）→ 2.下構部分 排列。"""
+def _is_unable_entry(entry: SheetEntry) -> bool:
+    """是否為無法檢測（E=0）項目（無缺失）。"""
+    return (not entry.is_defect) and (entry.status == '無法檢測' or (entry.e == '0' and not entry.d))
+
+
+def _is_leak_only_entry(entry: SheetEntry) -> bool:
+    """伸縮縫缺失是否僅屬漏水／滲水（無其他如阻塞、破損、老化、間距異常等非漏水劣化）。"""
+    if not entry.is_defect:
+        return False
+    txt = f'{entry.deterioration} {entry.remark}'
+    return any(w in txt for w in _LEAK_WORDS) and not any(w in txt for w in _NON_LEAK_JOINT_WORDS)
+
+
+def _fmt_meter(raw, decimals=False) -> str:
+    """數值改成公尺寫法（12 → 12m、12.10 → 12.1m）；decimals=True 時至少一位小數（12 → 12.0m）。不是數字的原樣加 m。"""
+    txt = str(raw or '').strip()
+    if not txt:
+        return ''
+    txt = re.sub(r'[mM公尺]+$', '', txt).strip()
+    if not txt:
+        return ''
+    try:
+        from decimal import Decimal
+        value = Decimal(txt)
+    except Exception:
+        return f'{txt}m'
+    text = format(value.normalize(), 'f')
+    if decimals and '.' not in text:
+        text += '.0'
+    return f'{text}m'
+
+
+def _distribution_lengths(value) -> list:
+    """跨距分配 → 各跨長度：「1@12.1M+1@12M」→ [12.1, 12]；「4@20+1@10」→ [20, 20, 20, 20, 10]。
+    基本資料檔裡可能是原始字串，也可能是已展開的清單。"""
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    if not str(value or '').strip():
+        return []
+    from ..site.pages import parse_distribution
+    try:
+        return parse_distribution(str(value))
+    except ValueError:
+        return []
+
+
+def _width_text(low, high) -> str:
+    lo, hi = _fmt_meter(low), _fmt_meter(high)
+    if lo and hi and lo != hi:
+        return f'{lo}~{hi}'
+    return lo or hi
+
+
+def _extract_span_metrics(basic: dict | None, header: dict | None) -> dict[int, dict[str, str]]:
+    """每一跨的長度、淨寬、全寬（前期資料分跨標題用）：
+    - 長度：基本資料「跨距分配」依 n@L 展開（S1、S2…），沒有時用橋孔資料表的跨距；
+    - 淨寬：基本資料的最小／最大淨寬（全橋一致；兩者不同寫 5.0m~5.1m），沒有時用表頭橋梁淨寬；
+    - 全寬：構件／擴建資料 → 橋孔資料表的各孔全寬。"""
+    b = basic or {}
+    h = header or {}
+    table: dict[int, dict[str, str]] = {}
+    for struct in (b.get('structures') or []):
+        if not isinstance(struct, dict):
+            continue
+        for idx, sp in enumerate(struct.get('spans') or [], start=1):
+            if not isinstance(sp, dict):
+                continue
+            s_num = _parse_int(sp.get('code')) or idx
+            row = table.setdefault(s_num, {})
+            for key_name in ('length', 'full_width'):
+                if sp.get(key_name) and not row.get(key_name):
+                    row[key_name] = _fmt_meter(sp.get(key_name))
+    raw_lengths = [str(v) for v in _distribution_lengths(b.get('distribution'))]
+    decimals = any('.' in re.sub(r'\.0+$', '', v) for v in raw_lengths)      # 有任一跨帶小數：全部寫一位小數（12 → 12.0m）
+    lengths = [_fmt_meter(v, decimals) for v in raw_lengths]
+    net = _width_text(b.get('width_min'), b.get('width_max')) or _fmt_meter(h.get('橋梁淨寬'))
+    total_spans = max(len(lengths), max(table.keys(), default=0),
+                      _parse_int(h.get('總橋孔數')) or _parse_int(b.get('spans')))
+    out: dict[int, dict[str, str]] = {}
+    for n in range(1, total_spans + 1):
+        row = table.get(n, {})
+        length = lengths[n - 1] if n <= len(lengths) else row.get('length', '')
+        full = row.get('full_width', '')
+        if length or net or full:
+            out[n] = {'length': length, 'net_width': net, 'full_width': full}
+    return out
+
+
+def _norm_meter_key(text: str) -> str:
+    """正規化公尺數值字串以便比對淨寬與全寬是否相同（例：'5.0m' 與 '5m' 視為相同）。"""
+    raw = re.sub(r'[mM公尺\s]+', '', str(text or '')).strip()
+    if not raw:
+        return ''
+    try:
+        val = float(raw)
+        return f'{val:g}'
+    except ValueError:
+        return raw.lower()
+
+
+def _format_span_metrics_text(span_num: int, span_metrics: dict[int, dict[str, str]] | None) -> str:
+    info = (span_metrics or {}).get(span_num) or {}
+    parts = []
+    if info.get('length'):
+        parts.append(f"長度 {info['length']}")
+    net_w = info.get('net_width', '')
+    full_w = info.get('full_width', '')
+    if net_w and full_w and _norm_meter_key(net_w) == _norm_meter_key(full_w):
+        # 淨寬與全寬相同時只輸出一個即可
+        parts.append(f"全寬 {full_w}")
+    else:
+        if net_w:
+            parts.append(f"淨寬 {net_w}")
+        if full_w:
+            parts.append(f"全寬 {full_w}")
+    return '｜'.join(parts)
+
+
+def _build_blocks_for_rows(rows: list[dict], order_map: dict[str, int], defects_only: bool,
+                           joint_mode: str = 'all') -> list[ComponentBlock]:
+    """將一組構件列依 order_map 組成並嚴格排序 ComponentBlock 清單（維持既有構件表格版型）。
+    joint_mode:
+      - 'all': 伸縮縫全部保留
+      - 'upper': 伸縮縫僅保留「非漏水／滲水」劣化（或無法檢測 E=0／良好列）
+      - 'lower_leak': 伸縮縫僅保留「漏水／滲水」劣化（無則不輸出）"""
     by_comp: dict[str, list[dict]] = {}
-    for r in rows_in_zone:
+    for r in rows:
         canon = canonical_component(r.get('component', ''))
         by_comp.setdefault(canon, []).append(r)
 
-    grouped_blocks: dict[str, list[tuple[int, ComponentBlock]]] = {
-        'upper': [],
-        'upper_special': [],
-        'lower': [],
-    }
+    sortable: list[tuple[int, str, ComponentBlock]] = []
     for comp, comp_rows in by_comp.items():
-        # 同構件內先依位置／編號自然排序
         id_cols = _select_id_columns(comp, comp_rows)
         comp_rows_sorted = sorted(
             comp_rows,
@@ -760,26 +915,51 @@ def _build_zone_groups(rows_in_zone: list[dict], defects_only: bool) -> list[Gro
         )
         entries: list[SheetEntry] = []
         for r in comp_rows_sorted:
-            entries.extend(_row_to_entries(r, defects_only=defects_only))
+            row_entries = _row_to_entries(r, defects_only=defects_only)
+            if comp == '伸縮縫' and joint_mode == 'upper':
+                # 若此列全是漏水／滲水缺失，就完全歸下構不放上構；否則保留非漏水缺失或無法檢測／良好列
+                row_entries = [e for e in row_entries if not _is_leak_only_entry(e)]
+            elif comp == '伸縮縫' and joint_mode == 'lower_leak':
+                row_entries = [e for e in row_entries if _is_leak_only_entry(e)]
+            entries.extend(row_entries)
         if not entries:
             continue
-        grp_key, order_idx = structure_group(comp)
-        grouped_blocks[grp_key].append((order_idx, ComponentBlock(
+        disp = display_component(comp)
+        idx = order_map.get(comp, 900)
+        sortable.append((idx, disp, ComponentBlock(
             component=comp,
-            display_name=display_component(comp),
+            display_name=disp,
             id_columns=id_cols,
             entries=entries,
         )))
 
-    sections: list[GroupSection] = []
-    upper_blocks = [b for _, b in sorted(grouped_blocks['upper'], key=lambda x: (x[0], x[1].display_name))]
-    special_blocks = [b for _, b in sorted(grouped_blocks['upper_special'], key=lambda x: (x[0], x[1].display_name))]
-    lower_blocks = [b for _, b in sorted(grouped_blocks['lower'], key=lambda x: (x[0], x[1].display_name))]
+    return [b for _, _, b in sorted(sortable, key=lambda x: (x[0], x[1]))]
 
+
+def _build_flat_groups(raw_rows: list[dict], defects_only: bool) -> list[GroupSection]:
+    """單跨／不分跨排版：一、上構部分（含 1.1 特殊橋構件）→ 二、下構部分（伸縮縫漏水歸下構）。"""
+    upper_rows, special_rows, lower_rows, joint_rows = [], [], [], []
+    for r in raw_rows:
+        canon = canonical_component(r.get('component', ''))
+        if canon == '伸縮縫':
+            joint_rows.append(r)
+            continue
+        grp_key, _ = structure_group(canon)
+        if grp_key == 'upper':
+            upper_rows.append(r)
+        elif grp_key == 'upper_special':
+            special_rows.append(r)
+        else:
+            lower_rows.append(r)
+
+    upper_blocks = _build_blocks_for_rows(upper_rows + joint_rows, _UPPER_COMMON_IDX, defects_only, joint_mode='upper')
+    special_blocks = _build_blocks_for_rows(special_rows, _UPPER_SPECIAL_IDX, defects_only, joint_mode='all')
+    lower_blocks = _build_blocks_for_rows(lower_rows + joint_rows, _LOWER_IDX, defects_only, joint_mode='lower_leak')
+
+    sections: list[GroupSection] = []
     if upper_blocks:
         sections.append(GroupSection('upper', '一、上構部分', upper_blocks))
     if special_blocks:
-        # 特殊橋構件隸屬上構：若一般上構存在則標「1.1 特殊橋構件」，若無一般上構仍標「一、上構部分（特殊橋構件）」
         title = '1.1 特殊橋構件（上構）' if upper_blocks else '一、上構部分（特殊橋構件）'
         sections.append(GroupSection('upper_special', title, special_blocks))
     if lower_blocks:
@@ -787,17 +967,108 @@ def _build_zone_groups(rows_in_zone: list[dict], defects_only: bool) -> list[Gro
     return sections
 
 
-def _zone_title(zone_key: str) -> str:
-    if zone_key == 'head':
-        return '橋頭側'
-    if zone_key == 'tail':
-        return '橋尾側'
-    if zone_key == 'overall':
-        return '整體構件（無法歸類）'
-    if zone_key.startswith('span_'):
-        n = zone_key.split('_')[1]
-        return f'第 {n} 跨'
-    return ''
+def _build_multi_span_zones(raw_rows: list[dict], defects_only: bool,
+                            span_metrics: dict[int, dict[str, str]] | None = None) -> list[ZoneSection]:
+    """多跨分跨（現場動線上下構排序）：
+    一、上構部分：橋頭側 → 橋尾側 → 整體構件 → 第 1 跨～第 n 跨（上構伸縮縫合併同類，與吊索／拱橋等特殊橋構件依跨置於上構）
+    二、下構部分：橋頭側 → 第 1 跨～第 n 跨（含僅漏水／滲水之伸縮縫，旁註長度／淨寬／全寬）→ 橋尾側。"""
+    upper_by_zone: dict[str, list[dict]] = {}
+    upper_span_joints: list[dict] = []
+    upper_span_special: dict[int, list[dict]] = {}
+    lower_by_zone: dict[str, list[dict]] = {}
+    span_nums: set[int] = set()
+
+    for r in raw_rows:
+        canon = canonical_component(r.get('component', ''))
+        zkey, _ = classify_row_zone(canon, r.get('columns') or {})
+        if zkey.startswith('span_'):
+            span_nums.add(int(zkey.split('_')[1]))
+        if canon == '伸縮縫':
+            if zkey in ('head', 'tail'):
+                upper_by_zone.setdefault(zkey, []).append(r)
+            elif zkey.startswith('span_'):
+                # 跨別伸縮縫：非漏水／滲水與 E=0 合併列於「第1跨～第n跨（上構）」；僅漏水／滲水放各跨下構
+                upper_span_joints.append(r)
+                lower_by_zone.setdefault(zkey, []).append(r)
+            else:
+                upper_by_zone.setdefault(zkey, []).append(r)
+                lower_by_zone.setdefault(zkey, []).append(r)
+            continue
+        grp_key, _ = structure_group(canon)
+        if grp_key == 'upper_special' and zkey.startswith('span_'):
+            s_num = int(zkey.split('_')[1])
+            upper_span_special.setdefault(s_num, []).append(r)
+        elif grp_key in ('upper', 'upper_special'):
+            upper_by_zone.setdefault(zkey, []).append(r)
+        else:
+            lower_by_zone.setdefault(zkey, []).append(r)
+
+    ordered_spans = sorted(span_nums)
+    overall_order = {
+        **_UPPER_OVERALL_IDX,
+        **{name: 100 + idx for name, idx in _UPPER_SPECIAL_IDX.items()},
+    }
+
+    # ── 一、上構部分 ──
+    upper_groups: list[GroupSection] = []
+    if upper_by_zone.get('head'):
+        blks = _build_blocks_for_rows(upper_by_zone['head'], _UPPER_END_IDX, defects_only, joint_mode='all')
+        if blks:
+            upper_groups.append(GroupSection('upper_head', '橋頭側（上構）', blks))
+    if upper_by_zone.get('tail'):
+        blks = _build_blocks_for_rows(upper_by_zone['tail'], _UPPER_END_IDX, defects_only, joint_mode='all')
+        if blks:
+            upper_groups.append(GroupSection('upper_tail', '橋尾側（上構）', blks))
+    if upper_by_zone.get('overall'):
+        blks = _build_blocks_for_rows(upper_by_zone['overall'], overall_order, defects_only, joint_mode='upper')
+        if blks:
+            upper_groups.append(GroupSection('upper_overall', '整體構件', blks))
+    if upper_span_joints:
+        blks = _build_blocks_for_rows(upper_span_joints, _UPPER_SPAN_IDX, defects_only, joint_mode='upper')
+        if blks:
+            span_range = f'第 1 跨 ～ 第 {ordered_spans[-1]} 跨' if len(ordered_spans) >= 2 else (
+                f'第 {ordered_spans[0]} 跨' if ordered_spans else '各跨'
+            )
+            upper_groups.append(GroupSection('upper_spans_joint', f'{span_range}（上構）', blks))
+    for n in ordered_spans:
+        if not upper_span_special.get(n):
+            continue
+        blks = _build_blocks_for_rows(upper_span_special[n], _UPPER_SPECIAL_IDX, defects_only, joint_mode='all')
+        if blks:
+            m_txt = _format_span_metrics_text(n, span_metrics)
+            title = f'第 {n} 跨（上構）' + (f'（{m_txt}）' if m_txt else '')
+            upper_groups.append(GroupSection(f'upper_span_{n}', title, blks))
+
+    # ── 二、下構部分 ──
+    lower_groups: list[GroupSection] = []
+    if lower_by_zone.get('head'):
+        blks = _build_blocks_for_rows(lower_by_zone['head'], _LOWER_END_IDX, defects_only, joint_mode='lower_leak')
+        if blks:
+            lower_groups.append(GroupSection('lower_head', '橋頭側（下構）', blks))
+    for n in ordered_spans:
+        skey = f'span_{n}'
+        if not lower_by_zone.get(skey):
+            continue
+        blks = _build_blocks_for_rows(lower_by_zone[skey], _LOWER_SPAN_IDX, defects_only, joint_mode='lower_leak')
+        if blks:
+            m_txt = _format_span_metrics_text(n, span_metrics)
+            title = f'第 {n} 跨' + (f'（{m_txt}）' if m_txt else '')
+            lower_groups.append(GroupSection(f'lower_span_{n}', title, blks))
+    if lower_by_zone.get('tail'):
+        blks = _build_blocks_for_rows(lower_by_zone['tail'], _LOWER_END_IDX, defects_only, joint_mode='lower_leak')
+        if blks:
+            lower_groups.append(GroupSection('lower_tail', '橋尾側（下構）', blks))
+    if lower_by_zone.get('overall'):
+        blks = _build_blocks_for_rows(lower_by_zone['overall'], _LOWER_IDX, defects_only, joint_mode='lower_leak')
+        if blks:
+            lower_groups.append(GroupSection('lower_overall', '其他下構構件', blks))
+
+    zones: list[ZoneSection] = []
+    if upper_groups:
+        zones.append(ZoneSection(key='upper_all', title='一、上構部分', groups=upper_groups))
+    if lower_groups:
+        zones.append(ZoneSection(key='lower_all', title='二、下構部分', groups=lower_groups))
+    return zones
 
 
 def build_prior_plan(scan: dict, basic: dict | None = None, mode: str = 'flat', defects_only: bool = False,
@@ -810,22 +1081,14 @@ def build_prior_plan(scan: dict, basic: dict | None = None, mode: str = 'flat', 
         list_meta=list_meta, fallback_township=fallback_township, inventory_id=inventory_id,
     )
     is_multi, span_count = detect_multi_span(scan, basic)
+    span_metrics = _extract_span_metrics(basic, header)
     raw_rows = list(scan.get('rows') or [])
 
     zones: list[ZoneSection] = []
     if mode == 'span' and is_multi:
-        bucket: dict[str, tuple[int, list[dict]]] = {}
-        for r in raw_rows:
-            zkey, zord = classify_row_zone(r.get('component', ''), r.get('columns') or {})
-            if zkey not in bucket:
-                bucket[zkey] = (zord, [])
-            bucket[zkey][1].append(r)
-        for zkey, (_, zrows) in sorted(bucket.items(), key=lambda kv: kv[1][0]):
-            groups = _build_zone_groups(zrows, defects_only=defects_only)
-            if groups:
-                zones.append(ZoneSection(key=zkey, title=_zone_title(zkey), groups=groups))
+        zones = _build_multi_span_zones(raw_rows, defects_only=defects_only, span_metrics=span_metrics)
     else:
-        groups = _build_zone_groups(raw_rows, defects_only=defects_only)
+        groups = _build_flat_groups(raw_rows, defects_only=defects_only)
         if groups:
             zones.append(ZoneSection(key='single', title='', groups=groups))
 

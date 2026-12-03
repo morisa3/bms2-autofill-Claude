@@ -107,23 +107,21 @@ def test_prior_sheet_header_three_tier_fallback(tmp_path):
 # ---------------------------------------------------------------- 3. 擴建橋智慧編號欄（西螺N7）
 
 def test_expanded_bridge_select_id_columns_vs_normal():
-    # 擴建橋 橋台：位置含「主/右側/左側」，改選 位置 + 編號
+    # v5.6 依現場回饋還原前期文件識別欄為原始前兩欄順序（避免擴建／無擴建誤換空白編號欄）
     expanded_abutment = [
         {'columns': {'位置': '主', '橋台位置': '近端', '編號': 'A001'}},
         {'columns': {'位置': '主', '橋台位置': '遠端', '編號': 'A002'}},
         {'columns': {'位置': '右側', '橋台位置': '近端', '編號': 'A1'}},
         {'columns': {'位置': '左側', '橋台位置': '近端', '編號': 'A1'}},
     ]
-    assert _select_id_columns('橋台', expanded_abutment) == ['位置', '編號']
+    assert _select_id_columns('橋台', expanded_abutment) == ['位置', '橋台位置']
 
-    # 擴建橋 端牆：位置含「右側」，優先選 位置 + 橋台編號
     expanded_endwall = [
         {'columns': {'位置': '右側', '橋台位置': '近端', '編號': '1-1', '橋台編號': 'A1-1'}},
         {'columns': {'位置': '右側', '橋台位置': '近端', '編號': '1-2', '橋台編號': 'A1-2'}},
     ]
-    assert _select_id_columns('端牆', expanded_endwall) == ['位置', '橋台編號']
+    assert _select_id_columns('端牆', expanded_endwall) == ['位置', '橋台位置']
 
-    # 一般無擴建橋（位置皆為「主」且不重複）：維持原本「位置 + 橋台位置」不動
     normal_abutment = [
         {'columns': {'位置': '主', '橋台位置': '近端', '編號': 'A001'}},
         {'columns': {'位置': '主', '橋台位置': '遠端', '編號': 'A002'}},

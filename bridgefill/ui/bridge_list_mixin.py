@@ -18,6 +18,7 @@ from ..core.google_sync import GoogleSyncError, script_version_warning
 from ..core.local_files import APP_DIR, BACKUP_DIR, EXPORTED_LISTS_DIR, SHEETS_DIR
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
 from ..core.opinion import entries_from
+from ..core.storage import atomic_write_json
 from ..site.pages import parse_basic_data, parse_history, parse_repairs
 from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair_url
 from . import theme
@@ -1015,6 +1016,19 @@ class BridgeListMixin:
     def list_sources(self, inventory, name, basic=False):
         return self.basic_only_sources(inventory, name) if basic else self.prior_only_sources(inventory, name)
 
+    def store_span_table(self, inventory, structures):
+        """橋孔資料表（各孔跨距、全寬）補存到剛存的基本資料檔，供「建立前期資料(分跨)」離線輸出各跨全寬。"""
+        path = getattr(self, '_last_basic_file', None)
+        if not structures or not path or getattr(self, '_last_basic_inventory', '') != str(inventory):
+            return
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                data['structures'] = structures
+                atomic_write_json(path, data, indent=2, ensure_ascii=False)
+        except (OSError, ValueError) as error:
+            self.log(f'基本資料檔補存橋孔資料表失敗：{error}')
+
     def read_deck(self, inventory, name=''):
         """橋面板厚（橋梁總表）：構件 → 橋孔資料表 → 各孔橋面板明細（只讀）。讀不到回傳空白，不影響其他欄位。"""
         if not inventory:
@@ -1028,6 +1042,7 @@ class BridgeListMixin:
             return ''
         for problem in found['problems']:
             self.log(f'橋梁總表：{name or inventory} 橋面板厚：{problem}')
+        self.store_span_table(inventory, found.get('structures') or [])
         values = set(found['spans'].values())
         if len(values) > 1:
             self.log(f"橋梁總表：{name or inventory} 各孔橋面板厚不同（" +

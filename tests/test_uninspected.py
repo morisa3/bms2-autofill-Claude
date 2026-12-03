@@ -148,3 +148,21 @@ class PhotoRecordEntryTests(unittest.TestCase):
         self.assertFalse(any('delete' in (d.view_url + d.edit_url) for d in found))
         main = ComponentRow('引道路堤護欄', 'approach_guard', {'引道路堤護欄位置': '橋頭'}, '2 1 2 2', DEFECT, 2, '', {})
         self.assertTrue(check_count(main, found).ok)
+
+
+class SpanMetricsTests(unittest.TestCase):
+    """前期資料(分跨)各跨標題：跨距分配依 n@L 展開；淨寬取基本資料；全寬取橋孔資料表（善陀橋）。"""
+
+    def test_distribution_string_and_widths(self):
+        from bridgefill.core.prior_sheet import _extract_span_metrics, _format_span_metrics_text
+        basic = {'distribution': '1@12.1M+1@12M+1@12.2M+1@12.1M+1@12.2M+1@10M+1@12.5M', 'width_min': '5', 'width_max': '5.1',
+                 'structures': [{'spans': [{'code': f'S00{i}', 'full_width': '5.4'} for i in range(1, 8)]}]}
+        metrics = _extract_span_metrics(basic, {'總橋孔數': '7'})
+        self.assertEqual([metrics[n]['length'] for n in range(1, 8)],
+                         ['12.1m', '12.0m', '12.2m', '12.1m', '12.2m', '10.0m', '12.5m'])
+        self.assertEqual(_format_span_metrics_text(1, metrics), '長度 12.1m｜淨寬 5m~5.1m｜全寬 5.4m')
+        repeat = _extract_span_metrics({'distribution': '4@20+1@10', 'width_min': '8', 'width_max': '8'}, {})
+        self.assertEqual([repeat[n]['length'] for n in range(1, 6)], ['20m'] * 4 + ['10m'])   # 全是整數：寫整數
+        self.assertEqual(repeat[1]['net_width'], '8m')
+        listed = _extract_span_metrics({'distribution': ['12.1', '12']}, {})   # 已展開的清單也可以
+        self.assertEqual([listed[1]['length'], listed[2]['length']], ['12.1m', '12.0m'])
