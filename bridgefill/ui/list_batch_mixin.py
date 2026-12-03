@@ -17,7 +17,7 @@ from ..core.matching import defects_from_scan
 from ..core.review import saved_sessions
 from ..core.scheduler import load_list_bridges
 from ..core.storage import discover_completed_outputs, read_completed_output, sources_from_completed
-from ..site.pages import group_bridges, parse_history, previous_inspection
+from ..site.pages import comment_list_url, group_bridges, parse_comment_list, parse_history, previous_inspection
 from ..site.scan import Stopped
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
@@ -234,7 +234,27 @@ class ListBatchMixin:
         sources = bridge_list.Sources(str(inventory), {'橋梁名稱': basic.get('bridge_name', '') or name}, basic,
                                       only_basic=True)
         sources.deck = self.read_deck(inventory, name)
+        sources.prior_height = self.prior_height_from_comments(inventory, name)
         return sources
+
+    def prior_height_from_comments(self, inventory, name=''):
+        """基本資料 →「歷年檢測員意見」（一頁，唯讀）：前期那次的意見中的橋下淨高（最新一筆是本年度時取前一筆）。
+        讀不到回傳空白，不影響其他欄位。"""
+        try:
+            rows = parse_comment_list(self.fetcher.get(comment_list_url(inventory)))
+        except (FetchError, PermissionError, ValueError) as error:
+            self.log(f'橋梁總表：{name or inventory} 歷年檢測員意見讀取失敗：{error}')
+            return ''
+        if rows and rows[0]['date'].startswith(self.this_year()):
+            rows = rows[1:]                              # 本年度那筆是本期，不是前期
+        if not rows:
+            return ''
+        height = bridge_list.heights_value(rows[0]['opinion'])
+        if height:
+            self.log(f"橋梁總表：{name or inventory} 前期 {rows[0]['date']} 檢測員意見淨高：{height.replace(chr(10), '、')}")
+        else:
+            self.log(f"橋梁總表：{name or inventory} 前期 {rows[0]['date']} 檢測員意見沒有寫淨高，前期梁下淨高不填")
+        return height
 
     def write_prior_only(self, path, inventory, name):
         return bridge_list.write(path, self.prior_only_sources(inventory, name), BACKUP_DIR)

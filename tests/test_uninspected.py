@@ -166,3 +166,34 @@ class SpanMetricsTests(unittest.TestCase):
         self.assertEqual(repeat[1]['net_width'], '8m')
         listed = _extract_span_metrics({'distribution': ['12.1', '12']}, {})   # 已展開的清單也可以
         self.assertEqual([listed[1]['length'], listed[2]['length']], ['12.1m', '12.0m'])
+
+
+class CommentListTests(unittest.TestCase):
+    """基本資料 →「歷年檢測員意見」：比對ID與基本資料時讀前期意見的橋下淨高（最新一筆是本年度時取前一筆）。"""
+
+    HTML = '''<html><body><table class="simple"><tbody>
+    <tr><th>項次</th><th>定期檢測ID</th><th>定期檢測日期</th><th>檢測單位</th><th>檢測人員</th><th>檢測員意見</th></tr>
+    <tr><td>1</td><td><a href="#">153886</a></td><td>2026-11-27</td><td>甲顧問</td><td>王測試</td>
+      <td><div>1. 橋台木本植物生長，建議三年內清除 橋下淨高:1.18m</div></td></tr>
+    <tr><td>2</td><td><a href="#">134943</a></td><td>2025-06-02</td><td>甲顧問</td><td>王測試</td>
+      <td><div>1.橋面無設置護欄，建議一年內維護 5.橋下淨高:1.25m</div></td></tr>
+    <tr><td>3</td><td><a href="#">73637</a></td><td>2020-07-23</td><td>乙顧問</td><td>王測試</td>
+      <td><div>6.橋面板破損鋼筋外露。 橋下淨高1.2m。</div></td></tr>
+    </tbody></table></body></html>'''
+
+    def test_parse_and_heights(self):
+        from bridgefill.site.pages import comment_list_url, parse_comment_list
+        from bridgefill.site.scan import is_read_only_url
+        rows = parse_comment_list(self.HTML)
+        self.assertEqual([(r['date'], r['inspect_id']) for r in rows],
+                         [('2026-11-27', '153886'), ('2025-06-02', '134943'), ('2020-07-23', '73637')])
+        self.assertNotIn('王測試', str(rows))                               # 不讀檢測人員姓名
+        self.assertEqual([bl.heights_value(r['opinion']) for r in rows], ['1.18', '1.25', '1.20'])   # 含「淨高1.2m」無冒號
+        self.assertTrue(is_read_only_url(comment_list_url('22881')))
+
+    def test_basic_step_writes_prior_height(self):
+        sources = bl.Sources('22881', {'橋梁名稱': '西螺N6'}, {}, only_basic=True)
+        sources.prior_height = '1.25'
+        self.assertEqual(bl.build(sources)[1], {'height_prior': '1.25'})
+        sources.prior_height = ''
+        self.assertEqual(bl.build(sources)[1], {})

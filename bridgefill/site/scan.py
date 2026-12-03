@@ -19,6 +19,7 @@ READ_ONLY = (
     r'/inspect/inspect/search/?$',          # 定期檢測進階查詢頁
     r'/inspect/inspect/der_content/',       # 缺失主頁面（只讀取）
     r'/inspect/inspect/view/',              # 整期檢測檢視
+    r'/inspect/inspect/comment_list/inventory_id,\d+/(?:from,[^/]*/)?$',   # 基本資料 → 歷年檢測員意見（只讀取）
     r'/basic/inventory/edit/\d+/(?:pre_action,[^/]*/from,[^/]*/)?$',   # 基本資料（只讀取）
     r'/basic/extended/list/',               # 構件／擴建列表
     r'/basic/member/list/',                 # 各構件列表
