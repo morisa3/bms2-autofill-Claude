@@ -199,3 +199,41 @@ class CommentListTests(unittest.TestCase):
         self.assertEqual(bl.build(sources)[1], {'height_prior': '1.25'})
         sources.prior_height = ''
         self.assertEqual(bl.build(sources)[1], {})
+
+
+class ZeroPlaceholderEntryTests(unittest.TestCase):
+    """D=0（構件不存在）的舊紀錄只有「刪除」按鈕，也要算一筆，且絕不產生刪除網址（例：2020 年崙背N59 翼牆）。"""
+
+    PAGE = '''<html><head><base href="https://bms2.iot.gov.tw/bms3/"></head><body>
+<table><tr><td>此構件檢測資料</td></tr><tr><td colspan="2"><table class="simple"><tbody>
+<tr><td nowrap="nowrap"><div>
+ <span class="der_h">D:</span><span class="der_v">0</span>
+ <span class="der_h">E:</span><span class="der_v"></span>
+ <span class="der_h">R:</span><span class="der_v"></span>
+ <span class="der_h">U:</span><span class="der_v"></span>
+ <span class="der_h">劣化類型：</span><span class="der_i"></span>
+</div><div><span class="der_h">建議維修工法ID：</span><span class="der_v"></span></div></td>
+<td width="170" align="right"><a href="/bms3/inspect/der/delete/2722759/del_from,der_list/inspect_id,64815/component_form,wingwall/component_id,41829/from,result/view,/_popup,1/" onclick="return confirmDelete('')" class="_delete btn red">刪除</a></td></tr>
+<tr><td nowrap="nowrap"><div>
+ <span class="der_h">D:</span><span class="der_v">2</span>
+ <span class="der_h">E:</span><span class="der_v">2</span>
+ <span class="der_h">R:</span><span class="der_v">1</span>
+ <span class="der_h">U:</span><span class="der_v">1</span>
+ <span class="der_h">劣化類型：</span><span class="der_i">裂縫</span>
+</div><div><span class="der_h">建議維修工法ID：</span><span class="der_v">1732803</span></div></td>
+<td width="170" align="right">
+<a href="inspect/damage/view_damage/der_id,5421338/inspect_id,64815/component_form,wingwall/component_id,41829/_popup,1/">檢視</a>
+<a href="inspect/damage/edit_damage/der_id,5421338/inspect_id,64815/component_form,wingwall/component_id,41829/_popup,1/">編輯</a>
+<a href="/bms3/inspect/der/delete/5421338/del_from,der_list/inspect_id,64815/_popup,1/" class="_delete btn red">刪除</a></td></tr>
+</tbody></table></td></tr></table></body></html>'''
+
+    def test_zero_entry_counted_without_urls(self):
+        from bridgefill.site.pages import DEFECT, parse_defect_list
+        found = parse_defect_list(self.PAGE)
+        self.assertEqual([d.deru for d in found], ['0___', '2211'])
+        zero, defect = found
+        self.assertEqual((zero.der_id, zero.view_url, zero.edit_url), ('2722759', '', ''))
+        self.assertNotEqual(zero.status, DEFECT)
+        self.assertEqual((defect.der_id, defect.method_id, defect.status), ('5421338', '1732803', DEFECT))
+        for d in found:
+            self.assertNotIn('delete', d.view_url + d.edit_url)

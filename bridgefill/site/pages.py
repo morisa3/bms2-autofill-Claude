@@ -276,16 +276,22 @@ class DefectSummary:
 
 def parse_defect_list(source):
     """第一級「此構件檢測資料」：每一筆（一列）讀 D／E／R／U、劣化類型、建議維修工法ID 與檢視／編輯連結。
-    以「有編輯或檢視連結的那一列」認列每一筆：前期（已結案）列表有時只有「檢視」沒有「編輯」，
-    只認編輯連結會少讀（例：四湖N16 前期 2025-06-09 引道路堤護欄橋頭，網站 2 筆只讀到 1 筆）。"""
+    以「有 D／E／R／U 或檢視／編輯／照片連結的那一列」認列每一筆：前期（已結案）列表有時只有「檢視」沒有「編輯」，
+    D=0 的舊紀錄只有「刪除」按鈕（例：四湖N16 前期 2025-06-09 引道路堤護欄橋頭，網站 2 筆只讀到 1 筆）。"""
     doc = tree(source)
     base = page_base(doc)
     found, seen = [], []
     # 良好（D=1）的照片紀錄按鈕連到 inspect_photo/view、inspect_photo/list，不是 view_damage／edit_damage，也要算一筆
     # （四湖N16 前期 2025-06-09 引道路堤護欄橋頭：照片紀錄＋劣化共 2 筆）
-    for link in doc.xpath('//a[contains(@href,"edit_damage/") or contains(@href,"view_damage/")'
-                          ' or contains(@href,"inspect_photo/view/") or contains(@href,"inspect_photo/list/")]'):
-        row = link.xpath('ancestor::tr[1]')[0]
+    entry = ('.//a[contains(@href,"edit_damage/") or contains(@href,"view_damage/")'
+             ' or contains(@href,"inspect_photo/view/") or contains(@href,"inspect_photo/list/")]')
+    rows = [link.xpath('ancestor::tr[1]')[0] for link in doc.xpath(entry.lstrip('.'))]
+    # D=0（構件不存在）的舊紀錄只有 D／E／R／U 與「刪除」按鈕，沒有檢視／編輯，也要算一筆（只讀文字，絕不開啟刪除連結）
+    # （例：2020 年崙背N59 翼牆、2024 年多座橋的維修觸發檢測：網站 1 筆卻讀到 0 筆）
+    rows += [h.xpath('ancestor::tr[1]')[0] for h in doc.xpath('//span[@class="der_h"]')]
+    order = {id(r): n for n, r in enumerate(doc.iter('tr'))}    # 此時所有列都還被 rows 參考，id 不會被重用
+    rows.sort(key=lambda r: order.get(id(r), 0))
+    for row in rows:
         # 同一列（同時有檢視與編輯）只算一筆。不可用 id()：lxml 元素物件用完即釋放，下一列可能重用同一位址而被誤跳過；
         # 保留參考後 lxml 對同一節點會回傳同一物件，可用 is 比對
         if any(row is r for r in seen):
@@ -295,15 +301,20 @@ def parse_defect_list(source):
         for h in row.xpath('.//span[@class="der_h"]'):
             nxt = h.getnext()                              # 值是緊接的下一個 span；空值時下一個可能已是另一個標籤
             values[text(h).rstrip(':：')] = '' if nxt is None or nxt.get('class') == 'der_h' else text(nxt)
+        if 'D' not in values and not row.xpath(entry):
+            continue                                       # 不是檢測紀錄列（只有說明標籤）
         edit = row.xpath('.//a[contains(@href,"edit_damage/")]/@href')
         view = row.xpath('.//a[contains(@href,"view_damage/")]/@href') or \
             row.xpath('.//a[contains(@href,"inspect_photo/view/")]/@href')
         if not edit and not view:
             view = row.xpath('.//a[contains(@href,"inspect_photo/list/")]/@href')
-        href = (edit or view)[0]
+        if edit or view:
+            der_id = url_params((edit or view)[0]).get('der_id', '')
+        else:                                              # 只有刪除按鈕：網址只拿來取出紀錄編號，不會開啟
+            der_id = next((m.group(1) for href in row.xpath('.//a/@href')
+                           for m in [re.search(r'/der/delete/(\d+)/', href)] if m), '')
         deru = ''.join(values.get(k, '_') or '_' for k in 'DERU')
-        found.append(DefectSummary(deru, values.get('劣化類型', ''), values.get('建議維修工法ID', ''),
-                                   url_params(href).get('der_id', ''),
+        found.append(DefectSummary(deru, values.get('劣化類型', ''), values.get('建議維修工法ID', ''), der_id,
                                    resolve(view[0], base) if view else '', resolve(edit[0], base) if edit else '',
                                    any(text(a) == '已維修' for a in row.xpath('.//a'))))
     return found
