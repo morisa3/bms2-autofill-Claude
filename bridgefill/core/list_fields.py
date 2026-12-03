@@ -199,7 +199,7 @@ PIER_HEIGHT = re.compile(r'(?i)\bP\s*0*(\d+)\s*[=:]\s*(\d+(?:\.\d+)?)')
 SPAN_HEIGHT = re.compile(r'(?i)\bH\s*[=:]\s*(\d+(?:\.\d+)?)')
 # 單跨橋常見無 H= 寫法（例：橋下淨高:2.55m、梁下淨高：2.55、橋下淨高(m)：約2.55m）
 DIRECT_HEIGHT = re.compile(
-    r'淨高[ \t]*(?:\([^)]*\))?[ \t]*(?:[:=][ \t]*(?:約[ \t]*)?|[約為][ \t]*|[ \t]+)(\d+(?:\.\d+)?)[ \t]*(?:m|公尺)?(?![A-Za-z0-9.])',
+    r'淨高[ \t]*(?:\([^)]*\))?[ \t]*(?:[:=][ \t]*(?:約[ \t]*)?|[約為][ \t]*|[ \t]+|)(\d+(?:\.\d+)?)[ \t]*(?:m|公尺)?(?![A-Za-z0-9.])',
     re.I,
 )
 HEIGHT_FORMAT = '0.00'
@@ -448,8 +448,8 @@ def build(sources):
               'spans': basic.get('spans') or header.get('總橋孔數', ''), 'length': basic.get('total_length', ''),
               'width': basic.get('width_max', ''), 'crossover': basic.get('crossover', ''), 'railing': sources.railing,
               'deck': getattr(sources, 'deck', '')}       # 橋面板厚（構件→橋孔資料表→橋面板明細）
-    if sources.only_basic:
-        return system, {}, []
+    if sources.only_basic:                             # 只核對系統資料；另寫入「歷年檢測員意見」讀到的前期淨高
+        return system, ({'height_prior': sources.prior_height} if sources.prior_height else {}), []
     values = {}
     notes = []
     if sources.current_only:

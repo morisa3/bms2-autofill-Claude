@@ -502,6 +502,39 @@ def previous_inspection(history, inspect_id, date=''):
 
 # ---------------------------------------------------------------- 基本資料與構件明細
 
+def comment_list_url(inventory_id):
+    """基本資料頁「歷年檢測員意見」列表（只讀取）。"""
+    return f'{SITE_BASE}/inspect/inspect/comment_list/inventory_id,{inventory_id}/from,inventory/'
+
+
+def parse_comment_list(source):
+    """歷年檢測員意見列表 → [{'inspect_id', 'date', 'unit', 'opinion'}]（新到舊）。依表頭找欄，不讀檢測人員姓名。"""
+    doc = tree(source)
+    for table in doc.xpath('//table'):
+        rows, cells = grid(table)
+        for y in range(len(rows)):
+            heads = [header_key(text(c)) if c is not None else '' for c in cells[y]]
+            if '檢測員意見' not in heads or not any('日期' in h for h in heads):
+                continue
+            col_op = heads.index('檢測員意見')
+            col_date = next(i for i, h in enumerate(heads) if '日期' in h)
+            col_id = next((i for i, h in enumerate(heads) if h.endswith('ID')), None)
+            col_unit = next((i for i, h in enumerate(heads) if '單位' in h), None)
+            found = []
+            for row_cells in cells[y + 1:]:
+                date = text(row_cells[col_date]) if col_date < len(row_cells) and row_cells[col_date] is not None else ''
+                if not re.match(r'\d{4}-\d{2}-\d{2}', date):
+                    continue
+                op_cell = row_cells[col_op] if col_op < len(row_cells) else None
+                opinion = '\n'.join(t.strip() for t in op_cell.itertext() if t.strip()) if op_cell is not None else ''
+                found.append({'inspect_id': text(row_cells[col_id]) if col_id is not None and row_cells[col_id] is not None else '',
+                              'date': date,
+                              'unit': text(row_cells[col_unit]) if col_unit is not None and row_cells[col_unit] is not None else '',
+                              'opinion': opinion})
+            return sorted(found, key=lambda r: r['date'], reverse=True)
+    return []
+
+
 def parse_distribution(value):
     """`25+1@42.5+2@40+30` → [25, 42.5, 40, 40, 30]；`n@L` 表示 n 孔各長 L。長度可帶單位 M（如 `1@35M`）。"""
     spans = []
