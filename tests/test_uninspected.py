@@ -189,6 +189,8 @@ class CommentListTests(unittest.TestCase):
                          [('2026-11-27', '153886'), ('2025-06-02', '134943'), ('2020-07-23', '73637')])
         self.assertNotIn('王測試', str(rows))                               # 不讀檢測人員姓名
         self.assertEqual([bl.heights_value(r['opinion']) for r in rows], ['1.18', '1.25', '1.20'])   # 含「淨高1.2m」無冒號
+        self.assertEqual(comment_list_url('22881'),
+                         'https://bms2.iot.gov.tw/bms3/inspect/inspect/comment_list/inventory_id,22881/from,inventory/')   # 不可有 //
         self.assertTrue(is_read_only_url(comment_list_url('22881')))
 
     def test_basic_step_writes_prior_height(self):
