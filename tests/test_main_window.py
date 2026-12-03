@@ -921,12 +921,12 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(window.layout_ratios().get('photo_sides'), ['prior', 'current'])
             card.photo_buttons['open'].click()
             self.assertEqual(opened[-1], ('current', only_current))
-            card.photo_checks['current'].setChecked(False)                            # 只勾前期：這筆沒有前期 → 提示
+            card.photo_checks['current'].setChecked(False)                            # 只勾前期：這筆只有本期 → 5.7 起自動開本期
             card.photo_buttons['open'].click()
-            self.assertEqual(opened[-1], ('none', only_current))
-            opened.clear()
+            self.assertEqual(opened[-1], ('current', only_current))
             card.photo_checks['auto'].setChecked(True)                                # 自動開啟（只勾前期）
             self.assertTrue(window.layout_ratios().get('auto_current_photos'))
+            opened.clear()                                                            # 5.7：目前這筆只有本期，勾自動時會先開本期
             window.index = only_prior
             window.show_card()
             window.show_card()                                                        # 同一筆重新整理不重複開

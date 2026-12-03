@@ -99,6 +99,78 @@ def composed(line):
     return bool(re.search(r'下橋$|^水深需要|^需用.*檢測$', line))
 
 
+def merge_manual_edits(prev_text: str, prev_auto: str, new_auto: str) -> str:
+    """勾選選項重組下橋路徑／輔助設備文字時，保留使用者先前直接寫在文字框內的自定義說明。
+    - 若使用者在下方新增了自定義行（不在 prev_auto 內、亦非程式自動產生的等級／下橋／水深／設備行），原樣保留並接在後方；
+    - 若使用者在原本某條自動行尾端補字（例如「A1上游側徒步下橋（有鐵門）」），會把補上的尾段保留並接回更新後的對應行。"""
+    prev_text_s = str(prev_text or '').strip()
+    new_auto_s = str(new_auto or '').strip()
+    if not prev_text_s:
+        return new_auto_s
+
+    prev_lines = [ln.strip() for ln in prev_text_s.splitlines() if ln.strip()]
+    prev_auto_lines = [ln.strip() for ln in str(prev_auto or '').splitlines() if ln.strip()]
+    new_lines = [ln.strip() for ln in new_auto_s.splitlines() if ln.strip()]
+    prev_auto_set = set(prev_auto_lines)
+
+    inline_suffixes: dict[str, str] = {}   # kind ('route'|'water'|'equip') -> user suffix
+    extra_lines: list[str] = []
+
+    def _line_kind(line: str) -> str:
+        if re.search(r'下橋$', line):
+            return 'route'
+        if line.startswith('水深需要'):
+            return 'water'
+        if re.search(r'^需用.*檢測$', line):
+            return 'equip'
+        return ''
+
+    for ln in prev_lines:
+        if ln in prev_auto_set:
+            continue
+        if re.fullmatch(r'[ABCD]', ln.upper()) and (not prev_auto_lines or re.fullmatch(r'[ABCD]', prev_auto_lines[0].upper())):
+            continue
+        # 檢查是否是在舊自動行尾端直接補字（例：A1上游側徒步下橋 + （旁有鐵門））
+        matched_prefix = next(
+            (pa for pa in prev_auto_lines if len(pa) >= 2 and ln.startswith(pa) and ln != pa),
+            None,
+        )
+        if matched_prefix is not None:
+            suffix = ln[len(matched_prefix):]
+            kind = _line_kind(matched_prefix)
+            if kind:
+                inline_suffixes[kind] = suffix
+                continue
+        if composed(ln):
+            continue
+        if ln not in extra_lines:
+            extra_lines.append(ln)
+
+    if not new_lines:
+        return '\n'.join(extra_lines)
+
+    out_lines: list[str] = []
+    used_kinds: set[str] = set()
+    for ln in new_lines:
+        kind = _line_kind(ln)
+        if kind and kind in inline_suffixes:
+            out_lines.append(ln + inline_suffixes[kind])
+            used_kinds.add(kind)
+        else:
+            out_lines.append(ln)
+
+    # 若原本附掛尾段的自動行已不存在（例：取消全部水深勾選），仍以獨立行保留使用者文字免遺失
+    for kind, suffix in inline_suffixes.items():
+        cleaned = suffix.strip()
+        if kind not in used_kinds and cleaned and cleaned not in out_lines and cleaned not in extra_lines:
+            extra_lines.append(cleaned)
+
+    for ex in extra_lines:
+        if ex not in out_lines:
+            out_lines.append(ex)
+    return '\n'.join(out_lines)
+
+
 def access_path(folder, bridge, date=''):
     prefix = f'{date}-{bridge}' if date else f'{bridge}'
     safe = ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in f'{prefix}-下橋路徑.json')

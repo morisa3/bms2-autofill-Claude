@@ -67,15 +67,21 @@ OPINION_JS = r"""((text) => {
 BASIC_JS = r"""((fields) => {
   const box = document.getElementById('comment');
   if (!box || !box.form) return;
+  const norm = (s) => String(s || '').replace(/\s+/g, '');
   for (const [selector, [kind, value]] of Object.entries(fields)) {
-    const e = box.form.querySelector(selector);
+    const e = box.form.querySelector(selector) || document.querySelector(selector);
     if (!e) continue;
     if (kind === 'select') {
-      const options = Array.from(e.options).filter(o => o.value === value || o.textContent.trim() === value);
+      const all = Array.from(e.options);
+      let options = all.filter(o => o.value === value || o.textContent.trim() === value);
+      if (options.length !== 1 && value) {
+        options = all.filter(o => norm(o.textContent) === norm(value));
+      }
       if (options.length !== 1) continue;
-      Array.from(e.options).forEach(o => { o.selected = false; o.removeAttribute('selected'); });
+      all.forEach(o => { o.selected = false; o.removeAttribute('selected'); });
       options[0].selected = true;
       options[0].setAttribute('selected', 'selected');
+      e.value = options[0].value;
     } else if (kind === 'textarea') {
       e.value = value;
       e.textContent = value;
@@ -223,9 +229,13 @@ RETRY_WAIT_MS = 3000      # 第 n 次重試前等 n × 3 秒
 class FillError(RuntimeError):
     """填寫失敗；network：原因是連線（逾時、開啟失敗），供整批判斷網路是否中斷（方案 B）。"""
 
-    def __init__(self, message, network=False):
+    def __init__(self, message, network=False, kind='', live=None, fields=None, live_options=None):
         super().__init__(message)
         self.network = network
+        self.kind = kind
+        self.live = dict(live) if isinstance(live, dict) else None
+        self.fields = list(fields) if fields else []
+        self.live_options = dict(live_options) if isinstance(live_options, dict) else None
 
 
 class FillPage(SitePage):
@@ -409,25 +419,28 @@ class SiteFiller(PageFetcher):
             state['檢測員意見'] = page_comment(html)
         return state
 
-    def write_opinion(self, main_url, expected, text, log, basic=None, expected_basic=None, expected_bridge=''):
+    def write_opinion(self, main_url, expected, text, log, basic=None, expected_basic=None, expected_bridge='',
+                      force=False):
         """把檢測員意見（及基本資料）寫入本期缺失主頁面並送出；送出後回讀核對。
-        expected／expected_basic 為掃描時網站上的值：網站在掃描後被改過就停止，不覆寫。
+        expected／expected_basic 為掃描時網站上的值：網站在掃描後被改過就停止，不覆寫（force=True 時依使用者確認覆寫）。
         expected_bridge：目標橋名（有提供時強制核對網頁實際橋名，防止換橋殘留誤寫到他橋）。"""
         target = {'檢測員意見': normalize(text), **{k: normalize(v) for k, v in (basic or {}).items()}}
         before = {'檢測員意見': normalize(expected), **{k: normalize(v) for k, v in (expected_basic or {}).items()}}
         keys = tuple(target)
 
-        def fail(message, status=FAILED, network=False):
+        def fail(message, status=FAILED, network=False, kind='', live_map=None, fields=None, live_opts=None):
             log.mark(OPINION_KEY, status, target, message)
-            raise FillError(message, network)
+            raise FillError(message, network, kind=kind, live=live_map, fields=fields, live_options=live_opts)
         if not MAIN_PAGE.search(main_url or ''):
             fail('沒有本期缺失主頁面網址，請重新掃描')
         try:
             html = self.patient(self.get, main_url)
         except (FetchError, PermissionError) as error:
             fail(f'開啟缺失主頁面失敗：{error}', network=isinstance(error, FetchError))
+        live_header = parse_inspection(html).header
+        live_opts = live_header.get('選項') or {}
         if expected_bridge:
-            live_bridge = str(parse_inspection(html).header.get('橋梁名稱') or '').strip()
+            live_bridge = str(live_header.get('橋梁名稱') or '').strip()
             if live_bridge and live_bridge != str(expected_bridge).strip():
                 fail(f'網站開啟的橋梁為「{live_bridge}」，與目前預定寫入的「{expected_bridge}」不符，已中止送出以防誤寫他橋')
         if page_comment(html) is None:
@@ -437,11 +450,15 @@ class SiteFiller(PageFetcher):
         if live == target:
             log.mark(OPINION_KEY, DONE, target, '網站已是這些內容，未送出')
             return '網站已是這些內容（未送出）'
-        if previous.get('status') == PENDING:
-            fail('上次送出的結果不明，且網站內容不同；請人工確認，不會自動重送', PENDING)
-        changed = [k for k in keys if k in before and live.get(k) != before[k]]
-        if changed:
-            fail('網站上的' + '、'.join(changed) + '在掃描後有變動，請重新掃描本期後再寫入，未送出')
+        if not force and previous.get('status') == PENDING:
+            fail('上次送出的結果不明，且網站內容不同；請人工確認，不會自動重送',
+                 PENDING, kind='pending', live_map=live, live_opts=live_opts)
+        if not force:
+            # 僅當網站現值與掃描值不同、且也與本次目標值不同時才視為衝突（若已與目標一致則不誤擋）
+            changed = [k for k in keys if k in before and live.get(k) != before[k] and live.get(k) != target.get(k)]
+            if changed:
+                fail('網站上的' + '、'.join(changed) + '在掃描後有變動，請重新掃描本期後再寫入，未送出',
+                     kind='changed', live_map=live, fields=changed, live_opts=live_opts)
         self.page.dialogs.clear()
         self.page.submitted.clear()
         self.page.runJavaScript(OPINION_JS % json.dumps(target['檢測員意見'], ensure_ascii=False))
@@ -450,9 +467,16 @@ class SiteFiller(PageFetcher):
         if fields:
             self.page.runJavaScript(BASIC_JS % json.dumps(fields, ensure_ascii=False))
         self.pause(300)
-        wrong = [k for k, v in self.main_state(self.html(), keys).items() if v != target[k]]
+        after_fill = self.main_state(self.html(), keys)
+        wrong = [k for k, v in after_fill.items() if v != target[k]]
         if wrong:
-            fail('填入後讀回的' + '、'.join(wrong) + '與預定不同（下拉選單可能沒有該選項），未送出')
+            detail_parts = []
+            for k in wrong:
+                opts = live_opts.get(k) or []
+                opt_hint = f"；網站可選：{'／'.join(opts)}" if opts else ''
+                detail_parts.append(f"{k}（欲填「{target[k] or '空白'}」，頁上為「{after_fill.get(k) or '空白'}」{opt_hint}）")
+            fail('填入後讀回的' + '、'.join(wrong) + '與預定不同（下拉選單可能沒有該選項），未送出\n' + '\n'.join(detail_parts),
+                 kind='mismatch', live_map=after_fill, fields=wrong, live_opts=live_opts)
         log.mark(OPINION_KEY, PENDING, target, '已送出，等待回讀核對')
         self.page.armed = MAIN_SUBMIT
         self.page.runJavaScript(OPINION_SUBMIT_JS)
@@ -471,7 +495,8 @@ class SiteFiller(PageFetcher):
         wrong = [k for k in keys if saved.get(k) != target[k]]
         if wrong:
             fail('送出後回讀的' + '、'.join(wrong) + '不一致' + unclear + '；保留「待確認」，請人工確認，不會重送'
-                 + (f'（網站訊息：{notes}）' if notes else ''), PENDING)
+                 + (f'（網站訊息：{notes}）' if notes else ''),
+                 PENDING, kind='readback', live_map=saved, fields=wrong, live_opts=live_opts)
         log.mark(OPINION_KEY, DONE, target, '已送出並回讀核對一致')
         return '已送出並回讀核對一致'
 

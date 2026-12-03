@@ -75,8 +75,8 @@ THEMES = {
         'scroll_track': '#f1f5f9',
         'scroll_thumb': '#cbd5e1',
         'scroll_thumb_hover': '#94a3b8',
-        'tooltip_bg': '#1e293b',
-        'tooltip_fg': '#f8fafc',
+        'tooltip_bg': '#ffffff',
+        'tooltip_fg': '#0f172a',
         'disabled_bg': '#f7f8fa',
         'disabled_bd': '#e2e8f0',
     },
@@ -138,8 +138,8 @@ THEMES = {
         'scroll_track': '#0f172a',
         'scroll_thumb': '#475569',
         'scroll_thumb_hover': '#64748b',
-        'tooltip_bg': '#f8fafc',
-        'tooltip_fg': '#0f172a',
+        'tooltip_bg': '#1e293b',
+        'tooltip_fg': '#f8fafc',
         'disabled_bg': '#151e2e',
         'disabled_bd': '#263244',
     },
@@ -164,6 +164,7 @@ _DARK_BG_MAP = {
     '#f1f8f2': '#143020',
     '#ddebf7': '#172c47',
     '#d9e8fb': '#1a365d',
+    '#dbeafe': '#1e3a5f',
     '#eef5ff': '#172c47',
     '#eef4fb': '#172c47',
     '#eff6ff': '#172c47',
@@ -383,9 +384,12 @@ class _DialogThemeFilter(QObject):
     """在夜間模式開啟任意 QDialog 時自動適配局部 QSS，確保所有彈窗文字與底色高對比。"""
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Show and isinstance(obj, QDialog):
-            if is_dark():
-                retheme_tree(obj)
+        try:
+            if event.type() == QEvent.Type.Show and isinstance(obj, QDialog):
+                if is_dark():
+                    retheme_tree(obj)
+        except RuntimeError:
+            return False
         return False
 
 
@@ -529,7 +533,7 @@ QMenu::item {{ padding: 5px 16px; color: {t['text']}; }}
 QMenu::item:selected {{ background: {t['sel_bg']}; color: {t['sel_fg']}; }}
 QMenu::item:disabled {{ color: {t['text_disabled']}; }}
 QMenu::separator {{ height: 1px; background: {t['border']}; margin: 4px 8px; }}
-QToolTip {{ background: {t['tooltip_bg']}; color: {t['tooltip_fg']}; border: 1px solid {t['border_strong']}; padding: 4px 7px; border-radius: 4px; }}
+QToolTip, QWidget QToolTip {{ background: {t['tooltip_bg']}; color: {t['tooltip_fg']}; border: 1px solid {t['border_strong']}; padding: 6px 9px; border-radius: 5px; font-size: 9pt; }}
 QProgressBar {{ border: 1px solid {t['border']}; border-radius: 6px; background: {t['surface']}; color: {t['text']}; text-align: center; height: 14px; }}
 QProgressBar::chunk {{ background: {t['accent']}; border-radius: 5px; }}
 QScrollBar:vertical {{ background: {t['scroll_track']}; width: 10px; border-radius: 5px; }}
@@ -693,13 +697,13 @@ def apply(app, mode='light'):
         app.setStyle('Fusion')
         app.setPalette(build_palette(_CURRENT_MODE))
         app.setStyleSheet(build_stylesheet(_CURRENT_MODE))
-        # 全程式事件過濾器只在夜間模式需要（調整彈窗局部配色）；日間模式不掛，切回日間時移除。
-        # 每個事件都會經過 Python 過濾器，視窗反覆開關、物件銷毀時可能造成程式當掉（日間模式不承擔這個風險）
+        # 全程式事件過濾器只在夜間模式需要（調整彈窗局部配色）；日間模式不掛，切回日間時移除並釋放。
         if _CURRENT_MODE == 'dark' and _DIALOG_FILTER is None:
             _DIALOG_FILTER = _DialogThemeFilter(app)
             app.installEventFilter(_DIALOG_FILTER)
         elif _CURRENT_MODE != 'dark' and _DIALOG_FILTER is not None:
             app.removeEventFilter(_DIALOG_FILTER)
+            _DIALOG_FILTER.deleteLater()
             _DIALOG_FILTER = None
     return _CURRENT_MODE
 

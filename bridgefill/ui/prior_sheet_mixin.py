@@ -355,6 +355,9 @@ class PriorSheetMixin:
         cb_only_fit.setToolTip('防呆篩選：僅顯示符合分跨模式之多跨橋梁（單跨橋梁無法使用分跨）')
         btn_all = QPushButton('全選適用' if mode == 'span' else '全選顯示')
         btn_none = QPushButton('全不選')
+        btn_pick_list = QPushButton('📋 從總表選橋…')
+        btn_pick_list.setToolTip('從本機 Excel 或 Google 橋梁總表勾選橋梁加入清單；尚未掃描前期者於輸出時自動唯讀掃描並產出')
+        theme.rule(btn_pick_list)
         btn_sched = QPushButton('★ 優先選取排程橋梁')
         btn_sched.setToolTip('自動帶入目前已加入「排程掃描／監看佇列」的橋梁並優先勾選；尚未掃描者於輸出時自動掃描前期並產出')
         btn_online = QPushButton('從網站即時讀取單座橋…')
@@ -364,6 +367,7 @@ class PriorSheetMixin:
         top_bar.addWidget(cb_only_fit)
         top_bar.addWidget(btn_all)
         top_bar.addWidget(btn_none)
+        top_bar.addWidget(btn_pick_list)
         top_bar.addWidget(btn_sched)
         top_bar.addWidget(btn_online)
         layout.addLayout(top_bar)
@@ -522,6 +526,15 @@ class PriorSheetMixin:
                 if not allowed:
                     it_src.setForeground(QColor('#94a3b8'))
                 table.setItem(r, 7, it_src)
+
+                if key in checked_keys:
+                    hl_bg = QColor(theme.adapt_bg('#dbeafe'))
+                    for c_i in range(table.columnCount()):
+                        cell_it = table.item(r, c_i)
+                        if cell_it is not None:
+                            cell_it.setBackground(hl_bg)
+                    if table.item(r, 2) is not None:
+                        table.item(r, 2).setForeground(QColor(theme.adapt_fg('#00549e')))
             table.blockSignals(False)
             update_count()
 
@@ -608,10 +621,22 @@ class PriorSheetMixin:
                 table.blockSignals(False)
                 return
             key = item.data(Qt.ItemDataRole.UserRole)
-            if item.checkState() == Qt.CheckState.Checked:
+            is_chk = item.checkState() == Qt.CheckState.Checked
+            if is_chk:
                 checked_keys.add(key)
             else:
                 checked_keys.discard(key)
+            table.blockSignals(True)
+            hl_bg = QColor(theme.adapt_bg('#dbeafe')) if is_chk else QColor(theme.tokens()['surface'])
+            for c_i in range(table.columnCount()):
+                cell_it = table.item(r, c_i)
+                if cell_it is not None:
+                    cell_it.setBackground(hl_bg if is_chk else QColor(0, 0, 0, 0))
+            if table.item(r, 2) is not None:
+                table.item(r, 2).setForeground(
+                    QColor(theme.adapt_fg('#00549e') if is_chk else theme.tokens()['text'])
+                )
+            table.blockSignals(False)
             update_count()
 
         def on_double_click(row, _col):
@@ -639,6 +664,71 @@ class PriorSheetMixin:
                 else:
                     checked_keys.discard(key)
             populate_table()
+
+        def pick_from_list_bridges():
+            """從本機 Excel 或 Google 橋梁總表多選橋梁加入並優先勾選；本機無快取者於輸出時自動唯讀掃描。"""
+            if not hasattr(self, 'pick_from_bridge_list'):
+                QMessageBox.information(dlg, '從總表選橋', '目前環境未載入橋梁總表選橋模組。')
+                return
+            picked = self.pick_from_bridge_list(
+                parent=dlg, single=False,
+                title=f'從橋梁總表勾選橋梁 — 建立前期資料（{mode_name}）',
+            )
+            if not picked:
+                return
+            added_checked = 0
+            skipped_single = []
+            for pb in picked:
+                sname = str(pb.get('name') or '').strip()
+                sinv = str(pb.get('inventory_id') or pb.get('id') or '').strip()
+                ssheet = str(pb.get('sheet') or '').strip()
+                stown = display_township(ssheet)
+                m_sp = re.search(r'\d+', str(pb.get('spans') or ''))
+                sspans = int(m_sp.group(0)) if m_sp else 0
+                if not sname and not sinv:
+                    continue
+                existing = next(
+                    (e for e in entries if (sinv and e.get('inventory_id') == sinv) or (sname and e['bridge'] == sname)),
+                    None,
+                )
+                if existing is not None:
+                    key = str(existing['path'])
+                    scheduled_keys.add(key)
+                    if is_entry_allowed(existing):
+                        checked_keys.add(key)
+                        added_checked += 1
+                    else:
+                        skipped_single.append(existing['bridge'])
+                else:
+                    vkey = f'list::{sinv or sname}'
+                    if any(str(e['path']) == vkey for e in entries):
+                        continue
+                    is_m = (sspans >= 2) if sspans else (mode == 'span')
+                    ap, ax = self._local_saved_access(sname, '')
+                    entry = {
+                        'path': vkey, 'township': stown, 'bridge': sname or sinv, 'date': '',
+                        'inventory_id': sinv, 'span_count': sspans, 'is_multi': is_m,
+                        'defects': 0, 'source': '📋 總表選橋（輸出時自動掃描）',
+                        'scan': None, 'basic': {}, 'access_path': ap, 'access_aux': ax,
+                        'scheduled': True, 'sheet': ssheet,
+                    }
+                    entries.insert(0, entry)
+                    scheduled_keys.add(vkey)
+                    if is_entry_allowed(entry):
+                        checked_keys.add(vkey)
+                        added_checked += 1
+                    else:
+                        skipped_single.append(entry['bridge'])
+            populate_table()
+            if skipped_single:
+                QMessageBox.information(
+                    dlg, '已從總表帶入橋梁（含跨數防呆提醒）',
+                    f'已勾選 {added_checked} 座適用橋梁。\n\n'
+                    f'以下 {len(skipped_single)} 座為單跨橋梁，依防呆規則已略過分跨勾選（請改用不分跨）：\n・'
+                    + '\n・'.join(skipped_single[:15]),
+                )
+            elif added_checked:
+                theme.show_toast(self, f'✓ 已從總表勾選 {added_checked} 座橋梁', kind='info')
 
         def pick_scheduled_bridges():
             """重新從排程掃描／監看佇列載入橋梁，優先置頂並只勾選排程內的橋梁。"""
@@ -722,6 +812,7 @@ class PriorSheetMixin:
         cb_only_fit.toggled.connect(lambda _: populate_table())
         btn_all.clicked.connect(lambda: select_visible(True))
         btn_none.clicked.connect(lambda: select_visible(False))
+        btn_pick_list.clicked.connect(pick_from_list_bridges)
         btn_sched.clicked.connect(pick_scheduled_bridges)
         btn_online.clicked.connect(fetch_online_bridge)
 

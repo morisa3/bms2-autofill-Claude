@@ -324,13 +324,23 @@ class PhotoExportMixin:
             item.setVisible(visible)
 
     def access_changed(self):
-        """選項改變：重新組合兩格文字並存檔。"""
+        """選項改變：重新組合兩格文字並存檔，同時保留使用者先前直接寫在文字框內的自定義說明。"""
         if self.access_loading:
             return
         value = self.access_value()
+        new_auto_path = access_mod.path_text(value)
+        new_auto_aux = access_mod.aux_text(value)
+        prev_path = self.access_path_edit.toPlainText()
+        prev_aux = self.access_aux_edit.toPlainText()
+        prev_auto_path = getattr(self, '_last_auto_access_path', '')
+        prev_auto_aux = getattr(self, '_last_auto_access_aux', '')
+        merged_path = access_mod.merge_manual_edits(prev_path, prev_auto_path, new_auto_path)
+        merged_aux = access_mod.merge_manual_edits(prev_aux, prev_auto_aux, new_auto_aux) if new_auto_aux else ''
+        self._last_auto_access_path = new_auto_path
+        self._last_auto_access_aux = new_auto_aux
         self.access_loading = True
-        self.access_path_edit.setPlainText(access_mod.path_text(value))
-        self.access_aux_edit.setPlainText(access_mod.aux_text(value))
+        self.access_path_edit.setPlainText(merged_path)
+        self.access_aux_edit.setPlainText(merged_aux)
         self.access_loading = False
         self.save_access()
 
@@ -362,8 +372,10 @@ class PhotoExportMixin:
         for name, box in self.access_equipment.items():
             box.setChecked(name in value.equipment)
         self.access_note.setText(value.note)
-        self.access_path_edit.setPlainText(path or access_mod.path_text(value))
-        self.access_aux_edit.setPlainText(aux if path else access_mod.aux_text(value))
+        self._last_auto_access_path = access_mod.path_text(value)
+        self._last_auto_access_aux = access_mod.aux_text(value)
+        self.access_path_edit.setPlainText(path or self._last_auto_access_path)
+        self.access_aux_edit.setPlainText(aux if path else self._last_auto_access_aux)
         self.access_loading = False
 
     def load_access(self):

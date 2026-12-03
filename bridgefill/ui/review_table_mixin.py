@@ -641,7 +641,7 @@ class ReviewTableMixin:
             return
         label = f"{row_data.get('component', '')} {row_data.get('label', '')}".strip()
         status = row_data.get('status', '')
-        self.set_sites(current=True, open_default=False)
+        self.set_sites(prior=False, current=True, open_default=False)
 
         edit_urls = row_data.get('_edit_urls')
         if edit_urls is None:

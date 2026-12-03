@@ -89,17 +89,24 @@ class ReviewCard(QWidget):
             self.photo_checks[key].blockSignals(False)
 
     def photo_choice(self, pair=None):
-        """依勾選與這一筆有的期別決定開什麼：本期＋前期＝並排比對、只勾本期＝本期編輯頁、只勾前期＝前期檢視頁；
-        勾兩期但這筆只有一期時開有的那一期。回傳 'compare'／'current'／'prior'／''。"""
+        """依這一筆有的期別與勾選決定開什麼：
+        - 僅有前期或僅有本期（單期資料）：自動開啟該期並僅顯示單一網站視窗（不需手動勾選）；
+        - 前期與本期皆有資料（成功配對）：依勾選決定（本期＋前期＝並排比對、只勾本期＝本期編輯頁、只勾前期＝前期檢視頁）。
+        回傳 'compare'／'current'／'prior'／''。"""
         pair = pair or self.pair
-        sides = self.photo_sides()
-        if pair is None or not sides:
+        if pair is None:
             return ''
         has = {'current': bool(pair.current and pair.current.damage_url(True)), 'prior': bool(pair.prior and pair.prior.damage_url())}
-        usable = [k for k in sides if has[k]]
-        if len(usable) == 2:
-            return 'compare'
-        return usable[0] if usable else ''
+        if has['current'] and not has['prior']:
+            return 'current'
+        if has['prior'] and not has['current']:
+            return 'prior'
+        if not (has['current'] and has['prior']):
+            return ''
+        sides = self.photo_sides()
+        if not sides:
+            return ''
+        return 'compare' if len(sides) == 2 else sides[0]
 
     def open_clicked(self):
         self.photos.emit(self.photo_choice() or 'none')
@@ -386,8 +393,11 @@ class ReviewCard(QWidget):
         has = [name for name, ok in (('本期', pair.current and pair.current.damage_url(True)),
                                      ('前期', pair.prior and pair.prior.damage_url())) if ok]
         self.photo_buttons['open'].setEnabled(bool(has))
-        self.photo_buttons['open'].setToolTip(('這筆有' + '、'.join(has) + '照片；依勾選開啟（兩期都勾＝並排比對）')
-                                              if has else '這筆沒有第二級缺失頁的照片')
+        self.photo_buttons['open'].setToolTip(
+            ('這筆前期與本期皆有照片；依勾選開啟（兩期都勾＝並排比對）'
+             if len(has) == 2 else f'這筆僅有{has[0]}照片；將自動開啟並只顯示{has[0]}網站')
+            if has else '這筆沒有第二級缺失頁的照片'
+        )
         self.photo_buttons['main'].setEnabled(True)
         self.photo_buttons['main'].setToolTip('看完照片後，把顯示中的網站開回本期／前期的檢測缺失主頁面')
         self.edit_toggle.setEnabled(pair.current is not None)
