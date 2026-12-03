@@ -433,10 +433,25 @@ class ScheduleMixin:
                 table.setItem(r, c0 + 3, spans_it)
                 table.setItem(r, c0 + 4, id_it)
                 table.setItem(r, c0 + 5, status_it)
+                if not single:
+                    paint_row_checked(r, entry_key(entry) in checked_keys)
             if single and visible_entries:
                 table.selectRow(0)
             table.blockSignals(False)
             update_counts()
+
+        def paint_row_checked(row_idx, is_checked):
+            """點選／勾選橋梁列後立即變色高亮，一眼確認已選取。"""
+            bg = QColor(theme.adapt_bg('#dbeafe')) if is_checked else QColor(0, 0, 0, 0)
+            for c_i in range(table.columnCount()):
+                cell_it = table.item(row_idx, c_i)
+                if cell_it is not None:
+                    cell_it.setBackground(bg)
+            name_cell = table.item(row_idx, 3 if not single else 2)
+            if name_cell is not None:
+                name_cell.setForeground(
+                    QColor(theme.adapt_fg('#00549e') if is_checked else theme.tokens()['text'])
+                )
 
         def refresh_cloud_catalog():
             refresh_cloud_btn.setEnabled(False)
@@ -487,10 +502,14 @@ class ScheduleMixin:
             r = item.row()
             if 0 <= r < len(visible_entries):
                 k = entry_key(visible_entries[r])
-                if item.checkState() == Qt.CheckState.Checked:
+                is_chk = item.checkState() == Qt.CheckState.Checked
+                if is_chk:
                     checked_keys.add(k)
                 else:
                     checked_keys.discard(k)
+                table.blockSignals(True)
+                paint_row_checked(r, is_chk)
+                table.blockSignals(False)
                 update_counts()
 
         def on_cell_clicked(row, col):
@@ -498,10 +517,12 @@ class ScheduleMixin:
                 update_counts()
                 return
             if col == 0:
+                table.clearSelection()
                 return  # 點勾選框本身已由 Qt 處理，避免雙重切換
             chk = table.item(row, 0)
             if chk is not None:
                 chk.setCheckState(Qt.CheckState.Unchecked if chk.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked)
+            table.clearSelection()
 
         def on_double_clicked(row, _col):
             if 0 <= row < len(visible_entries):
@@ -525,7 +546,9 @@ class ScheduleMixin:
                     checked_keys.add(entry_key(entry))
                 else:
                     checked_keys.discard(entry_key(entry))
+                paint_row_checked(r, on)
             table.blockSignals(False)
+            table.clearSelection()
             update_counts()
 
         table.itemChanged.connect(on_item_changed)

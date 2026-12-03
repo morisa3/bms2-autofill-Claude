@@ -522,14 +522,76 @@ class OpinionMixin:
             basic = self.basic_values()
             if basic.get('有無沖刷現象') == '無':
                 basic.pop('沖刷位置/備註', None)           # 無沖刷時網站會停用此欄
-            message = self.filler.write_opinion(self.current_main, self.current_header.get('檢測員意見', ''), text,
-                                                self.fill_log, basic,
-                                                {k: self.current_header.get(k, '') for k in basic},
-                                                expected_bridge=owner[0])
-        except FillError as error:
-            self.log(f'寫入檢測員意見失敗：{error}')
-            QMessageBox.warning(self, '寫入檢測員意見', str(error))
-            return False
+            # 空白且網站原值亦空白的基本資料欄位不必強塞進表單（避免下拉選單無空白選項時誤觸失敗）
+            basic = {k: v for k, v in basic.items() if v or str(self.current_header.get(k, '') or '').strip()}
+            force_submit = False
+            while True:
+                try:
+                    message = self.filler.write_opinion(
+                        self.current_main, self.current_header.get('檢測員意見', ''), text,
+                        self.fill_log, basic,
+                        {k: self.current_header.get(k, '') for k in basic},
+                        expected_bridge=owner[0],
+                        force=force_submit,
+                    )
+                    break
+                except FillError as error:
+                    # 同步網站最新的下拉選項清單，確保畫面下拉與網站一致
+                    if getattr(error, 'live_options', None):
+                        self.current_header['選項'] = dict(error.live_options)
+                        self._sync_basic_dropdown_options(error.live_options)
+                    kind = getattr(error, 'kind', '')
+                    live_map = getattr(error, 'live', None) or {}
+                    bad_fields = list(getattr(error, 'fields', None) or [])
+                    if force_submit or kind not in ('changed', 'pending', 'mismatch', 'readback'):
+                        self.log(f'寫入檢測員意見失敗：{error}')
+                        QMessageBox.warning(self, '寫入檢測員意見', str(error))
+                        return False
+                    self.set_busy(False)
+                    box = QMessageBox(self)
+                    box.setIcon(QMessageBox.Icon.Warning)
+                    box.setWindowTitle('寫入檢測員意見 — 異常處置')
+                    retry_btn = None
+                    skip_basic_btn = None
+                    if kind == 'changed':
+                        lines = [
+                            f"・{k}：網站目前為「{live_map.get(k) or '空白'}」，畫面欲寫入「{(text if k == '檢測員意見' else basic.get(k, '')) or '空白'}」"
+                            for k in bad_fields
+                        ]
+                        box.setText(f'{error}\n\n' + '\n'.join(lines) + '\n\n是否要以您目前畫面選擇的值覆寫送出？')
+                        retry_btn = box.addButton('以目前設定覆寫送出', QMessageBox.ButtonRole.AcceptRole)
+                        box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+                    elif kind == 'pending':
+                        box.setText(
+                            f'{error}\n\n若您已確認畫面上的意見與基本資料無誤，可直接解除「待確認」鎖定並重新送出。'
+                        )
+                        retry_btn = box.addButton('我已確認，強制重新寫入', QMessageBox.ButtonRole.AcceptRole)
+                        box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+                    else:
+                        only_basic_bad = bool(bad_fields) and all(k != '檢測員意見' for k in bad_fields)
+                        box.setText(str(error))
+                        if only_basic_bad:
+                            skip_basic_btn = box.addButton(
+                                f"略過異常欄位（{'、'.join(bad_fields)}），只寫入檢測員意見",
+                                QMessageBox.ButtonRole.AcceptRole,
+                            )
+                        box.addButton('關閉（手動調整後重試）', QMessageBox.ButtonRole.RejectRole)
+                    box.exec()
+                    clicked = box.clickedButton()
+                    if retry_btn is not None and clicked is retry_btn:
+                        for k, v in live_map.items():
+                            self.current_header[k] = v
+                        force_submit = True
+                        self.set_busy(True)
+                        continue
+                    if skip_basic_btn is not None and clicked is skip_basic_btn:
+                        for k in bad_fields:
+                            basic.pop(k, None)
+                        force_submit = True
+                        self.set_busy(True)
+                        continue
+                    self.log(f'寫入檢測員意見已取消：{error}')
+                    return False
         finally:
             self.set_busy(False)
         self.current_header['檢測員意見'] = text
@@ -545,6 +607,26 @@ class OpinionMixin:
         if self.view.isVisibleTo(self) and self.current_main:
             self.view.open(self.current_main)
         return True
+
+    def _sync_basic_dropdown_options(self, live_options):
+        """依即時讀回的網站下拉選項更新基本資料下拉選單（保留使用者目前選取的值）。"""
+        if not isinstance(live_options, dict):
+            return
+        self.opinion_loading = True
+        try:
+            for name, opts in live_options.items():
+                widget = getattr(self, 'basic_inputs', {}).get(name)
+                if not isinstance(widget, QComboBox) or not opts:
+                    continue
+                cur = widget.currentText().strip()
+                items = [''] + list(opts)
+                if cur and cur not in items:
+                    items.append(cur)
+                widget.clear()
+                widget.addItems(items)
+                widget.setCurrentText(cur)
+        finally:
+            self.opinion_loading = False
 
     def written_opinion(self, header):
         """已寫入網站並回讀一致的檢測員意見與基本資料（填寫紀錄）。掃描檔是寫入前的網站內容，

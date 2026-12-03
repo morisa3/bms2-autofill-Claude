@@ -255,15 +255,19 @@ class LayoutTests(unittest.TestCase):
 
 class GuardTests(unittest.TestCase):
     def test_railing_standard_by_year(self):
-        """護欄高度不足：2026 年起 110cm，之前 80cm；尚無本期時前期欄杆已低於當年標準就先打勾（2026-11-24）。"""
+        """護欄高度不足：2026 年起 110cm，之前 80cm；v5.7 前期建檔（new_items=None）不寫入，本期同步才寫入。"""
         self.assertTrue(bl.railing_low('0.7', '2024-04-18'))
         self.assertFalse(bl.railing_low('0.9', '2024-04-18'))
         self.assertTrue(bl.railing_low('0.9', '2026-11-19'))
         self.assertFalse(bl.railing_low('1.1', '2026-11-19'))
-        base = dict(inventory_id='1', header={'檢測日期': '2024-04-18'}, railing='0.7')
-        self.assertEqual(bl.build(bl.Sources(**base))[1].get('guard'), '是')
-        self.assertEqual(bl.build(bl.Sources(**dict(base, railing='0.9')))[1].get('guard'), '否')
-        self.assertNotIn('guard', bl.build(bl.Sources(**dict(base, railing='')))[1])     # 判斷不出來不填
+        # 前期建檔工具（new_items=None）：不寫入護欄高度不足
+        prior_base = dict(inventory_id='1', header={'檢測日期': '2024-04-18'}, railing='0.7')
+        self.assertNotIn('guard', bl.build(bl.Sources(**prior_base))[1])
+        # 本期同步（new_items 非 None）：依當年標準寫入「是／否」
+        now_base = dict(inventory_id='1', header={'檢測日期': '2024-04-18'}, railing='0.7', new_items=[])
+        self.assertEqual(bl.build(bl.Sources(**now_base))[1].get('guard'), '是')
+        self.assertEqual(bl.build(bl.Sources(**dict(now_base, railing='0.9')))[1].get('guard'), '否')
+        self.assertEqual(bl.build(bl.Sources(**dict(now_base, railing='')))[1].get('guard'), '')     # 判斷不出來不填
 
 
 class GeneratedNoteTests(unittest.TestCase):

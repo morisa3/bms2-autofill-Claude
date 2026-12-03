@@ -1,4 +1,4 @@
-# 公路橋梁填報助手（v5.6）
+# 公路橋梁填報助手（v5.7）
 
 協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF。
 
@@ -6,7 +6,7 @@
 - 操作說明（簡易版—填寫用）：[templates/docs/操作說明_簡易版.md](templates/docs/操作說明_簡易版.md)
 - 操作說明（詳細版—建檔＋填寫用）：[templates/docs/操作說明_詳細版.md](templates/docs/操作說明_詳細版.md)
 - 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
-- 版本紀錄（目前 `v5.6.003.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- 版本紀錄（目前 `v5.7.000.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
 - Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
 - 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
 - 劣化維修規則 Excel：`templates/rules/劣化說明與維修單價v3.xlsx`（直接維護）
@@ -43,15 +43,15 @@ bridgefill/
 
 ## 開啟
 
-- 單一執行檔：雙擊 `公路橋梁填報助手-v5.6.003.0.exe`（版本號依封裝時而定）。
+- 封裝版：解壓後在「公路橋梁填報助手-v版本號」資料夾內雙擊 `公路橋梁填報助手-v版本號.exe`（整個資料夾要一起保留）。
 - 原始碼版：雙擊 **`填報助手.vbs`**（不開 CMD 視窗；第一次會先以 `填報助手.bat` 建立環境）。
 - 版本號：`5.x.yyy.0`（x 新功能、yyy 錯誤修正），見 [templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)。
 
-## 單一執行檔（Windows）
+## 封裝（Windows）
 
-需要正式封裝時，手動執行 GitHub Actions「建置 Windows 單一執行檔」（不會在每次推送時自動打包），在 Windows 上打包（PyInstaller onefile），
+需要正式封裝時，手動執行 GitHub Actions「建置 Windows 單一執行檔」（不會在每次推送時自動打包），在 Windows 上打包（PyInstaller --onedir，資料夾版，啟動較快、較不易被防毒誤判；exe 帶檔案版本資訊），
 並以 `--self-test` 確認內嵌瀏覽器能啟動；完成後在該次執行的 Artifacts 下載「公路橋梁填報助手-v版本號」
-（含 exe 與 `templates\` 下的規則表、預設總表、Apps Script、規則管理表範本與說明文件）。
+（含程式資料夾與 `templates\` 下的規則表、預設總表、Apps Script、規則管理表範本與說明文件）。
 
 ## 執行測試
 

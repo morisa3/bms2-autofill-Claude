@@ -593,11 +593,12 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 return
             targets.append((side, defect, url))
         photos_only = bool(self.card.photo_checks.get('photos_only') and self.card.photo_checks['photos_only'].isChecked())
-        # 一次切換兩側容器版面，再同步派發兩邊頁面載入，減少前後期開啟延遲與畫面跳動
+        # 一次切換兩側容器版面，再同步派發兩邊頁面載入，減少前後期開啟延遲與畫面跳動；
+        # 單期檢視一律只顯示該期單一網站（自動切至前期或本期，避免同時開前後期視窗造成混淆）
         if compare:
             self.set_sites(prior=True, current=True, open_default=False)
         else:
-            self.set_sites(**{which: True}, open_default=False)
+            self.set_sites(prior=(which == 'prior'), current=(which == 'current'), open_default=False)
         for side, defect, url in targets:
             open_photos(self.view if side == 'current' else self.prior_view, url, photos_only=photos_only)
             self.log(f"開啟{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")

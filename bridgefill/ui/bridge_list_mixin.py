@@ -22,6 +22,7 @@ from ..core.storage import atomic_write_json
 from ..site.pages import parse_basic_data, parse_history, parse_repairs
 from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair_url
 from . import theme
+from .fetcher import SessionExpiredError
 from .fetcher import FetchError
 from .filler import OPINION_KEY
 from .ui_constants import SKIP_TEXT, repaired_note, roc_year_of, run_bg, split_names
@@ -72,7 +73,7 @@ class BridgeListMixin:
         self.list_label.setStyleSheet('font-weight:bold; color:#0f2c4c;')
         self.list_status = QLabel('')
         self.list_status.setWordWrap(True)
-        self.list_status.setStyleSheet('color:#475569; font-size:9pt;')
+        self.list_status.setStyleSheet('QLabel { color:#475569; font-size:9pt; }')
         self.list_mode_local = QRadioButton('寫入本機 Excel 檔（.xlsx）')
         self.list_mode_google = QRadioButton('寫入 Google 試算表（Apps Script 即時單格同步，多人共用不鎖檔）')
         self.list_mode_group = QButtonGroup(page)
@@ -1035,7 +1036,7 @@ class BridgeListMixin:
             return ''
         try:
             found = deck_thickness(inventory, self.fetcher.get, self.fetcher.call)
-        except Stopped:
+        except (Stopped, SessionExpiredError):
             raise
         except Exception as error:                     # 讀不到橋面板厚不影響其他欄位
             self.log(f'橋梁總表：{name or inventory} 橋面板厚讀取失敗：{error}')

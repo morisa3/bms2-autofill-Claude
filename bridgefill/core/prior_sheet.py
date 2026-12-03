@@ -215,6 +215,52 @@ def _natural_sort_key(text: str) -> tuple:
     return tuple(int(p) if p.isdigit() else p for p in parts)
 
 
+def _asp_row_sort_key(row: dict, id_cols: list[str]) -> tuple:
+    """不分跨與構件列標準排序：嚴格依 A1、A2 → S1、S2… → P1、P2… 排列（確保橋頭先於橋尾）。"""
+    cols = row.get('columns') or {}
+    id_vals = [str(cols.get(c) or '').strip() for c in id_cols]
+    all_vals = id_vals + [str(v or '').strip() for k, v in cols.items() if k not in id_cols]
+    joined = ' '.join(v for v in all_vals if v)
+
+    group, num = 3, 0
+    has_a_hint = any('橋台' in v or '(A)' in v.upper() for v in all_vals)
+    has_p_hint = any('橋墩' in v or '(P)' in v.upper() for v in all_vals)
+
+    for v in all_vals:
+        uv = v.upper().strip()
+        m_a = re.match(r'^A0*(\d+)(?:$|[^0-9])', uv)
+        if m_a:
+            group, num = 0, int(m_a.group(1))
+            break
+        m_s = re.match(r'^S0*(\d+)(?:$|[^0-9])', uv)
+        if m_s:
+            group, num = 1, int(m_s.group(1))
+            break
+        m_p = re.match(r'^P0*(\d+)(?:$|[^0-9])', uv)
+        if m_p:
+            group, num = 2, int(m_p.group(1))
+            break
+        m_gd = re.match(r'^(\d+)[GD]\d+', uv)
+        if m_gd:
+            group, num = 1, int(m_gd.group(1))
+            break
+
+    if group == 3:
+        if '橋頭' in joined or '近端' in joined:
+            group, num = 0, 1
+        elif '橋尾' in joined or '遠端' in joined:
+            group, num = 0, 2
+        elif has_a_hint:
+            n = next((int(v) for v in all_vals if re.fullmatch(r'0*\d+', v)), 0)
+            group, num = 0, n
+        elif has_p_hint:
+            n = next((int(v) for v in all_vals if re.fullmatch(r'0*\d+', v)), 0)
+            group, num = 2, n
+
+    nat = tuple(_natural_sort_key(str(cols.get(c) or '')) for c in id_cols)
+    return (group, num, nat)
+
+
 def classify_row_zone(component: str, columns: dict) -> tuple[str, int]:
     """多跨橋構件列歸類：回傳 (zone_key, sort_order)。
     zone_key：'head'（橋頭側）、'tail'（橋尾側）、'overall'（整體構件）、'span_N'（第 N 跨）。"""
@@ -832,7 +878,7 @@ def _width_text(low, high) -> str:
 def _extract_span_metrics(basic: dict | None, header: dict | None) -> dict[int, dict[str, str]]:
     """每一跨的長度、淨寬、全寬（前期資料分跨標題用）：
     - 長度：基本資料「跨距分配」依 n@L 展開（S1、S2…），沒有時用橋孔資料表的跨距；
-    - 淨寬：基本資料的最小／最大淨寬（全橋一致；兩者不同寫 5.0m~5.1m），沒有時用表頭橋梁淨寬；
+    - 淨寬：優先取橋孔資料表各孔淨寬，沒有時用基本資料的最小／最大淨寬（兩者不同寫 5m~5.1m），再退回表頭橋梁淨寬；
     - 全寬：構件／擴建資料 → 橋孔資料表的各孔全寬。"""
     b = basic or {}
     h = header or {}
@@ -845,19 +891,20 @@ def _extract_span_metrics(basic: dict | None, header: dict | None) -> dict[int, 
                 continue
             s_num = _parse_int(sp.get('code')) or idx
             row = table.setdefault(s_num, {})
-            for key_name in ('length', 'full_width'):
+            for key_name in ('length', 'net_width', 'full_width'):
                 if sp.get(key_name) and not row.get(key_name):
                     row[key_name] = _fmt_meter(sp.get(key_name))
     raw_lengths = [str(v) for v in _distribution_lengths(b.get('distribution'))]
     decimals = any('.' in re.sub(r'\.0+$', '', v) for v in raw_lengths)      # 有任一跨帶小數：全部寫一位小數（12 → 12.0m）
     lengths = [_fmt_meter(v, decimals) for v in raw_lengths]
-    net = _width_text(b.get('width_min'), b.get('width_max')) or _fmt_meter(h.get('橋梁淨寬'))
+    fallback_net = _width_text(b.get('width_min'), b.get('width_max')) or _fmt_meter(h.get('橋梁淨寬'))
     total_spans = max(len(lengths), max(table.keys(), default=0),
                       _parse_int(h.get('總橋孔數')) or _parse_int(b.get('spans')))
     out: dict[int, dict[str, str]] = {}
     for n in range(1, total_spans + 1):
         row = table.get(n, {})
         length = lengths[n - 1] if n <= len(lengths) else row.get('length', '')
+        net = row.get('net_width') or fallback_net
         full = row.get('full_width', '')
         if length or net or full:
             out[n] = {'length': length, 'net_width': net, 'full_width': full}
@@ -911,7 +958,7 @@ def _build_blocks_for_rows(rows: list[dict], order_map: dict[str, int], defects_
         id_cols = _select_id_columns(comp, comp_rows)
         comp_rows_sorted = sorted(
             comp_rows,
-            key=lambda r: tuple(_natural_sort_key((r.get('columns') or {}).get(c, '')) for c in id_cols),
+            key=lambda r: _asp_row_sort_key(r, id_cols),
         )
         entries: list[SheetEntry] = []
         for r in comp_rows_sorted:

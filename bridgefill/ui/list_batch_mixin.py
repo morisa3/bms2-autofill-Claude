@@ -211,7 +211,8 @@ class ListBatchMixin:
         for line in sources.uninspected:
             self.log(f'橋梁總表：{name} 前期提醒：{line}（寫入前期觀測劣化 U=2，紅色粗體）')
         self.add_report_data(sources, name, prior_year)
-        sources.photos_done = self.photos_uploaded(inventory, basic, f'{self.this_year()}-01-01', header.get('管理機關', ''))
+        if sources.new_items is not None:              # 前期建檔（尚無本期）不寫入六張基本照片欄，免多餘查詢
+            sources.photos_done = self.photos_uploaded(inventory, basic, f'{self.this_year()}-01-01', header.get('管理機關', ''))
         sources.deck = self.read_deck(inventory, name)
         return sources
 
@@ -224,12 +225,13 @@ class ListBatchMixin:
         sources = bridge_list.Sources(str(inventory), header, basic, new_bridge=True)
         self.log(f"橋梁總表：{header['橋梁名稱']} 沒有前期檢測紀錄，前期觀測劣化寫「{bridge_list.NEW_BRIDGE_TEXT}」")
         self.add_report_data(sources, header['橋梁名稱'], None)
-        sources.photos_done = self.photos_uploaded(inventory, basic, f'{self.this_year()}-01-01', header['管理機關'])
+        if sources.new_items is not None:
+            sources.photos_done = self.photos_uploaded(inventory, basic, f'{self.this_year()}-01-01', header['管理機關'])
         sources.deck = self.read_deck(inventory, header['橋梁名稱'])
         return sources
 
     def basic_only_sources(self, inventory, name):
-        """只比對 ID 與基本資料：讀基本資料頁（一頁，唯讀），核對系統資料欄位。"""
+        """只比對 ID 與基本資料：讀基本資料頁（一頁，唯讀），核對系統資料欄位並從歷年意見補前期淨高。"""
         basic = self.fetch_basic_values(inventory, name)
         sources = bridge_list.Sources(str(inventory), {'橋梁名稱': basic.get('bridge_name', '') or name}, basic,
                                       only_basic=True)
@@ -239,9 +241,11 @@ class ListBatchMixin:
 
     def prior_height_from_comments(self, inventory, name=''):
         """基本資料 →「歷年檢測員意見」（一頁，唯讀）：前期那次的意見中的橋下淨高（最新一筆是本年度時取前一筆）。
-        讀不到回傳空白，不影響其他欄位。"""
+        讀不到回傳空白，不影響其他欄位；登入逾時或手動停止立即往上拋出。"""
         try:
             rows = parse_comment_list(self.fetcher.get(comment_list_url(inventory)))
+        except (Stopped, SessionExpiredError):
+            raise
         except (FetchError, PermissionError, ValueError) as error:
             self.log(f'橋梁總表：{name or inventory} 歷年檢測員意見讀取失敗：{error}')
             return ''

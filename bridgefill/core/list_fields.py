@@ -507,16 +507,14 @@ def build(sources):
         written = any('護欄' in e.component and '高度不足' in e.remark for e in sources.current_entries)
         values['guard'] = yes_no(railing_low(sources.railing, header.get('檢測日期')) or written,
                                  bool(sources.railing) or written)
-    elif sources.railing:                              # 尚無本期：依前期欄杆高度與當年標準先判斷
-        values['guard'] = yes_no(railing_low(sources.railing, header.get('檢測日期')), True)
-    from .opinion import WASTE_WORDS
-    said = str(header.get('橋下有無堆放雜物', '')).strip()
-    waste = said in ('是', '有') or any(w in e.remark for e in sources.current_entries for w in WASTE_WORDS)
-    values['waste'] = yes_no(waste, waste or said in ('否', '無'))       # 缺失寫到雜物、垃圾也算「是」
-    salt = str(header.get('是否疑似鹽害橋梁', '')).strip()
-    values['salt'] = yes_no(salt == '是', salt in ('是', '否'))
-    if sources.photos_done is not None:                # 讀不到照片簿（None）時不填
-        values['photos'] = yes_no(sources.photos_done, True)
+        from .opinion import WASTE_WORDS
+        said = str(header.get('橋下有無堆放雜物', '')).strip()
+        waste = said in ('是', '有') or any(w in e.remark for e in sources.current_entries for w in WASTE_WORDS)
+        values['waste'] = yes_no(waste, waste or said in ('否', '無'))       # 缺失寫到雜物、垃圾也算「是」
+        salt = str(header.get('是否疑似鹽害橋梁', '')).strip()
+        values['salt'] = yes_no(salt == '是', salt in ('是', '否'))
+        if sources.photos_done is not None:                # 讀不到照片簿（None）時不填
+            values['photos'] = yes_no(sources.photos_done, True)
     if sources.access_path:                            # 下橋路徑、輔助設備：⑤ 有設定才寫（不清掉總表上原有的）
         values['path'] = sources.access_path
         values['aux'] = sources.access_aux

@@ -113,6 +113,12 @@ def centered_column(head):
     return any(word in str(head or '') for word in ('淨高', '欄杆至河床'))
 
 
+def left_aligned_column(head):
+    """前期觀測劣化(U=1/2/≧3)、xxx年新增劣化(U=1/2/≧3)、過去維修紀錄、已維修構件狀況：預設一律左側對齊。"""
+    k = key(head)
+    return any(word in k for word in ('前期觀測劣化', '新增劣化', '過去維修紀錄', '已維修構件狀況'))
+
+
 def fit_rows(sheet, rows=None):
     """列高依自動換行後的行數；同時把文字儲存格設為自動換行。rows 省略時整張表（含表頭）。"""
     from copy import copy
@@ -124,7 +130,14 @@ def fit_rows(sheet, rows=None):
         lines = 1
         for col, width in widths.items():
             cell = sheet.cell(row, col)
+            head_val = sheet.cell(1, col).value
+            is_left_col = (row > 1) and left_aligned_column(head_val)
             if cell.value in (None, ''):
+                if is_left_col:
+                    alignment = copy(cell.alignment)
+                    alignment.wrap_text = True
+                    alignment.horizontal, alignment.vertical = 'left', 'center'
+                    cell.alignment = alignment
                 continue
             lines = max(lines, cell_lines(cell.value, width))
             if row == 1:                               # 表頭維持原樣（只確保自動換行）
@@ -134,11 +147,11 @@ def fit_rows(sheet, rows=None):
                     cell.alignment = alignment
                 continue
             several = '\n' in str(cell.value) and not str(cell.value).startswith('=') \
-                and not centered_column(sheet.cell(1, col).value)
+                and not centered_column(head_val)
             alignment = copy(cell.alignment)
             alignment.wrap_text = True
-            # 多筆資料（換行列出）靠左；其他（是／否、數字、日期、單一文字）置中；垂直一律置中
-            alignment.horizontal, alignment.vertical = ('left' if several else 'center'), 'center'
+            # 劣化／維修 8 欄及多筆換行資料靠左；其他（是／否、數字、日期、單一文字）置中；垂直一律置中
+            alignment.horizontal, alignment.vertical = ('left' if (is_left_col or several) else 'center'), 'center'
             cell.alignment = alignment
             if cell.font.name != DATA_FONT or cell.font.sz != DATA_SIZE:   # 欄位文字：標楷體 10
                 font = copy(cell.font)
