@@ -46,7 +46,7 @@ def _extract_clean_township(header: dict, folder_parts: tuple[str, ...] = ()) ->
     if place:
         m = re.match(r'^.{2,3}[縣市]\s*(.+)$', place)
         return display_township(m.group(1) if m else place)
-    clean_parts = [p for p in folder_parts if p not in ('pre-brigdedata', 'pre-brigdeFEdata', '未分縣市')]
+    clean_parts = [p for p in folder_parts if p not in ('pre-brigdedata', 'pre-brigdeFEdata', 'brigde-repair', '未分縣市')]
     if len(clean_parts) >= 2:
         return display_township(clean_parts[-1])
     if clean_parts:
@@ -163,7 +163,7 @@ class PriorSheetMixin:
                 try:
                     raw_parts = p.parent.relative_to(self.store_dir).parts
                     parts = [display_township(s) if s not in ('pre-brigdedata', 'pre-brigdeFEdata') and i > 0 else s
-                             for i, s in enumerate(raw_parts) if s != 'pre-brigdedata']
+                             for i, s in enumerate(raw_parts) if s not in ('pre-brigdedata', 'brigde-repair')]
                     rel = '／'.join(parts) if parts else p.parent.name
                 except ValueError:
                     raw_parts = ()

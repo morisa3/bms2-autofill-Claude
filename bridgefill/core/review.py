@@ -204,10 +204,11 @@ def saved_sessions(scan_dir, review_dir):
     candidates = []
     # 1. 新版路徑：temp\{縣市}\{鄉鎮}\now-brigdedata\*-本期.json（優先）
     if temp_root.is_dir():
-        # 固定層數：temp\\{縣市}\\{鄉鎮}\\now-brigdedata\\（不掃整個 temp；檔案多時開歷史紀錄才不會變慢）
-        for p in temp_root.glob(f'*/*/{NOW_DATA_FOLDER}/*-本期.json'):
-            if p.is_file():
-                candidates.append((0, p))
+        # 固定層數：temp\\{縣市}\\[{總表名稱}\\]{鄉鎮}\\now-brigdedata\\（不掃整個 temp；檔案多時開歷史紀錄才不會變慢）
+        for pattern in (f'*/*/{NOW_DATA_FOLDER}/*-本期.json', f'*/*/*/{NOW_DATA_FOLDER}/*-本期.json'):
+            for p in temp_root.glob(pattern):
+                if p.is_file():
+                    candidates.append((0, p))
     # 2. 舊版路徑：temp\scan\*-檢測.json（向下相容）
     if scan_dir.is_dir():
         for p in scan_dir.glob('*-檢測.json'):

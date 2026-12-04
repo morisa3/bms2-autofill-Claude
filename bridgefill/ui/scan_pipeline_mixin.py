@@ -11,8 +11,8 @@ from ..core.matching import match_scans
 from ..core.review import Review, county_of, review_path, saved_sessions
 from ..core.scheduler import is_demolished, load_list_bridges
 from ..core.storage import (
-    NOW_DATA_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder, resolve_county,
-    resolve_township_folder, scan_bucket, temp_bucket,
+    NOW_DATA_FOLDER, REPAIR_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder,
+    resolve_county, resolve_township_folder, scan_bucket, temp_bucket,
 )
 from ..site.pages import parse_basic_data, parse_history, parse_inspection
 from ..site.scan import (
@@ -37,6 +37,8 @@ class ScanPipelineMixin:
         bridge = str(header.get('橋梁名稱') or '').strip()
         if kind == '前期':
             folder = self.store_folder(PRIOR_FOLDER, header.get('管理機關', ''), header=header)
+            if isinstance(data, dict) and data.get('repair_trigger'):
+                folder = folder / REPAIR_FOLDER               # 維修追溯的舊期另放 brigde-repair
             fname = f'{date}-{bridge}-前期.json'
         elif kind == '基本資料':
             values = data.get('values', {}) if isinstance(data, dict) else {}
@@ -48,6 +50,9 @@ class ScanPipelineMixin:
         elif kind in ('檢測', '本期'):
             if isinstance(data, dict) and isinstance(data.get('header'), dict) and self.list_sheet and not data['header'].get('總表鄉鎮'):
                 data['header']['總表鄉鎮'] = self.list_sheet
+            if isinstance(data, dict) and isinstance(data.get('header'), dict) and ScanPipelineMixin.list_book(self) \
+                    and not data['header'].get('總表名稱'):
+                data['header']['總表名稱'] = ScanPipelineMixin.list_book(self)
             folder = self.temp_folder(NOW_DATA_FOLDER, header.get('管理機關', ''), header=header)
             fname = f'{date}-{bridge}-本期.json'
         else:
@@ -180,6 +185,7 @@ class ScanPipelineMixin:
         show=False（多橋、排程掃描）：不跳對話框、不載入畫面，只存掃描檔。回傳 'scanned'／'prebuilt'／'failed'。
         sheet：這座橋在總表的工作表（依總表掃描時已知）；None 時依二代系統ID 到總表查，不沿用上一座橋的工作表。"""
         self.list_sheet = sheet if sheet is not None else self.sheet_of(bridge)
+        self._sheet_book = None                            # 掃描：總表層用目前同步的總表
         self.stop_requested = False
         self.set_busy(True)
         try:
@@ -331,9 +337,35 @@ class ScanPipelineMixin:
             row = row if isinstance(row, dict) else row.__dict__
             self.log(f"核對異常：{row.get('component')} {row.get('label')}：{row.get('check')}")
         self.log(f'掃描完成（{(datetime.now() - started).total_seconds():.0f} 秒），核對異常 {len(failed)} 列')
+        notice = self.current_scan_notice(current.to_dict())
         if show:
             self.load_pairs(prior, current.to_dict())
+            if notice:
+                QMessageBox.warning(self, '本期檢測紀錄提醒', notice)
         return True
+
+    def current_scan_notice(self, scan):
+        """本期掃描的漏檢列、良好與劣化並存列：寫入日誌並回傳提醒文字（程式不刪除、不補登，請到網站處理）。"""
+        from ..core.bridge_list import uninspected_lines
+        rows = [r for r in scan.get('rows', []) if isinstance(r, dict)]
+        missing = uninspected_lines({'rows': [dict(r, mixed_good=False) for r in rows]}, '')
+        mixed = uninspected_lines({'rows': [dict(r, uninspected=False) for r in rows]}, '')
+        if not missing and not mixed:
+            return ''
+        parts = []
+        if missing and len(missing) == len(rows):
+            parts.append('本期各構件都還沒有檢測紀錄（可能尚未填寫）。')
+        elif missing:
+            parts.append(f'本期有 {len(missing)} 個構件沒有檢測紀錄（漏檢），請到網站補登：\n' + '\n'.join(f'・{m}' for m in missing))
+        if mixed:
+            parts.append(f'本期有 {len(mixed)} 個構件同時有良好與劣化紀錄；一般以劣化那筆為正式紀錄，'
+                         '請到網站刪除良好那筆（程式不會刪除）：\n' + '\n'.join(f'・{m}' for m in mixed))
+        for line in missing + mixed:
+            self.log(f'⚠ 本期：{line}')
+        text = '\n\n'.join(parts)
+        if hasattr(self, 'summary'):
+            self.summary.setText(text.split('\n')[0])
+        return text
 
     def prebuilt_path(self, date, bridge):
         name = f'{date}-{bridge}-前期.json'
@@ -387,23 +419,37 @@ class ScanPipelineMixin:
             ScanPipelineMixin._quarantine_broken_prior(self, path, reason)
         return None
 
+    def list_book(self, sheet=''):
+        """存放資料夾的「總表名稱」層：這座橋在總表內（有工作表）才分，開啟舊掃描檔時用檔案記錄的總表名稱。"""
+        sheet = sheet or getattr(self, 'list_sheet', '')
+        loaded = getattr(self, '_sheet_book', None)
+        if loaded is not None and loaded[0] == sheet:
+            return loaded[1]
+        if not sheet:
+            return ''
+        label = getattr(self, 'list_book_name', None)
+        return label() if callable(label) else ''
+
+    def _township_and_book(self, county, header, sheet):
+        township = resolve_township_folder(sheet or self.list_sheet, header)
+        book = ScanPipelineMixin.list_book(self, sheet)
+        return match_existing_township_folder((self.store_dir, self.temp_dir), county, township, book), book
+
     def store_folder(self, kind, agency='', header=None, sheet=''):
-        """scan 存放資料夾：scan\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\{pre-brigdedata|pre-brigdeFEdata}。"""
+        """scan 存放資料夾：scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\{pre-brigdedata|pre-brigdeFEdata}。"""
         county = resolve_county(agency, header, fallback=self.login_agency)
         if county != '未分縣市':
             self.login_agency = county
-        township = resolve_township_folder(sheet or self.list_sheet, header)
-        township = match_existing_township_folder((self.store_dir, self.temp_dir), county, township)
-        return scan_bucket(self.store_dir, county, township, kind)
+        township, book = ScanPipelineMixin._township_and_book(self, county, header, sheet)
+        return scan_bucket(self.store_dir, county, township, kind, book)
 
     def temp_folder(self, kind, agency='', header=None, sheet=''):
-        """temp 存放資料夾：temp\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\{now-brigdedata|now-check|now-output}。"""
+        """temp 存放資料夾：temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\{now-brigdedata|now-check|now-output}。"""
         county = resolve_county(agency, header, fallback=self.login_agency)
         if county != '未分縣市':
             self.login_agency = county
-        township = resolve_township_folder(sheet or self.list_sheet, header)
-        township = match_existing_township_folder((self.store_dir, self.temp_dir), county, township)
-        return temp_bucket(self.temp_dir, county, township, kind)
+        township, book = ScanPipelineMixin._township_and_book(self, county, header, sheet)
+        return temp_bucket(self.temp_dir, county, township, kind, book)
 
     def stored_files(self, pattern, agency=''):
         """存放資料夾中符合 pattern 的檔案：只找目前登入縣市（管理機關）的資料夾；不知道縣市時找全部。舊位置（temp\\scan）另計。"""
@@ -528,6 +574,10 @@ class ScanPipelineMixin:
         head = current.get('header', {})
         if current_path.parent.name == NOW_DATA_FOLDER and not head.get('總表鄉鎮'):
             head['總表鄉鎮'] = current_path.parent.parent.name
+            book = current_path.parent.parent.parent.name     # temp\縣市\總表\鄉鎮\now-brigdedata（舊版沒有總表層）
+            if not head.get('總表名稱') and not book.endswith(('政府', '未分縣市')) and \
+                    current_path.parent.parent.parent.parent != Path(self.temp_dir):
+                head['總表名稱'] = book
         bridge = head.get('橋梁名稱', '')
         priors = sorted(list(current_path.parent.glob(f'*-{bridge}-前期.json')) + self.prior_files(bridge),
                         key=lambda p: p.name)
@@ -562,6 +612,7 @@ class ScanPipelineMixin:
                            f"inventory_id,{keys.get('inventory_id', '')}/from,result/") if keys else ''
         head = current_scan.get('header', {})
         self.list_sheet = head.get('總表鄉鎮', '')      # 開啟的橋沒有記錄工作表時不沿用上一座的
+        self._sheet_book = (self.list_sheet, str(head.get('總表名稱') or ''))   # 舊檔沒記錄總表名稱：沿用原本不分總表的位置
         self.current_header, self.prior_header = dict(head), dict(prior_scan.get('header', {}))
         self.current_header.update(self.written_opinion(self.current_header))   # 已寫入網站的意見為準
         if hasattr(self, 'reset_opinion_panel'):
@@ -576,7 +627,8 @@ class ScanPipelineMixin:
             self.update_site_headers()
         county = resolve_county(head.get('管理機關', ''), head, fallback=self.login_agency)
         township = resolve_township_folder(self.list_sheet, head)
-        new_check = check_file_path(self.temp_dir, county, township, head.get('檢測日期', ''), head.get('橋梁名稱', ''))
+        new_check = check_file_path(self.temp_dir, county, township, head.get('檢測日期', ''), head.get('橋梁名稱', ''),
+                                    self.list_book())
         legacy_check = review_path(self.review_dir, head.get('橋梁名稱', ''), head.get('檢測日期', ''))
         self.review_file = new_check
         if new_check.exists():

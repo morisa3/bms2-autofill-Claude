@@ -1,13 +1,18 @@
 """v5.0 統一資料夾分類與檔名規範（純核心模組，不依賴 Qt）。
 
 scan\\（前期與基本資料，長期跨橋共用）：
-  scan\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\pre-brigdedata\\{日期}-{橋名}-前期.json
-  scan\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json
+  scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\pre-brigdedata\\{日期}-{橋名}-前期.json
+  scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\pre-brigdedata\\brigde-repair\\{日期}-{橋名}-前期.json（維修追溯的舊期）
+  scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\pre-brigdedata\\brigde-repair\\{日期}-{橋名}-維修紀錄.json
+  scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json
 
-temp\\（本期作業資料，比照相同縣市／鄉鎮市階層）：
-  temp\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\now-brigdedata\\{日期}-{橋名}-本期.json
-  temp\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\now-check\\{日期}-{橋名}-核對.json
-  temp\\{縣市政府}\\{表中鄉鎮市(帶入數字)}\\now-output\\{日期}-{橋名}-完成.json
+temp\\（本期作業資料，比照相同縣市／總表／鄉鎮市階層）：
+  temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\now-brigdedata\\{日期}-{橋名}-本期.json
+  temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\now-check\\{日期}-{橋名}-核對.json
+  temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市(帶入數字)}\\now-output\\{日期}-{橋名}-完成.json
+
+總表名稱：目前同步的 Google 試算表名稱（連線名稱）或本機 Excel 檔名（例：115年度北雲林待檢核橋梁總表）；
+這座橋不在總表內（或沒設定總表）時省略這一層。
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ from .bridge_photos import government
 
 # scan\ 下層資料夾（使用者指定名稱）
 PRIOR_FOLDER = 'pre-brigdedata'
+REPAIR_FOLDER = 'brigde-repair'          # pre-brigdedata 下：維修追溯的舊期掃描與維修紀錄
 BASIC_FOLDER = 'pre-brigdeFEdata'
 
 # temp\ 下層資料夾（使用者指定名稱）
@@ -73,44 +79,63 @@ def resolve_township_folder(sheet: str = '', header: dict | None = None, fallbac
     return DEFAULT_TOWNSHIP
 
 
-def _bucket(root: str | Path, county: str, township: str, kind: str) -> Path:
-    return Path(root) / (safe_segment(county) or DEFAULT_COUNTY) / (safe_segment(township) or DEFAULT_TOWNSHIP) / kind
+def book_segment(book: str = '') -> str:
+    """總表名稱資料夾（去掉 .xlsx 等副檔名與不合法字元）；空白表示不分總表。"""
+    name = str(book or '').strip()
+    name = re.sub(r'\.(xlsx|xlsm|xls)$', '', name, flags=re.I).strip()
+    return safe_segment(name)
 
 
-def scan_bucket(store_dir: str | Path, county: str, township: str, kind: str) -> Path:
-    """scan\\{縣市政府}\\{表中鄉鎮市}\\{pre-brigdedata|pre-brigdeFEdata}。"""
-    return _bucket(store_dir, county, township, kind)
+def county_root(root: str | Path, county: str, book: str = '') -> Path:
+    """{root}\\{縣市政府}[\\{總表名稱}]：鄉鎮資料夾所在的那一層。"""
+    base = Path(root) / (safe_segment(county) or DEFAULT_COUNTY)
+    seg = book_segment(book)
+    return base / seg if seg else base
 
 
-def temp_bucket(temp_dir: str | Path, county: str, township: str, kind: str) -> Path:
-    """temp\\{縣市政府}\\{表中鄉鎮市}\\{now-brigdedata|now-check|now-output}。"""
-    return _bucket(temp_dir, county, township, kind)
+def _bucket(root: str | Path, county: str, township: str, kind: str, book: str = '') -> Path:
+    return county_root(root, county, book) / (safe_segment(township) or DEFAULT_TOWNSHIP) / kind
 
 
-def _named(root, county, township, kind, date, bridge, suffix) -> Path:
-    """{root}\\{縣市}\\{鄉鎮}\\{kind}\\{日期}-{橋名}-{suffix}.json（日期空白時用今天）。"""
+def scan_bucket(store_dir: str | Path, county: str, township: str, kind: str, book: str = '') -> Path:
+    """scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\{pre-brigdedata|pre-brigdeFEdata}。"""
+    return _bucket(store_dir, county, township, kind, book)
+
+
+def temp_bucket(temp_dir: str | Path, county: str, township: str, kind: str, book: str = '') -> Path:
+    """temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\{now-brigdedata|now-check|now-output}。"""
+    return _bucket(temp_dir, county, township, kind, book)
+
+
+def repair_bucket(store_dir: str | Path, county: str, township: str, book: str = '') -> Path:
+    """scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\pre-brigdedata\\brigde-repair（維修追溯的舊期與維修紀錄）。"""
+    return _bucket(store_dir, county, township, PRIOR_FOLDER, book) / REPAIR_FOLDER
+
+
+def _named(root, county, township, kind, date, bridge, suffix, book='') -> Path:
+    """{root}\\{縣市}\\{總表}\\{鄉鎮}\\{kind}\\{日期}-{橋名}-{suffix}.json（日期空白時用今天）。"""
     d = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
-    return _bucket(root, county, township, kind) / safe_segment(f'{d}-{bridge}-{suffix}.json')
+    return _bucket(root, county, township, kind, book) / safe_segment(f'{d}-{bridge}-{suffix}.json')
 
 
-def prior_file_path(store_dir, county, township, date, bridge) -> Path:
-    return _named(store_dir, county, township, PRIOR_FOLDER, date, bridge, '前期')
+def prior_file_path(store_dir, county, township, date, bridge, book='') -> Path:
+    return _named(store_dir, county, township, PRIOR_FOLDER, date, bridge, '前期', book)
 
 
-def basic_file_path(store_dir, county, township, date, bridge) -> Path:
-    return _named(store_dir, county, township, BASIC_FOLDER, date, bridge, '基本資料')
+def basic_file_path(store_dir, county, township, date, bridge, book='') -> Path:
+    return _named(store_dir, county, township, BASIC_FOLDER, date, bridge, '基本資料', book)
 
 
-def current_file_path(temp_dir, county, township, date, bridge) -> Path:
-    return _named(temp_dir, county, township, NOW_DATA_FOLDER, date, bridge, '本期')
+def current_file_path(temp_dir, county, township, date, bridge, book='') -> Path:
+    return _named(temp_dir, county, township, NOW_DATA_FOLDER, date, bridge, '本期', book)
 
 
-def check_file_path(temp_dir, county, township, date, bridge) -> Path:
-    return _named(temp_dir, county, township, NOW_CHECK_FOLDER, date, bridge, '核對')
+def check_file_path(temp_dir, county, township, date, bridge, book='') -> Path:
+    return _named(temp_dir, county, township, NOW_CHECK_FOLDER, date, bridge, '核對', book)
 
 
-def output_file_path(temp_dir, county, township, date, bridge) -> Path:
-    return _named(temp_dir, county, township, NOW_OUTPUT_FOLDER, date, bridge, '完成')
+def output_file_path(temp_dir, county, township, date, bridge, book='') -> Path:
+    return _named(temp_dir, county, township, NOW_OUTPUT_FOLDER, date, bridge, '完成', book)
 
 
 def temp_root_of(scan_dir: str | Path) -> Path:
@@ -144,21 +169,20 @@ def strip_township_prefix(name: str) -> str:
 
 
 def match_existing_township_folder(roots: str | Path | list[str | Path] | tuple[str | Path, ...],
-                                   county: str, township: str) -> str:
+                                   county: str, township: str, book: str = '') -> str:
     """若 township 沒有數字前綴（例：'莿桐'），檢查既有 county 目錄下是否已有唯一對應的編號資料夾
     （例：'13.莿桐'）；有則回傳該既有資料夾名，避免同一鄉鎮分裂出『13.莿桐』與『莿桐』兩個資料夾。"""
     raw = safe_segment(township)
     if not raw or raw == DEFAULT_TOWNSHIP or re.match(r'^\d+[.\-_、\s]+', raw):
         return raw
     plain = strip_township_prefix(raw)
-    county_seg = safe_segment(county) or DEFAULT_COUNTY
     root_list = [roots] if isinstance(roots, (str, Path)) else list(roots or [])
     matches = []
     seen = set()
     for root in root_list:
         if not root:
             continue
-        cdir = Path(root) / county_seg
+        cdir = county_root(root, county, book)
         if not cdir.is_dir():
             continue
         try:

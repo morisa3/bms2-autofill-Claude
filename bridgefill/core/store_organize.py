@@ -1,10 +1,12 @@
 """依橋梁總表歸類前期、基本資料與本期暫存檔（v5.0 統一階層架構）。
 
-依總表每座橋（縣市政府、表中鄉鎮市[帶入數字]、橋名、二代系統ID）把檔案搬到：
-- scan\\{縣市政府}\\{表中鄉鎮市}\\pre-brigdedata\\{日期}-{橋名}-前期.json
-- scan\\{縣市政府}\\{表中鄉鎮市}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json
-- temp\\{縣市政府}\\{表中鄉鎮市}\\now-brigdedata\\{日期}-{橋名}-本期.json（若有舊版 *-檢測.json）
-- temp\\{縣市政府}\\{表中鄉鎮市}\\now-check\\{日期}-{橋名}-核對.json（若有舊版 *-審查.json）
+依總表每座橋（縣市政府、總表名稱、表中鄉鎮市[帶入數字]、橋名、二代系統ID）把檔案搬到：
+- scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\pre-brigdedata\\{日期}-{橋名}-前期.json
+  （維修追溯的舊期與維修紀錄：pre-brigdedata\\brigde-repair\\）
+- scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json
+- temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\now-brigdedata\\{日期}-{橋名}-本期.json（若有舊版 *-檢測.json）
+- temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\now-check\\{日期}-{橋名}-核對.json（若有舊版 *-審查.json）
+已放在其他總表資料夾內的檔案不搬（屬於另一份總表）。
 
 同名橋以二代系統ID 核對（檔案記錄的 ID 與總表不同不搬）；目標已有同名檔：內容相同刪掉多的那份，不同則保留並列出。
 本模組不依賴 Qt。
@@ -18,8 +20,8 @@ from pathlib import Path
 
 from .bridge_photos import government
 from .storage import (
-    BASIC_FOLDER, NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER, PRIOR_FOLDER,
-    safe_segment as safe, scan_bucket, temp_bucket, temp_root_of,
+    BASIC_FOLDER, NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER, PRIOR_FOLDER, REPAIR_FOLDER,
+    book_segment, repair_bucket, safe_segment as safe, scan_bucket, temp_bucket, temp_root_of,
 )
 
 
@@ -79,7 +81,29 @@ def _basic_dated_name(path: Path, bridge_name: str) -> str:
     return safe(f'{stamp}-{bridge_name}-基本資料.json')
 
 
-def find_unorganized_files(store_dir, scan_dir, review_dir=None) -> list[Path]:
+def layout_book(path, root):
+    """檔案所在的總表名稱層：在 {縣市}\\{總表}\\{鄉鎮}\\{資料夾}[\\brigde-repair] 回傳總表名稱；舊版（沒有總表層）或不在 root 內回傳 None。"""
+    try:
+        parts = Path(path).relative_to(root).parts
+    except ValueError:
+        return None
+    if len(parts) == 6 and parts[-2] == REPAIR_FOLDER and parts[-3] == PRIOR_FOLDER:
+        return parts[1]
+    if len(parts) == 5 and parts[-2] in (PRIOR_FOLDER, BASIC_FOLDER, NOW_DATA_FOLDER, NOW_CHECK_FOLDER, NOW_OUTPUT_FOLDER):
+        return parts[1]
+    return None
+
+
+def _other_book(path, roots, book):
+    """檔案已放在另一份總表的資料夾：不搬。"""
+    for root in roots:
+        found = layout_book(path, root)
+        if found is not None:
+            return found != book_segment(book)
+    return False
+
+
+def find_unorganized_files(store_dir, scan_dir, review_dir=None, book='') -> list[Path]:  # noqa: ARG001（book 保留給呼叫端）
     """快速檢查本機是否有尚未依『縣市政府／表中鄉鎮市』分層歸類的舊版前期、基本資料、本期或審查 JSON（純本機掃描，不連網）。"""
     store_dir, scan_dir = Path(store_dir), Path(scan_dir)
     temp_root = temp_root_of(scan_dir)
@@ -91,7 +115,8 @@ def find_unorganized_files(store_dir, scan_dir, review_dir=None) -> list[Path]:
             seen.add(p)
             found.append(p)
 
-    # 1. workspace\scan 下：標準路徑應為 {縣市政府}/{表中鄉鎮市}/{pre-brigdedata|pre-brigdeFEdata}/{檔名}（4 層）
+    # 1. workspace\scan 下：標準路徑應為 {縣市政府}/[{總表名稱}/]{表中鄉鎮市}/{pre-brigdedata|pre-brigdeFEdata}/{檔名}
+    #    （有設定總表時應有總表層；維修追溯的舊期放 pre-brigdedata/brigde-repair）
     if store_dir.is_dir():
         for p in store_dir.rglob('*.json'):
             if not p.is_file() or p.name.startswith('0000-00-00'):
@@ -103,7 +128,11 @@ def find_unorganized_files(store_dir, scan_dir, review_dir=None) -> list[Path]:
             except ValueError:
                 continue
             expected_folder = PRIOR_FOLDER if p.name.endswith('-前期.json') else BASIC_FOLDER
-            if len(parts) != 4 or parts[2] != expected_folder:
+            if len(parts) >= 3 and parts[-2] == REPAIR_FOLDER and parts[-3] == PRIOR_FOLDER:
+                parts = parts[:-2] + parts[-1:]                 # brigde-repair 視同 pre-brigdedata 內
+            # 5.7 以前沒有總表層的 4 層位置仍可照常讀取（遞迴搜尋），不列為未歸類以免每次啟動都提醒；
+            # 要搬進總表資料夾請手動執行「依總表歸類前期與基本資料…」
+            if len(parts) not in (4, 5) or parts[-2] != expected_folder:
                 add(p)
 
     # 2. workspace\temp\scan 下散落的舊版掃描檔
@@ -122,8 +151,9 @@ def find_unorganized_files(store_dir, scan_dir, review_dir=None) -> list[Path]:
     return sorted(found, key=lambda x: str(x))
 
 
-def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
-    """要搬移的檔案 [(來源, 目標)] 與略過的說明。bridges：[{sheet, name, inventory_id}]（load_list_bridges）。"""
+def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None, book=''):
+    """要搬移的檔案 [(來源, 目標)] 與略過的說明。bridges：[{sheet, name, inventory_id}]（load_list_bridges）。
+    book：總表名稱（Google 連線名稱或 Excel 檔名），空白時不分總表。"""
     store_dir, scan_dir = Path(store_dir), Path(scan_dir)
     temp_root = temp_root_of(scan_dir)
     review_root = Path(review_dir) if review_dir else (temp_root / 'review')
@@ -136,38 +166,40 @@ def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
 
         # 1. 前期劣化資料 → scan\{縣市政府}\{表中鄉鎮市}\pre-brigdedata\{日期}-{橋名}-前期.json
         for path in candidates([scan_dir, store_dir], f'*-{safe(name)}-前期.json'):
-            if path.name.startswith('0000-00-00') or path in claimed:
+            if path.name.startswith('0000-00-00') or path in claimed or _other_book(path, [store_dir], book):
                 continue                                    # 第一次檢測的空白前期：留在 temp
-            saved_id, gov = prior_identity(read(path))
+            data = read(path)
+            saved_id, gov = prior_identity(data)
             if ident and saved_id and saved_id != ident:
                 notes.append(f'{path.name}：檔案的二代系統ID {saved_id} 與總表「{sheet} {name}」的 {ident} 不同（同名的其他橋），未搬移')
                 continue
             gov = gov or bridge_government(name, ident, store_dir, scan_dir) or fallback or '未分縣市'
-            target = scan_bucket(store_dir, gov, sheet, PRIOR_FOLDER) / path.name
+            target = (repair_bucket(store_dir, gov, sheet, book) if data.get('repair_trigger')
+                      else scan_bucket(store_dir, gov, sheet, PRIOR_FOLDER, book)) / path.name
             claimed.add(path)
             if path != target:
                 moves.append((path, target))
 
         # 2. 橋梁基本資料 → scan\{縣市政府}\{表中鄉鎮市}\pre-brigdeFEdata\{日期}-{橋名}-基本資料.json
         for path in candidates([scan_dir, store_dir], f'*-{safe(name)}-基本資料.json'):
-            if path in claimed or not re.match(r'\d{4}-\d{2}-\d{2}-', path.name):
+            if path in claimed or not re.match(r'\d{4}-\d{2}-\d{2}-', path.name) or _other_book(path, [store_dir], book):
                 continue
             data = read(path)
             values = data.get('values') if isinstance(data.get('values'), dict) else data
             gov = government((values or {}).get('county') or '') or bridge_government(name, ident, store_dir, scan_dir) \
                 or fallback or '未分縣市'
-            target = scan_bucket(store_dir, gov, sheet, BASIC_FOLDER) / path.name
+            target = scan_bucket(store_dir, gov, sheet, BASIC_FOLDER, book) / path.name
             claimed.add(path)
             if path != target:
                 moves.append((path, target))
 
         if ident:
             for path in candidates([store_dir, scan_dir], f'{safe(ident)}-*-基本資料.json'):
-                if path in claimed:
+                if path in claimed or _other_book(path, [store_dir], book):
                     continue
                 data = read(path)
                 gov = government(data.get('county') or '') or fallback or '未分縣市'
-                target = scan_bucket(store_dir, gov, sheet, BASIC_FOLDER) / _basic_dated_name(path, name)
+                target = scan_bucket(store_dir, gov, sheet, BASIC_FOLDER, book) / _basic_dated_name(path, name)
                 claimed.add(path)
                 if path != target:
                     moves.append((path, target))
@@ -175,7 +207,7 @@ def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
         # 3. 本期掃描資料（舊版 *-檢測.json 或散落的 *-本期.json）→ temp\{縣市政府}\{表中鄉鎮市}\now-brigdedata\{日期}-{橋名}-本期.json
         for pat in (f'*-{safe(name)}-檢測.json', f'*-{safe(name)}-本期.json'):
             for path in candidates([scan_dir, temp_root], pat):
-                if path in claimed:
+                if path in claimed or _other_book(path, [temp_root], book):
                     continue
                 data = read(path)
                 saved_id, gov = prior_identity(data)
@@ -183,7 +215,7 @@ def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
                     continue
                 gov = gov or bridge_government(name, ident, store_dir, scan_dir) or fallback or '未分縣市'
                 new_name = path.name[:-len('-檢測.json')] + '-本期.json' if path.name.endswith('-檢測.json') else path.name
-                target = temp_bucket(temp_root, gov, sheet, NOW_DATA_FOLDER) / new_name
+                target = temp_bucket(temp_root, gov, sheet, NOW_DATA_FOLDER, book) / new_name
                 claimed.add(path)
                 if path != target:
                     moves.append((path, target))
@@ -191,11 +223,11 @@ def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None):
         # 4. 核對審查檔（舊版 *-審查.json 或散落的 *-核對.json）→ temp\{縣市政府}\{表中鄉鎮市}\now-check\{日期}-{橋名}-核對.json
         for pat in (f'*-{safe(name)}-審查.json', f'*-{safe(name)}-核對.json'):
             for path in candidates([review_root, temp_root], pat):
-                if path in claimed:
+                if path in claimed or _other_book(path, [temp_root], book):
                     continue
                 gov = bridge_government(name, ident, store_dir, scan_dir) or fallback or '未分縣市'
                 new_name = path.name[:-len('-審查.json')] + '-核對.json' if path.name.endswith('-審查.json') else path.name
-                target = temp_bucket(temp_root, gov, sheet, NOW_CHECK_FOLDER) / new_name
+                target = temp_bucket(temp_root, gov, sheet, NOW_CHECK_FOLDER, book) / new_name
                 claimed.add(path)
                 if path != target:
                     moves.append((path, target))
@@ -217,7 +249,7 @@ def apply(moves):
             continue
         shutil.move(str(source), str(target))
         moved += 1
-    folder_re = '|'.join((PRIOR_FOLDER, BASIC_FOLDER, NOW_DATA_FOLDER, NOW_CHECK_FOLDER, NOW_OUTPUT_FOLDER))
+    folder_re = '|'.join((PRIOR_FOLDER, BASIC_FOLDER, NOW_DATA_FOLDER, NOW_CHECK_FOLDER, NOW_OUTPUT_FOLDER, REPAIR_FOLDER))
     for folder in {s.parent for s, _ in moves}:
         try:
             if folder.is_dir() and not any(folder.iterdir()) and re.search(folder_re, str(folder)):

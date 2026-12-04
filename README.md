@@ -1,4 +1,4 @@
-# 公路橋梁填報助手（v5.7）
+# 公路橋梁填報助手（v5.8）
 
 協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF。
 
@@ -6,7 +6,7 @@
 - 操作說明（簡易版—填寫用）：[templates/docs/操作說明_簡易版.md](templates/docs/操作說明_簡易版.md)
 - 操作說明（詳細版—建檔＋填寫用）：[templates/docs/操作說明_詳細版.md](templates/docs/操作說明_詳細版.md)
 - 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
-- 版本紀錄（目前 `v5.7.001.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- 版本紀錄（目前 `v5.8.000.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
 - Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
 - 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
 - 劣化維修規則 Excel：`templates/rules/劣化說明與維修單價v3.xlsx`（直接維護）
@@ -29,15 +29,16 @@ bridgefill/
 
 各模組職責見 [templates/docs/主程式說明.md](templates/docs/主程式說明.md)「程式模組」。
 
-## 資料存放（5.2 四大分區；舊版資料夾啟動時自動搬入，不覆蓋既有檔）
+## 資料存放（5.2 四大分區；舊版資料夾啟動時自動搬入，不覆蓋既有檔；5.8 起多一層總表名稱）
 
 | 資料夾 | 內容 |
 |---|---|
 | `templates\` | 套用文件：`rules\` 規則表、`sheets\` 預設總表、`scripts\` Apps Script（`Code.gs`／`RulesCode.gs`）、`docs\` 說明文件 |
-| `workspace\` | 建立資料：`scan\{縣市政府}\{總表鄉鎮}\pre-brigdedata\`、`pre-brigdeFEdata\`（前期、基本資料）；`temp\{縣市政府}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
+| `workspace\` | 建立資料：`scan\{縣市政府}\{總表名稱}\{總表鄉鎮}\pre-brigdedata\`（前期；維修追溯的舊期與維修紀錄在 `pre-brigdedata\brigde-repair\`）、`pre-brigdeFEdata\`（基本資料）；`temp\{縣市政府}\{總表名稱}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
 | `output\` | 輸出資料：`reports\` 比對 Excel、`prior_sheets\` 前期資料 Word／PDF／Excel、`exported_lists\` 匯出總表 |
 | `user_data\` | 使用者資料：`layout.json`、`browser-profile\`、`review\`、`backup\`、`log\`（交接分享時可整包排除） |
 
+- 總表名稱：Google 試算表用連線名稱（預設為試算表名稱），本機用 Excel 檔名；橋不在總表內時省略這一層。舊位置的檔案照常讀得到，可用「依總表歸類前期與基本資料…」搬進總表資料夾。
 - 鄉鎮資料夾依這座橋在橋梁總表的工作表決定（依二代系統ID 查；查不到時比對既有編號資料夾，再改用網站的所在鄉區）。
 - 帳號密碼與 Google Apps Script 金鑰存在 Windows「認證管理員」；`layout.json` 只存網址與畫面設定（換電腦時需重新匯入連線）。
 
