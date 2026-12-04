@@ -45,7 +45,8 @@ class FillMixin:
             return None
         county = resolve_county(head.get('管理機關', ''), head, fallback=self.login_agency)
         township = resolve_township_folder(self.list_sheet, head)
-        out_path = output_file_path(self.temp_dir, county, township, date, bridge)
+        book = self.list_book() if hasattr(self, 'list_book') else ''
+        out_path = output_file_path(self.temp_dir, county, township, date, bridge, book)
 
         comparison = []
         for pair in export_pairs or []:

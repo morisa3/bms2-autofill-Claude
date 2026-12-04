@@ -384,7 +384,8 @@ class ListBatchMixin:
                     QMessageBox.warning(self, '依總表歸類', f'無法讀取橋梁總表：{error}')
                 return 0, []
         moves, notes = store_organize.plan(
-            catalog.get('bridges') or [], self.store_dir, self.scan_dir, self.login_agency, review_dir=self.review_dir
+            catalog.get('bridges') or [], self.store_dir, self.scan_dir, self.login_agency, review_dir=self.review_dir,
+            book=self.list_book_name(),
         )
         if not moves:
             text = '前期、基本資料與本期暫存檔都已依總表縣市／鄉鎮市歸類，不需搬移。' + ('\n\n' + '\n'.join(notes[:15]) if notes else '')
@@ -404,7 +405,7 @@ class ListBatchMixin:
         sample = '\n'.join(f'・{s.name} → {_rel_label(t)}' for s, t in moves[:12])
         if ask and QMessageBox.question(
                 self, '依總表歸類',
-                f'找到 {len(moves)} 個檔案要依縣市政府／表中鄉鎮市（帶數字）歸類至 scan\\ 與 temp\\：\n'
+                f'找到 {len(moves)} 個檔案要依縣市政府／總表名稱／表中鄉鎮市（帶數字）歸類至 scan\\ 與 temp\\：\n'
                 f'{sample}' + ('\n…' if len(moves) > 12 else '') + '\n\n要搬移嗎？（只搬移檔案，內容不變）') \
                 != QMessageBox.StandardButton.Yes:
             return 0, notes
@@ -425,7 +426,8 @@ class ListBatchMixin:
                 return False
             if self.layout_ratios().get('suppress_organize_prompt'):
                 return False
-        unorganized = store_organize.find_unorganized_files(self.store_dir, self.scan_dir, review_dir=self.review_dir)
+        unorganized = store_organize.find_unorganized_files(self.store_dir, self.scan_dir, review_dir=self.review_dir,
+                                                            book=self.list_book_name())
         if not unorganized:
             return False
         has_list = (self.list_is_google() and self.google_client() is not None) or \
@@ -512,6 +514,7 @@ class ListBatchMixin:
                 self.set_busy(True)
                 located = bridge_list.find_row(book, ident, '', name, only)[0]
                 self.list_sheet = only or (located.title if located is not None else '')   # 存放資料夾依工作表分開
+                self._sheet_book = None
                 try:
                     if not ident:
                         found = self.find_bridge(name, unattended=True)
@@ -576,6 +579,7 @@ class ListBatchMixin:
             raise
         finally:
             self.list_sheet = ''
+            self._sheet_book = None
             if aborted and jobs:
                 try:
                     bridge_list.save_book(book, path)
@@ -583,9 +587,11 @@ class ListBatchMixin:
                     pass
                 self._finish_batch_progress(f'{title}：異常中斷（已處理 {processed_count}／{len(jobs)} 座）', stopped=True)
         self.list_sheet = only or ''
+        self._sheet_book = None
         if unmatched and ask and not self.stop_requested:
             results.update(self.match_by_hand(unmatched, book, only, title, basic))
         self.list_sheet = ''
+        self._sheet_book = None
         try:
             bridge_list.save_book(book, path)
         except bridge_list.ListError as error:

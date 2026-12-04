@@ -669,6 +669,8 @@ class BridgeListMixin:
         except (FetchError, PermissionError) as error:          # 讀不到維修紀錄不影響其他欄位
             self.log(f'橋梁總表：讀取歷年維修紀錄失敗（{error}），過去維修紀錄不更新')
             return None, {}
+        if repairs:
+            self.save_repair_records(bridge, repairs)
         triggers = {}
         for record in repairs:
             if record.year is None or not before_year or record.year >= before_year or record.inspect_date in triggers:
@@ -684,6 +686,21 @@ class BridgeListMixin:
             self.log(f'橋梁總表：{record.year}年維修前的檢測 {found.date}：{message}')
             triggers[record.inspect_date] = defects_from_scan(scan, '維修前')
         return repairs, triggers
+
+    def save_repair_records(self, bridge, repairs):
+        """有維修紀錄的橋：把讀到的歷年維修紀錄存一份到 pre-brigdedata\\brigde-repair\\{日期}-{橋名}-維修紀錄.json（只存檔）。"""
+        from dataclasses import asdict, is_dataclass
+        from ..core.storage import PRIOR_FOLDER, REPAIR_FOLDER
+        try:
+            header = {'所在地': str(getattr(self, 'place', '') or '')}        # 不在總表內時用網站的所在鄉區
+            folder = self.store_folder(PRIOR_FOLDER, getattr(self, 'login_agency', ''), header=header) / REPAIR_FOLDER
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime('%Y-%m-%d')
+            rows = [asdict(r) if is_dataclass(r) else dict(getattr(r, '__dict__', {})) for r in repairs]
+            atomic_write_json(folder / self.safe_name(f'{stamp}-{bridge}-維修紀錄.json'),
+                              {'bridge': bridge, 'saved_at': stamp, 'repairs': rows}, indent=2, ensure_ascii=False, default=str)
+        except (OSError, TypeError, ValueError) as error:
+            self.log(f'維修紀錄存檔失敗：{error}')
 
     def list_header(self, head):
         """總表用的本期表頭：橋下有無堆放雜物、是否疑似鹽害橋梁網站還沒填時，用 ③ 畫面上的值（預設帶前期），再沒有用前期。"""

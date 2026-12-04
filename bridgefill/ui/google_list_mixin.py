@@ -21,6 +21,16 @@ class GoogleListMixin:
     def list_is_google(self):
         return self.layout_ratios().get('list_mode') == 'google'
 
+    def list_book_name(self):
+        """目前同步的總表名稱（存放資料夾的「總表」層）：Google 用連線名稱（預設為試算表名稱），本機用 Excel 檔名；沒設定回傳空白。"""
+        try:
+            if self.list_is_google():
+                return self.google_active() if self.google_client() is not None else ''
+            path = self.list_path()
+            return path.stem if path else ''
+        except Exception:                                   # 設定讀不到不影響存檔，只是不分總表
+            return ''
+
     def google_profiles(self):
         """已存的 Google 試算表連線 {名稱: {url, token}}（可存多個，依試算表名稱命名）。
         舊版只存一組（google_url／google_token）：當作第一個連線。"""

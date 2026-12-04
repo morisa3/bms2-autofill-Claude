@@ -618,6 +618,7 @@ class ScheduleMixin:
                     inv = str(entry.get('inventory_id') or '').strip()
                     sheet = str(entry.get('sheet') or '').strip()
                     self.list_sheet = sheet
+                    self._sheet_book = None
                     if self.stop_requested:
                         results[name] = '已停止'
                         continue
@@ -1383,6 +1384,7 @@ class ScheduleMixin:
             self.agency, self.place = bridge.agency or '', bridge.place or ''
             prev_sheet = self.list_sheet
             self.list_sheet = item.sheet or self.sheet_of(bridge)
+            self._sheet_book = None
             try:
                 ok = self.run_pipeline(html, show=False)
             except SessionExpiredError:
