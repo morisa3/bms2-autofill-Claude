@@ -96,6 +96,8 @@ class ScanPipelineMixin:
                 return
         self.stop_requested = False
         self.set_busy(True)
+        if hasattr(self, 'task_banner'):
+            self.task_banner.start(f'🔍 正在查詢「{name}」…', on_cancel=self.stop)
         try:
             self.log(f"查詢{'二代系統ID' if is_bridge_id(name) else '橋名'}：{name}")
             bridges = self.bridges_for(name)
@@ -121,6 +123,8 @@ class ScanPipelineMixin:
             QMessageBox.warning(self, '開始', str(error))
             return
         finally:
+            if hasattr(self, 'task_banner'):
+                self.task_banner.finish()
             self.set_busy(False)
         if by_exact_id:
             self.agency, self.place = bridge.agency or '', bridge.place or ''
@@ -188,6 +192,8 @@ class ScanPipelineMixin:
         self._sheet_book = None                            # 掃描：總表層用目前同步的總表
         self.stop_requested = False
         self.set_busy(True)
+        if hasattr(self, 'task_banner'):
+            self.task_banner.start(f'🔍 正在讀取「{bridge.name}」歷史與本期頁面…', on_cancel=self.stop)
         try:
             history = parse_history(self.fetcher.get(history_url(bridge.inventory_id))) or bridge.records
             current = history[0]
@@ -224,6 +230,8 @@ class ScanPipelineMixin:
             self.log(str(error))
             return 'failed'
         finally:
+            if hasattr(self, 'task_banner'):
+                self.task_banner.finish()
             self.set_busy(False)
         return 'scanned' if self.run_pipeline(html, show) else 'failed'
 
@@ -274,6 +282,8 @@ class ScanPipelineMixin:
             header['所在地'] = self.place                   # 查詢結果的所在縣市＋鄉區（歷史紀錄顯示縣市）
         self.stop_requested = False
         self.set_busy(True)
+        if hasattr(self, 'task_banner'):
+            self.task_banner.start(f"🔍 正在掃描「{header.get('橋梁名稱', '')}」本期與前期資料…", on_cancel=self.stop)
         started = datetime.now()
         options = dict(progress=self.progress, stopped=lambda: self.stop_requested)
         try:
@@ -331,6 +341,8 @@ class ScanPipelineMixin:
                 QMessageBox.warning(self, '掃描並配對', f'掃描中斷：{error}')
             return False
         finally:
+            if hasattr(self, 'task_banner'):
+                self.task_banner.finish()
             self.set_busy(False)
         failed = [r for r in current.rows if not r.ok] + [r for r in prior.get('rows', []) if not r.get('ok', True)]
         for row in failed:
@@ -559,6 +571,8 @@ class ScanPipelineMixin:
     def progress(self, index, total, label):
         msg = f'掃描中 {index}／{total}：{label}'
         self.statusBar().showMessage(msg)
+        if hasattr(self, 'task_banner') and self.task_banner.isVisible():
+            self.task_banner.update_progress(f'🔍 {msg}', current=index, total=total)
         if hasattr(self, '_set_batch_substep'):
             self._set_batch_substep(msg)
 

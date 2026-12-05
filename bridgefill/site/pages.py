@@ -444,6 +444,9 @@ class InspectionRecord:
     code: str = ''         # 橋梁編號（查詢結果有此欄時）
     agency: str = ''       # 管理機關
     place: str = ''        # 所在縣市＋所在區鄉
+    township: str = ''     # 所在區鄉（例：西螺、莿桐）
+    spans: int = 0         # 橋孔數（定期檢測列表「橋孔」欄）
+    inspect_time: str = '' # 檢測時間（例：49分、1時46分）
 
 
 def parse_history(source):
@@ -464,11 +467,70 @@ def parse_history(source):
                     edit = resolve(next(iter(row.xpath('.//a[contains(@href,"inspect/inspect/der_content/")]/@href')), ''), base)
                     view = resolve(next(iter(row.xpath('.//a[contains(@href,"inspect/inspect/view/")]/@href')), ''), base)
                     value = lambda name: text(row_cells[col[name]]) if name in col else ''
+                    spans_txt = value('橋孔') or value('總橋孔數')
+                    m_sp = re.search(r'\d+', spans_txt)
+                    spans_n = int(m_sp.group(0)) if m_sp else 0
+                    town = value('所在區鄉')
                     found.append(InspectionRecord(value('檢測系統ID'), value('橋梁系統ID'), date, value('檢測單位'),
                                                   value('檢測人員'), edit, view, value('橋梁名稱'), value('橋梁編號'),
-                                                  value('管理機關'), value('所在縣市') + value('所在區鄉')))
+                                                  value('管理機關'), value('所在縣市') + town, town, spans_n,
+                                                  value('檢測時間')))
                 return sorted(found, key=lambda r: r.date, reverse=True)
     return []
+
+
+def parse_inspect_search_page(source):
+    """解析定期檢測進階查詢結果頁（每頁 20 筆）：回傳 (records, page_info)。
+
+    page_info 包含：
+    - total_count: 總筆數（如「搜尋結果：9,070筆」→ 9070）
+    - current_page: 目前頁碼（1 起算）
+    - total_pages: 總頁數（由「...454」或 ceil(total_count / 20) 推算）
+    - next_url: 下一頁網址（若網站分頁為直接 <a href> 連結則帶出，否則空字串）
+    """
+    import math
+    doc = tree(source)
+    base = page_base(doc)
+    records = parse_history(doc)
+    full_txt = text(doc)
+
+    total_count = len(records)
+    m_cnt = re.search(r'搜尋結果\s*[：:]\s*([\d,]+)\s*筆', full_txt)
+    if m_cnt:
+        total_count = int(m_cnt.group(1).replace(',', ''))
+
+    current_page = 1
+    page_inp = next(iter(doc.xpath('//input[@type="text" and (contains(@name,"page") or contains(@id,"page"))]')), None)
+    if page_inp is not None and str(page_inp.get('value') or '').strip().isdigit():
+        current_page = max(1, int(str(page_inp.get('value')).strip()))
+    else:
+        for strong in doc.xpath('//strong|//span[contains(@class,"current") or contains(@class,"active")]|//a[contains(@class,"active")]'):
+            t = text(strong)
+            if t.isdigit():
+                current_page = max(1, int(t))
+                break
+
+    total_pages = max(1, math.ceil(total_count / 20)) if total_count else 1
+    next_url = ''
+    target_next = str(current_page + 1)
+    for a in doc.xpath('//a[@href]'):
+        label = text(a)
+        href = (a.get('href') or '').strip()
+        m_last = re.fullmatch(r'\.{2,3}(\d+)', label)
+        if m_last:
+            total_pages = max(total_pages, int(m_last.group(1)))
+        if label.isdigit():
+            total_pages = max(total_pages, int(label))
+        if not next_url and href and not href.lower().startswith('javascript:') and href != '#':
+            if label == target_next or label in ('下一頁', '>', '›'):
+                next_url = resolve(href, base)
+
+    return records, {
+        'total_count': total_count,
+        'current_page': current_page,
+        'total_pages': total_pages,
+        'next_url': next_url,
+    }
 
 
 @dataclass

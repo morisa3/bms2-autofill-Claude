@@ -38,6 +38,8 @@ EXPORTED_LISTS_DIR = OUTPUT_ROOT_DIR / 'exported_lists'
 # 4. 使用者資料（個人本機環境）
 USER_DATA_DIR = APP_DIR / 'user_data'
 LAYOUT_FILE = USER_DATA_DIR / 'layout.json'
+KEYS_DIR = USER_DATA_DIR / 'keys'
+SCHEDULE_DIR = USER_DATA_DIR / 'schedule'
 BROWSER_PROFILE_DIR = USER_DATA_DIR / 'browser-profile'
 REVIEW_CACHE_DIR = USER_DATA_DIR / 'review'
 BACKUP_DIR = USER_DATA_DIR / 'backup'
@@ -157,7 +159,7 @@ def ensure_directories(base_dir: str | Path | None = None):
         'templates/rules', 'templates/sheets', 'templates/scripts', 'templates/docs',
         'workspace/scan', 'workspace/temp',
         'output/reports', 'output/prior_sheets', 'output/exported_lists',
-        'user_data/browser-profile', 'user_data/review', 'user_data/backup', 'user_data/log',
+        'user_data/keys', 'user_data/schedule', 'user_data/browser-profile', 'user_data/review', 'user_data/backup', 'user_data/log',
     ):
         (root / rel).mkdir(parents=True, exist_ok=True)
 

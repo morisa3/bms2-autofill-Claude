@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class VersionTests(unittest.TestCase):
     def test_version_matches_docs(self):
         from bridgefill.version import VERSION
-        self.assertRegex(VERSION, r'^5\.\d+\.\d{3}\.0$')
+        self.assertRegex(VERSION, r'^[56]\.\d+\.\d{3}\.0$')
         log = (ROOT / 'templates' / 'docs' / '版本紀錄.md').read_text(encoding='utf-8')
         self.assertEqual(re.search(r'^\| (\d+\.\d+\.\d{3}\.0) \|', log, re.M)[1], VERSION)
         guide = (ROOT / 'templates' / 'docs' / '操作說明.md').read_text(encoding='utf-8')

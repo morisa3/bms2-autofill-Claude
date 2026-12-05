@@ -594,6 +594,11 @@ class FillMixin:
         self.sending = {'bridge': bridge[0], 'date': bridge[1], 'done': 0, 'total': len(items)}
         self.stop_requested = False
         self.set_busy(True)
+        if hasattr(self, 'task_banner'):
+            self.task_banner.start(
+                f'📤 正在回填「{bridge[0]}」（共 {len(items)} 筆，期間可開啟其他橋核對）…',
+                total=len(items), on_cancel=self.stop,
+            )
         done = offline = 0
         try:
             for number, item in enumerate(items, 1):
@@ -609,6 +614,11 @@ class FillMixin:
                 label = f'{item.pair.current.component} {item.pair.current.label}（ID {item.method_id}）'
                 here = self.same_bridge(bridge)
                 self.statusBar().showMessage(f'{"" if here else bridge[0] + " "}送出中 {number}／{len(items)}：{label}')
+                if hasattr(self, 'task_banner'):
+                    self.task_banner.update_progress(
+                        f'📤 {bridge[0]} 送出中 {number}／{len(items)}：{label}',
+                        current=number - 1, total=len(items),
+                    )
                 try:
                     message = self.filler.fill(item, log)
                     done += 1
@@ -621,9 +631,16 @@ class FillMixin:
                         QMessageBox.warning(self, '填寫網站', f'{bridge[0]}：{label}\n{error}\n\n已停止後續填寫。')
                         break
                 self.sending['done'] = done
+                if hasattr(self, 'task_banner'):
+                    self.task_banner.update_progress(
+                        f'📤 {bridge[0]} 已完成 {done}／{len(items)} 筆',
+                        current=number, total=len(items),
+                    )
                 if self.same_bridge(bridge):
                     self.refresh_fill_table()
         finally:
+            if hasattr(self, 'task_banner'):
+                self.task_banner.finish()
             retries = getattr(self.filler, 'retries', 0)
             if retries:
                 self.log(f'{bridge[0]} 送出期間連線不穩，自動重新讀取 {retries} 次（只重試讀取，沒有重送）')

@@ -21,6 +21,7 @@ from ..site.pages import comment_list_url, group_bridges, parse_comment_list, pa
 from ..site.scan import Stopped
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
+from .progress_ui import run_with_progress
 from .review_card import WheelSafeCombo
 from .ui_constants import BridgeChoice, LIST_CHECKPOINT, PRIOR_FOLDER, changed_rows, history_text, roc_year_of
 
@@ -378,7 +379,11 @@ class ListBatchMixin:
                     QMessageBox.information(self, '依總表歸類', '請先到「⑥ 同步到橋梁總表」選擇總表檔（或設定 Google 試算表）。')
                 return 0, []
             try:
-                catalog = load_list_bridges(local_path=None if use_cloud else path, google_client=client)
+                catalog = run_with_progress(
+                    self, '讀取橋梁總表', '正在讀取橋梁總表以規劃前期／基本資料歸類…',
+                    load_list_bridges, local_path=None if use_cloud else path, google_client=client,
+                    detail='Google 試算表約需數秒，完成後將顯示歸類預覽',
+                )
             except Exception as error:
                 if ask:
                     QMessageBox.warning(self, '依總表歸類', f'無法讀取橋梁總表：{error}')

@@ -13,8 +13,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.editing import load_rules_checked
-from ..core.local_files import APP_DIR, LAYOUT_FILE, RULES_DIR, USER_DATA_DIR
+from ..core.local_files import APP_DIR, KEYS_DIR, LAYOUT_FILE, RULES_DIR, USER_DATA_DIR
 from . import theme
+from .progress_ui import InlineProgressBanner
 from .ui_constants import run_bg
 
 
@@ -271,6 +272,7 @@ class RulesMixin:
         cloud_status = QLabel('')
         cloud_status.setWordWrap(True)
         cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
+        cloud_progress = InlineProgressBanner(cloud_box, compact=True)
         missing_vault = set(self.missing_vault_tokens()) if hasattr(self, 'missing_vault_tokens') else set()
         if cfg.get('url') and not str(cfg.get('token') or '').strip() and 'Google 規則管理表' in missing_vault:
             cloud_status.setText('⚠ 金鑰儲存於原電腦的 Windows 認證管理員，本機尚未建立；請按「匯入連線…」或重新貼上金鑰')
@@ -286,9 +288,11 @@ class RulesMixin:
         btn_gen_tpl = QPushButton('📄 產生雲端管理表範本 (.xlsx)…')
         btn_gen_tpl.setToolTip('產生含「新增規則清單」、「既有規則擴建」、「使用與雲端連線說明」三個工作表的標準範本檔，可直接上傳至 Google 雲端硬碟建立試算表')
         btn_export_cfg = QPushButton('匯出連線…')
-        btn_export_cfg.setToolTip('將 Google 規則管理表的 Apps Script 網址與金鑰匯出成設定檔，供團隊成員直接匯入共用')
+        btn_export_cfg.setToolTip('將 Google 規則管理表的 Apps Script 網址與金鑰匯出成 JSON 檔（預設存至 user_data\\keys\\），供團隊成員匯入或自動讀取')
         btn_import_cfg = QPushButton('匯入連線…')
         btn_import_cfg.setToolTip('匯入團隊共用的 Google 規則管理表連線設定檔（.json）')
+        btn_keys_folder = QPushButton('金鑰資料夾')
+        btn_keys_folder.setToolTip('開啟 user_data\\keys\\：將規則管理表或總表連線 .json 放進此資料夾，開啟程式就會自動讀取匹配')
 
         def save_cloud_cfg():
             c = self.rules_cloud_config()
@@ -306,12 +310,15 @@ class RulesMixin:
                 return
             cloud_status.setText('⏳ 測試連線中…')
             cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
+            cloud_progress.start('☁ 正在連線 Google 規則管理表測試…')
             try:
                 res = run_bg(RulesCloudClient(c['url'], c['token']).ping)
             except RulesCloudError as error:
                 cloud_status.setText(f'連線失敗：{error}')
                 cloud_status.setStyleSheet('color:#b91c1c; font-size:8.5pt;')
                 return
+            finally:
+                cloud_progress.finish()
             if res.get('sheet_url'):
                 c['sheet_url'] = res['sheet_url']
                 self.remember_setting('rules_cloud', c)
@@ -334,7 +341,11 @@ class RulesMixin:
                 return
             cloud_status.setText('⏳ 正在從 Google 試算表讀取「新增規則清單」…')
             cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
-            ok, _rules, msg = self.load_cloud_rules(force=True, quiet=False)
+            cloud_progress.start('☁ 正在同步 Google「新增規則清單」…')
+            try:
+                ok, _rules, msg = self.load_cloud_rules(force=True, quiet=False)
+            finally:
+                cloud_progress.finish()
             if not ok:
                 cloud_status.setText(f'同步失敗：{msg}')
                 cloud_status.setStyleSheet('color:#b91c1c; font-size:8.5pt;')
@@ -372,7 +383,9 @@ class RulesMixin:
             if not c.get('url'):
                 QMessageBox.information(dialog, '匯出規則雲端連線', '請先填入 Apps Script 網址再匯出。')
                 return
-            default_out = str(USER_DATA_DIR / '規則管理表連線設定.json')
+            keys_folder = Path(getattr(self, 'keys_dir', None) or KEYS_DIR)
+            keys_folder.mkdir(parents=True, exist_ok=True)
+            default_out = str(keys_folder / '規則管理表連線設定.json')
             target, _ = QFileDialog.getSaveFileName(dialog, '匯出 Google 規則管理表連線設定', default_out, 'JSON 設定檔 (*.json)')
             if not target:
                 return
@@ -389,11 +402,13 @@ class RulesMixin:
             except OSError as error:
                 QMessageBox.warning(dialog, '匯出失敗', str(error))
                 return
-            cloud_status.setText(f'✓ 已匯出連線設定：{Path(target).name}（可直接傳給團隊成員匯入）')
+            cloud_status.setText(f'✓ 已匯出連線設定：{Path(target).name}（放進 user_data\\keys\\ 下次開啟即自動讀取）')
             cloud_status.setStyleSheet('color:#00549e; font-size:8.5pt;')
 
         def import_cloud_cfg():
-            target, _ = QFileDialog.getOpenFileName(dialog, '匯入 Google 規則管理表連線設定', str(APP_DIR), 'JSON 設定檔 (*.json)')
+            keys_folder = Path(getattr(self, 'keys_dir', None) or KEYS_DIR)
+            start_dir = keys_folder if keys_folder.is_dir() and any(keys_folder.glob('*.json')) else APP_DIR
+            target, _ = QFileDialog.getOpenFileName(dialog, '匯入 Google 規則管理表連線設定', str(start_dir), 'JSON 設定檔 (*.json)')
             if not target:
                 return
             try:
@@ -428,6 +443,7 @@ class RulesMixin:
         btn_gen_tpl.clicked.connect(generate_cloud_tpl)
         btn_export_cfg.clicked.connect(export_cloud_cfg)
         btn_import_cfg.clicked.connect(import_cloud_cfg)
+        btn_keys_folder.clicked.connect(self.open_keys_folder)
 
         cb_lay.addWidget(QLabel('Apps Script 網址'), 0, 0)
         cb_lay.addWidget(cloud_url, 0, 1, 1, 3)
@@ -443,8 +459,10 @@ class RulesMixin:
         cloud_tools_row.addStretch()
         cloud_tools_row.addWidget(btn_export_cfg)
         cloud_tools_row.addWidget(btn_import_cfg)
+        cloud_tools_row.addWidget(btn_keys_folder)
         cb_lay.addLayout(cloud_tools_row, 3, 0, 1, 4)
-        cb_lay.addWidget(cloud_status, 4, 0, 1, 4)
+        cb_lay.addWidget(cloud_progress, 4, 0, 1, 4)
+        cb_lay.addWidget(cloud_status, 5, 0, 1, 4)
         cb_lay.setColumnStretch(1, 1)
         ti_lay.addWidget(cloud_box)
 

@@ -60,20 +60,16 @@ class CustomFieldsMixin:
         outer.setContentsMargins(12, 12, 12, 10)
         outer.setSpacing(8)
 
-        # 頂部目前縣市表單摘要 ＋ 編輯按鈕
+        # 頂部目前縣市表單摘要 ＋ 統一「單獨寫入總表」按鈕（縣市總表與自訂欄位設定已移至 ⑥ 橋梁總表初始化步驟 1）
         top = QHBoxLayout()
         top.setSpacing(8)
         self.custom_schema_badge = QLabel('')
         self.custom_schema_badge.setStyleSheet('color:#00549e; font-weight:bold; font-size:9pt;')
-        btn_edit_schema = QPushButton('⚙ 編輯縣市總表與自訂欄位…')
-        btn_edit_schema.setToolTip('依縣市自訂新總表欄位（年度、是否含 U=1、系統讀取欄與自訂填寫項目）並產出至 sheet 資料夾')
-        btn_edit_schema.clicked.connect(self.custom_schema_dialog)
-        btn_write_custom = QPushButton('寫入自訂項目至總表')
+        btn_write_custom = QPushButton('單獨寫入總表')
         btn_write_custom.setToolTip('將上方下橋路徑、補充備註（其他檢測特殊情形）與目前填寫的自訂項目一併寫入本機 Excel 或 Google 試算表')
         btn_write_custom.clicked.connect(self.write_access_to_list)
         theme.send(btn_write_custom)
         top.addWidget(self.custom_schema_badge, 1)
-        top.addWidget(btn_edit_schema)
         top.addWidget(btn_write_custom)
         outer.addLayout(top)
 
@@ -113,7 +109,7 @@ class CustomFieldsMixin:
         self.custom_pill_buttons = {}
         schema = self.active_sheet_schema()
         if not schema.custom_fields:
-            empty = QLabel('目前表單未設定自訂填寫項目（可按右上方「⚙ 編輯縣市總表與自訂欄位…」新增）。')
+            empty = QLabel('目前表單未設定自訂填寫項目（可至「⑥ 橋梁總表 → 初始化 → 1. 編輯縣市總表與自訂欄位…」新增）。')
             empty.setStyleSheet('color:#64748b;')
             self.custom_pills_flow.addWidget(empty)
             self.custom_editor_card.hide()

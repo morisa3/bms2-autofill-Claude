@@ -20,6 +20,7 @@ from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspe
 from ..site.scan import Stopped, history_url, inventory_id
 from ..site.session import LOGIN_URL
 from . import theme
+from .progress_ui import run_with_progress
 from .fetcher import FetchError, SessionExpiredError
 from .ui_constants import BridgeChoice, KEEP_ALIVE_SECONDS, SEARCH_URL, is_bridge_id, run_bg, split_names
 
@@ -170,10 +171,16 @@ class ScheduleMixin:
             })
         return out
 
-    def _read_bridge_catalog(self, use_cloud, client, local_path, force_refresh=False):
-        """讀取橋梁總表目錄；Google 模式以背景執行緒呼叫＋5 分鐘快取避免畫面卡頓凍結。"""
+    def _read_bridge_catalog(self, use_cloud, client, local_path, force_refresh=False, parent=None):
+        """讀取橋梁總表目錄；以彈窗進度條＋背景執行緒呼叫（Google 附 5 分鐘快取），避免畫面卡頓凍結。"""
+        host = parent or self
         if not use_cloud:
-            return load_list_bridges(local_path=local_path, google_client=None)
+            fname = Path(local_path).name if local_path else 'Excel 總表'
+            return run_with_progress(
+                host, '讀取橋梁總表', f'正在讀取本機總表「{fname}」…',
+                load_list_bridges, local_path=local_path, google_client=None,
+                detail='讀取各鄉鎮工作表與填報狀態，請稍候',
+            )
         cache = self.__dict__.setdefault('_google_catalog_cache', {})
         url = getattr(client, 'url', '') or ''
         entry = cache.get(url)
@@ -183,7 +190,11 @@ class ScheduleMixin:
                 return entry['data']
         if hasattr(self, 'statusBar'):
             self.statusBar().showMessage('☁ 正在背景讀取 Google 試算表橋梁清單…')
-        data = run_bg(load_list_bridges, local_path=None, google_client=client)
+        data = run_with_progress(
+            host, '讀取 Google 試算表總表', '正在連線 Google 試算表讀取橋梁清單…',
+            load_list_bridges, local_path=None, google_client=client,
+            detail='第一次讀取約需數秒，完成後將自動快取 5 分鐘',
+        )
         cache[url] = {'ts': datetime.now(), 'data': data}
         if hasattr(self, 'statusBar'):
             self.statusBar().showMessage(f"☁ 已載入 Google 試算表（共 {len(data.get('bridges') or [])} 座）", 4000)
@@ -211,7 +222,7 @@ class ScheduleMixin:
 
         def read_catalog(path_override=None, force_refresh=False):
             target = path_override if path_override is not None else local_path
-            return self._read_bridge_catalog(use_cloud, client, target, force_refresh=force_refresh)
+            return self._read_bridge_catalog(use_cloud, client, target, force_refresh=force_refresh, parent=parent)
 
         try:
             catalog = read_catalog()

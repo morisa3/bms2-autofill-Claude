@@ -19,7 +19,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from .bridge_list import DONE_HEAD, key as header_key
+from .bridge_list import DONE_HEAD, INSPECT_DATE_HEAD, key as header_key
 
 DEMOLISHED_RE = re.compile(r'已拆除|拆除|已廢除|廢棄|停用')
 EXEMPT_KEYWORDS = ('已拆除', '已損毀', '解除管養', '待移交', '免檢')
@@ -154,6 +154,21 @@ def _clean_id(value):
     return text if text.isdigit() else ''
 
 
+def _clean_date_val(value):
+    if value is None:
+        return ''
+    if hasattr(value, 'strftime'):
+        try:
+            return value.strftime('%Y-%m-%d')
+        except Exception:
+            pass
+    s = str(value).strip()[:10]
+    m = re.fullmatch(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})', s)
+    if m:
+        return f'{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}'
+    return ''
+
+
 def load_list_bridges(local_path=None, google_client=None):
     """從本機 Excel 總表或 Google 試算表讀取全部工作表的橋梁目錄。
 
@@ -192,6 +207,8 @@ def load_list_bridges(local_path=None, google_client=None):
                 name_k = header_key('橋梁名稱')
                 serial_k = header_key('序號')
                 done_k = header_key(DONE_HEAD)
+                inspect_k = header_key(INSPECT_DATE_HEAD)
+                inspect_alt_k = header_key('檢測完成日期')
                 height_k = header_key('本期梁下/橋下淨高(m)')
                 n1_k = header_key('新增劣化(U=1)')
                 n2_k = header_key('新增劣化(U=2)')
@@ -206,6 +223,7 @@ def load_list_bridges(local_path=None, google_client=None):
                     ni = col_map.get(name_k)
                     seri = col_map.get(serial_k)
                     di = col_map.get(done_k)
+                    ins_i = col_map.get(inspect_k) if inspect_k in col_map else col_map.get(inspect_alt_k)
                     hi = col_map.get(height_k)
                     n_idxs = [c for c in (col_map.get(n1_k), col_map.get(n2_k), col_map.get(n3_k)) if c is not None]
                     spi = _find_special_idx(col_map)
@@ -233,6 +251,8 @@ def load_list_bridges(local_path=None, google_client=None):
                                 serial=_v(seri),
                             )
                             st['access_path'] = str(_v(pi) or '').strip()
+                            st['done_date'] = _clean_date_val(_v(di))
+                            st['inspect_date'] = _clean_date_val(_v(ins_i)) if ins_i is not None else ''
                             status_by_row[(sname, offset)] = st
                             if bid:
                                 status_by_id[(sname, bid)] = st
@@ -260,6 +280,8 @@ def load_list_bridges(local_path=None, google_client=None):
                 )
             raw_done = b.get('done') if b.get('done') not in (None, '') else str(b.get(DONE_HEAD) or '').strip()
             access_path = str(b.get('access_path') or '').strip()
+            done_date = _clean_date_val(b.get('done_date') or (raw_done if str(raw_done).strip().lower() != 'manual' else ''))
+            inspect_date = _clean_date_val(b.get('inspect_date') or b.get(INSPECT_DATE_HEAD) or '')
             if 'done_kind' in b:
                 done_kind = str(b.get('done_kind') or '').strip()
                 done_reason = str(b.get('done_reason') or '').strip()
@@ -279,6 +301,8 @@ def load_list_bridges(local_path=None, google_client=None):
                     exempt = bool(extra_st['exempt'])
                     exempt_reason = extra_st['exempt_reason']
                     access_path = access_path or extra_st.get('access_path', '')
+                    done_date = done_date or extra_st.get('done_date', '')
+                    inspect_date = inspect_date or extra_st.get('inspect_date', '')
                 else:
                     st = classify_bridge_status(
                         done_val=raw_done,
@@ -301,6 +325,10 @@ def load_list_bridges(local_path=None, google_client=None):
                 'done': done_flag,
                 'done_kind': done_kind,
                 'done_reason': done_reason,
+                'done_program': done_kind == 'program',
+                'done_manual': done_kind == 'manual',
+                'done_date': done_date,
+                'inspect_date': inspect_date,
                 'exempt': exempt,
                 'exempt_reason': exempt_reason,
                 'access_path': access_path,
@@ -323,6 +351,8 @@ def load_list_bridges(local_path=None, google_client=None):
         code_k = header_key('橋梁編號')
         serial_k = header_key('序號')
         done_k = header_key(DONE_HEAD)
+        inspect_k = header_key(INSPECT_DATE_HEAD)
+        inspect_alt_k = header_key('檢測完成日期')
         spans_k = header_key('跨數')
         spans_alt_k = header_key('總橋孔數')
         height_k = header_key('本期梁下/橋下淨高(m)')
@@ -353,6 +383,7 @@ def load_list_bridges(local_path=None, google_client=None):
             ci = col_map.get(code_k)
             seri = col_map.get(serial_k)
             di = col_map.get(done_k)
+            ins_i = col_map.get(inspect_k) if inspect_k in col_map else col_map.get(inspect_alt_k)
             si = col_map.get(spans_k) if spans_k in col_map else col_map.get(spans_alt_k)
             hi = col_map.get(height_k)
             n_idxs = [c for c in (col_map.get(n1_k), col_map.get(n2_k), col_map.get(n3_k)) if c is not None]
@@ -369,8 +400,9 @@ def load_list_bridges(local_path=None, google_client=None):
                 bid = _clean_id(_val(ii))
                 bcode = str(_val(ci) or '').strip()
                 spans_val = _clean_spans(_val(si))
+                raw_done_v = _val(di)
                 st = classify_bridge_status(
-                    done_val=_val(di),
+                    done_val=raw_done_v,
                     name_bg=_cell_rgb(name_cell),
                     height_now=_val(hi),
                     new_defects=[_val(c) for c in n_idxs],
@@ -391,6 +423,10 @@ def load_list_bridges(local_path=None, google_client=None):
                     'done': st['done'],
                     'done_kind': st['done_kind'],
                     'done_reason': st['done_reason'],
+                    'done_program': st['done_kind'] == 'program',
+                    'done_manual': st['done_kind'] == 'manual',
+                    'done_date': _clean_date_val(raw_done_v),
+                    'inspect_date': _clean_date_val(_val(ins_i)) if ins_i is not None else '',
                     'exempt': st['exempt'],
                     'exempt_reason': st['exempt_reason'],
                     'access_path': str(_val(pi) or '').strip(),

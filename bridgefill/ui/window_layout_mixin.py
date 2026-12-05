@@ -14,13 +14,15 @@ from ..core import list_template
 from ..core.bridge_photos import load_custom
 from ..core.editing import RULES_NAME, load_rules_checked, rules_file
 from ..core.inspection import supervisors
-from ..core.local_files import APP_DIR, LAYOUT_FILE, RULES_DIR, resolve_existing
+from ..core.local_files import APP_DIR, KEYS_DIR, LAYOUT_FILE, RULES_DIR, resolve_existing
 from ..core.opinion import STYLE_COMPACT, STYLE_DETAILED
 from ..core.rule_add import migrate_auto_rules
 from ..core.scheduler import WatchQueue
 from . import theme
 from .browser import SHORTCUTS
 from .photo_panel import PhotoPanel
+from .progress_ui import InlineProgressBanner
+from .side_compare_dialog import ModeSliderSwitch, SideCompareWidget
 from .review_card import ReviewCard
 from .ui_constants import (
     ADVICE, FILL_BUTTONS, FILL_COLUMNS, FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES,
@@ -119,6 +121,11 @@ class WindowLayoutMixin:
         self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
         self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
         settings_menu.addSeparator()
+        self.menu_actions['keys_folder'] = settings_menu.addAction('開啟金鑰資料夾（user_data\\keys）', self.open_keys_folder)
+        self.menu_actions['keys_reload'] = settings_menu.addAction(
+            '重新掃描金鑰資料夾…', lambda: self.autoload_key_files(force=True, interactive=True)
+        )
+        settings_menu.addSeparator()
         self.menu_actions['theme_toggle'] = settings_menu.addAction('切換日間／夜間模式', self.toggle_theme_mode)
         self.photo_titles_path = (Path(supervisor_path).parent if supervisor_path else RULES_DIR) / 'photo_titles.json'
         load_custom(self.photo_titles_path)                  # 各縣市政府自訂的六張照片標題（設定入口在 ④ 基本照片頁）
@@ -126,26 +133,32 @@ class WindowLayoutMixin:
         self.site_window = None                              # 副螢幕獨立網站視窗
         self.more.addSeparator()
 
-        list_tools_menu = self.more.addMenu('年度總表初始化與前期建檔')
-        self.menu_actions['list_template'] = list_tools_menu.addAction('建立空白總表範本…', self.create_list_template)
-        self.menu_actions['list_import'] = list_tools_menu.addAction('導入前期總表…', self.import_prior_list)
-        list_tools_menu.addSeparator()
-        self.menu_actions['list_ids'] = list_tools_menu.addAction('比對橋梁ID與基本資料', lambda: self.batch_basic_ids())
-        self.menu_actions['list_prior'] = list_tools_menu.addAction('建立前期劣化資料', lambda: self.batch_prior_only())
-        self.menu_actions['list_rebuild'] = list_tools_menu.addAction('重新建立前期劣化資料…', lambda: self.rebuild_prior())
-        self.menu_actions['list_organize'] = list_tools_menu.addAction('依總表歸類前期與基本資料…', lambda: self.organize_store())
-        list_tools_menu.addSeparator()
-        self.menu_actions['excel_to_google'] = list_tools_menu.addAction(
-            '本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog
+        list_tools_menu = self.more.addMenu('建立新橋梁總表作業')
+        self.menu_actions['new_list_workflow'] = list_tools_menu.addAction(
+            '📋 開啟建立新橋梁總表作業頁…', self.open_new_list_workflow_dialog
         )
+        list_tools_menu.addSeparator()
         self.menu_actions['custom_schema'] = list_tools_menu.addAction(
-            '縣市自訂總表編輯與產生…', self.custom_schema_dialog
+            '步驟一-1. 編輯縣市總表與自訂欄位…', self.custom_schema_dialog
         )
+        self.menu_actions['list_template'] = list_tools_menu.addAction('步驟一-2. 建立空白總表範本…', self.create_list_template)
+        self.menu_actions['list_import'] = list_tools_menu.addAction('步驟一-3. 導入前期總表資料…', self.import_prior_list)
+        list_tools_menu.addSeparator()
+        self.menu_actions['list_ids'] = list_tools_menu.addAction('步驟二-1. 比對橋梁ID與基本資料', lambda: self.batch_basic_ids())
+        self.menu_actions['list_prior'] = list_tools_menu.addAction('步驟二-2. 建立前期劣化資料', lambda: self.batch_prior_only())
+        self.menu_actions['list_rebuild'] = list_tools_menu.addAction('步驟二-3. 單筆資料修正…', lambda: self.rebuild_prior())
 
         dev_menu = self.more.addMenu('開發人員選項')
         self.menu_actions['open'] = dev_menu.addAction('開啟掃描檔…', self.open_saved)
         self.menu_actions['open_completed'] = dev_menu.addAction('開啟核對完成檔（now-output 離線檢視／同步）…',
                                                                  lambda: self.open_completed_output_dialog())
+        dev_menu.addSeparator()
+        self.menu_actions['batch_sync'] = dev_menu.addAction('批次同步已掃描的橋…', lambda: self.batch_sync_sessions())
+        self.menu_actions['list_organize'] = dev_menu.addAction('依總表歸類前期與基本資料…', lambda: self.organize_store())
+        self.menu_actions['excel_to_google'] = dev_menu.addAction(
+            '本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog
+        )
+        dev_menu.addSeparator()
         self.menu_actions['temp'] = dev_menu.addAction('開啟暫存資料夾', self.open_folder)
 
         self.schedules, self.schedule_alive = [], True       # 排程清單：[{at: 時間, names: [橋名…]}]（可多筆累加）
@@ -171,6 +184,9 @@ class WindowLayoutMixin:
         theme_btn.setToolTip('即時切換日間模式／夜間模式（自動記住偏好，並徹底隔絕 Windows 深色模式文字異常）')
         theme_btn.clicked.connect(self.toggle_theme_mode)
         self.buttons['theme'] = theme_btn
+        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計'), parent=self)
+        self.mode_switch.modeChanged.connect(self.set_workspace_mode)
+        bar.addWidget(self.mode_switch)
         bar.addWidget(more)
         bar.addWidget(theme_btn)
         bar.addWidget(help_btn)
@@ -254,7 +270,7 @@ class WindowLayoutMixin:
         pg_lay.setContentsMargins(4, 2, 4, 2)
         pg_lay.setSpacing(6)
         pg_lay.addWidget(self.card.photo_buttons['open'])
-        for key in ('current', 'prior', 'auto', 'photos_only'):
+        for key in ('current', 'prior', 'auto', 'photos_only', 'popup'):
             pg_lay.addWidget(self.card.photo_checks[key])
         pg_lay.addWidget(self.card.photo_buttons['main'])
         toolbar.addWidget(photo_group)
@@ -326,8 +342,8 @@ class WindowLayoutMixin:
         w_open.clicked.connect(self.open_saved)
         w_photo = QPushButton('前往 ④ 基本照片')
         w_photo.clicked.connect(lambda: self.tabs.setCurrentWidget(self.photo_panel))
-        w_list = QPushButton('前往 ⑥ 橋梁總表')
-        w_list.clicked.connect(lambda: self.tabs.setCurrentWidget(self.list_tab))
+        w_list = QPushButton('前往 工作進度溫度計')
+        w_list.clicked.connect(lambda: self.set_workspace_mode(2))
         w_actions.addWidget(w_open)
         w_actions.addWidget(w_photo)
         w_actions.addWidget(w_list)
@@ -639,12 +655,12 @@ class WindowLayoutMixin:
         # 區塊二（中間）：其他自訂項目填寫（緊湊膠囊按鈕＋點選原地展開編輯）
         export_box.addWidget(self.build_custom_box())
 
-        # 區塊三（下方）：匯出前後期比對 Excel
+        # 區塊三（下方）：匯出前後期比對 Excel 與同步寫入總表
         export_group = QGroupBox('三、匯出前後期比對 Excel（需先完成掃描與核對，存至「判讀結果」資料夾）')
         eg_lay = QVBoxLayout(export_group)
-        eg_lay.setContentsMargins(12, 12, 12, 10)
-        eg_lay.setSpacing(8)
-        explain = QLabel('輸出後可依「⑥ 橋梁總表」設定自動同步；請勾選本次要一併產出的工作表：')
+        eg_lay.setContentsMargins(10, 10, 10, 8)
+        eg_lay.setSpacing(6)
+        explain = QLabel('輸出後可依「⑥ 寫入總表設定」自動同步；請勾選本次要一併產出的工作表：')
         explain.setWordWrap(True)
         explain.setStyleSheet('color:#475569;')
         eg_lay.addWidget(explain)
@@ -692,12 +708,19 @@ class WindowLayoutMixin:
         export_card = QFrame()
         export_card.setObjectName('ExportCard')
         ec_lay = QVBoxLayout(export_card)
-        ec_lay.setContentsMargins(12, 8, 12, 8)
-        ec_lay.setSpacing(6)
-        ec_row = theme.FlowLayout(hspacing=8, vspacing=6)
-        self.buttons['export'] = QPushButton('▶ 輸出比對 Excel')
+        ec_lay.setContentsMargins(10, 6, 10, 6)
+        ec_lay.setSpacing(4)
+        ec_row = theme.FlowLayout(hspacing=8, vspacing=5)
+        self.buttons['export'] = QPushButton('▶ 輸出 Excel')
+        self.buttons['export'].setToolTip('將前後期比對結果輸出為 Excel 報表並存至「判讀結果」資料夾')
         self.buttons['export'].clicked.connect(lambda: self.export_report())
         self.buttons['export'].setEnabled(False)
+        self.list_auto = QCheckBox('同步輸出到總表')
+        self.list_auto.setToolTip('勾選時於「輸出 Excel」後自動依「工作進度溫度計」寫入總表設定同步至本機 Excel 或 Google 試算表；取消勾選時可按右側「輸出到總表」手動寫入')
+        self.buttons['list_sync'] = QPushButton('輸出到總表')
+        self.buttons['list_sync'].setToolTip('依「工作進度溫度計」寫入總表設定，將目前開啟橋梁的本期資料手動寫入總表（勾選「同步輸出到總表」時停用）')
+        self.buttons['list_sync'].clicked.connect(lambda: self.sync_bridge_list())
+        theme.send(self.buttons['list_sync'])
         self.buttons['results'] = QPushButton('開啟判讀結果資料夾')
         self.buttons['results'].setToolTip('開啟「判讀結果」資料夾查看輸出的前後期比對 Excel')
         self.buttons['results'].clicked.connect(self.open_results)
@@ -705,9 +728,12 @@ class WindowLayoutMixin:
         self.export_auto_open.setChecked(True)
         self.export_auto_open.toggled.connect(lambda on: self.remember_setting('export_auto_open', bool(on)))
         ec_row.addWidget(self.buttons['export'])
+        ec_row.addWidget(self.list_auto)
+        ec_row.addWidget(self.buttons['list_sync'])
         ec_row.addWidget(self.buttons['results'])
         ec_row.addWidget(self.export_auto_open)
-        self.export_status = QLabel('')
+        from .photo_export_mixin import _AutoHideLabel
+        self.export_status = _AutoHideLabel('')
         self.export_status.setWordWrap(True)
         self.export_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         ec_lay.addLayout(ec_row)
@@ -724,8 +750,9 @@ class WindowLayoutMixin:
         self.output = QPlainTextEdit(readOnly=True)
         self.output.setFont(QFont('Consolas', 9))
         self.tabs = QTabWidget()
-        self.list_tab = self.build_list_tab()
-        for widget, text in zip((self.check_page, fill, self.opinion_tab, self.photo_panel, export_scroll, self.list_tab), STEPS):
+        self.progress_dashboard = self.build_list_tab()
+        self.list_tab = self.progress_dashboard
+        for widget, text in zip((self.check_page, fill, self.opinion_tab, self.photo_panel, export_scroll), STEPS):
             self.tabs.addTab(widget, text)
         self.tabs.currentChanged.connect(self.tab_changed)
         log_box = QWidget()
@@ -759,6 +786,8 @@ class WindowLayoutMixin:
         th_lay = QVBoxLayout(tabs_host)
         th_lay.setContentsMargins(0, 0, 0, 0)
         th_lay.setSpacing(4)
+        self.task_banner = InlineProgressBanner(tabs_host)
+        th_lay.addWidget(self.task_banner)
         th_lay.addWidget(self.current_bridge_bar)
         th_lay.addWidget(self.tabs, 1)
 
@@ -802,6 +831,8 @@ class WindowLayoutMixin:
         self.splitter.setSizes([980, 700])
         from .ui_constants import SCAN_DIR
         self.layout_file = LAYOUT_FILE if Path(self.scan_dir) == SCAN_DIR else self.scan_dir.parent / 'layout.json'
+        self.keys_dir = KEYS_DIR if Path(self.scan_dir) == SCAN_DIR else self.scan_dir.parent / 'keys'
+        self.autoload_key_files()
         self.migrate_tokens()
         self.load_list_settings()
         self.refresh_screens()
@@ -832,5 +863,10 @@ class WindowLayoutMixin:
         layout.addLayout(bar)
         layout.addWidget(self.confirm_bar)
         layout.addWidget(self.summary)
-        layout.addWidget(self.splitter, 1)
+        self.mode_stack = QStackedWidget()
+        self.mode_stack.addWidget(self.splitter)
+        self.side_compare_view = SideCompareWidget(self, embedded=True)
+        self.mode_stack.addWidget(self.side_compare_view)
+        self.mode_stack.addWidget(self.progress_dashboard)
+        layout.addWidget(self.mode_stack, 1)
         self.setCentralWidget(root)

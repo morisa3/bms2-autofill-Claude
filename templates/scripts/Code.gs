@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v5.2.1 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.0.0 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
@@ -7,11 +7,11 @@
  * 3. 右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」
  *    - 執行身分：「我」
  *    - 誰可以存取：「所有人」
- * 4. 複製部署後的「網頁應用程式網址」與你設定的 SECRET_TOKEN，貼進填報助手「⑥ 同步到橋梁總表 → 雲端設定」即可。
+ * 4. 複製部署後的「網頁應用程式網址」與你設定的 SECRET_TOKEN，貼進填報助手「工作進度溫度計 → 設定 Google 連線」即可。
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '5.2.1';
+const SCRIPT_VERSION = '6.0.0';
 
 
 const SECRET_TOKEN = 'yunlin-bridge-115';
@@ -33,6 +33,7 @@ function doPost(e) {
     if (action === 'stats') return jsonOut(handleStats(req.sheet || ''));
     if (action === 'list_bridges') return jsonOut(handleListBridges(req.sheet || ''));
     if (action === 'sync_bridge') return jsonOut(handleSyncBridge(req));
+    if (action === 'batch_inspect_dates') return jsonOut(handleBatchInspectDates(req));
     if (action === 'export_all') return jsonOut(handleExportAll());
     return jsonOut({ ok: false, error: '不支援的操作：' + action });
   } catch (err) {
@@ -262,6 +263,7 @@ function handleListBridges(onlySheet) {
     const codeCol = heads[normKey('橋梁編號')] || 0;
     const spansCol = heads[normKey('跨數')] || heads[normKey('總橋孔數')] || 0;
     const auxCol = heads[normKey('輔助設備(A/B)')] || 0;
+    const inspectDateCol = heads[normKey('系統檢測完成日期')] || heads[normKey('檢測完成日期')] || 0;
     const cols = statusColumns(heads);
     const vals = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     const nameBgs = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getBackgrounds() : null;
@@ -273,6 +275,7 @@ function handleListBridges(onlySheet) {
       if (!id && !name) continue;
       const serial = serialCol ? String(r[serialCol - 1] || '').trim() : '';
       const doneVal = cols.doneCol ? String(r[cols.doneCol - 1] || '').trim() : '';
+      const inspectDateVal = inspectDateCol ? String(r[inspectDateCol - 1] || '').trim().slice(0, 10) : '';
       const pathVal = cols.pathCol ? String(r[cols.pathCol - 1] || '').trim() : '';
       const bg = nameBgs ? nameBgs[i][0] : '';
       const st = classifyRowStatus(r, bg, name, serial, cols);
@@ -290,6 +293,8 @@ function handleListBridges(onlySheet) {
         spans: spansCol ? String(r[spansCol - 1] || '').trim() : '',
         name: name,
         done: doneVal || (st.done_kind === 'manual' ? 'manual' : ''),
+        done_date: doneVal,
+        inspect_date: inspectDateVal,
         done_kind: st.done_kind,
         done_reason: st.done_reason,
         exempt: st.exempt,
@@ -569,6 +574,170 @@ function handleSyncBridge(req) {
     if (dirtyNote) rowRange.setNotes([notes]);
 
     return { ok: true, sheet: sheet.getName(), row: row, report: report };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function normIsoDate(v) {
+  const s = String(v == null ? '' : v).trim().slice(0, 10);
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (!m) return '';
+  return m[1] + '-' + String(Number(m[2])).padStart(2, '0') + '-' + String(Number(m[3])).padStart(2, '0');
+}
+
+/** v6.0.0：單次批次寫入多座橋的「系統檢測完成日期」至各工作表動態末欄（只需 1 次網路呼叫，全程 LockService 保護）。 */
+function handleBatchInspectDates(req) {
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(25000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const header = String(req.header || '系統檢測完成日期').trim() || '系統檢測完成日期';
+    const headerKey = normKey(header);
+    const items = Array.isArray(req.items) ? req.items : [];
+    if (items.length === 0) {
+      return { ok: true, updated: 0, skipped: 0, not_found: 0, columns_added: [], report: ['無待寫入項目'] };
+    }
+
+    // 一次讀取各工作表身分欄建立索引（只讀 1 次）
+    const sheetInfos = [];
+    const bySheetId = {};
+    const byId = {};
+    const bySheetCode = {};
+    const bySheetName = {};
+    const byName = {};
+    const nameCounts = {};
+
+    for (const sheet of ss.getSheets()) {
+      if (sheet.getName() === GUIDE_SHEET) continue;
+      const lastRow = sheet.getLastRow();
+      const lastCol = sheet.getLastColumn();
+      if (lastRow < 2 || lastCol < 1) continue;
+      const heads = sheetHeadersMap(sheet);
+      const idCol = heads[normKey('二代系統ID')] || 0;
+      const codeCol = heads[normKey('橋梁編號')] || 0;
+      const nameCol = heads[normKey('橋梁名稱')] || 0;
+      if (!idCol && !nameCol) continue;
+
+      const sname = sheet.getName();
+      const idVals = idCol ? sheet.getRange(2, idCol, lastRow - 1, 1).getDisplayValues() : null;
+      const codeVals = codeCol ? sheet.getRange(2, codeCol, lastRow - 1, 1).getDisplayValues() : null;
+      const nameVals = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getDisplayValues() : null;
+
+      const info = {
+        sheet: sheet,
+        name: sname,
+        lastRow: lastRow,
+        lastCol: lastCol,
+        heads: heads,
+        pending: {},    // row (2..lastRow) -> inspect_date
+      };
+      sheetInfos.push(info);
+
+      for (let i = 0; i < lastRow - 1; i++) {
+        const rowNum = i + 2;
+        const bid = idVals ? String(idVals[i][0] || '').trim().replace(/\.0+$/, '') : '';
+        const bcode = codeVals ? String(codeVals[i][0] || '').trim() : '';
+        const bname = nameVals ? String(nameVals[i][0] || '').trim().replace(/\s+/g, '') : '';
+        if (!bid && !bname) continue;
+        const target = { info: info, row: rowNum };
+        if (bid) {
+          bySheetId[sname + '|' + bid] = target;
+          if (!byId[bid]) byId[bid] = target;
+        }
+        if (bcode) bySheetCode[sname + '|' + bcode] = target;
+        if (bname) {
+          bySheetName[sname + '|' + bname] = target;
+          nameCounts[bname] = (nameCounts[bname] || 0) + 1;
+          byName[bname] = target;
+        }
+      }
+    }
+
+    let notFound = 0;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const newDate = normIsoDate(item.inspect_date);
+      if (!newDate) continue;
+      const sname = String(item.sheet || '').trim();
+      const bid = String(item.inventory_id || item.id || '').trim().replace(/\.0+$/, '');
+      const bcode = String(item.code || '').trim();
+      const bname = String(item.name || '').trim().replace(/\s+/g, '');
+
+      const hit =
+        (sname && bid && bySheetId[sname + '|' + bid]) ||
+        (bid && byId[bid]) ||
+        (sname && bcode && bySheetCode[sname + '|' + bcode]) ||
+        (sname && bname && bySheetName[sname + '|' + bname]) ||
+        (bname && nameCounts[bname] === 1 && byName[bname]) ||
+        null;
+      if (!hit) {
+        notFound++;
+        continue;
+      }
+      const prev = hit.info.pending[hit.row] || '';
+      if (!prev || newDate > prev) {
+        hit.info.pending[hit.row] = newDate;
+      }
+    }
+
+    let updated = 0;
+    let skipped = 0;
+    const columnsAdded = [];
+    const sheetCounts = [];
+
+    for (const info of sheetInfos) {
+      const pendingRows = Object.keys(info.pending);
+      if (pendingRows.length === 0) continue;
+
+      let col = info.heads[headerKey] || 0;
+      if (!col) {
+        col = info.lastCol + 1;
+        const headCell = info.sheet.getRange(1, col);
+        headCell.setValue(header);
+        if (col > 1) {
+          info.sheet.getRange(1, col - 1).copyFormatToRange(info.sheet, col, col, 1, 1);
+        }
+        info.sheet.setColumnWidth(col, 118);
+        columnsAdded.push(info.name);
+      }
+
+      const colRange = info.sheet.getRange(2, col, info.lastRow - 1, 1);
+      const disp = colRange.getDisplayValues();
+      const writeVals = colRange.getValues();
+      let sheetUpd = 0;
+      for (const rowKey of pendingRows) {
+        const rNum = Number(rowKey);
+        const idx = rNum - 2;
+        const newDate = info.pending[rowKey];
+        const curDate = normIsoDate(disp[idx][0]);
+        if (curDate && curDate >= newDate) {
+          skipped++;
+          continue;
+        }
+        writeVals[idx][0] = newDate;
+        updated++;
+        sheetUpd++;
+      }
+      if (sheetUpd > 0) {
+        colRange.setNumberFormat('@');
+        colRange.setValues(writeVals);
+        sheetCounts.push(`${info.name}：寫入 ${sheetUpd} 座`);
+      }
+    }
+
+    const report = [`共更新 ${updated} 座橋梁之「${header}」（略過無須更新 ${skipped} 座，總表未找到 ${notFound} 座）`];
+    if (columnsAdded.length > 0) {
+      report.push(`已動態於末欄新增「${header}」工作表：${columnsAdded.join('、')}`);
+    }
+    return {
+      ok: true,
+      updated: updated,
+      skipped: skipped,
+      not_found: notFound,
+      columns_added: columnsAdded,
+      report: report.concat(sheetCounts),
+    };
   } finally {
     lock.releaseLock();
   }

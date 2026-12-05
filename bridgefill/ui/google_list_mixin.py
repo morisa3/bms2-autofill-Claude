@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
 
 from ..core import bridge_list
 from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, script_version_warning, write_profiles
-from ..core.local_files import APP_DIR, EXPORTED_LISTS_DIR, USER_DATA_DIR
+from ..core.local_files import APP_DIR, EXPORTED_LISTS_DIR, KEYS_DIR, USER_DATA_DIR
 from . import theme
+from .progress_ui import run_with_progress
 from .ui_constants import roc_year_of
 
 
@@ -79,7 +80,7 @@ class GoogleListMixin:
         sheet_url_box = QLineEdit((profiles.get(active) or {}).get('sheet_url', ''))
         sheet_url_box.setPlaceholderText('選填：Google 試算表檢視網址（測試連線會自動帶入，供「開啟總表」檢核用）')
         status = QLabel('請先在 Google 試算表「擴充功能 → Apps Script」貼上 templates\\scripts\\Code.gs 並部署為網頁應用程式。\n'
-                        '修改：選連線名稱後直接改網址或金鑰，按「儲存」；改名稱則輸入新名稱後儲存（舊名稱可刪除）。')
+                        '修改：選連線名稱後直接改網址或金鑰，按「儲存」；亦可將連線設定 .json 直接放入 user_data\\keys\\，開啟程式即自動讀取匹配。')
         status.setWordWrap(True)
         missing_vault = set(self.missing_vault_tokens()) if hasattr(self, 'missing_vault_tokens') else set()
         if active and f'Google 試算表「{active}」' in missing_vault and not token_box.text().strip():
@@ -91,7 +92,10 @@ class GoogleListMixin:
         def run_test():
             client = GoogleSheetClient(url_box.text(), token_box.text())
             try:
-                res = client.ping()
+                res = run_with_progress(
+                    dialog, '測試 Google 試算表連線', '正在連線 Google Apps Script 驗證網址與金鑰…',
+                    client.ping, detail='請稍候，連線成功後將自動帶入試算表名稱',
+                )
                 sheets = '、'.join(res.get('sheets') or [])
                 warn = script_version_warning(res, 'Code.gs')
                 status.setText(f"✅ 連線成功：{res.get('title', '')}（工作表：{sheets or '無'}）" + (f'\n⚠ {warn}' if warn else ''))
@@ -152,8 +156,10 @@ class GoogleListMixin:
             if box.clickedButton() not in (every, one):
                 return
             chosen = profiles if box.clickedButton() is every else {current: profiles[current]}
+            keys_folder = Path(getattr(self, 'keys_dir', None) or KEYS_DIR)
+            keys_folder.mkdir(parents=True, exist_ok=True)
             target, _ = QFileDialog.getSaveFileName(dialog, '匯出 Google 試算表連線設定',
-                                                    str(USER_DATA_DIR / 'Google試算表連線設定.json'), '連線設定 (*.json)')
+                                                    str(keys_folder / 'Google試算表連線設定.json'), '連線設定 (*.json)')
             if not target:
                 return
             write_profiles(target, chosen)
@@ -162,7 +168,9 @@ class GoogleListMixin:
 
         def import_profiles():
             """匯入團隊給的連線設定檔：同名的連線以檔案內容更新（換網址或金鑰時用），其餘新增。"""
-            source, _ = QFileDialog.getOpenFileName(dialog, '匯入 Google 試算表連線設定', str(APP_DIR), '連線設定 (*.json)')
+            keys_folder = Path(getattr(self, 'keys_dir', None) or KEYS_DIR)
+            start_dir = keys_folder if keys_folder.is_dir() and any(keys_folder.glob('*.json')) else APP_DIR
+            source, _ = QFileDialog.getOpenFileName(dialog, '匯入 Google 試算表連線設定', str(start_dir), '連線設定 (*.json)')
             if not source:
                 return
             try:
@@ -181,10 +189,13 @@ class GoogleListMixin:
                            + (f'；更新：{"、".join(updated)}' if updated else ''))
             status.setStyleSheet('color:#2e7d32;')
         export_btn, import_btn = QPushButton('匯出…'), QPushButton('匯入…')
-        export_btn.setToolTip('把連線設定（網址與金鑰）存成檔案，給團隊成員匯入')
+        keys_btn = QPushButton('金鑰資料夾')
+        export_btn.setToolTip('把連線設定（網址與金鑰）存成 JSON 檔（預設存至 user_data\\keys\\），給團隊成員匯入或自動讀取')
         import_btn.setToolTip('匯入團隊給的連線設定檔；同名的連線會更新網址與金鑰（換金鑰時用）')
+        keys_btn.setToolTip('開啟 user_data\\keys\\：將 Google 總表或規則表連線 .json 放進此資料夾，開啟程式就會自動讀取匹配')
         export_btn.clicked.connect(export_profiles)
         import_btn.clicked.connect(import_profiles)
+        keys_btn.clicked.connect(self.open_keys_folder)
         name_box.currentTextChanged.connect(show)
         new_btn.clicked.connect(add_new)
         delete_btn.clicked.connect(delete)
@@ -201,6 +212,7 @@ class GoogleListMixin:
         names_row.addWidget(delete_btn)
         names_row.addWidget(export_btn)
         names_row.addWidget(import_btn)
+        names_row.addWidget(keys_btn)
         form.addLayout(names_row, 0, 2)
         form.addWidget(QLabel('網頁應用程式網址'), 1, 0)
         form.addWidget(url_box, 1, 1)
@@ -243,7 +255,11 @@ class GoogleListMixin:
             return
         self.set_busy(True)
         try:
-            summary = client.export_to_xlsx(target, year=year)
+            summary = run_with_progress(
+                self, '從雲端匯出正式排版 Excel', '正在從 Google 試算表讀取全部工作表並套用標準版型…',
+                client.export_to_xlsx, target, year=year,
+                detail=f'目標檔案：{Path(target).name}',
+            )
         except GoogleSyncError as error:
             self.log(f'雲端匯出失敗：{error}')
             QMessageBox.warning(self, '從雲端匯出 Excel', str(error))
