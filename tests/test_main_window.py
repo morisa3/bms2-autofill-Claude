@@ -1765,14 +1765,23 @@ class MainWindowTests(unittest.TestCase):
                 {'sheet': '01.斗六', 'name': '乙橋', 'inventory_id': '2', 'inspect_date': '2026-11-05'},
                 {'sheet': '01.斗六', 'name': '丙橋', 'inventory_id': '3', 'done': True, 'done_kind': 'program',
                  'inspect_date': '2026-11-01'},
-                {'sheet': '01.斗六', 'name': '丁橋', 'inventory_id': '4'}]}
+                {'sheet': '01.斗六', 'name': '丁橋', 'inventory_id': '4'},
+                {'sheet': '05.西螺', 'name': '戊橋', 'inventory_id': '5', 'inspect_date': '2026-11-01'}]}
+            catalog['sheets'] = ['01.斗六', '05.西螺']
             window._catalog_for_mode_c = lambda _parent: catalog
+            window.list_book_name = lambda: '115年度總表'
             dialog = QDialog(window)
             tab, state = window._build_mode_c_tab(dialog, lambda _t: None, QFont())
             state['load']()
-            self.assertEqual(state['table'].rowCount(), 2)                         # 甲、乙（丙已完成、丁未檢測）
-            self.assertEqual([e['name'] for e in state['chosen']()], ['乙橋'])        # 甲已下載：預設不勾
-            self.assertIn('已外業待填 2 座', state['info'].text())
+            self.assertEqual(state['table'].rowCount(), 3)                         # 甲、乙、戊（丙已完成、丁未檢測）
+            self.assertEqual([e['name'] for e in state['chosen']()], ['乙橋', '戊橋'])  # 甲已下載：預設不勾；依工作表順序
+            self.assertIn('已外業待填 3 座，分 2 個工作表', state['info'].text())
+            box = state['sheet_box']
+            box.setCurrentIndex(box.findData('05.西螺'))                            # 依總表工作表分類
+            self.assertEqual(state['table'].rowCount(), 1)
+            self.assertIn('115年度總表\\05.西螺\\now-brigdedata', state['folder'].text())
+            state['table'].item(0, 0).setCheckState(screen.Qt.CheckState.Unchecked)
+            self.assertEqual([e['name'] for e in state['chosen']()], ['乙橋'])        # 其他工作表的勾選保留
             window.fill_history()
             books = [a.text() for a in window.history_menu.actions() if a.menu() is not None]
             self.assertTrue(any('115年度總表' in t for t in books))
