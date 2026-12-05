@@ -269,7 +269,7 @@ def saved_sessions(scan_dir, review_dir):
         township_folder = path.parent.parent.name if path.parent.name == NOW_DATA_FOLDER else header.get('總表鄉鎮', '')
         found.append({
             'bridge': bridge, 'date': date, 'path': path, 'pending': pending, 'edits': edits,
-            'county': county_of(header), 'township': township_folder,
+            'county': county_of(header), 'township': township_folder, 'book': session_book(path, temp_root, header),
             'completed': completed, 'output_path': sib_out if completed else None,
             'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
         })
@@ -302,6 +302,30 @@ def session_files(item, scan_dir, review_dir, sessions=()):
     if not others:
         files += sorted(scan_dir.glob(f'*-{safe(bridge)}-前期.json'))
     return [f for f in dict.fromkeys(files) if f.exists()]
+
+
+def session_book(path, temp_root, header=None):
+    """歷史紀錄屬於哪一份總表：本期檔記錄的「總表名稱」，否則看資料夾 temp\\{縣市}\\{總表}\\{鄉鎮}\\now-brigdedata；
+    舊版（沒有總表層）回傳空白。"""
+    name = str((header or {}).get('總表名稱') or '').strip()
+    if name:
+        return name
+    try:
+        parts = Path(path).relative_to(temp_root).parts
+    except ValueError:
+        return ''
+    return parts[1] if len(parts) == 5 and parts[3] == NOW_DATA_FOLDER else ''
+
+
+NO_BOOK = '未分總表（舊資料）'
+
+
+def group_sessions_by_book(sessions, current=''):
+    """歷史紀錄依總表分組：目前同步的總表排最前，其他依名稱，未分總表（舊資料）排最後。回傳 [(總表名稱, [紀錄…])]。"""
+    groups = {}
+    for item in sessions:
+        groups.setdefault(str(item.get('book') or '').strip() or NO_BOOK, []).append(item)
+    return sorted(groups.items(), key=lambda kv: (kv[0] != current, kv[0] == NO_BOOK, kv[0]))
 
 
 def group_sessions_by_date(sessions):

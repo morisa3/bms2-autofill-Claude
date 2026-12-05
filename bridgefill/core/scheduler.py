@@ -169,6 +169,30 @@ def _clean_date_val(value):
     return ''
 
 
+FILL_DONE, FILL_MANUAL, FILL_FIELD_PENDING, FILL_NOT_INSPECTED = '已完成', '同事已填', '已外業待填', '未完成檢測'
+
+
+def fill_status(entry):
+    """總表橋梁的填報狀態：
+    已完成（程式上傳）／同事已填（手動填下橋路徑、新增劣化、淨高等）／
+    已外業待填（有「系統檢測完成日期」但總表還沒填）／未完成檢測（沒有系統檢測完成日期）；免檢回傳 ''。"""
+    if entry.get('exempt'):
+        return ''
+    if entry.get('done_kind') == 'manual':
+        return FILL_MANUAL
+    if entry.get('done'):
+        return FILL_DONE
+    if str(entry.get('inspect_date') or '').strip():
+        return FILL_FIELD_PENDING
+    return FILL_NOT_INSPECTED
+
+
+def field_pending_bridges(bridges):
+    """模式 C：已檢測上傳到系統（有系統檢測完成日期）但總表還沒填完的橋，依檢測日期由舊到新。"""
+    found = [b for b in bridges or [] if isinstance(b, dict) and fill_status(b) == FILL_FIELD_PENDING]
+    return sorted(found, key=lambda b: (str(b.get('inspect_date') or ''), str(b.get('sheet') or ''), str(b.get('name') or '')))
+
+
 def load_list_bridges(local_path=None, google_client=None):
     """從本機 Excel 總表或 Google 試算表讀取全部工作表的橋梁目錄。
 

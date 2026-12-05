@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
 
 from ..core.local_files import APP_DIR
 from ..core.review import (
-    Review, clear_sessions, group_sessions_by_date, saved_sessions, sessions_before_date, sessions_for_dates,
+    Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions, sessions_before_date,
+    sessions_for_dates,
 )
 from . import credentials, theme
 from .review_card import SiteWindow
@@ -401,19 +402,24 @@ class DialogsMixin:
                                                                         'true' if force else 'false'))
 
     def fill_history(self):
-        """歷史紀錄依最新檢測日期分組（由新到舊），避免紀錄一多雜亂；每個日期子選單也可一鍵清除該日紀錄。"""
+        """歷史紀錄先依橋梁總表分組（目前同步的總表排最前、舊資料最後），每份總表內再依檢測日期分組（由新到舊）；
+        下載其他總表的資料也不會混在一起。每個日期子選單可一鍵清除該日紀錄。"""
         self.history_menu.clear()
         sessions = saved_sessions(self.scan_dir, self.review_dir)
         if not sessions:
             self.history_menu.addAction('（尚無掃描紀錄）').setEnabled(False)
         else:
-            for date_str, group in group_sessions_by_date(sessions):
-                sub = self.history_menu.addMenu(f'📅 {date_str}（{len(group)} 座）')
-                for item in group:
-                    sub.addAction(history_text(item), lambda p=item['path']: self.resume(p))
-                sub.addSeparator()
-                sub.addAction(f'🗑 清除 {date_str} 全部紀錄（{len(group)} 筆）…',
-                              lambda d=date_str: self.clear_history_by_date(d))
+            current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
+            for book, items in group_sessions_by_book(sessions, current):
+                mark = '★ ' if book == current else ''
+                book_menu = self.history_menu.addMenu(f'📘 {mark}{book}（{len(items)} 座）')
+                for date_str, group in group_sessions_by_date(items):
+                    sub = book_menu.addMenu(f'📅 {date_str}（{len(group)} 座）')
+                    for item in group:
+                        sub.addAction(history_text(item), lambda p=item['path']: self.resume(p))
+                    sub.addSeparator()
+                    sub.addAction(f'🗑 清除 {date_str} 這份總表的紀錄（{len(group)} 筆）…',
+                                  lambda g=list(group), d=date_str: self.clear_history_items(g, d))
         self.history_menu.addSeparator()
         clear = self.history_menu.addAction('清除歷史紀錄（依日期篩選／多選）…', self.clear_history)
         clear.setEnabled(bool(sessions))
@@ -520,6 +526,16 @@ class DialogsMixin:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return []
         return [item for item in ordered if Path(item['path']) in selected_paths]
+
+    def clear_history_items(self, items, date_str=''):
+        """刪除指定的本機歷史紀錄（同一份總表、同一檢測日期）；只刪本機檔案，不影響網站。"""
+        if self.busy or not items or not self.confirm_clear(items):
+            return
+        removed = clear_sessions(items, self.scan_dir, self.review_dir)
+        self.log(f'已清除 {date_str} 的 {len(items)} 筆歷史紀錄（{len(removed)} 個檔案）')
+        current = (self.review.bridge, self.review.current_date)
+        if any((i['bridge'], i['date']) == current for i in items):
+            self.reset_session()
 
     def clear_history_by_date(self, date_str):
         """直接刪除指定檢測日期的全部本機歷史紀錄。"""
