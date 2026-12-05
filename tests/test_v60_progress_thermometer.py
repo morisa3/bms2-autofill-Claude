@@ -412,3 +412,34 @@ class V60UITests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SpeedWithoutGapWeeksTests(unittest.TestCase):
+    """6.0.004：週速度只計有檢測紀錄的週（W07 與 W41 之間的空白週不列入），並分日曆天速度與工作天速率。"""
+
+    def test_gap_weeks_excluded_and_workday_rate(self):
+        from datetime import date
+        from bridgefill.core.progress_tracker import compute_dashboard_metrics
+        bridges = [{'name': '早期橋', 'sheet': '甲', 'spans': 3, 'inspect_date': '2026-02-10'}]   # W07 只有一座
+        # W48（11/23～11/29）：週一、週二兩個工作天各 10 孔；W49（11/30～12/06）：週一 20 孔
+        for n, (d, sp) in enumerate([('2026-11-23', 10), ('2026-11-24', 10), ('2026-11-30', 20)]):
+            bridges.append({'name': f'橋{n}', 'sheet': '甲', 'spans': sp, 'inspect_date': d})
+        bridges.append({'name': '未檢橋', 'sheet': '甲', 'spans': 60})
+        m = compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 6))     # 週日：W49 算滿 7 天
+        fc = m.forecast
+        self.assertEqual(fc['active_weeks'], 3)
+        self.assertEqual(fc['work_days'], 4)
+        self.assertAlmostEqual(fc['overall_calendar_rate'], round(43 / 21, 1))  # 3 個有效週 × 7 天，空白週不計
+        self.assertAlmostEqual(fc['overall_spans_per_week'], round(43 / 21 * 7, 1))
+        self.assertAlmostEqual(fc['overall_workday_rate'], round(43 / 4, 1))
+        self.assertEqual(fc['estimated_days'], 30)                               # 60 ÷ (43/21) 無條件進位
+        self.assertEqual(fc['estimated_workdays'], 6)                            # 60 ÷ 10.75
+        self.assertEqual(fc['estimated_finish_date_workday'], '2026-12-14')      # 12/7 起 6 個工作天（週一至週五）
+
+    def test_current_week_counts_only_to_today(self):
+        from datetime import date
+        from bridgefill.core.progress_tracker import compute_dashboard_metrics
+        bridges = [{'name': 'A', 'sheet': '甲', 'spans': 14, 'inspect_date': '2026-11-30'},
+                   {'name': 'B', 'sheet': '甲', 'spans': 10}]
+        fc = compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 1)).forecast   # 週二：本週只算 2 天
+        self.assertAlmostEqual(fc['recent_calendar_rate'], 7.0)

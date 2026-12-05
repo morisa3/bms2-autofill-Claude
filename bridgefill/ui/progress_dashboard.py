@@ -804,18 +804,26 @@ class ProgressDashboardWidget(QWidget):
         fc = metrics.forecast or {}
         eta_date = str(fc.get('estimated_finish_date') or '')
         est_wks = fc.get('estimated_weeks')
-        r4w = fc.get('recent_4w_spans_per_week', 0.0)
+        r_cal, r_work = fc.get('recent_calendar_rate', 0.0), fc.get('recent_workday_rate', 0.0)
+        o_cal, o_work = fc.get('overall_calendar_rate', 0.0), fc.get('overall_workday_rate', 0.0)
         lw = fc.get('latest_week_spans', 0)
-        ov = fc.get('overall_spans_per_week', 0.0)
         if eta_date:
             self.kpi_eta_big.setText(eta_date)
             if metrics.remaining_spans <= 0:
                 self.kpi_eta_sub.setText('全案外業檢測橋孔已全部完成！')
             else:
+                work_txt = (f'；工作天約 {fc.get("estimated_workdays")} 天（{fc.get("estimated_finish_date_workday")}）'
+                            if fc.get('estimated_finish_date_workday') else '')
                 self.kpi_eta_sub.setText(
-                    f'剩餘 {metrics.remaining_spans} 孔（{metrics.remaining_bridges} 座），預估約 {est_wks:.1f} 週'
+                    f'剩餘 {metrics.remaining_spans} 孔（{metrics.remaining_bridges} 座）：'
+                    f'日曆天約 {fc.get("estimated_days")} 天（{est_wks:.1f} 週）{work_txt}'
                 )
-            self.kpi_eta_foot.setText(f'近 4 週 {r4w:.1f} 孔／週｜最新週 {lw} 孔｜全期均速 {ov:.1f} 孔／週')
+            self.kpi_eta_foot.setText(
+                f'近 4 個有效週：日曆天 {r_cal:.1f} 孔／日、工作天 {r_work:.1f} 孔／工作天｜最新週 {lw} 孔｜'
+                f'全期（空白週不計，{fc.get("active_weeks", 0)} 週 {fc.get("work_days", 0)} 個工作天）：'
+                f'日曆天 {o_cal:.1f}、工作天 {o_work:.1f} 孔／日'
+            )
+            self.kpi_eta_foot.setWordWrap(True)
         else:
             self.kpi_eta_big.setText('待掃描')
             self.kpi_eta_sub.setText(f'剩餘 {metrics.remaining_spans} 孔（{metrics.remaining_bridges} 座）')

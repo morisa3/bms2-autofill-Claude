@@ -10,7 +10,8 @@
 3. 計算主管級「工作進度溫度計」完整指標：
    - 總體與各鄉鎮市：外業檢測完成（座數／橋孔）、系統填寫完成（程式／同事）、待填落差（已檢未填）、免檢／異動、下橋路徑填寫率。
    - 週橋梁檢測進度（以橋孔數統計）：依 ISO 週次彙整每週檢測橋孔數、座數與累計完成率。
-   - 完工時間預估：以近 4 週移動平均週橋孔產能（並附本週與開工以來全期均速對照）推估剩餘週數與預計檢測完成日。
+   - 完工時間預估：分「日曆天速度」（孔／日曆天，只計有檢測紀錄的週，空白週不計）與「工作天速率」（孔／有檢測紀錄的日期），
+     以近 4 個有效週推估剩餘天數與預計檢測完成日（工作天以週一至週五計，不含國定假日）。
    - 主管輔助指標：待填寫積壓逾期清單（依檢測日由舊到新）、A/B 級特殊裝備橋剩餘待檢數、缺 ID 座數。
 """
 from __future__ import annotations
@@ -284,6 +285,31 @@ def _is_ab_access(path_text: str) -> bool:
     return bool(re.match(r'^[AB](?:\s|$|級|[\(（])', s))
 
 
+def _week_calendar_days(monday: date, today_d: date) -> int:
+    """一個有效週的日曆天數：7 天；本週（含今天）只算到今天。"""
+    if monday <= today_d < monday + timedelta(days=7):
+        return (today_d - monday).days + 1
+    return 7
+
+
+def _rates(weeks: list[dict]) -> tuple[float, float]:
+    """(孔／日曆天, 孔／工作天)：只計傳入的有效週（有檢測紀錄的週）。"""
+    spans = sum(w['spans'] for w in weeks)
+    cal = sum(w.get('calendar_days') or 7 for w in weeks)
+    work = sum(w.get('work_days') or 0 for w in weeks)
+    return (spans / cal if cal else 0.0), (spans / work if work else 0.0)
+
+
+def _add_workdays(start: date, days: int) -> date:
+    """從 start 起算 days 個工作天（週一至週五，不含國定假日）後的日期。"""
+    current, left = start, max(0, int(days))
+    while left > 0:
+        current += timedelta(days=1)
+        if current.weekday() < 5:
+            left -= 1
+    return current
+
+
 def compute_dashboard_metrics(
     list_bridges: list[dict],
     schedule_cache: dict | None = None,
@@ -418,6 +444,8 @@ def compute_dashboard_metrics(
             wk = week_buckets.setdefault((iso_y, iso_w), {'year': iso_y, 'week': iso_w, 'spans': 0, 'bridges': 0})
             wk['spans'] += spans
             wk['bridges'] += 1
+            wk.setdefault('days', {})
+            wk['days'][idate_obj] = wk['days'].get(idate_obj, 0) + spans
 
     metrics.remaining_bridges = max(metrics.active_total - metrics.inspected_bridges, 0)
     metrics.remaining_spans = max(metrics.total_spans - metrics.inspected_spans, 0)
@@ -441,6 +469,8 @@ def compute_dashboard_metrics(
             'bridges': wk['bridges'],
             'cumulative_spans': cum_spans,
             'cumulative_pct': round(cum_pct, 1),
+            'work_days': len(wk.get('days') or {}),
+            'calendar_days': _week_calendar_days(mon, today_d),
         })
     metrics.weekly_spans = weekly_list
 
@@ -457,41 +487,57 @@ def compute_dashboard_metrics(
         metrics.first_inspect_date = str(cache.get('first_inspect_date') or '')
         metrics.last_inspect_date = str(cache.get('last_inspect_date') or '')
 
-    # 預估檢測完成時間（近 4 週均速、最近一週、全期均速）
+    # 預估檢測完成時間：只計有檢測紀錄的週（空白週不列入平均）
+    #   日曆天速度＝橋孔 ÷ 有效週的日曆天（每週 7 天，本週算到今天）；工作天速率＝橋孔 ÷ 有檢測紀錄的日期數
     forecast = {
-        'recent_4w_spans_per_week': 0.0,
+        'recent_4w_spans_per_week': 0.0,     # 近 4 個有效週：日曆天速度 × 7
         'latest_week_spans': 0,
-        'overall_spans_per_week': 0.0,
+        'overall_spans_per_week': 0.0,       # 全部有效週：日曆天速度 × 7
+        'recent_calendar_rate': 0.0,         # 孔／日曆天（近 4 個有效週）
+        'recent_workday_rate': 0.0,          # 孔／工作天（近 4 個有效週）
+        'overall_calendar_rate': 0.0,
+        'overall_workday_rate': 0.0,
+        'active_weeks': len(weekly_list),
+        'work_days': sum(w['work_days'] for w in weekly_list),
         'remaining_spans': metrics.remaining_spans,
         'estimated_weeks': None,
-        'estimated_finish_date': '',
+        'estimated_days': None,              # 日曆天
+        'estimated_finish_date': '',         # 依日曆天速度
+        'estimated_workdays': None,
+        'estimated_finish_date_workday': '', # 依工作天速率（週一至週五）
         'status_text': '',
     }
     if metrics.remaining_spans <= 0 and metrics.active_total > 0:
         forecast['status_text'] = '全案橋梁外業檢測已全部完成！'
         forecast['estimated_weeks'] = 0.0
         forecast['estimated_finish_date'] = metrics.last_inspect_date or today_d.strftime('%Y-%m-%d')
+        forecast['estimated_finish_date_workday'] = forecast['estimated_finish_date']
     elif weekly_list:
         recent = weekly_list[-4:]
-        recent_avg = sum(w['spans'] for w in recent) / len(recent)
-        latest_sp = weekly_list[-1]['spans']
-        elapsed_weeks = max(1.0, ((max(today_d, max(all_inspect_dates)) - min(all_inspect_dates)).days + 1) / 7.0)
-        overall_avg = metrics.inspected_spans / elapsed_weeks
-
-        forecast['recent_4w_spans_per_week'] = round(recent_avg, 1)
-        forecast['latest_week_spans'] = int(latest_sp)
-        forecast['overall_spans_per_week'] = round(overall_avg, 1)
-
-        basis = recent_avg if recent_avg > 0 else overall_avg
-        if basis > 0:
-            est_wks = metrics.remaining_spans / basis
-            est_days = int(math.ceil(est_wks * 7.0))
-            est_date = today_d + timedelta(days=est_days)
-            forecast['estimated_weeks'] = round(est_wks, 1)
-            forecast['estimated_finish_date'] = est_date.strftime('%Y-%m-%d')
+        r_cal, r_work = _rates(recent)
+        o_cal, o_work = _rates(weekly_list)
+        forecast.update(
+            recent_4w_spans_per_week=round(r_cal * 7, 1), latest_week_spans=int(weekly_list[-1]['spans']),
+            overall_spans_per_week=round(o_cal * 7, 1), recent_calendar_rate=round(r_cal, 1),
+            recent_workday_rate=round(r_work, 1), overall_calendar_rate=round(o_cal, 1), overall_workday_rate=round(o_work, 1),
+        )
+        cal = r_cal or o_cal
+        work = r_work or o_work
+        if cal > 0:
+            days = int(math.ceil(metrics.remaining_spans / cal))
+            finish = today_d + timedelta(days=days)
+            forecast.update(estimated_days=days, estimated_weeks=round(days / 7.0, 1),
+                            estimated_finish_date=finish.strftime('%Y-%m-%d'))
+        if work > 0:
+            wdays = int(math.ceil(metrics.remaining_spans / work))
+            forecast.update(estimated_workdays=wdays,
+                            estimated_finish_date_workday=_add_workdays(today_d, wdays).strftime('%Y-%m-%d'))
+        if forecast['estimated_finish_date']:
             forecast['status_text'] = (
-                f'依近 {len(recent)} 週平均 {recent_avg:.1f} 孔／週推估，'
-                f'剩餘 {metrics.remaining_spans} 孔約需 {est_wks:.1f} 週（預計 {est_date:%Y-%m-%d} 完成）'
+                f'依近 {len(recent)} 個有檢測紀錄的週（空白週不計）：日曆天 {r_cal:.1f} 孔／日（{r_cal * 7:.1f} 孔／週）、'
+                f'工作天 {r_work:.1f} 孔／工作天；剩餘 {metrics.remaining_spans} 孔，'
+                f'日曆天約 {forecast["estimated_days"]} 天（預計 {forecast["estimated_finish_date"]}），'
+                f'工作天約 {forecast["estimated_workdays"]} 天（週一至週五，預計 {forecast["estimated_finish_date_workday"]}）'
             )
     else:
         forecast['status_text'] = '尚未取得網站檢測日期（請先按「掃描網站檢測日期並更新總表」）'
