@@ -58,24 +58,30 @@ jobs:
       - name: 整理發佈檔案
         shell: pwsh
         run: |
-          # 四大使用者分區：templates（套用文件）、workspace（建立資料）、output（輸出資料）、user_data（使用者資料）
-          Copy-Item -Recurse -Force "dist\公路橋梁填報助手-v$env:APP_VERSION\*" "release\"
-          New-Item -ItemType Directory -Force release\templates\rules | Out-Null
-          New-Item -ItemType Directory -Force release\templates\sheets | Out-Null
-          New-Item -ItemType Directory -Force release\templates\scripts | Out-Null
-          New-Item -ItemType Directory -Force release\templates\docs | Out-Null
-          New-Item -ItemType Directory -Force release\user_data\keys | Out-Null
-          New-Item -ItemType Directory -Force release\user_data\schedule | Out-Null
-          Copy-Item "templates\rules\劣化說明與維修單價v3.xlsx" "release\templates\rules\"
-          Copy-Item "templates\scripts\Code.gs" "release\templates\scripts\"
-          Copy-Item "templates\scripts\RulesCode.gs" "release\templates\scripts\"
-          Copy-Item "templates\scripts\橋梁劣化新規則管理表範本.xlsx" "release\templates\scripts\"
-          Copy-Item "templates\sheets\*.xlsx" "release\templates\sheets\"
-          Copy-Item "templates\docs\版本紀錄.md" "release\templates\docs\"
-          Copy-Item "templates\docs\操作說明*.md" "release\templates\docs\"
-          Copy-Item "templates\docs\操作說明*.pdf" "release\templates\docs\" -ErrorAction SilentlyContinue
-          Copy-Item "templates\docs\Google試算表同步設定.md" "release\templates\docs\"
-          Copy-Item "templates\docs\規則表雲端同步設定.md" "release\templates\docs\"
+          # 下載的壓縮檔內最外層是「公路橋梁填報助手-v版本號」資料夾（與手動壓縮的版本相同），裡面才是
+          # exe、_internal 與四大使用者分區：templates（套用文件）、workspace（建立資料）、output（輸出資料）、user_data（使用者資料）
+          $root = "release\公路橋梁填報助手-v$env:APP_VERSION"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item -Recurse -Force "dist\公路橋梁填報助手-v$env:APP_VERSION\*" "$root\"
+          # 自我測試會在 user_data 留下瀏覽器設定檔與紀錄：發佈前清掉，只留空的 keys、schedule
+          if (Test-Path "$root\user_data") { Remove-Item -Recurse -Force "$root\user_data" }
+          New-Item -ItemType Directory -Force "$root\user_data\keys" | Out-Null
+          New-Item -ItemType Directory -Force "$root\user_data\schedule" | Out-Null
+          New-Item -ItemType Directory -Force "$root\templates\rules" | Out-Null
+          New-Item -ItemType Directory -Force "$root\templates\sheets" | Out-Null
+          New-Item -ItemType Directory -Force "$root\templates\scripts" | Out-Null
+          New-Item -ItemType Directory -Force "$root\templates\docs" | Out-Null
+          Copy-Item "templates\rules\劣化說明與維修單價v3.xlsx" "$root\templates\rules\"
+          Copy-Item "templates\scripts\Code.gs" "$root\templates\scripts\"
+          Copy-Item "templates\scripts\RulesCode.gs" "$root\templates\scripts\"
+          Copy-Item "templates\scripts\橋梁劣化新規則管理表範本.xlsx" "$root\templates\scripts\"
+          Copy-Item "templates\sheets\*.xlsx" "$root\templates\sheets\"
+          Copy-Item "templates\docs\版本紀錄.md" "$root\templates\docs\"
+          Copy-Item "templates\docs\操作說明*.md" "$root\templates\docs\"
+          Copy-Item "templates\docs\操作說明*.pdf" "$root\templates\docs\" -ErrorAction SilentlyContinue
+          Copy-Item "templates\docs\Google試算表同步設定.md" "$root\templates\docs\"
+          Copy-Item "templates\docs\規則表雲端同步設定.md" "$root\templates\docs\"
+          Get-ChildItem -Recurse $root -Directory | Select-Object -First 40 | ForEach-Object { $_.FullName }
 
       - uses: actions/upload-artifact@v4
         with:

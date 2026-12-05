@@ -52,7 +52,7 @@ bridgefill/
 
 需要正式封裝時，手動執行 GitHub Actions「建置 Windows 單一執行檔」（不會在每次推送時自動打包），在 Windows 上打包（PyInstaller --onedir，資料夾版，啟動較快、較不易被防毒誤判；exe 帶檔案版本資訊），
 並以 `--self-test` 確認內嵌瀏覽器能啟動；完成後在該次執行的 Artifacts 下載「公路橋梁填報助手-v版本號」
-（含程式資料夾與 `templates\` 下的規則表、預設總表、Apps Script、規則管理表範本與說明文件）。
+（壓縮檔內最外層是「公路橋梁填報助手-v版本號」資料夾，裡面有 exe、`_internal\`、`templates\` 下的規則表、預設總表、Apps Script、規則管理表範本與說明文件，以及空的 `user_data\keys\`、`user_data\schedule\`）。
 
 ## 執行測試
 
