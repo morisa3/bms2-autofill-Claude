@@ -1748,6 +1748,37 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(window.load_bar.isVisible())
             self.close(window)
 
+    def test_mode_c_and_history_by_book(self):
+        """6.1：排程模式 C 只列「已外業待填」（有系統檢測完成日期、總表未填），已下載過的預設不勾；歷史紀錄依總表分組。"""
+        import json
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import QDialog
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            temp = window.temp_dir / '雲林縣政府' / '115年度總表' / '01.斗六' / 'now-brigdedata'
+            temp.mkdir(parents=True)
+            (temp / '2026-11-02-甲橋-本期.json').write_text(json.dumps(
+                {'header': {'橋梁名稱': '甲橋', '檢測日期': '2026-11-02', '總表名稱': '115年度總表'}, 'rows': []}),
+                encoding='utf-8')
+            catalog = {'sheets': ['01.斗六'], 'bridges': [
+                {'sheet': '01.斗六', 'name': '甲橋', 'inventory_id': '1', 'inspect_date': '2026-11-02'},
+                {'sheet': '01.斗六', 'name': '乙橋', 'inventory_id': '2', 'inspect_date': '2026-11-05'},
+                {'sheet': '01.斗六', 'name': '丙橋', 'inventory_id': '3', 'done': True, 'done_kind': 'program',
+                 'inspect_date': '2026-11-01'},
+                {'sheet': '01.斗六', 'name': '丁橋', 'inventory_id': '4'}]}
+            window._catalog_for_mode_c = lambda _parent: catalog
+            dialog = QDialog(window)
+            tab, state = window._build_mode_c_tab(dialog, lambda _t: None, QFont())
+            state['load']()
+            self.assertEqual(state['table'].rowCount(), 2)                         # 甲、乙（丙已完成、丁未檢測）
+            self.assertEqual([e['name'] for e in state['chosen']()], ['乙橋'])        # 甲已下載：預設不勾
+            self.assertIn('已外業待填 2 座', state['info'].text())
+            window.fill_history()
+            books = [a.text() for a in window.history_menu.actions() if a.menu() is not None]
+            self.assertTrue(any('115年度總表' in t for t in books))
+            dialog.deleteLater()
+            self.close(window)
+
     def test_steps_and_other_functions_menu(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

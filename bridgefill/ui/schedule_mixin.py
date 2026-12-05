@@ -14,7 +14,8 @@ from ..core.local_files import APP_DIR
 from ..core.review import saved_sessions
 from ..core.scheduler import (
     STATUS_AMBIGUOUS, STATUS_DONE, STATUS_DRIFT, STATUS_FAILED, STATUS_ICON, STATUS_LABEL, STATUS_SCANNING,
-    STATUS_STABILIZING, STATUS_WAITING, disambiguate_bridge, display_township, load_list_bridges, page_fingerprint,
+    STATUS_STABILIZING, STATUS_WAITING, FILL_DONE, FILL_FIELD_PENDING, FILL_MANUAL, disambiguate_bridge, display_township,
+    field_pending_bridges, fill_status, load_list_bridges, page_fingerprint,
 )
 from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspection, previous_inspection
 from ..site.scan import Stopped, history_url, inventory_id
@@ -421,22 +422,24 @@ class ScheduleMixin:
                     status_it = QTableWidgetItem(f'⊘ {ex_label}')
                     status_it.setForeground(QColor('#9ca3af'))
                     status_it.setToolTip(f'免檢／異動橋梁（{ex_label}）')
-                elif entry.get('done_kind') == 'manual':
+                elif fill_status(entry) == FILL_MANUAL:
                     status_it = QTableWidgetItem('✓ 同事已填')
                     status_it.setForeground(QColor('#0f766e'))
                     reason = entry.get('done_reason') or '已有本期資料'
                     status_it.setToolTip(f'同事手動填寫完成（判定依據：{reason}）')
-                elif entry.get('done'):
+                elif fill_status(entry) == FILL_DONE:
                     status_it = QTableWidgetItem('✓ 已完成')
                     status_it.setForeground(QColor('#1b5e20'))
-                    status_it.setToolTip('程式已同步完成（「系統填寫完成」已有日期）')
-                elif entry.get('access_path'):
+                    status_it.setToolTip('程式已上傳完成（「系統填寫完成」已有日期）')
+                elif fill_status(entry) == FILL_FIELD_PENDING:
                     status_it = QTableWidgetItem('已外業待填')
                     status_it.setForeground(QColor('#b45309'))
-                    status_it.setToolTip(f"已填下橋路徑：{entry['access_path']}（尚未完成系統填報）")
+                    status_it.setToolTip(f"系統檢測完成日期 {entry.get('inspect_date')}：已檢測上傳到系統，總表尚未填寫"
+                                         '（可用排程「模式 C」下載本期資料）')
                 else:
-                    status_it = QTableWidgetItem('未完成')
+                    status_it = QTableWidgetItem('未完成檢測')
                     status_it.setForeground(QColor('#64748b'))
+                    status_it.setToolTip('總表沒有「系統檢測完成日期」（網站還沒有本期檢測，或尚未掃描網站檢測日期）')
                 status_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 table.setItem(r, c0, town_it)
                 table.setItem(r, c0 + 1, serial_it)
@@ -716,6 +719,7 @@ class ScheduleMixin:
         """總表選橋與排程掃描（v4.6 合併視窗）：
         - 模式 A：依橋梁總表立即掃描（從 Excel／Google 總表勾選橋梁，帶入鄉鎮與二代系統ID防同名誤判，一鍵依序掃描）
         - 模式 B：監看時段自動輪詢（原模式 A：出外檢開啟時段輪詢＋上傳穩定緩衝＋立即掃描剩餘排程）
+        - 模式 C：已完成本期檢測橋梁下載（總表有「系統檢測完成日期」但尚未填寫的橋；沒有前期一併下載前期）
         原舊模式 B（單次定時掃描）已移除。"""
         dialog = QDialog(self)
         dialog.setWindowTitle('總表選橋與排程掃描')
@@ -923,12 +927,26 @@ class ScheduleMixin:
         manage_b.addWidget(clear_b)
         lb.addLayout(manage_b)
 
+        # ---------------- 模式 C：已完成本期檢測橋梁下載（依總表「系統檢測完成日期」） ----------------
+        tab_c, c_state = self._build_mode_c_tab(dialog, style_table, bold_font)
+
         mode_tabs.addTab(tab_a, '模式 A：依橋梁總表立即掃描')
         mode_tabs.addTab(tab_b, '模式 B：監看時段自動輪詢')
-        mode_tabs.setCurrentIndex(1 if initial_tab == 1 else 0)
+        mode_tabs.addTab(tab_c, '模式 C：已完成本期檢測橋梁下載')
+        mode_tabs.setCurrentIndex(initial_tab if initial_tab in (1, 2) else 0)
 
         added_names = []
         run_action = {'mode': None, 'entries': []}
+
+        def trigger_scan_c():
+            chosen = c_state['chosen']()
+            if not chosen:
+                return
+            run_action['mode'] = 'batch_c'
+            run_action['entries'] = chosen
+            dialog.accept()
+
+        c_state['run_btn'].clicked.connect(trigger_scan_c)
 
         status_colors = {
             STATUS_WAITING: '#00549e',
@@ -1219,6 +1237,9 @@ class ScheduleMixin:
         apply_watch_settings()
         if run_action['mode'] == 'batch_a':
             self.run_batch_entries(run_action['entries'], unattended=False)
+        elif run_action['mode'] == 'batch_c':
+            self.log(f"模式 C：下載已完成本期檢測（總表尚未填寫）的橋 {len(run_action['entries'])} 座；沒有前期資料的會一併下載前期")
+            self.run_batch_entries(run_action['entries'], unattended=False)
         elif run_action['mode'] == 'watch_now':
             self.run_remaining_schedule_now()
         elif run_action['mode'] == 'check_drift':
@@ -1228,6 +1249,131 @@ class ScheduleMixin:
                 (i.inventory_id or i.name) == n for i in self.watch_queue.items)]
             if targets:
                 self.prescan_priors(targets)
+
+    def _catalog_for_mode_c(self, parent):
+        """模式 C 讀總表目錄（本機 Excel 或 Google 試算表，與「從橋梁總表勾選橋梁」同一來源）；讀不到回傳 None 並說明。"""
+        use_cloud = getattr(self, 'list_mode_google', None) is not None and self.list_mode_google.isChecked()
+        client = self.google_client() if use_cloud else None
+        local_path = None if use_cloud else self.list_path()
+        if (use_cloud and client is None) or (not use_cloud and (not local_path or not Path(local_path).is_file())):
+            QMessageBox.information(parent, '模式 C', '請先到「工作進度溫度計」設定橋梁總表（本機 Excel 或 Google 試算表）。')
+            return None
+        try:
+            return self._read_bridge_catalog(use_cloud, client, local_path, force_refresh=True, parent=parent)
+        except PermissionError:
+            QMessageBox.warning(parent, '模式 C', '總表檔正在 Excel 中開啟，請先關閉後再讀取。')
+        except Exception as error:
+            QMessageBox.warning(parent, '模式 C', f'無法讀取橋梁總表：{error}')
+        return None
+
+    def _build_mode_c_tab(self, dialog, style_table, bold_font):
+        """模式 C 分頁：列出總表有「系統檢測完成日期」但還沒填寫完成（已外業待填）的橋，勾選後下載本期資料
+        （沒有前期資料的一併下載前期）。只讀網站，不送出任何資料。回傳 (分頁, 狀態)。"""
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(8)
+        tip = QLabel('依橋梁總表「系統檢測完成日期」找出<b>已檢測上傳到系統、但總表還沒填寫完成</b>（已外業待填）的橋，'
+                     '下載本期資料；沒有前期資料的橋會一併下載前期。已下載過的橋預設不勾選。')
+        tip.setWordWrap(True)
+        tip.setStyleSheet('color:#475569; font-size:9pt;')
+        lay.addWidget(tip)
+        load_btn = QPushButton('讀取總表（系統檢測完成日期）')
+        theme.primary(load_btn)
+        info = QLabel('尚未讀取總表')
+        info.setStyleSheet('color:#00549e; font-weight:bold;')
+        top = QHBoxLayout()
+        top.addWidget(load_btn)
+        top.addWidget(info, 1)
+        lay.addLayout(top)
+        table = QTableWidget(0, 7)
+        table.setHorizontalHeaderLabels(('選取', '鄉鎮', '序號', '橋梁名稱', '跨數', '系統檢測完成日期', '本機'))
+        style_table(table)
+        hh = table.horizontalHeader()
+        for col, width in ((0, 48), (1, 90), (2, 56), (4, 64), (5, 128), (6, 80)):
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            table.setColumnWidth(col, width)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        lay.addWidget(table, 1)
+        run_btn = QPushButton('▶ 下載本期資料（0 座）')
+        theme.send(run_btn)
+        run_btn.setEnabled(False)
+        all_btn, new_btn, none_btn = QPushButton('全選'), QPushButton('只選未下載'), QPushButton('全不選')
+        row = QHBoxLayout()
+        row.addWidget(run_btn)
+        row.addStretch()
+        for b in (all_btn, new_btn, none_btn):
+            row.addWidget(b)
+        lay.addLayout(row)
+        state = {'entries': [], 'run_btn': run_btn}
+
+        def downloaded_keys():
+            return {(str(i.get('bridge') or ''), str(i.get('date') or '')) for i in saved_sessions(self.scan_dir, self.review_dir)}
+
+        def update_count():
+            n = sum(1 for r in range(table.rowCount()) if table.item(r, 0).checkState() == Qt.CheckState.Checked)
+            run_btn.setText(f'▶ 下載本期資料（{n} 座）')
+            run_btn.setEnabled(n > 0 and not self.busy)
+
+        def fill(entries):
+            have = downloaded_keys()
+            table.blockSignals(True)
+            table.setRowCount(len(entries))
+            for r, e in enumerate(entries):
+                got = (str(e.get('name') or ''), str(e.get('inspect_date') or '')) in have
+                e['_downloaded'] = got
+                chk = QTableWidgetItem('')
+                chk.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+                chk.setCheckState(Qt.CheckState.Unchecked if got else Qt.CheckState.Checked)
+                cells = (e.get('township') or display_township(e.get('sheet', '')), str(e.get('serial') or ''),
+                         e.get('name') or '', str(e.get('spans') or ''), str(e.get('inspect_date') or ''),
+                         '已下載' if got else '未下載')
+                table.setItem(r, 0, chk)
+                for c, text in enumerate(cells, 1):
+                    item = QTableWidgetItem(text or '—')
+                    if c != 3:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if c == 3:
+                        item.setFont(bold_font)
+                    if c == 6:
+                        item.setForeground(QColor('#64748b' if got else '#b45309'))
+                    table.setItem(r, c, item)
+            table.blockSignals(False)
+            update_count()
+
+        def load():
+            catalog = self._catalog_for_mode_c(dialog)
+            if catalog is None:
+                return
+            bridges = catalog.get('bridges') or []
+            entries = [dict(e) for e in field_pending_bridges(bridges)]
+            state['entries'] = entries
+            dated = sum(1 for b in bridges if str(b.get('inspect_date') or '').strip())
+            if not dated:
+                info.setText('總表還沒有「系統檢測完成日期」：請先在工作進度溫度計按「掃描網站檢測日期並更新總表」')
+            else:
+                info.setText(f'已外業待填 {len(entries)} 座（總表有系統檢測完成日期 {dated} 座）')
+            fill(entries)
+
+        def check(mode):
+            table.blockSignals(True)
+            for r, e in enumerate(state['entries']):
+                on = mode == 'all' or (mode == 'new' and not e.get('_downloaded'))
+                table.item(r, 0).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            table.blockSignals(False)
+            update_count()
+
+        def chosen():
+            return [{k: v for k, v in e.items() if not k.startswith('_')} for r, e in enumerate(state['entries'])
+                    if table.item(r, 0) is not None and table.item(r, 0).checkState() == Qt.CheckState.Checked]
+
+        load_btn.clicked.connect(load)
+        all_btn.clicked.connect(lambda: check('all'))
+        new_btn.clicked.connect(lambda: check('new'))
+        none_btn.clicked.connect(lambda: check('none'))
+        table.itemChanged.connect(lambda *_: update_count())
+        state.update(chosen=chosen, load=load, table=table, info=info)
+        return tab, state
 
     def set_schedule(self, names, when, keep_alive=True):
         """加入一筆排程（累加）：今天的時間已過則為明天；同一時間的排程合併橋名（不重複）。回傳是否加入。"""
