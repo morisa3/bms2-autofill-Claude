@@ -1035,16 +1035,14 @@ class MainWindowTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(screen.QMessageBox, 'information', self._no_dialog))
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            self.assertFalse(window.list_buttons['ids'].isEnabled())                 # 沒有總表：建檔按鈕停用
+            self.assertIsNone(window.list_status_counts())                          # 沒有總表：讀不到統計（建檔按鈕停用）
             path = new_template(Path(folder) / '總表.xlsx', 115, ['西螺'])
             book = load_workbook(path)
             book['西螺']['A2'], book['西螺']['D2'] = 1, '測試橋'                      # 唯一一座
             book['西螺']['A3'], book['西螺']['D3'] = 2, '測試'                        # 查到兩座 → 手動配對
             book.save(path)
             window.use_list_file(path)
-            self.assertIn('尚缺 ID 2 座', window.list_buttons['ids'].text())
-            self.assertFalse(window.list_buttons['missing'].isHidden())               # 有缺 ID：顯示按鈕
-            self.assertEqual(window.list_buttons['missing'].text(), '缺 ID 的橋（2 座）')
+            self.assertEqual(window.list_status_counts(), (2, 0, 0))                 # 6.0：建檔按鈕移到「建立新橋梁總表作業」頁，依此統計顯示
             self.assertEqual(window.missing_ids(), [('西螺', '1', '測試橋'), ('西螺', '2', '測試')])
             self.assertFalse(window.list_buttons['sync'].isEnabled())                # 尚未開啟橋梁
             asked = []
@@ -1058,10 +1056,8 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual((sheet['B2'].value, sheet['B3'].value), (8, 8))
             self.assertIsNone(sheet['N2'].value)                                       # 只核對基本資料，不寫劣化
             window.refresh_list_status()
-            self.assertIn('已完成', window.list_buttons['ids'].text())
-            self.assertTrue(window.list_buttons['missing'].isHidden())                # 都有 ID：不顯示
+            self.assertEqual(window.list_status_counts(), (2, 2, 0))                 # 都有 ID、前期尚未建檔
             self.assertEqual(window.missing_ids(), [])
-            self.assertIn('已建檔 0／2', window.list_buttons['prior'].text())
             self.close(window)
 
     def test_rules_status(self):
@@ -1755,12 +1751,13 @@ class MainWindowTests(unittest.TestCase):
     def test_steps_and_other_functions_menu(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            self.assertEqual([window.tabs.tabText(i) for i in range(6)], list(screen.STEPS))
+            self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
                                                          'prior_doc_flat', 'prior_doc_span',
                                                          'open', 'open_completed', 'temp', 'chiefs', 'login',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
-                                                         'excel_to_google', 'custom_schema', 'rules', 'theme_toggle'})
+                                                         'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',
+                                                         'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})
             self.assertFalse(window.buttons['export'].isEnabled())      # 尚未配對不能輸出
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫
             self.close(window)
