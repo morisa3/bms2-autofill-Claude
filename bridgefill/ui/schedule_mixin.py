@@ -1267,14 +1267,16 @@ class ScheduleMixin:
         return None
 
     def _build_mode_c_tab(self, dialog, style_table, bold_font):
-        """模式 C 分頁：列出總表有「系統檢測完成日期」但還沒填寫完成（已外業待填）的橋，勾選後下載本期資料
-        （沒有前期資料的一併下載前期）。只讀網站，不送出任何資料。回傳 (分頁, 狀態)。"""
+        """模式 C 分頁：列出總表有「系統檢測完成日期」但還沒填寫完成（已外業待填）的橋，依總表工作表（鄉鎮）分類，
+        與 scan／temp 資料夾的分類一致（{縣市政府}\\{總表名稱}\\{工作表}）；勾選後下載本期資料（沒有前期資料的一併下載前期）。
+        只讀網站，不送出任何資料。回傳 (分頁, 狀態)。"""
         tab = QWidget()
         lay = QVBoxLayout(tab)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(8)
         tip = QLabel('依橋梁總表「系統檢測完成日期」找出<b>已檢測上傳到系統、但總表還沒填寫完成</b>（已外業待填）的橋，'
-                     '下載本期資料；沒有前期資料的橋會一併下載前期。已下載過的橋預設不勾選。')
+                     '依總表工作表（鄉鎮）分類，下載的資料存到對應的 <code>scan／temp\\縣市政府\\總表\\工作表</code> 資料夾；'
+                     '沒有前期資料的橋會一併下載前期。已下載過的橋預設不勾選。')
         tip.setWordWrap(True)
         tip.setStyleSheet('color:#475569; font-size:9pt;')
         lay.addWidget(tip)
@@ -1286,11 +1288,21 @@ class ScheduleMixin:
         top.addWidget(load_btn)
         top.addWidget(info, 1)
         lay.addLayout(top)
+        sheet_box = QComboBox()
+        sheet_box.setMinimumWidth(180)
+        folder_lbl = QLabel('')
+        folder_lbl.setStyleSheet('color:#64748b; font-size:8.8pt;')
+        folder_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        filt = QHBoxLayout()
+        filt.addWidget(QLabel('總表工作表'))
+        filt.addWidget(sheet_box)
+        filt.addWidget(folder_lbl, 1)
+        lay.addLayout(filt)
         table = QTableWidget(0, 7)
-        table.setHorizontalHeaderLabels(('選取', '鄉鎮', '序號', '橋梁名稱', '跨數', '系統檢測完成日期', '本機'))
+        table.setHorizontalHeaderLabels(('選取', '工作表（鄉鎮）', '序號', '橋梁名稱', '跨數', '系統檢測完成日期', '本機'))
         style_table(table)
         hh = table.horizontalHeader()
-        for col, width in ((0, 48), (1, 90), (2, 56), (4, 64), (5, 128), (6, 80)):
+        for col, width in ((0, 48), (1, 110), (2, 56), (4, 64), (5, 128), (6, 80)):
             hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
             table.setColumnWidth(col, width)
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -1298,33 +1310,47 @@ class ScheduleMixin:
         run_btn = QPushButton('▶ 下載本期資料（0 座）')
         theme.send(run_btn)
         run_btn.setEnabled(False)
-        all_btn, new_btn, none_btn = QPushButton('全選'), QPushButton('只選未下載'), QPushButton('全不選')
+        all_btn, new_btn, none_btn = QPushButton('全選（此工作表）'), QPushButton('只選未下載'), QPushButton('全不選')
         row = QHBoxLayout()
         row.addWidget(run_btn)
         row.addStretch()
         for b in (all_btn, new_btn, none_btn):
             row.addWidget(b)
         lay.addLayout(row)
-        state = {'entries': [], 'run_btn': run_btn}
+        state = {'entries': [], 'visible': [], 'checked': set(), 'sheets': [], 'run_btn': run_btn}
+        book = self.list_book_name() if hasattr(self, 'list_book_name') else ''
+
+        def key(e):
+            return (str(e.get('sheet') or ''), str(e.get('name') or ''), str(e.get('inventory_id') or ''))
 
         def downloaded_keys():
-            return {(str(i.get('bridge') or ''), str(i.get('date') or '')) for i in saved_sessions(self.scan_dir, self.review_dir)}
+            """本機已下載：同總表（或舊版未分總表）、同橋名、同檢測日期的本期檔。"""
+            return {(str(i.get('bridge') or ''), str(i.get('date') or ''))
+                    for i in saved_sessions(self.scan_dir, self.review_dir) if str(i.get('book') or '') in (book, '')}
+
+        def folder_text(sheet):
+            county = str(getattr(self, 'login_agency', '') or '') or '{縣市政府}'
+            parts = ['workspace\\temp', county] + ([book] if book else []) + [sheet or '{工作表}', 'now-brigdedata']
+            return '存放：' + '\\'.join(parts)
 
         def update_count():
-            n = sum(1 for r in range(table.rowCount()) if table.item(r, 0).checkState() == Qt.CheckState.Checked)
+            n = len(state['checked'])
             run_btn.setText(f'▶ 下載本期資料（{n} 座）')
             run_btn.setEnabled(n > 0 and not self.busy)
 
-        def fill(entries):
-            have = downloaded_keys()
+        def rebuild():
+            sel = sheet_box.currentData() or ''
+            folder_lbl.setText(folder_text(sel) if sel else ('存放：依各橋工作表分到 workspace\\temp\\縣市政府\\'
+                                                            + (f'{book}\\' if book else '') + '{工作表}'))
+            visible = [e for e in state['entries'] if not sel or e.get('sheet') == sel]
+            state['visible'] = visible
             table.blockSignals(True)
-            table.setRowCount(len(entries))
-            for r, e in enumerate(entries):
-                got = (str(e.get('name') or ''), str(e.get('inspect_date') or '')) in have
-                e['_downloaded'] = got
+            table.setRowCount(len(visible))
+            for r, e in enumerate(visible):
+                got = e.get('_downloaded')
                 chk = QTableWidgetItem('')
                 chk.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
-                chk.setCheckState(Qt.CheckState.Unchecked if got else Qt.CheckState.Checked)
+                chk.setCheckState(Qt.CheckState.Checked if key(e) in state['checked'] else Qt.CheckState.Unchecked)
                 cells = (e.get('township') or display_township(e.get('sheet', '')), str(e.get('serial') or ''),
                          e.get('name') or '', str(e.get('spans') or ''), str(e.get('inspect_date') or ''),
                          '已下載' if got else '未下載')
@@ -1333,6 +1359,8 @@ class ScheduleMixin:
                     item = QTableWidgetItem(text or '—')
                     if c != 3:
                         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if c == 1:
+                        item.setToolTip(f"總表工作表：{e.get('sheet', '')}")
                     if c == 3:
                         item.setFont(bold_font)
                     if c == 6:
@@ -1346,33 +1374,58 @@ class ScheduleMixin:
             if catalog is None:
                 return
             bridges = catalog.get('bridges') or []
+            order = {s: i for i, s in enumerate(catalog.get('sheets') or [])}
             entries = [dict(e) for e in field_pending_bridges(bridges)]
+            entries.sort(key=lambda e: (order.get(e.get('sheet'), len(order)), str(e.get('inspect_date') or ''),
+                                        str(e.get('serial') or '').zfill(6)))      # 依總表工作表順序，再依檢測日期
+            have = downloaded_keys()
+            for e in entries:
+                e['_downloaded'] = (str(e.get('name') or ''), str(e.get('inspect_date') or '')) in have
             state['entries'] = entries
+            state['checked'] = {key(e) for e in entries if not e['_downloaded']}
+            sheets = list(dict.fromkeys(e.get('sheet') or '' for e in entries))
+            state['sheets'] = sheets
+            sheet_box.blockSignals(True)
+            sheet_box.clear()
+            sheet_box.addItem(f'全部工作表（{len(entries)} 座）', '')
+            for sh in sheets:
+                count = sum(1 for e in entries if e.get('sheet') == sh)
+                todo = sum(1 for e in entries if e.get('sheet') == sh and not e['_downloaded'])
+                sheet_box.addItem(f'{sh or "未分工作表"}（{count} 座，未下載 {todo}）', sh)
+            sheet_box.blockSignals(False)
             dated = sum(1 for b in bridges if str(b.get('inspect_date') or '').strip())
             if not dated:
                 info.setText('總表還沒有「系統檢測完成日期」：請先在工作進度溫度計按「掃描網站檢測日期並更新總表」')
             else:
-                info.setText(f'已外業待填 {len(entries)} 座（總表有系統檢測完成日期 {dated} 座）')
-            fill(entries)
+                info.setText(f'{book or "目前總表"}：已外業待填 {len(entries)} 座，分 {len(sheets)} 個工作表'
+                             f'（總表有系統檢測完成日期 {dated} 座）')
+            rebuild()
 
         def check(mode):
-            table.blockSignals(True)
-            for r, e in enumerate(state['entries']):
+            for e in state['visible']:
                 on = mode == 'all' or (mode == 'new' and not e.get('_downloaded'))
-                table.item(r, 0).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
-            table.blockSignals(False)
+                (state['checked'].add if on else state['checked'].discard)(key(e))
+            rebuild()
+
+        def on_item(item):
+            if item.column() != 0 or not (0 <= item.row() < len(state['visible'])):
+                return
+            k = key(state['visible'][item.row()])
+            (state['checked'].add if item.checkState() == Qt.CheckState.Checked else state['checked'].discard)(k)
             update_count()
 
         def chosen():
-            return [{k: v for k, v in e.items() if not k.startswith('_')} for r, e in enumerate(state['entries'])
-                    if table.item(r, 0) is not None and table.item(r, 0).checkState() == Qt.CheckState.Checked]
+            """勾選的橋（含其他工作表已勾選的），依總表工作表順序。"""
+            return [{k: v for k, v in e.items() if not k.startswith('_')} for e in state['entries']
+                    if key(e) in state['checked']]
 
         load_btn.clicked.connect(load)
+        sheet_box.currentIndexChanged.connect(lambda *_: rebuild())
         all_btn.clicked.connect(lambda: check('all'))
         new_btn.clicked.connect(lambda: check('new'))
         none_btn.clicked.connect(lambda: check('none'))
-        table.itemChanged.connect(lambda *_: update_count())
-        state.update(chosen=chosen, load=load, table=table, info=info)
+        table.itemChanged.connect(on_item)
+        state.update(chosen=chosen, load=load, table=table, info=info, sheet_box=sheet_box, folder=folder_lbl)
         return tab, state
 
     def set_schedule(self, names, when, keep_alive=True):
