@@ -19,7 +19,7 @@ OUTPUT_DIR = REPORTS_DIR              # output\reports（⑤ 前後期比對 Exc
 SITE_MODES = {'current': '只顯示本期網站', 'prior': '只顯示前期網站', 'both': '前期＋本期網站並排'}
 SITE_SHARE = {'both': 0.73, 'current': 0.58, 'prior': 0.58}     # 網站區佔左右寬度的比例（其餘為工作區）
 SITE_LABELS = {'current': '網站：本期', 'prior': '網站：前期', 'both': '網站：前期＋本期', 'none': '網站：已隱藏'}
-STEPS = ('① 核對缺失', '② 回填網站', '③ 填寫意見', '④ 基本照片', '⑤ 下橋路徑／匯出', '⑥ 橋梁總表')
+STEPS = ('① 核對缺失', '② 回填網站', '③ 填寫意見', '④ 基本照片', '⑤ 下橋路徑／匯出')
 # 合併狀態（審查＋填寫）：清單上方的數字膠囊，點了就篩選（v4.7 區分「程式建議(待確認)」與「已確認可送出」並新增「良好／無法檢測照片」）
 TODO, SENDABLE, SENT, SEND_ISSUE, NOTHING = '待處理', '可送出', '已送出', '送出異常', '無需修改'
 CONFIRMED_SENDABLE, GOOD_UNABLE = '已確認可送出', '良好無法檢測'

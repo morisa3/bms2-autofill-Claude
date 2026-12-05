@@ -25,7 +25,7 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '5.2.1'        # templates/scripts/Code.gs 至少要這個版本（ping 回傳 version）
+SCRIPT_VERSION = '6.0.0'        # templates/scripts/Code.gs 至少要這個版本（ping 回傳 version，含 batch_inspect_dates）
 RULES_SCRIPT_VERSION = '5.5.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含「既有規則擴建」工作表）
 
 
@@ -252,6 +252,30 @@ class GoogleSheetClient:
     def export_all(self):
         """抓回全部工作表的表頭與列資料，供本機產生無損排版 .xlsx。"""
         return self._call({'action': 'export_all'})
+
+    def batch_inspect_dates(self, updates, header=bl.INSPECT_DATE_HEAD):
+        """單次批次寫入多座橋的「系統檢測完成日期」至 Google 試算表各工作表動態末欄（只需 1 次網路呼叫）。"""
+        items = []
+        for u in updates or []:
+            if not isinstance(u, dict):
+                continue
+            idate = str(u.get('inspect_date') or '').strip()[:10]
+            if not idate:
+                continue
+            items.append({
+                'inventory_id': str(u.get('inventory_id') or u.get('id') or '').strip(),
+                'code': str(u.get('code') or '').strip(),
+                'name': str(u.get('name') or '').strip(),
+                'sheet': str(u.get('sheet') or '').strip(),
+                'inspect_date': idate,
+            })
+        if not items:
+            return {'ok': True, 'updated': 0, 'skipped': 0, 'not_found': 0, 'columns_added': [], 'report': ['無須更新檢測日期']}
+        return self._call({
+            'action': 'batch_inspect_dates',
+            'header': str(header or bl.INSPECT_DATE_HEAD),
+            'items': items,
+        })
 
     def export_to_xlsx(self, output_path, year=None):
         """從 Google 試算表讀取最新資料，套用 38 欄標準版型在本機產出不跑版 .xlsx。回傳摘要文字清單。"""

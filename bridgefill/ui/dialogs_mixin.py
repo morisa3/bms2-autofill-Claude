@@ -19,6 +19,39 @@ from .ui_constants import VERSION, history_text
 
 
 class DialogsMixin:
+    def set_workspace_mode(self, mode_index: int):
+        """頂部三段滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計），共用同一個主視窗不另開新視窗。"""
+        idx = max(0, min(2, int(mode_index)))
+        if hasattr(self, 'mode_switch') and self.mode_switch.current_index() != idx:
+            self.mode_switch.set_index(idx, animate=True, emit=False)
+        if not hasattr(self, 'mode_stack'):
+            return
+        if idx == 1 and hasattr(self, 'side_compare_view'):
+            if getattr(self, 'prior_scan', None) and getattr(self, 'current_scan', None):
+                self.side_compare_view.sync_from_main(quiet=True)
+            else:
+                self.side_compare_view.render_view()
+            if hasattr(self, 'summary'):
+                self.summary.hide()
+            self.mode_stack.setCurrentWidget(self.side_compare_view)
+        elif idx == 2 and hasattr(self, 'progress_dashboard'):
+            if hasattr(self, 'summary'):
+                self.summary.hide()
+            self.mode_stack.setCurrentWidget(self.progress_dashboard)
+            if hasattr(self, 'refresh_list_status'):
+                self.refresh_list_status()
+        else:
+            if hasattr(self, 'summary'):
+                self.summary.show()
+            self.mode_stack.setCurrentWidget(self.splitter)
+
+    def open_side_compare(self):
+        """其他功能 → 前後期並排比對檢核：直接滑動主視窗滑軌切入同視窗內嵌並排比對檢核模式。"""
+        self.set_workspace_mode(1)
+        if not (getattr(self, 'prior_scan', None) and getattr(self, 'current_scan', None)):
+            if self.side_compare_view.model is None and saved_sessions(self.scan_dir, self.review_dir):
+                self.side_compare_view.pick_other_bridge()
+
     def show_quick_guide(self):
         """？操作速查（v4.11 視覺卡片版）：六步驟流程卡片、顏色與按鈕圖例、快捷鍵與進階工具一覽。"""
         dlg = QDialog(self)
@@ -70,8 +103,8 @@ class DialogsMixin:
              '不需先掃描：左上直接「選擇橋梁…」（支援純數字 ID）或「從總表選橋…」，拖曳六張照片入格上傳；內建「修正照片標題」與「各縣市標題設定」。'),
             ('⑤ 下橋路徑／匯出', '#4338ca', '#f5f3ff',
              '上方「下橋路徑與輔助設備」內嵌 ABCD 說明，可獨立選橋並單獨寫入本機／Google 總表；下方一鍵匯出 6 張工作表前後期比對 Excel。'),
-            ('⑥ 橋梁總表', '#0f766e', '#f0fdfa',
-             '支援「本機 Excel」與「Google 試算表」多人同步；輸出比對後可自動寫入總表。提供「開啟檢核」與「本機 Excel 比對導入 Google 試算表」。'),
+            ('🌡 工作進度溫度計（滑軌第 3 頁）', '#0f766e', '#f0fdfa',
+             '主視窗頂部滑軌第 3 頁：管理本機 Excel／Google 試算表目標、增量掃描 BMS2 網站檢測日期並寫入總表末欄，即時呈現雙軌 10 格升溫溫度計、週橋孔產能與預估完工日。'),
         )
         for idx, (title, accent, bg, desc) in enumerate(step_cards):
             card = QFrame()

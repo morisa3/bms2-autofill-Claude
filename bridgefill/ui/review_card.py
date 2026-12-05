@@ -132,6 +132,7 @@ class ReviewCard(QWidget):
             'prior': QCheckBox('前期'),
             'auto': QCheckBox('自動開啟'),
             'photos_only': QCheckBox('只看照片'),
+            'popup': QCheckBox('彈窗顯示'),
         }
         self.photo_checks['current'].setChecked(True)
         self.photo_checks['current'].setToolTip('開啟本期第二級編輯頁，捲到損壞照片（可直接刪照片）')
@@ -139,6 +140,8 @@ class ReviewCard(QWidget):
         self.photo_checks['auto'].setToolTip('每換一筆自動依勾選的期別開啟照片（這筆沒有的期別略過）')
         self.photo_checks['photos_only'].setChecked(False)
         self.photo_checks['photos_only'].setToolTip('勾選後隱藏第二級頁面的文字欄位、只顯示損壞照片（預設不勾＝保留完整文字說明）')
+        self.photo_checks['popup'].setChecked(False)
+        self.photo_checks['popup'].setToolTip('勾選後改以獨立浮動小窗開啟缺失照片，不切換主視窗左側網站')
         for key in ('current', 'prior'):
             self.photo_checks[key].toggled.connect(lambda _on: self.photo_sides_changed.emit(self.photo_sides()))
         self.photo_checks['auto'].toggled.connect(lambda on: self.auto_photos.emit(bool(on)))

@@ -530,3 +530,262 @@ def add_guide(book):
 
 def is_guide(sheet):
     return sheet.title == GUIDE_SHEET
+
+
+# ---------------------------------------------------------------- 自選欄位與連結匹配導入前期總表（v5.8）
+
+_SKIP_DEFAULT_IMPORT_KEYS = frozenset({
+    key('新增劣化(U=1)'), key('新增劣化(U=2)'), key('新增劣化(U≧3)'),
+    key('本期梁下/橋下淨高(m)'), key('本期梁下淨高(m)'),
+    key('系統填寫完成'), key('六張基本照片拍攝'), key('六張基本照片拍攝(是/否)'),
+    key('應維修構件(ch5.2)'), key('應維修構件'), key('應維修處理建議'),
+    key('河工設施損壞(ch5.4)'), key('河工設施損壞'),
+})
+
+
+def _clean_match_val(value) -> str:
+    if value is None:
+        return ''
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, int):
+        return str(value)
+    return str(value).strip()
+
+
+def inspect_excel_sheets(path) -> dict:
+    """讀取 Excel 活頁簿的工作表清單與各表第一列表頭（排除說明頁）。"""
+    from openpyxl import load_workbook
+    book = load_workbook(path, data_only=True, read_only=True)
+    sheets: list[str] = []
+    headers_by_sheet: dict[str, list[str]] = {}
+    all_headers: list[str] = []
+    seen_h: set[str] = set()
+    try:
+        for ws in book.worksheets:
+            if ws.title == GUIDE_SHEET:
+                continue
+            first_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+            heads = [str(v).strip() for v in first_row if v not in (None, '') and str(v).strip()]
+            if not heads:
+                continue
+            sheets.append(ws.title)
+            headers_by_sheet[ws.title] = heads
+            for h in heads:
+                if h not in seen_h:
+                    seen_h.add(h)
+                    all_headers.append(h)
+    finally:
+        book.close()
+    return {'sheets': sheets, 'headers_by_sheet': headers_by_sheet, 'all_headers': all_headers}
+
+
+def suggest_column_mapping(target_heads: list[str], source_heads: list[str]) -> dict[str, str]:
+    """依表頭名稱與同義規則，為每個目標總表欄位自動建議對應的前期總表來源欄位（空字串＝預設不導入）。"""
+    mapping: dict[str, str] = {}
+    src_keys = {key(h): h for h in source_heads if h}
+    for th in target_heads:
+        tk = key(th)
+        if not tk:
+            continue
+        # 預設不自動勾選本年度專屬欄位（如新增劣化、本期淨高、系統填寫完成等），使用者仍可手動指定
+        if tk in _SKIP_DEFAULT_IMPORT_KEYS or ('新增劣化' in th):
+            mapping[th] = ''
+            continue
+        # 特殊跨年對應：新年度「前期梁下淨高」優先對接去年「本期梁下淨高」，無則退回去年「前期梁下淨高」
+        if '前期' in th and '淨高' in th:
+            now_h = next((h for h in source_heads if '本期' in h and '淨高' in h), '')
+            if now_h:
+                mapping[th] = now_h
+                continue
+        idx = source_index(source_heads, th)
+        if idx is not None and 0 <= idx < len(source_heads):
+            mapping[th] = source_heads[idx]
+        elif tk in src_keys:
+            mapping[th] = src_keys[tk]
+        else:
+            mapping[th] = ''
+    return mapping
+
+
+def import_prior_mapped(
+    prior_path,
+    output_path,
+    target_heads: list[str],
+    column_mapping: dict[str, str],
+    *,
+    target_template_path=None,
+    selected_sheets: list[str] | None = None,
+    match_keys: tuple[str, ...] = ('二代系統ID', '橋梁編號', '橋梁名稱'),
+    year: int | None = None,
+    overwrite_existing: bool = False,
+) -> list[str]:
+    """依使用者選定的欄位連結匹配（column_mapping: {目標欄名: 前期來源欄名}）導入前期總表資料。
+
+    - 若提供 target_template_path（步驟 2 建立的新總表）：
+      * 該工作表尚無橋梁列（純空白範本）→ 依 column_mapping 直接帶入前期工作表的所有橋梁列。
+      * 該工作表已有橋梁列 → 依 match_keys（如 二代系統ID→ID、橋梁編號→編號、橋梁名稱→橋名）
+        精準匹配各橋梁列，只寫入使用者勾選且有對應來源的欄位（overwrite_existing=False 時僅填空白格，不蓋既有值）。
+    - 若未提供 target_template_path：依 target_heads 與 selected_sheets 建立全新活頁簿另存至 output_path。
+    """
+    from openpyxl import Workbook, load_workbook
+
+    active_map = {str(t): str(s) for t, s in (column_mapping or {}).items() if str(t).strip() and str(s).strip()}
+    if not active_map:
+        raise ValueError('請至少勾選並連結一個要導入的前期欄位。')
+
+    prior_wb = load_workbook(prior_path, data_only=True)
+    prior_sheet_names = [
+        ws.title for ws in prior_wb.worksheets
+        if not is_guide(ws) and (not selected_sheets or ws.title in selected_sheets)
+    ]
+    if not prior_sheet_names:
+        prior_wb.close()
+        raise ValueError('前期總表中沒有可導入的資料工作表。')
+
+    # 建立前期所有橋梁列結構：per_sheet[sheet_title] = [(src_row_dict, key_values_dict), ...]
+    per_sheet_rows: dict[str, list[dict[str, object]]] = {}
+    global_lookup: dict[tuple[str, str], dict[str, object]] = {}
+
+    def _source_key_for(target_key_name: str) -> str:
+        # 找出用來匹配的來源欄名（優先看使用者連結設定，次找同義欄名）
+        for th, sh in active_map.items():
+            if key(th) == key(target_key_name):
+                return sh
+        return target_key_name
+
+    match_src_names = [(mk, _source_key_for(mk)) for mk in match_keys]
+
+    for sname in prior_sheet_names:
+        ws = prior_wb[sname]
+        src_heads = [str(c.value).strip() if c.value not in (None, '') else '' for c in ws[1]]
+        if not any(src_heads):
+            continue
+        col_by_name = {h: i + 1 for i, h in enumerate(src_heads) if h}
+        col_by_key = {key(h): i + 1 for i, h in enumerate(src_heads) if h}
+        rows_list: list[dict[str, object]] = []
+        for r in range(2, ws.max_row + 1):
+            row_vals = [ws.cell(r, c).value for c in range(1, len(src_heads) + 1)]
+            if not any(v not in (None, '') for v in row_vals):
+                continue
+            row_dict = {src_heads[i]: row_vals[i] for i in range(len(src_heads)) if src_heads[i]}
+            rows_list.append(row_dict)
+            for mk, sk in match_src_names:
+                cidx = col_by_name.get(sk) or col_by_key.get(key(sk)) or col_by_key.get(key(mk))
+                if cidx:
+                    val = _clean_match_val(ws.cell(r, cidx).value)
+                    if val:
+                        global_lookup.setdefault((key(mk), val), row_dict)
+        per_sheet_rows[sname] = rows_list
+    prior_wb.close()
+
+    report: list[str] = []
+
+    if target_template_path:
+        out_wb = load_workbook(target_template_path)
+        data_sheets = [ws for ws in out_wb.worksheets if not is_guide(ws)]
+        if not data_sheets:
+            out_wb.close()
+            raise ValueError('目標總表沒有任何資料工作表。')
+
+        # 檢查是否為完全空白的新建總表（所有資料工作表皆無橋梁列）
+        total_existing_rows = sum(len(bridge_rows(ws)) for ws in data_sheets)
+        if total_existing_rows == 0 and len(data_sheets) == 1 and len(prior_sheet_names) >= 1:
+            # 空白單表範本：將所選前期工作表依範本表頭建立並填入
+            tpl_heads = [str(c.value).strip() for c in data_sheets[0][1] if c.value not in (None, '')]
+            out_wb.remove(data_sheets[0])
+            for sname in prior_sheet_names:
+                ws = out_wb.create_sheet(title=sname)
+                ws.append(tpl_heads)
+                src_rows = per_sheet_rows.get(sname) or []
+                for rd in src_rows:
+                    ws.append([rd.get(active_map.get(th, '')) if th in active_map else None for th in tpl_heads])
+                style_template(ws, max(len(src_rows) + 1, 2))
+                add_formulas(ws)
+                add_notes(ws)
+                fit(ws)
+                report.append(f'{sname}：依連結欄位導入 {len(src_rows)} 座')
+        else:
+            for ws in data_sheets:
+                t_heads = [str(c.value).strip() if c.value not in (None, '') else '' for c in ws[1]]
+                existing = bridge_rows(ws)
+                if not existing and ws.title in per_sheet_rows:
+                    # 該工作表空白但前期有同名工作表 → 直接帶入該工作表全部橋梁
+                    src_rows = per_sheet_rows[ws.title]
+                    for r_idx, rd in enumerate(src_rows, 2):
+                        for c_idx, th in enumerate(t_heads, 1):
+                            sh = active_map.get(th)
+                            if sh:
+                                ws.cell(r_idx, c_idx, rd.get(sh))
+                    style_template(ws, max(len(src_rows) + 1, 2))
+                    add_formulas(ws)
+                    add_notes(ws)
+                    fit(ws)
+                    report.append(f'{ws.title}：空白表依連結欄位導入 {len(src_rows)} 座')
+                    continue
+
+                # 已有橋梁列 → 依 match_keys 精準匹配各橋寫入選定欄位
+                t_col_by_key = {key(h): i + 1 for i, h in enumerate(t_heads) if h}
+                matched_cnt = 0
+                unmatched_cnt = 0
+                written_cells = 0
+                for row_num in range(2, ws.max_row + 1):
+                    if not any(ws.cell(row_num, c).value not in (None, '') for c in range(1, len(t_heads) + 1)):
+                        continue
+                    src_row = None
+                    for mk in match_keys:
+                        tcol = t_col_by_key.get(key(mk))
+                        if not tcol:
+                            continue
+                        mval = _clean_match_val(ws.cell(row_num, tcol).value)
+                        if mval and (key(mk), mval) in global_lookup:
+                            src_row = global_lookup[(key(mk), mval)]
+                            break
+                    if src_row is None:
+                        unmatched_cnt += 1
+                        continue
+                    matched_cnt += 1
+                    for c_idx, th in enumerate(t_heads, 1):
+                        sh = active_map.get(th)
+                        if not sh:
+                            continue
+                        val = src_row.get(sh)
+                        if val in (None, ''):
+                            continue
+                        cell = ws.cell(row_num, c_idx)
+                        if overwrite_existing or cell.value in (None, ''):
+                            cell.value = val
+                            written_cells += 1
+                add_formulas(ws)
+                add_notes(ws)
+                fit(ws)
+                report.append(
+                    f'{ws.title}：匹配 {matched_cnt} 座（寫入 {written_cells} 格）'
+                    + (f'；未匹配 {unmatched_cnt} 座（維持原值）' if unmatched_cnt else '')
+                )
+        add_guide(out_wb)
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        out_wb.save(output_path)
+        return report
+
+    # Mode B：依 target_heads 直接由前期總表另存新檔
+    heads = list(target_heads or template_heads(year or 115))
+    out_wb = Workbook()
+    first = True
+    for sname in prior_sheet_names:
+        ws = out_wb.active if first else out_wb.create_sheet()
+        first = False
+        ws.title = sname
+        ws.append(heads)
+        src_rows = per_sheet_rows.get(sname) or []
+        for rd in src_rows:
+            ws.append([rd.get(active_map.get(th, '')) if th in active_map else None for th in heads])
+        style_template(ws, max(len(src_rows) + 1, 2))
+        add_formulas(ws)
+        add_notes(ws)
+        fit(ws)
+        report.append(f'{sname}：依連結欄位導入 {len(src_rows)} 座')
+    add_guide(out_wb)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out_wb.save(output_path)
+    return report

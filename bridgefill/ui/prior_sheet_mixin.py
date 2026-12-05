@@ -33,6 +33,8 @@ from ..core.storage import discover_completed_outputs
 from ..site.pages import previous_inspection
 from ..site.scan import Stopped
 from . import theme
+from .progress_ui import BusyProgressDialog, InlineProgressBanner
+from .ui_constants import run_bg
 from .fetcher import FetchError
 from .ui_constants import run_bg
 
@@ -274,6 +276,8 @@ class PriorSheetMixin:
         ac_lay.addWidget(btn_clear_access)
         ac_lay.addWidget(access_status, 1)
         layout.addWidget(access_card)
+        lookup_progress = InlineProgressBanner(dlg, compact=True)
+        layout.addWidget(lookup_progress)
 
         access_state = {'lookup': None}
 
@@ -587,7 +591,11 @@ class PriorSheetMixin:
                         apply_lookup(cached[1])
                         return
                     access_status.setText('☁ 正在背景讀取 Google 試算表基本資料與下橋路徑…')
-                    lk = run_bg(load_access_lookup_from_google, client)
+                    lookup_progress.start('☁ 正在背景讀取 Google 試算表基本資料與下橋路徑（期間仍可勾選橋梁）…')
+                    try:
+                        lk = run_bg(load_access_lookup_from_google, client)
+                    finally:
+                        lookup_progress.finish()
                     cache[client.url] = (datetime.now(), lk)
                 else:
                     lpath = self.list_path() if hasattr(self, 'list_path') else None
@@ -595,7 +603,11 @@ class PriorSheetMixin:
                         if not silent:
                             QMessageBox.information(dlg, '目前總表', '尚未選擇本機總表 Excel，請先使用左側「匯入前期總表 Excel」挑選檔案。')
                         return
-                    lk = load_access_lookup_from_excel(lpath)
+                    lookup_progress.start(f'正在讀取本機總表「{Path(lpath).name}」下橋路徑…')
+                    try:
+                        lk = run_bg(load_access_lookup_from_excel, lpath)
+                    finally:
+                        lookup_progress.finish()
             except Exception as err:
                 if not silent:
                     QMessageBox.warning(dlg, '讀取失敗', f'無法從目前總表讀取下橋路徑：{err}')
@@ -760,10 +772,17 @@ class PriorSheetMixin:
             if not ok or not keyword.strip():
                 return
             self.set_busy(True)
+            self.stop_requested = False
+            prog = BusyProgressDialog(
+                dlg, '從網站即時讀取前期資料', f'正在查詢「{keyword.strip()}」…',
+                detail='全程唯讀，請稍候',
+                on_cancel=lambda: setattr(self, 'stop_requested', True),
+            ).start()
             try:
                 bridge = self.find_bridge(keyword.strip())
                 if bridge is None:
                     return
+                prog.set_step(f'正在讀取「{bridge.name}」歷史檢測紀錄…')
                 history = self.history_records(bridge.inventory_id)
                 latest = history[0] if history else None
                 prior_record = (
@@ -772,9 +791,12 @@ class PriorSheetMixin:
                     else latest
                 )
                 if prior_record is None:
+                    prog.finish()
                     QMessageBox.information(dlg, '無前期資料', f'{bridge.name} 目前在系統中沒有前期定期檢測紀錄。')
                     return
+                prog.set_step(f'正在唯讀掃描「{bridge.name}」前期（{prior_record.date}）…')
                 scan_data, msg = self.cached_scan(prior_record, bridge.name)
+                prog.set_step(f'正在讀取「{bridge.name}」橋梁基本資料…')
                 basic = self.fetch_basic_values(bridge.inventory_id, bridge.name, getattr(bridge, 'agency', ''), date=prior_record.date)
                 self.log(f'建立前期資料（{mode_name}）：{bridge.name} — {msg}')
                 is_multi, span_cnt = detect_multi_span(scan_data, basic)
@@ -792,6 +814,7 @@ class PriorSheetMixin:
                     'defects': defects, 'source': '網站即時讀取',
                     'scan': scan_data, 'basic': basic, 'access_path': ap, 'access_aux': ax,
                 })
+                prog.finish()
                 if mode == 'span' and not is_multi:
                     QMessageBox.warning(
                         dlg, '跨數防呆提醒',
@@ -802,8 +825,10 @@ class PriorSheetMixin:
                     checked_keys.add(virtual_key)
                 populate_table()
             except (FetchError, PermissionError, ValueError, Stopped) as err:
+                prog.finish()
                 QMessageBox.warning(dlg, '讀取失敗', str(err))
             finally:
+                prog.finish()
                 self.set_busy(False)
 
         table.itemChanged.connect(on_item_changed)
@@ -930,11 +955,26 @@ class PriorSheetMixin:
                     QMessageBox.information(dlg, '忙碌中', '目前正在執行其他掃描任務，請稍候再試。')
                     return
                 self.set_busy(True)
+                self.stop_requested = False
                 scan_failed = []
+                scan_prog = BusyProgressDialog(
+                    dlg, f'自動唯讀掃描前期資料（{mode_name}）',
+                    f'準備掃描 {len(unscanned)} 座尚未快取的橋梁…',
+                    total=len(unscanned), detail='全程唯讀，完成後自動進入排版輸出',
+                    on_cancel=lambda: setattr(self, 'stop_requested', True),
+                ).start()
                 try:
                     for idx_u, e in enumerate(unscanned, 1):
+                        if self.stop_requested:
+                            scan_failed.append(f"{e['bridge']}（使用者停止）")
+                            continue
                         if hasattr(self, 'statusBar'):
                             self.statusBar().showMessage(f"建立前期資料自動掃描 {idx_u}／{len(unscanned)}：{e['bridge']}")
+                        scan_prog.set_step(
+                            f"正在掃描第 {idx_u}／{len(unscanned)} 座：{e['bridge']}",
+                            idx_u - 1, len(unscanned),
+                            detail='查詢歷史定期檢測與唯讀讀取前期資料…',
+                        )
                         try:
                             bridge = self.find_bridge(
                                 e['bridge'], unattended=True,
@@ -962,10 +1002,12 @@ class PriorSheetMixin:
                             e['is_multi'], e['span_count'] = detect_multi_span(scan_data, basic)
                             e['township'] = e.get('township') or _extract_clean_township(scan_data.get('header') or {}, ())
                             self.log(f'建立前期資料（{mode_name}・排程自動掃描）：{bridge.name} — {msg}')
+                            scan_prog.set_step(f"已完成第 {idx_u}／{len(unscanned)} 座：{bridge.name}", idx_u, len(unscanned))
                         except (FetchError, PermissionError, ValueError, Stopped) as err:
                             scan_failed.append(f"{e['bridge']}（{err}）")
                             self.log(f"建立前期資料自動掃描失敗（{e['bridge']}）：{err}")
                 finally:
+                    scan_prog.finish()
                     self.set_busy(False)
                 populate_table()
                 selected = [e for e in selected if e.get('scan') is not None]
@@ -996,36 +1038,67 @@ class PriorSheetMixin:
             safe = self.safe_name if hasattr(self, 'safe_name') else (lambda s: str(s).replace('/', '_'))
             stamp = datetime.now().strftime('%Y-%m-%d')
 
+            total_steps = (1 if merge_all else len(plans)) + (1 if cb_pdf.isChecked() else 0)
+            out_prog = BusyProgressDialog(
+                dlg, f'正在建立前期資料（{mode_name}）',
+                f'準備排版輸出 {len(plans)} 座橋梁…',
+                total=total_steps, detail='正在產生 Word / Excel / PDF 檔案，請稍候',
+            ).start()
+            step_done = 0
             try:
                 if merge_all:
                     base_name = safe(f'{stamp}-前期資料彙整-{len(plans)}座({mode_name})')
+                    out_prog.set_step(f'正在排版彙整檔（{len(plans)} 座橋）…', step_done, total_steps)
                     if cb_docx.isChecked():
-                        created.append(export_prior_docx(plans, out_dir / f'{base_name}.docx', include_check_col=check_col))
+                        created.append(run_bg(export_prior_docx, plans, out_dir / f'{base_name}.docx', include_check_col=check_col))
                     if cb_xlsx.isChecked():
-                        created.append(export_prior_xlsx(plans, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
+                        created.append(run_bg(export_prior_xlsx, plans, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
+                    step_done += 1
+                    out_prog.set_step('Word／Excel 排版完成', step_done, total_steps)
                     if cb_pdf.isChecked():
-                        created.append(export_prior_pdf(plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
+                        out_prog.set_step('正在轉換為 PDF 檔案…', step_done, total_steps, detail='呼叫 Word／LibreOffice 轉檔中，請稍候')
+                        created.append(run_bg(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
+                        step_done += 1
+                        out_prog.set_step('PDF 轉換完成', step_done, total_steps)
                 else:
                     pdf_jobs = []
-                    for plan in plans:
+                    for idx_p, plan in enumerate(plans, 1):
                         prefix = f'{plan.prior_date}-' if plan.prior_date else ''
                         base_name = safe(f'{prefix}{plan.bridge_name}-前期資料({mode_name})')
+                        out_prog.set_step(
+                            f'正在排版第 {idx_p}／{len(plans)} 座：{plan.bridge_name}',
+                            step_done, total_steps,
+                            detail=f'輸出檔案：{base_name}',
+                        )
                         if cb_docx.isChecked():
-                            created.append(export_prior_docx(plan, out_dir / f'{base_name}.docx', include_check_col=check_col))
+                            created.append(run_bg(export_prior_docx, plan, out_dir / f'{base_name}.docx', include_check_col=check_col))
                         if cb_xlsx.isChecked():
-                            created.append(export_prior_xlsx(plan, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
+                            created.append(run_bg(export_prior_xlsx, plan, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                         if cb_pdf.isChecked():
                             pdf_jobs.append((plan, out_dir / f'{base_name}.pdf'))
+                        step_done += 1
+                        out_prog.set_step(f'已完成排版：{plan.bridge_name}', step_done, total_steps)
                     if pdf_jobs:
-                        created.extend(export_prior_pdfs(pdf_jobs, include_check_col=check_col))
+                        out_prog.set_step(
+                            f'正在批次轉換 {len(pdf_jobs)} 份 PDF 檔案…',
+                            step_done, total_steps,
+                            detail='Word／LibreOffice 轉檔中，完成後將自動提示',
+                        )
+                        created.extend(run_bg(export_prior_pdfs, pdf_jobs, include_check_col=check_col))
+                        step_done += 1
+                        out_prog.set_step('PDF 批次轉換完成', step_done, total_steps)
             except PdfConvertError as err:
+                out_prog.finish()
                 if not created:
                     QMessageBox.warning(dlg, '無法輸出 PDF', str(err))
                     return
                 QMessageBox.warning(dlg, '部分檔案未轉成 PDF', f'{err}\n\n已產出的檔案仍保留。')
             except OSError as err:
+                out_prog.finish()
                 QMessageBox.warning(dlg, '輸出失敗', f'無法寫入檔案（請確認檔案未被 Word 或 PDF 閱讀器開啟）：\n{err}')
                 return
+            finally:
+                out_prog.finish()
 
             self.log(f'建立前期資料（{mode_name}）：已產出 {len(created)} 個檔案至 {out_dir}')
             theme.show_toast(self, f'已產出 {len(created)} 份前期資料（{mode_name}）', 'success')

@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.editing import RULES_NAME, describe, rules_file
-from ..core.local_files import ensure_directories, migrate_legacy_layout
+from ..core.key_loader import load_keys_from_folder
+from ..core.local_files import KEYS_DIR, ensure_directories, migrate_legacy_layout
 from ..core.opinion import STYLE_COMPACT, numbering_ok
 from ..core.review import Review, saved_sessions, site_value
 from ..core.storage import atomic_write_json, temp_root_of
@@ -185,11 +186,13 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.build_opinion()
         elif widget is self.photo_panel:
             self.check_photo_book()
-        elif widget is self.list_tab:
-            self.refresh_list_status()
 
     def log(self, message):
-        self.output.appendPlainText(f'{datetime.now():%H:%M:%S} {message}')
+        line = f'{datetime.now():%H:%M:%S} {message}'
+        self.output.appendPlainText(line)
+        dash = getattr(self, 'progress_dashboard', None)
+        if dash is not None and hasattr(dash, 'append_log'):
+            dash.append_log(line)
 
     def set_busy(self, busy):
         self.busy = busy
@@ -369,6 +372,33 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                     slot_w.refresh()
                 except Exception:
                     pass
+        if getattr(self, 'side_compare_view', None) is not None:
+            try:
+                self.side_compare_view.render_view()
+            except Exception:
+                pass
+        if getattr(self, 'progress_dashboard', None) is not None:
+            try:
+                self.progress_dashboard.apply_theme()
+            except Exception:
+                pass
+        if getattr(self, 'mode_switch', None) is not None:
+            try:
+                self.mode_switch.update()
+            except Exception:
+                pass
+        for banner_name in ('task_banner', 'cloud_stats_banner'):
+            banner = getattr(self, banner_name, None)
+            if banner is not None and hasattr(banner, 'apply_theme'):
+                try:
+                    banner.apply_theme()
+                except Exception:
+                    pass
+        if hasattr(self, 'refresh_list_status'):
+            try:
+                self.refresh_list_status()
+            except Exception:
+                pass
         if save and hasattr(self, 'remember_setting'):
             self.remember_setting('theme_mode', actual)
         return actual
@@ -461,6 +491,50 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             return credentials.find_missing_vault_tokens(raw)
         except OSError:
             return []
+
+    def open_keys_folder(self):
+        """開啟 user_data\\keys 金鑰自動讀取資料夾（不存在時自動建立）。"""
+        folder = getattr(self, 'keys_dir', None) or KEYS_DIR
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def autoload_key_files(self, *, force=False, interactive=False):
+        """掃描 user_data\\keys\\ 內的連線設定 JSON（Google 總表與規則管理表），自動識別並匹配載入。"""
+        folder = Path(getattr(self, 'keys_dir', None) or KEYS_DIR)
+        if interactive:
+            folder.mkdir(parents=True, exist_ok=True)
+        if not folder.is_dir():
+            return None
+        current_settings = self.layout_ratios()
+        updated, result = load_keys_from_folder(folder, current_settings, force=force)
+        if result.changed:
+            self.write_settings(updated)
+        summary = result.summary()
+        if summary:
+            self.log(f'金鑰自動讀取（{folder.name}）：{summary}')
+        for warn in result.warnings:
+            self.log(f'⚠ 金鑰資料夾略過檔案：{warn}')
+        if interactive:
+            if hasattr(self, 'refresh_list_status'):
+                self.refresh_list_status()
+            if (result.rules_updated or result.rules_token_restored) and self.rules_cloud_client() is not None:
+                self.refresh_cloud_rules_bg(force=True)
+            if summary:
+                msg = f'已從 {folder} 自動載入：\n{summary}'
+                if result.warnings:
+                    msg += '\n\n⚠ 略過異常檔案：\n' + '\n'.join(f'・{w}' for w in result.warnings)
+                QMessageBox.information(self, '重新掃描金鑰資料夾', msg)
+            elif result.files_read:
+                QMessageBox.information(
+                    self, '重新掃描金鑰資料夾',
+                    f'已掃描 {len(result.files_read)} 個金鑰設定檔（{"、".join(result.files_read)}），目前本機設定已是最新。',
+                )
+            else:
+                msg = f'資料夾 {folder} 中目前沒有可識別的 Google 總表或規則管理表 JSON 金鑰檔。'
+                if result.warnings:
+                    msg += '\n\n⚠ 讀取失敗：\n' + '\n'.join(f'・{w}' for w in result.warnings)
+                QMessageBox.information(self, '重新掃描金鑰資料夾', msg)
+        return result
 
     def migrate_tokens(self):
         """舊版設定檔裡的明文 Google 金鑰：有認證管理員時搬過去；若換電腦遺失 Vault 金鑰則主動提醒。"""
@@ -562,6 +636,22 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.auto_opened = pair
             self.show_photos(choice)
 
+    def open_photo_popup(self, mode='current', *, prior_url='', current_url='', title='', photos_only=None):
+        """以共用登入工作階段的獨立浮動小窗檢視缺失照片（單一視窗重複使用，不重複開滿螢幕）。"""
+        from .photo_popup import PhotoPopupDialog
+        popup = getattr(self, '_photo_popup', None)
+        if popup is None:
+            popup = PhotoPopupDialog(self, self.profile)
+            self._photo_popup = popup
+        popup.show_photo(
+            mode,
+            prior_url=prior_url,
+            current_url=current_url,
+            title=title,
+            photos_only=photos_only,
+        )
+        return popup
+
     def show_photos(self, which):
         """本期照片（編輯頁，可直接刪照片）、前期照片（檢視頁）、前後期照片比對（另開視窗並排）。"""
         if not 0 <= self.index < len(self.pairs):
@@ -593,6 +683,16 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 return
             targets.append((side, defect, url))
         photos_only = bool(self.card.photo_checks.get('photos_only') and self.card.photo_checks['photos_only'].isChecked())
+        use_popup = bool(self.card.photo_checks.get('popup') and self.card.photo_checks['popup'].isChecked())
+        if use_popup:
+            p_url = pair.prior.damage_url(edit=False) if pair.prior else ''
+            c_url = pair.current.damage_url(edit=not compare) if pair.current else ''
+            ref = pair.current or pair.prior
+            title = f'{ref.component} {ref.code} {ref.remark.strip()[:24]}'.strip() if ref else ''
+            self.open_photo_popup(which, prior_url=p_url, current_url=c_url, title=title, photos_only=photos_only)
+            for side, defect, _url in targets:
+                self.log(f"彈窗開啟{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")
+            return
         # 一次切換兩側容器版面，再同步派發兩邊頁面載入，減少前後期開啟延遲與畫面跳動；
         # 單期檢視一律只顯示該期單一網站（自動切至前期或本期，避免同時開前後期視窗造成混淆）
         if compare:
@@ -664,6 +764,13 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if self.site_window is not None:
             self.site_window.closing = None
             self.site_window.close()
+        if getattr(self, '_photo_popup', None) is not None:
+            try:
+                self._photo_popup.release_views()
+                self._photo_popup.close()
+            except Exception:
+                pass
+            self._photo_popup = None
         self.stop_requested = True
         self.fetcher.release()
         if self.filler is not None:

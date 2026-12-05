@@ -148,6 +148,115 @@ def ensure_done_column(sheet, heads):
     return col
 
 
+INSPECT_DATE_HEAD = '系統檢測完成日期'
+
+
+def ensure_inspect_date_column(sheet, heads, header=INSPECT_DATE_HEAD):
+    """「系統檢測完成日期」欄（外業實際檢測日期，與「系統填寫完成」區隔）：沒有就動態新增在該工作表最後一欄。"""
+    from copy import copy
+    from openpyxl.utils import get_column_letter
+
+    hk = key(header)
+    col = heads.get(hk)
+    if col:
+        return col, False
+    col = sheet.max_column + 1
+    head = sheet.cell(1, col, header)
+    if col > 1:
+        head._style = copy(sheet.cell(1, col - 1)._style)
+    sheet.column_dimensions[get_column_letter(col)].width = 15
+    heads[hk] = col
+    return col, True
+
+
+def _iso_date_str(val):
+    if val is None:
+        return ''
+    if isinstance(val, datetime):
+        return val.strftime('%Y-%m-%d')
+    if hasattr(val, 'strftime'):
+        try:
+            return val.strftime('%Y-%m-%d')
+        except Exception:
+            pass
+    s = str(val).strip()[:10]
+    m = re.fullmatch(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})', s)
+    if m:
+        return f'{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}'
+    return ''
+
+
+def write_inspect_dates(path, updates, *, header=INSPECT_DATE_HEAD, backup_dir=None):
+    """批次將網站查到的「系統檢測完成日期」寫入本機 Excel 總表各工作表之動態末欄。
+
+    - 若工作表尚未有此欄，自動附加於該工作表最後一欄（不影響既有欄序與公式）。
+    - 只在原格空白或新日期較新時更新，避免覆寫較新紀錄。
+    - 僅在實際有變更或新增欄位時才備份並存檔。
+    """
+    from copy import copy
+    book = open_book(path)
+    updated = 0
+    skipped = 0
+    not_found = 0
+    columns_added = []
+    sheet_heads_cache = {}
+    sheet_counts = {}
+
+    for item in updates or []:
+        if not isinstance(item, dict):
+            continue
+        new_date = _iso_date_str(item.get('inspect_date'))
+        if not new_date:
+            continue
+        inv_id = str(item.get('inventory_id') or item.get('id') or '').strip()
+        code = str(item.get('code') or '').strip()
+        name = str(item.get('name') or '').strip()
+        only_sheet = str(item.get('sheet') or '').strip()
+        if only_sheet and only_sheet not in book.sheetnames:
+            only_sheet = ''
+
+        sheet, row, heads = find_row(book, inv_id, code, name, only=only_sheet or None)
+        if sheet is None and only_sheet:
+            sheet, row, heads = find_row(book, inv_id, code, name, only=None)
+        if sheet is None:
+            not_found += 1
+            continue
+
+        cached_heads = sheet_heads_cache.setdefault(sheet.title, heads)
+        col, added = ensure_inspect_date_column(sheet, cached_heads, header=header)
+        if added:
+            columns_added.append(sheet.title)
+
+        cell = sheet.cell(row, col)
+        cur_date = _iso_date_str(cell.value)
+        if cur_date and cur_date >= new_date:
+            skipped += 1
+            continue
+        cell.value = new_date
+        if cell.has_style is False and col > 1:
+            cell._style = copy(sheet.cell(row, col - 1)._style)
+        cell.number_format = '@'
+        unlock(cell)
+        updated += 1
+        sheet_counts[sheet.title] = sheet_counts.get(sheet.title, 0) + 1
+
+    if updated > 0 or columns_added:
+        save_book(book, path, backup_dir=backup_dir)
+
+    report = [f'共更新 {updated} 座橋梁之「{header}」（略過無須更新 {skipped} 座，總表未找到 {not_found} 座）']
+    if columns_added:
+        report.append(f'已動態於末欄新增「{header}」工作表：{"、".join(columns_added)}')
+    for sname, cnt in sheet_counts.items():
+        report.append(f'{sname}：寫入 {cnt} 座')
+    return {
+        'updated': updated,
+        'skipped': skipped,
+        'not_found': not_found,
+        'columns_added': columns_added,
+        'report': report,
+    }
+
+
 SERIAL_DONE, SERIAL_TODO = 'FF92D050', 'FFFFFF00'   # 序號：綠＝已整理、黃＝未完成（批次中斷續掃用）
 
 

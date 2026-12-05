@@ -19,6 +19,7 @@ from ..core.opinion import (
 )
 from . import theme
 from .filler import FillError, SiteFiller
+from .progress_ui import BusyProgressDialog
 
 
 class OpinionMixin:
@@ -527,13 +528,18 @@ class OpinionMixin:
             force_submit = False
             while True:
                 try:
-                    message = self.filler.write_opinion(
-                        self.current_main, self.current_header.get('檢測員意見', ''), text,
-                        self.fill_log, basic,
-                        {k: self.current_header.get(k, '') for k in basic},
-                        expected_bridge=owner[0],
-                        force=force_submit,
-                    )
+                    with BusyProgressDialog(
+                        self, '寫入檢測員意見與基本資料',
+                        f'正在將「{owner[0]}」的意見與檢測基本資料寫入網站…',
+                        detail='寫入完成後將自動回讀頁面核對，請稍候',
+                    ):
+                        message = self.filler.write_opinion(
+                            self.current_main, self.current_header.get('檢測員意見', ''), text,
+                            self.fill_log, basic,
+                            {k: self.current_header.get(k, '') for k in basic},
+                            expected_bridge=owner[0],
+                            force=force_submit,
+                        )
                     break
                 except FillError as error:
                     # 同步網站最新的下拉選項清單，確保畫面下拉與網站一致

@@ -64,6 +64,8 @@ jobs:
           New-Item -ItemType Directory -Force release\templates\sheets | Out-Null
           New-Item -ItemType Directory -Force release\templates\scripts | Out-Null
           New-Item -ItemType Directory -Force release\templates\docs | Out-Null
+          New-Item -ItemType Directory -Force release\user_data\keys | Out-Null
+          New-Item -ItemType Directory -Force release\user_data\schedule | Out-Null
           Copy-Item "templates\rules\劣化說明與維修單價v3.xlsx" "release\templates\rules\"
           Copy-Item "templates\scripts\Code.gs" "release\templates\scripts\"
           Copy-Item "templates\scripts\RulesCode.gs" "release\templates\scripts\"

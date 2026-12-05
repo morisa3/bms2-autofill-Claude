@@ -29,8 +29,21 @@ from ..site.session import LOGIN_URL
 from . import theme
 from .fetcher import FetchError, SessionExpiredError
 from .filler import FillError, SiteFiller
+from .progress_ui import BusyProgressDialog, run_with_progress
 from .review_card import WheelSafeCombo
-from .ui_constants import is_bridge_id
+from .ui_constants import is_bridge_id, run_bg
+
+
+class _AutoHideLabel(QLabel):
+    """內容空白時自動隱藏，避免卡片底部留下多餘空白。"""
+
+    def __init__(self, text='', parent=None):
+        super().__init__(text, parent)
+        self.setVisible(bool(str(text or '').strip()))
+
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(bool(str(text or '').strip()))
 
 
 class PhotoExportMixin:
@@ -38,8 +51,8 @@ class PhotoExportMixin:
         """⑤ 區塊一：下橋路徑與輔助設備（可獨立選橋並單獨寫入總表，或整合目前掃描橋梁隨比對輸出）。"""
         box = QGroupBox('一、下橋路徑與輔助設備（可單獨操作並寫入總表，或隨下方比對資料一併輸出）')
         outer = QVBoxLayout(box)
-        outer.setContentsMargins(12, 12, 12, 10)
-        outer.setSpacing(8)
+        outer.setContentsMargins(10, 9, 10, 6)
+        outer.setSpacing(6)
 
         # ── 第 1 列：目標橋梁（獨立選橋／切回掃描橋）＋總表讀寫按鈕 ──
         self.access_pick_btn = QPushButton('從總表選橋…')
@@ -156,7 +169,7 @@ class PhotoExportMixin:
         left_p.setSpacing(3)
         left_p.addWidget(QLabel('<b>下橋路徑(ABCD)</b> <span style="color:#64748b; font-size:8.5pt;">（依上方選項自動組合，可直接微調）</span>'))
         self.access_path_edit = QPlainTextEdit()
-        self.access_path_edit.setFixedHeight(84)
+        self.access_path_edit.setFixedHeight(72)
         self.access_path_edit.setPlaceholderText('選擇等級與細項後自動產生，亦可直接輸入…')
         left_p.addWidget(self.access_path_edit)
 
@@ -164,7 +177,7 @@ class PhotoExportMixin:
         right_p.setSpacing(3)
         right_p.addWidget(QLabel('<b>輔助設備(A/B)</b> <span style="color:#64748b; font-size:8.5pt;">（僅 A／B 級）</span>'))
         self.access_aux_edit = QPlainTextEdit()
-        self.access_aux_edit.setFixedHeight(84)
+        self.access_aux_edit.setFixedHeight(72)
         self.access_aux_edit.setPlaceholderText('C／D 級留空')
         right_p.addWidget(self.access_aux_edit)
 
@@ -172,7 +185,7 @@ class PhotoExportMixin:
         preview.addLayout(right_p, 3)
         outer.addLayout(preview)
 
-        self.access_status = QLabel('')
+        self.access_status = _AutoHideLabel('')
         self.access_status.setWordWrap(True)
         outer.addWidget(self.access_status)
 
@@ -414,7 +427,14 @@ class PhotoExportMixin:
             client = self.google_client()
             if client is not None:
                 try:
-                    data = client.list_bridges(sheet=sheet_name)
+                    if ask:
+                        data = run_with_progress(
+                            self, '從總表讀取下橋路徑', f'正在從 Google 試算表讀取「{name or inv}」的下橋路徑…',
+                            client.list_bridges, sheet=sheet_name,
+                            detail='請稍候，完成後將自動帶入選項',
+                        )
+                    else:
+                        data = run_bg(client.list_bridges, sheet=sheet_name)
                     for item in data.get('bridges') or []:
                         if (inv and bridge_list.same_value(item.get('id', ''), inv)) \
                                 or (code and bridge_list.same_value(item.get('code', ''), code)) \
@@ -482,7 +502,12 @@ class PhotoExportMixin:
                 return False
             self.set_busy(True)
             try:
-                report = client.sync_access_only(inv, name, path_txt, aux_txt, code=code, sheet=sheet_name, extra_fields=extra_fields)
+                report = run_with_progress(
+                    self, '單獨寫入 Google 試算表', f'正在將「{name or inv}」的下橋路徑與自訂項目寫入雲端…',
+                    client.sync_access_only, inv, name, path_txt, aux_txt,
+                    code=code, sheet=sheet_name, extra_fields=extra_fields,
+                    detail='透過 Apps Script 單列更新，請稍候',
+                )
             except GoogleSyncError as error:
                 self.log(f'下橋路徑寫入 Google 試算表失敗：{error}')
                 QMessageBox.warning(self, '單獨寫入總表', str(error))
@@ -502,10 +527,13 @@ class PhotoExportMixin:
             return False
         self.set_busy(True)
         try:
-            summary = bridge_list.write_access_only(
+            summary = run_with_progress(
+                self, '單獨寫入本機總表', f'正在將「{name or inv}」的下橋路徑寫入 {list_file.name}…',
+                bridge_list.write_access_only,
                 list_file, inv, code, name, path_txt, aux_txt,
                 only=sheet_name or None, backup_dir=self.review_dir.parent / 'backup',
                 extra_fields=extra_fields,
+                detail='寫入前會自動備份，請稍候',
             )
         except bridge_list.ListError as error:
             self.log(f'下橋路徑寫入 Excel 總表失敗：{error}')
@@ -927,12 +955,22 @@ class PhotoExportMixin:
         self.set_busy(True)
         url = photo_list_url(inventory)
         self.filler.start_photo_batch()
+        prog = BusyProgressDialog(
+            self, '上傳基本照片', f'準備上傳 {len(todo)} 張照片至網站照片簿…',
+            total=len(todo), detail='逐張上傳並核對標題，請勿關閉視窗',
+        ).start()
         try:
             for number, slot in enumerate(todo, 1):
                 self.statusBar().showMessage(f'上傳照片 {number}／{len(todo)}：{slot.title}')
+                prog.set_step(
+                    f'正在上傳第 {number}／{len(todo)} 張：{slot.title}',
+                    number - 1, len(todo),
+                    detail=f'檔案：{Path(slot.path).name}（{slot.date}）',
+                )
                 try:
                     message = self.filler.upload_photo(url, slot, log)
                 except FillError as error:
+                    prog.finish()
                     self.log(f'上傳照片「{slot.title}」失敗：{error}')
                     QMessageBox.warning(self, '上傳照片', f'「{slot.title}」：{error}\n\n已停止，其餘照片未上傳。')
                     return False
@@ -940,8 +978,10 @@ class PhotoExportMixin:
                     self.photo_panel.refresh()
                     self.save_photo_plan()
                     self.update_step_badges()
+                prog.set_step(f'已完成第 {number}／{len(todo)} 張：{slot.title}', number, len(todo))
                 self.log(f'上傳照片「{slot.title}」：{message}')
         finally:
+            prog.finish()
             self.set_busy(False)
         if self.view.isVisibleTo(self):
             self.view.open(url)
