@@ -466,6 +466,31 @@ def _align_section_rows(
             used_c.add(match_ci)
             aligned.append(AlignedCompareRow(left=p_row, right=current_rows[match_ci]))
 
+    # 3b) 同位置「良好／無法檢測 ↔ 缺失」放同一列：前期良好、本期新增劣化（或前期缺失、本期良好）
+    #     不再拆成「前期無缺失」與「本期無缺失（疑似漏建）」兩列重複出現（例：鋼梁 S1/1G2 前期 D=1、本期新增塗裝劣化）
+    for ci, c_row in enumerate(current_rows):
+        if ci in used_c or not c_row.is_defect:
+            continue
+        pi = next((pi for pi, p_row in enumerate(prior_rows)
+                   if pi not in used_p and not p_row.is_defect and p_row.position == c_row.position), None)
+        if pi is not None:
+            used_p.add(pi)
+            used_c.add(ci)
+            if c_row.diff_status == 'same':
+                c_row.diff_status = 'added'
+            aligned.append(AlignedCompareRow(left=prior_rows[pi], right=c_row))
+    for pi, p_row in enumerate(prior_rows):
+        if pi in used_p or not p_row.is_defect:
+            continue
+        ci = next((ci for ci, c_row in enumerate(current_rows)
+                   if ci not in used_c and not c_row.is_defect and c_row.position == p_row.position), None)
+        if ci is not None:
+            used_p.add(pi)
+            used_c.add(ci)
+            if p_row.diff_status == 'same':
+                p_row.diff_status = 'removed'
+            aligned.append(AlignedCompareRow(left=p_row, right=current_rows[ci]))
+
     # 4) 剩餘獨有列：補另一側空白佔位格（前期無缺失／本期無缺失）
     for pi, p_row in enumerate(prior_rows):
         if pi not in used_p:
