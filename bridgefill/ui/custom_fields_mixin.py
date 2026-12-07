@@ -26,6 +26,9 @@ class CustomFieldsMixin:
         self.schema_store = load_schema_store(self.schema_path)
         self.custom_field_values = {}          # {field_key: str}
         self._active_custom_key = ''
+        self._manual_custom_keys = set()       # 目前橋梁被使用者手動編輯過之自訂欄位鍵（避免自動帶入覆蓋）
+        self._auto_urgent_keys = set()         # 本次由已確認 U≧3 自動帶入的自訂欄位鍵（供膠囊提示）
+        self._memorized_urgent = None          # (bridge_key, members_txt, advice_txt)
 
     def active_sheet_schema(self):
         store = getattr(self, 'schema_store', None)
@@ -166,8 +169,15 @@ class CustomFieldsMixin:
             return
         self._open_custom_editor(field_key)
 
-    def _set_custom_value(self, field_key, value):
+    def _set_custom_value(self, field_key, value, *, manual=True):
         val = str(value or '').strip()
+        if manual:
+            if not hasattr(self, '_manual_custom_keys'):
+                self._manual_custom_keys = set()
+            if not hasattr(self, '_auto_urgent_keys'):
+                self._auto_urgent_keys = set()
+            self._manual_custom_keys.add(field_key)
+            self._auto_urgent_keys.discard(field_key)
         if val:
             self.custom_field_values[field_key] = val
         else:
@@ -175,6 +185,87 @@ class CustomFieldsMixin:
         self.save_custom_for_access()
         self.refresh_custom_pill_labels()
         self.refresh_export_custom_option()
+
+    @staticmethod
+    def _urgent_field_role(cf: dict) -> str:
+        """辨識自訂欄位是否屬於「應維修構件」('members') 或「應維修處理建議」('advice')。"""
+        key = str(cf.get('key') or '').strip()
+        label = str(cf.get('label') or cf.get('header') or '').replace('\n', '').strip()
+        if key == 'repair_members' or '應維修構件' in label or '待維修構件' in label:
+            return 'members'
+        if key == 'repair_advice' or '應維修處理建議' in label or '待維修處理建議' in label:
+            return 'advice'
+        return ''
+
+    def memorize_confirmed_urgent(self) -> tuple[str, str] | None:
+        """依 ①② 已確認之本期缺失記憶 U≧3 應維修構件與處理建議（供切入 ⑤ 頁自動帶入）。"""
+        pairs = getattr(self, 'pairs', None) or []
+        review = getattr(self, 'review', None)
+        if not pairs or review is None or not getattr(review, 'bridge', ''):
+            return None
+        from ..core.list_fields import extract_urgent_summary
+        from ..core.opinion import entries_from
+
+        planned = getattr(self, 'planned_values', None)
+        entries = entries_from(pairs, review, planned)
+        members_txt, advice_txt = extract_urgent_summary(entries)
+        bkey = (str(review.bridge or '').strip(), str(review.current_date or '').strip())
+        self._memorized_urgent = (bkey, members_txt, advice_txt)
+        return members_txt, advice_txt
+
+    def auto_fill_urgent_custom_fields(self, *, force: bool = False) -> bool:
+        """將已記憶／已確認之本期 U≧3 構件與建議自動帶入 ⑤ 頁自訂項目（不覆蓋使用者手動修改）。"""
+        info = self._effective_access_bridge() if hasattr(self, '_effective_access_bridge') else None
+        if not info or info.get('standalone'):
+            return False
+        review = getattr(self, 'review', None)
+        if review is None or not getattr(review, 'bridge', ''):
+            return False
+        cur_bkey = (str(review.bridge or '').strip(), str(review.current_date or '').strip())
+        res = self.memorize_confirmed_urgent()
+        if res is None:
+            mem = getattr(self, '_memorized_urgent', None)
+            if not mem or mem[0] != cur_bkey:
+                return False
+            members_txt, advice_txt = mem[1], mem[2]
+        else:
+            members_txt, advice_txt = res
+
+        schema = self.active_sheet_schema()
+        if not hasattr(self, '_manual_custom_keys'):
+            self._manual_custom_keys = set()
+        if not hasattr(self, '_auto_urgent_keys'):
+            self._auto_urgent_keys = set()
+
+        changed = False
+        for cf in schema.custom_fields or ():
+            role = self._urgent_field_role(cf)
+            if not role:
+                continue
+            key = cf.get('key') or cf.get('label')
+            if not force:
+                if key in self._manual_custom_keys:
+                    continue
+                # 已有先前存檔（非本次自動帶入）且非空時保留人工既有值
+                existing = str(self.custom_field_values.get(key) or '').strip()
+                if existing and key not in self._auto_urgent_keys:
+                    continue
+            no_text = str(cf.get('no_text') or '無')
+            target_val = (members_txt if role == 'members' else advice_txt) or no_text
+            if str(self.custom_field_values.get(key) or '').strip() != target_val:
+                self.custom_field_values[key] = target_val
+                changed = True
+            self._auto_urgent_keys.add(key)
+            if force:
+                self._manual_custom_keys.discard(key)
+
+        if changed:
+            self.save_custom_for_access()
+        self.refresh_custom_pill_labels()
+        if self._active_custom_key in getattr(self, 'custom_pill_buttons', {}) and self.custom_editor_card.isVisible():
+            self._open_custom_editor(self._active_custom_key)
+        self.refresh_export_custom_option()
+        return changed
 
     def _open_custom_editor(self, field_key):
         pair = self.custom_pill_buttons.get(field_key)
@@ -189,8 +280,17 @@ class CustomFieldsMixin:
         cur_val = str(self.custom_field_values.get(field_key) or '').strip()
 
         head = QHBoxLayout()
-        head.addWidget(QLabel(f'<b style="color:#00549e;">✎ {label}</b>'))
+        role = self._urgent_field_role(cf)
+        auto_note = ' <span style="color:#0284c7; font-size:8.3pt;">（由本期 U≧3 自動帶入，可直接微調）</span>' if (
+            field_key in getattr(self, '_auto_urgent_keys', set())
+        ) else ''
+        head.addWidget(QLabel(f'<b style="color:#00549e;">✎ {label}</b>{auto_note}'))
         head.addStretch()
+        if role:
+            btn_reimport = QPushButton('↻ 重新帶入本期 U≧3')
+            btn_reimport.setToolTip('依 ①② 已確認之本期 U≧3 缺失重新帶入應維修構件與處理建議（無 U≧3 則帶入「無」）')
+            btn_reimport.clicked.connect(lambda: self.auto_fill_urgent_custom_fields(force=True))
+            head.addWidget(btn_reimport)
         btn_clear = QPushButton('清除')
         btn_close = QPushButton('收合')
         btn_clear.clicked.connect(lambda: (self._set_custom_value(field_key, ''), self._open_custom_editor(field_key)))
@@ -318,6 +418,8 @@ class CustomFieldsMixin:
 
     def load_custom_for_access(self):
         info = self._effective_access_bridge()
+        self._manual_custom_keys = set()
+        self._auto_urgent_keys = set()
         if not info or not info.get('name'):
             self.custom_field_values = {}
         else:
@@ -325,6 +427,9 @@ class CustomFieldsMixin:
             if not vals and info.get('date'):
                 vals = load_custom_values(self.review_dir, info['name'], '')
             self.custom_field_values = dict(vals)
+            if not info.get('standalone'):
+                self.auto_fill_urgent_custom_fields(force=False)
+                return
         self.refresh_custom_pill_labels()
         if self._active_custom_key in getattr(self, 'custom_pill_buttons', {}) and self.custom_editor_card.isVisible():
             self._open_custom_editor(self._active_custom_key)

@@ -209,7 +209,8 @@ class BridgeListMixin:
         """從本機橋梁總表 Excel＋user_data\\schedule\\ 快取計算完整工作進度溫度計統計。"""
         catalog = load_list_bridges(local_path=path)
         cache = progress_tracker.load_schedule_cache(self._active_schedule_dir(), path.stem)
-        metrics = progress_tracker.compute_dashboard_metrics(catalog.get('bridges') or [], cache)
+        schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
+        metrics = progress_tracker.compute_dashboard_metrics(catalog.get('bridges') or [], cache, schema=schema)
         return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
 
     def open_new_list_workflow_dialog(self):
@@ -516,7 +517,7 @@ class BridgeListMixin:
                 self.list_source_buttons['scan_dates'].setEnabled(ready_target and not self.busy)
             open_btn = self.list_source_buttons.get('open')
             if open_btn is not None:
-                open_btn.setText('開啟試算表（檢核）' if is_cloud else '開啟 Excel（檢核）')
+                open_btn.setText('開啟試算表' if is_cloud else '開啟 Excel')
                 open_btn.setEnabled(ready_target)
             names = list(self.google_profiles())
             self.google_pick.blockSignals(True)
@@ -636,13 +637,14 @@ class BridgeListMixin:
             self.cloud_stats_banner.start('☁ 正在讀取 Google 試算表並計算工作進度溫度計…')
         book_name = self._active_book_name()
         sched_dir = self._active_schedule_dir()
+        schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
         try:
             def _load_cloud_dashboard():
                 catalog = load_list_bridges(google_client=client)
                 bridges = catalog.get('bridges') or []
                 if bridges:
                     scache = progress_tracker.load_schedule_cache(sched_dir, book_name)
-                    metrics = progress_tracker.compute_dashboard_metrics(bridges, scache)
+                    metrics = progress_tracker.compute_dashboard_metrics(bridges, scache, schema=schema)
                     return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
                 raw_stats = client.get_stats()
                 return dict(raw_stats, at=datetime.now().strftime('%H:%M'), _ts=datetime.now())
@@ -865,7 +867,8 @@ class BridgeListMixin:
             self.set_busy(False)
 
         # 4. 立即以最新 schedule 快取重算工作進度溫度計
-        metrics = progress_tracker.compute_dashboard_metrics(bridges, updated_cache)
+        schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
+        metrics = progress_tracker.compute_dashboard_metrics(bridges, updated_cache, schema=schema)
         saved = self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
         if is_cloud:
             self.__dict__.setdefault('_cloud_stats_cache', {})[client.url] = saved

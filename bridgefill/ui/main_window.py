@@ -186,6 +186,9 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.build_opinion()
         elif widget is self.photo_panel:
             self.check_photo_book()
+        elif widget is getattr(self, 'export_tab', None):
+            if hasattr(self, 'auto_fill_urgent_custom_fields'):
+                self.auto_fill_urgent_custom_fields(force=False)
 
     def log(self, message):
         line = f'{datetime.now():%H:%M:%S} {message}'
@@ -302,7 +305,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.buttons['theme'].setText('☀ 日間' if actual == 'dark' else '🌙 夜間')
         if hasattr(self, 'menu_actions') and 'theme_toggle' in self.menu_actions:
             self.menu_actions['theme_toggle'].setText(
-                '切換為日間模式（目前夜間）' if actual == 'dark' else '切換為夜間模式（目前日間）'
+                '☀ 切換為日間模式（目前夜間）' if actual == 'dark' else '🌙 切換為夜間模式（目前日間）'
             )
         # 1) 全視窗靜態局部 QSS 自動轉譯（保留原日間樣式以便切回）
         theme.retheme_tree(self)

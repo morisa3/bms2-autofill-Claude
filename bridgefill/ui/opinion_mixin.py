@@ -2,11 +2,12 @@
 import re
 from dataclasses import asdict
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QColor, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QListWidgetItem, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
 from ..core.basic_info import NAMES as BASIC_NAMES, OPTIONS as BASIC_OPTIONS
@@ -14,12 +15,55 @@ from ..core.basic_info import changes as basic_changes, defaults as basic_defaul
 from ..core.fill import DONE, FillLog, fill_log_path
 from ..core.inspection import supervisors
 from ..core.opinion import (
-    OpinionItem, STYLE_DETAILED, absorb, apply_choices, blanks, choice_label, choices, compose, generate, heights,
-    numbering_ok, unresolved, upgrade_saved,
+    OpinionItem, STYLE_DETAILED, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
+    heights, numbering_ok, unresolved, upgrade_saved,
 )
 from . import theme
 from .filler import FillError, SiteFiller
 from .progress_ui import BusyProgressDialog
+
+
+# 常見超長【…】標準佔位符改以精簡標籤顯示（完整原文保留於滑鼠提示 ToolTip，避免在窄螢幕撐爆或截斷）
+_SHORT_PLACEHOLDER_LABELS = {
+    '【列入颱洪期間應注意橋梁／一年內維修並於維修前列入颱洪期間應注意橋梁／辦理詳細檢測／定期觀測河床變化】': '河道／基礎建議',
+    '【持續觀測／一年內維修／通知相關單位立即處置】': '伸縮縫建議',
+    '【可能影響／暫不影響】': '影響安全研判',
+    '【橋台AO／橋墩PO】': '流心偏向位置',
+    '【橋墩PO】': '流心偏向橋墩',
+    '【護岸／護床工】': '護岸／護床工',
+    '【傾斜／掏空／倒塌】': '受損樣態',
+    '【傾斜／倒塌／裸露】': '基礎受損樣態',
+    '【上游／下游】': '上下游側',
+    '【左岸／右岸】': '左右岸側',
+    '【刷深／回淤】': '河床變化',
+    '【間距過大／密合／具高低落差】': '伸縮縫異常',
+    '【周邊劣化情形描述】': '周邊劣化描述',
+    '【＿m】': '距離（m）',
+}
+
+
+class _NoWheelComboFilter(QObject):
+    """關閉狀態的下拉選單不攔截滾輪，讓滑鼠滾輪可直接逐列捲動【…】待填區且不誤改選項。"""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, QComboBox):
+            if not obj.view().isVisible():
+                event.ignore()
+                return True
+        return super().eventFilter(obj, event)
+
+
+class _ChoiceViewportResizeFilter(QObject):
+    """視窗或分隔條拖拉改變寬度時，自動於單欄／雙欄排版間切換，避免窄螢幕截斷。"""
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self._owner = owner
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Resize:
+            self._owner._on_choice_viewport_resized()
+        return super().eventFilter(obj, event)
 
 
 class OpinionMixin:
@@ -298,17 +342,75 @@ class OpinionMixin:
             self.opinion_list.addItem(row)
         self.opinion_loading = False
 
+    def _choice_columns(self) -> int:
+        """依【…】待填區實際可用寬度自動決定單欄或雙欄：窄螢幕／分割視窗採單欄避免截斷，寬螢幕自動展開雙欄。"""
+        scroll = getattr(self, 'choice_scroll', None)
+        w = 0
+        if scroll is not None:
+            w = scroll.viewport().width() or scroll.width()
+        if w <= 0:
+            card = getattr(self, 'choice_card', None)
+            w = card.width() if card is not None else 0
+        return 2 if w >= 660 else 1
+
+    def _on_choice_viewport_resized(self):
+        if not getattr(self, 'opinion_inputs', None):
+            return
+        want = self._choice_columns()
+        if want != getattr(self, '_choice_cols', 1):
+            # 延遲到事件迴圈下一拍重排，避免在 Resize 事件中直接刪建子元件
+            if not getattr(self, '_choice_relayout_pending', False):
+                self._choice_relayout_pending = True
+                QTimer.singleShot(0, self._relayout_choice_panel)
+
+    def _relayout_choice_panel(self):
+        self._choice_relayout_pending = False
+        if getattr(self, 'opinion_items', None):
+            self.fill_choice_panel()
+
+    @staticmethod
+    def _display_choice_label(placeholder: str) -> str:
+        if placeholder in _SHORT_PLACEHOLDER_LABELS:
+            return _SHORT_PLACEHOLDER_LABELS[placeholder]
+        lbl = choice_label(placeholder)
+        if len(lbl) > 14:
+            return lbl[:13] + '…'
+        return lbl
+
     def fill_choice_panel(self):
-        """勾選中的條目裡的【A／B】給下拉、【＿】給輸入框；採雙欄卡片置於意見預覽上方，全部填完自動收合。"""
+        """勾選中的條目裡的【A／B】給下拉、【＿】給輸入框；依寬度自適應單／雙欄並採整列有段式捲動，全部填完自動收合。"""
+        scroll = getattr(self, 'choice_scroll', None)
+        if scroll is not None and not getattr(self, '_choice_vp_filter', None):
+            self._choice_vp_filter = _ChoiceViewportResizeFilter(self)
+            scroll.viewport().installEventFilter(self._choice_vp_filter)
+        if not getattr(self, '_combo_wheel_filter', None):
+            self._combo_wheel_filter = _NoWheelComboFilter(self)
+
         while self.choice_form.count():
             item = self.choice_form.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         self.opinion_inputs = {}
+        cols = self._choice_columns()
+        self._choice_cols = cols
+        # 重設各欄伸縮係數（單欄只伸第 1 欄，雙欄伸第 1、3 欄）
+        for c_i in range(4):
+            self.choice_form.setColumnStretch(c_i, 0)
+        self.choice_form.setColumnStretch(1, 1)
+        if cols == 2:
+            self.choice_form.setColumnStretch(3, 1)
+
         text = '\n'.join(i.text for i in self.opinion_items if i.checked and not i.custom) + '\n' + self.height_line
         idx = 0
         for placeholder, options in choices(text).items():
             combo = QComboBox()
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
+            combo.setFixedHeight(28)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             places = self.member_places(placeholder)
             if places:                                   # 流心偏向【橋台AO／橋墩PO】：可選或直接輸入 橋台A1、橋墩P1~P2
                 combo.setEditable(True)
@@ -319,22 +421,49 @@ class OpinionMixin:
                 combo.addItems(['（未選）'] + options)
                 if self.opinion_values.get(placeholder) in options:
                     combo.setCurrentText(self.opinion_values[placeholder])
-            combo.setMinimumWidth(140)
+            combo.setMinimumWidth(110)
+            combo.setToolTip('／'.join(options))
+            combo.installEventFilter(self._combo_wheel_filter)
             combo.currentTextChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
-            self.add_choice_row(idx, placeholder, combo)
+            self.add_choice_row(idx, placeholder, combo, cols=cols)
             idx += 1
         for placeholder in blanks(text):
+            unit = blank_unit(placeholder)
             line = QLineEdit(self.opinion_values.get(placeholder, ''))
-            line.setPlaceholderText('請填寫')
-            line.setMinimumWidth(120)
-            line.textChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
-            self.add_choice_row(idx, placeholder, line)
+            line.setFixedHeight(28)
+            line.setMinimumWidth(90)
+            line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            if unit:
+                line.setPlaceholderText(f'輸入數字（自動補 {unit}，例：15）')
+                line.setToolTip(f'填入數字即可，送出與預覽時會自動保留單位「{unit}」（已填「15{unit}」亦不會重複）')
+                wrap = QWidget()
+                wl = QHBoxLayout(wrap)
+                wl.setContentsMargins(0, 0, 0, 0)
+                wl.setSpacing(4)
+                wl.addWidget(line, 1)
+                ulbl = QLabel(unit)
+                ulbl.setStyleSheet(f"color:{theme.tokens()['header_fg']}; font-weight:bold; padding-right:2px;")
+                wl.addWidget(ulbl, 0)
+                line.textChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
+                self.add_choice_row(idx, placeholder, wrap, input_widget=line, cols=cols)
+            else:
+                line.setPlaceholderText('請填寫')
+                line.textChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
+                self.add_choice_row(idx, placeholder, line, cols=cols)
             idx += 1
         if idx == 0:
-            self.choice_form.addWidget(QLabel('（沒有待選或待填項目）'), 0, 0, 1, 4)
-        self.choice_form.setColumnStretch(1, 1)
-        self.choice_form.setColumnStretch(3, 1)
+            self.choice_form.addWidget(QLabel('（沒有待選或待填項目）'), 0, 0, 1, cols * 2)
         self._choice_total = idx
+        row_count = max(1, (idx + cols - 1) // cols) if idx else 0
+        row_step = 34
+        for r_i in range(row_count):
+            self.choice_form.setRowMinimumHeight(r_i, 28)
+        if getattr(self, 'choice_box', None) is not None and row_count > 0:
+            # 鎖定內容區精準高度（每列 28px + 6px 列距 = 34px），避免高度被擠壓或底列露出半截
+            self.choice_box.setFixedHeight(row_count * row_step + 2)
+        if scroll is not None and hasattr(scroll, 'configure_stepped_rows'):
+            # 一次精準顯示 1~4 整列，滾輪逐列有段捲動絕不切半列
+            scroll.configure_stepped_rows(row_step=row_step, total_rows=row_count, max_visible=4)
         self._update_choice_card(expand_if_unresolved=True, text_override=apply_choices(text, self.opinion_values))
 
     def _update_choice_card(self, expand_if_unresolved=False, text_override=None):
@@ -359,7 +488,8 @@ class OpinionMixin:
             head._skip_retheme = True
         if left:
             if head is not None:
-                head.setText(f'★ 待選與待填【…】（尚有 {len(left)} 處未填，點選後下方意見即時更新）')
+                scroll_hint = '，可滾輪逐列捲動' if (scroll is not None and getattr(scroll, '_total_rows', 0) > getattr(scroll, '_max_visible', 4)) else ''
+                head.setText(f'★ 待選與待填【…】（尚有 {len(left)} 處未填{scroll_hint}，點選後下方意見即時更新）')
                 head.setStyleSheet(f"color:{theme.adapt_fg('#9a4d00')}; font-weight:bold; border:none;")
             card.setStyleSheet(
                 f"QFrame#ChoiceCard {{ background:{t['choice_bg']}; border:1.5px solid {t['choice_bd']}; border-radius:8px; }}"
@@ -391,14 +521,17 @@ class OpinionMixin:
         places = ['橋台A1', '橋台A2'] if '橋台AO' in inner else []
         return places + [f'橋墩P{n}' for n in range(1, min(piers, 60) + 1)]
 
-    def add_choice_row(self, index, placeholder, widget):
-        row, col = index // 2, (index % 2) * 2
-        label = QLabel(choice_label(placeholder))
-        label.setWordWrap(True)
-        label.setMaximumWidth(210)
+    def add_choice_row(self, index, placeholder, widget, *, input_widget=None, cols=1):
+        row, col = index // cols, (index % cols) * 2
+        label = QLabel(self._display_choice_label(placeholder))
+        label.setToolTip(placeholder)
+        label.setFixedHeight(28)
+        label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        label.setMinimumWidth(104 if cols == 1 else 86)
+        label.setMaximumWidth(168 if cols == 1 else 132)
         self.choice_form.addWidget(label, row, col)
         self.choice_form.addWidget(widget, row, col + 1)
-        self.opinion_inputs[placeholder] = widget
+        self.opinion_inputs[placeholder] = input_widget if input_widget is not None else widget
 
     def set_opinion_value(self, placeholder, value):
         value = value.strip()
