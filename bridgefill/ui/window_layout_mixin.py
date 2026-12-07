@@ -117,6 +117,7 @@ class WindowLayoutMixin:
         self.menu_actions['login'] = settings_menu.addAction('記住帳號密碼…（可存多組，登入頁自動填入）', self.login_dialog)
         self.account_menu = settings_menu.addMenu('登入頁填入帳號')
         self.account_menu.aboutToShow.connect(self.fill_account_menu)
+        self.menu_actions['logout'] = settings_menu.addAction('登出 BMS2 網站', self.logout_site)
         settings_menu.addSeparator()
         self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
         self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
