@@ -34,6 +34,7 @@ _NATURAL_RE = re.compile(r'(\d+)')
 _NON_DECIMAL_DOT_RE = re.compile(r'(?<!\d)\.(?!\d)')
 _MULT_RE = re.compile(r'(?<=[0-9a-zA-Z])\s*[×xX＊]\s*(?=\d)')
 _DIM_CHAIN_RE = re.compile(r'(\d+(?:\.\d+)?[a-zA-Z]*(?:\*\d+(?:\.\d+)?[a-zA-Z]*)+)')
+_COUNT_TAG_RE = re.compile(r'(\d+(?:\.\d+)?)\s*(處|個|支|條|根|片|塊|組|孔|盞|座)')
 _COSMETIC_PUNCT_RE = re.compile(r'[。．、，,;；:：\(\)（）\[\]【】\s]+')
 
 FUZZY_MATCH_THRESHOLD = 0.45
@@ -171,6 +172,54 @@ def _same_amount(a: str, b: str) -> bool:
         return True
     na, nb = parse_number(sa), parse_number(sb)
     return na is not None and nb is not None and abs(na - nb) < 1e-9
+
+
+def _extract_dim_chains(text: str) -> list[tuple[tuple[float, str], ...]]:
+    """擷取備註中的連乘尺寸組合並正規化排序（例：1.5m*0.5m 與 0.5m*1.5m 皆為 ((0.5,'m'),(1.5,'m'))）。"""
+    s = _MULT_RE.sub('*', unicodedata.normalize('NFKC', str(text or '')).strip())
+    chains: list[tuple[tuple[float, str], ...]] = []
+    for raw in _DIM_CHAIN_RE.findall(s):
+        factors = []
+        for token in raw.split('*'):
+            m = re.match(r'^(\d+(?:\.\d+)?)(.*)$', token)
+            if m:
+                factors.append((float(m.group(1)), m.group(2).casefold()))
+        if factors:
+            chains.append(tuple(sorted(factors)))
+    chains.sort()
+    return chains
+
+
+def _extract_count_tags(text: str) -> list[tuple[float, str]]:
+    """擷取備註內附帶計數標籤（例：(13處)、(4個)），防止單位為「式」時漏抓括號內處數改變。"""
+    s = unicodedata.normalize('NFKC', str(text or '')).strip()
+    return sorted((float(num), unit) for num, unit in _COUNT_TAG_RE.findall(s))
+
+
+def same_remark_under_rules(p_row: CompareRow, c_row: CompareRow) -> bool:
+    """判斷已配對前後期列的備註是否實質一致：
+    1) 基本規則標點／括號／空白／長寬對調一致；或
+    2) 數量與單位一致（非空），且未發生實體尺寸改形（如 1m*4m → 2m*2m）或括號處數變動（如 13處 → 10處），
+       則認定僅為規則修正寫法（如去構件贅字、同義詞統一、補 (1式) 等），不列為差異。"""
+    if same_substantive_text(p_row.remark, c_row.remark):
+        return True
+    if not (str(p_row.remark or '').strip() and str(c_row.remark or '').strip()):
+        return False
+    if not (str(p_row.amount or '').strip() and _same_amount(p_row.amount, c_row.amount)):
+        return False
+    if not same_substantive_text(p_row.unit, c_row.unit):
+        return False
+    # 若雙方皆寫出明確連乘尺寸但幾何數值不同（例 1m*4m vs 2m*2m），仍視為實質差異
+    p_dims = _extract_dim_chains(p_row.remark)
+    c_dims = _extract_dim_chains(c_row.remark)
+    if p_dims and c_dims and p_dims != c_dims:
+        return False
+    # 若雙方皆寫出明確處數／個數標籤但數字不同（例單位皆「1 式」但 (13處) → (10處)），仍視為實質差異
+    p_cnts = _extract_count_tags(p_row.remark)
+    c_cnts = _extract_count_tags(c_row.remark)
+    if p_cnts and c_cnts and p_cnts != c_cnts:
+        return False
+    return True
 
 
 @dataclass
@@ -316,7 +365,7 @@ def _compare_pair_rows(p_row: CompareRow, c_row: CompareRow):
         diffs.add('amount')
     if not same_substantive_text(p_row.unit, c_row.unit):
         diffs.add('unit')
-    if not same_substantive_text(p_row.remark, c_row.remark):
+    if not same_remark_under_rules(p_row, c_row):
         diffs.add('remark')
 
     status = 'changed' if diffs else 'same'

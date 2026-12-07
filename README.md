@@ -1,12 +1,12 @@
-# 公路橋梁填報助手（v6.1）
+# 公路橋梁填報助手（v6.3）
 
-協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；內建頂部三段滑軌「填報作業 | 並排檢核 | 工作進度溫度計」，支援增量掃描網站檢測日期寫入總表末欄、雙軌 10 格升溫溫度計、週橋孔產能與完工時間預估；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF。
+協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；內建頂部三段滑軌「填報作業 | 並排檢核 | 工作進度溫度計」，支援增量掃描網站檢測日期寫入總表末欄、雙軌 10 格升溫溫度計、總體統計／月份統計（含各鄉鎮單月完成數）切換，以及工作日版（扣週末與台灣國定假日）與日曆天版分開顯示之預估完工日；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF。
 
 - 討論確認的需求與規則：[templates/docs/規格.md](templates/docs/規格.md)
 - 操作說明（簡易版—填寫用）：[templates/docs/操作說明_簡易版.md](templates/docs/操作說明_簡易版.md)
 - 操作說明（詳細版—建檔＋填寫用）：[templates/docs/操作說明_詳細版.md](templates/docs/操作說明_詳細版.md)
 - 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
-- 版本紀錄（目前 `v6.1.001.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- 版本紀錄（目前 `v6.3.002.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
 - Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
 - 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
 - 劣化維修規則 Excel：`templates/rules/劣化說明與維修單價v3.xlsx`（直接維護）

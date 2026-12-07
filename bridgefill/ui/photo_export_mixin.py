@@ -90,7 +90,7 @@ class PhotoExportMixin:
         levels.setSpacing(12)
         levels.addWidget(QLabel('<b>下橋等級</b>'))
         for index, level in enumerate(('',) + access_mod.LEVELS):
-            label_txt = f'{level} 級' if level else '未設定'
+            label_txt = level if level == access_mod.UNKNOWN_LEVEL else (f'{level} 級' if level else '未設定')
             button = QRadioButton(label_txt)
             button.setToolTip(access_mod.LEVEL_NAMES.get(level, '尚未設定下橋路徑'))
             self.access_level.addButton(button, index)
@@ -118,6 +118,13 @@ class PhotoExportMixin:
             lbl.setStyleSheet('color:#475569; font-size:8.5pt;')
             g_lay.addWidget(lbl, idx // 2, idx % 2)
             self.access_guide_labels[lv] = (lbl, head, desc)
+        unk_lbl = QLabel(f'<b>未知（委外代檢核）</b>：自動填入「{access_mod.UNKNOWN_TEXT}」')
+        unk_lbl.setWordWrap(True)
+        unk_lbl.setStyleSheet('color:#475569; font-size:8.5pt;')
+        g_lay.addWidget(unk_lbl, 2, 0, 1, 2)
+        self.access_guide_labels[access_mod.UNKNOWN_LEVEL] = (
+            unk_lbl, '未知（委外代檢核）', f'自動填入「{access_mod.UNKNOWN_TEXT}」',
+        )
         outer.addWidget(guide)
 
         # ── 第 3 區：依等級動態顯示的細項選項 ──

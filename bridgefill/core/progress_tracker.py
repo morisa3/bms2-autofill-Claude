@@ -276,6 +276,9 @@ class DashboardMetrics:
     last_scan_date: str = ''
     by_sheet: list[dict] = field(default_factory=list)
     weekly_spans: list[dict] = field(default_factory=list)
+    available_months: list[str] = field(default_factory=list)
+    by_month: dict[str, dict] = field(default_factory=dict)
+    monthly_summary: list[dict] = field(default_factory=list)
     forecast: dict = field(default_factory=dict)
     backlog_list: list[dict] = field(default_factory=list)
 
@@ -300,14 +303,77 @@ def _rates(weeks: list[dict]) -> tuple[float, float]:
     return (spans / cal if cal else 0.0), (spans / work if work else 0.0)
 
 
-def _add_workdays(start: date, days: int) -> date:
-    """從 start 起算 days 個工作天（週一至週五，不含國定假日）後的日期。"""
+# 台灣國定假日與補假清單（2025～2028，依行政院人事行政總處辦公日曆表與紀念日及節日實施條例）
+TAIWAN_NATIONAL_HOLIDAYS: frozenset[date] = frozenset({
+    # 2025 (民國 114 年)
+    date(2025, 1, 1),
+    date(2025, 1, 27), date(2025, 1, 28), date(2025, 1, 29), date(2025, 1, 30), date(2025, 1, 31),
+    date(2025, 2, 28),
+    date(2025, 4, 3), date(2025, 4, 4),
+    date(2025, 5, 1),
+    date(2025, 5, 30), date(2025, 5, 31),
+    date(2025, 9, 28), date(2025, 9, 29),
+    date(2025, 10, 6), date(2025, 10, 10),
+    date(2025, 10, 24), date(2025, 10, 25),
+    date(2025, 12, 25),
+    # 2026 (民國 115 年)
+    date(2026, 1, 1),
+    date(2026, 2, 15), date(2026, 2, 16), date(2026, 2, 17), date(2026, 2, 18), date(2026, 2, 19), date(2026, 2, 20),
+    date(2026, 2, 27), date(2026, 2, 28),
+    date(2026, 4, 3), date(2026, 4, 4), date(2026, 4, 5), date(2026, 4, 6),
+    date(2026, 5, 1),
+    date(2026, 6, 19),
+    date(2026, 9, 25), date(2026, 9, 28),
+    date(2026, 10, 9), date(2026, 10, 10),
+    date(2026, 10, 25), date(2026, 10, 26),
+    date(2026, 12, 25),
+    # 2027 (民國 116 年)
+    date(2027, 1, 1),
+    date(2027, 2, 4), date(2027, 2, 5), date(2027, 2, 6), date(2027, 2, 7), date(2027, 2, 8), date(2027, 2, 9), date(2027, 2, 10),
+    date(2027, 2, 28), date(2027, 3, 1),
+    date(2027, 4, 4), date(2027, 4, 5), date(2027, 4, 6),
+    date(2027, 4, 30), date(2027, 5, 1),
+    date(2027, 6, 9),
+    date(2027, 9, 15), date(2027, 9, 28),
+    date(2027, 10, 10), date(2027, 10, 11),
+    date(2027, 10, 25),
+    date(2027, 12, 24), date(2027, 12, 25),
+    # 2028 (民國 117 年)
+    date(2028, 1, 1), date(2028, 1, 3),
+    date(2028, 1, 24), date(2028, 1, 25), date(2028, 1, 26), date(2028, 1, 27), date(2028, 1, 28),
+    date(2028, 2, 28),
+    date(2028, 4, 3), date(2028, 4, 4),
+    date(2028, 5, 1),
+    date(2028, 5, 28), date(2028, 5, 29),
+    date(2028, 9, 28), date(2028, 10, 3),
+    date(2028, 10, 10), date(2028, 10, 25),
+    date(2028, 12, 25),
+})
+
+
+def is_workday(d: date, extra_holidays: set[date] | frozenset[date] | None = None) -> bool:
+    """判斷是否為台灣工作日（週一至週五且非國定假日／補假）。"""
+    if d.weekday() >= 5:
+        return False
+    if d in TAIWAN_NATIONAL_HOLIDAYS:
+        return False
+    if extra_holidays and d in extra_holidays:
+        return False
+    return True
+
+
+def _add_workdays(start: date, days: int, extra_holidays: set[date] | frozenset[date] | None = None) -> tuple[date, int]:
+    """從 start 起算 days 個台灣工作日（扣除週末與國定假日）後的日期，回傳 (完工日, 期間跳過之週間國定假日天數)。"""
     current, left = start, max(0, int(days))
+    holidays_skipped = 0
     while left > 0:
         current += timedelta(days=1)
         if current.weekday() < 5:
-            left -= 1
-    return current
+            if (current in TAIWAN_NATIONAL_HOLIDAYS) or (extra_holidays and current in extra_holidays):
+                holidays_skipped += 1
+            else:
+                left -= 1
+    return current, holidays_skipped
 
 
 def compute_dashboard_metrics(
@@ -342,6 +408,8 @@ def compute_dashboard_metrics(
     week_buckets: dict[tuple[int, int], dict] = {}
     all_inspect_dates: list[date] = []
     backlog_items: list[dict] = []
+    # 月份統計用逐橋正規化紀錄（用於組裝各月總覽、該月各鄉鎮完成數量與截至月底累計）
+    bridge_month_rows: list[dict] = []
 
     for b in list_bridges or []:
         if not isinstance(b, dict):
@@ -386,12 +454,32 @@ def compute_dashboard_metrics(
         spans = _parse_spans(b.get('spans')) or (_parse_spans(srec.get('spans')) if srec else 0) or 1
 
         # 判斷系統填寫完成（程式填寫完成日期 or 同事手填）
-        is_done_prog = bool(b.get('done_program')) or done_kind == 'program' or bool(str(b.get('done_date') or '').strip())
+        done_date_raw = str(b.get('done_date') or '').strip()[:10]
+        done_date = done_date_raw if _parse_iso_date(done_date_raw) else ''
+        is_done_prog = bool(b.get('done_program')) or done_kind == 'program' or bool(done_date)
         is_done_man = (not is_done_prog) and (bool(b.get('done_manual')) or done_kind == 'manual' or bool(b.get('done')))
         is_filled = is_done_prog or is_done_man
 
         # 若已經填寫完成但尚未掃到檢測日期，仍視為外業已完成（以完成日作為日期後援避免完成率倒掛）
         is_inspected = bool(inspect_date) or is_filled
+        eff_inspect_date = inspect_date or (done_date if is_filled else '')
+        eff_fill_date = done_date or (inspect_date if is_filled else '')
+
+        bridge_month_rows.append({
+            'sheet': sheet,
+            'name': bname,
+            'inventory_id': bid,
+            'spans': spans,
+            'inspect_date': eff_inspect_date,
+            'inspect_month': eff_inspect_date[:7] if eff_inspect_date else '',
+            'fill_date': eff_fill_date,
+            'fill_month': eff_fill_date[:7] if (is_filled and eff_fill_date) else '',
+            'is_inspected': is_inspected,
+            'is_filled': is_filled,
+            'is_done_prog': is_done_prog,
+            'is_done_man': is_done_man,
+            'is_backlog': bool(inspect_date) and (not is_filled),
+        })
 
         slot['total_spans'] += spans
         metrics.total_spans += spans
@@ -478,6 +566,109 @@ def compute_dashboard_metrics(
     backlog_items.sort(key=lambda x: (-x['days_waiting'], x['inspect_date'], x['sheet'], x['name']))
     metrics.backlog_list = backlog_items
 
+    # 月份統計（依 inspect_month 與 fill_month 彙整各月份總數與各鄉鎮單月完成數量）
+    month_set: set[str] = set()
+    for br in bridge_month_rows:
+        if br['inspect_month']:
+            month_set.add(br['inspect_month'])
+        if br['fill_month']:
+            month_set.add(br['fill_month'])
+    sorted_months_asc = sorted(month_set)
+    metrics.available_months = list(reversed(sorted_months_asc))   # 最新月份排最前
+
+    sheet_order = list(by_sheet_map.keys())
+    by_month_map: dict[str, dict] = {}
+    monthly_summary: list[dict] = []
+    cum_m_spans = 0
+    for ym in sorted_months_asc:
+        y_str, m_str = ym.split('-', 1)
+        m_label = f'{int(y_str)}年{int(m_str):02d}月'
+        m_sheets = {
+            sn: {
+                'sheet': sn,
+                'active_total': by_sheet_map[sn]['active_total'],
+                'total_spans': by_sheet_map[sn]['total_spans'],
+                'inspected': 0,
+                'inspected_spans': 0,
+                'filled': 0,
+                'filled_program': 0,
+                'filled_manual': 0,
+                'filled_spans': 0,
+                'backlog': 0,
+                'cum_inspected': 0,
+                'cum_inspected_spans': 0,
+                'cum_filled': 0,
+            }
+            for sn in sheet_order
+        }
+        m_insp = m_insp_sp = m_fill = m_prog = m_man = m_fill_sp = m_gap = 0
+        m_work_days: set[str] = set()
+        for br in bridge_month_rows:
+            s_slot = m_sheets[br['sheet']]
+            if br['inspect_month'] == ym:
+                m_insp += 1
+                m_insp_sp += br['spans']
+                s_slot['inspected'] += 1
+                s_slot['inspected_spans'] += br['spans']
+                if br['inspect_date']:
+                    m_work_days.add(br['inspect_date'])
+                if br['is_backlog']:
+                    m_gap += 1
+                    s_slot['backlog'] += 1
+            if br['fill_month'] == ym:
+                m_fill += 1
+                m_fill_sp += br['spans']
+                s_slot['filled'] += 1
+                s_slot['filled_spans'] += br['spans']
+                if br['is_done_prog']:
+                    m_prog += 1
+                    s_slot['filled_program'] += 1
+                else:
+                    m_man += 1
+                    s_slot['filled_manual'] += 1
+            if br['inspect_month'] and br['inspect_month'] <= ym:
+                s_slot['cum_inspected'] += 1
+                s_slot['cum_inspected_spans'] += br['spans']
+            if br['fill_month'] and br['fill_month'] <= ym:
+                s_slot['cum_filled'] += 1
+
+        cum_m_spans += m_insp_sp
+        cum_m_pct = (cum_m_spans / metrics.total_spans * 100.0) if metrics.total_spans else 0.0
+        wd_cnt = len(m_work_days)
+        m_backlog = [item for item in backlog_items if str(item.get('inspect_date') or '')[:7] == ym]
+        entry = {
+            'month': ym,
+            'label': m_label,
+            'inspected': m_insp,
+            'inspected_spans': m_insp_sp,
+            'filled': m_fill,
+            'filled_program': m_prog,
+            'filled_manual': m_man,
+            'filled_spans': m_fill_sp,
+            'backlog': m_gap,
+            'work_days': wd_cnt,
+            'spans_per_workday': round(m_insp_sp / wd_cnt, 1) if wd_cnt else 0.0,
+            'cumulative_spans': cum_m_spans,
+            'cumulative_pct': round(cum_m_pct, 1),
+            'by_sheet': [m_sheets[sn] for sn in sheet_order],
+            'backlog_list': m_backlog,
+        }
+        by_month_map[ym] = entry
+        monthly_summary.append({
+            'month': ym,
+            'label': m_label,
+            'inspected': m_insp,
+            'inspected_spans': m_insp_sp,
+            'filled': m_fill,
+            'backlog': m_gap,
+            'work_days': wd_cnt,
+            'spans_per_workday': entry['spans_per_workday'],
+            'cumulative_spans': cum_m_spans,
+            'cumulative_pct': entry['cumulative_pct'],
+        })
+    metrics.by_month = by_month_map
+    metrics.monthly_summary = list(reversed(monthly_summary))   # 最新月份排最上方便檢視
+
     if all_inspect_dates:
         first_d = min(all_inspect_dates)
         last_d = max(all_inspect_dates)
@@ -488,28 +679,36 @@ def compute_dashboard_metrics(
         metrics.last_inspect_date = str(cache.get('last_inspect_date') or '')
 
     # 預估檢測完成時間：只計有檢測紀錄的週（空白週不列入平均）
-    #   日曆天速度＝橋孔 ÷ 有效週的日曆天（每週 7 天，本週算到今天）；工作天速率＝橋孔 ÷ 有檢測紀錄的日期數
+    #   出勤日速率＝橋孔 ÷ 實際有檢測紀錄的天數（同一基準比較兩種排班方式）：
+    #   - 日曆天版（每日工作不休假）：需出勤天數直接連續加日曆天（一週 7 天皆工作，必快於或等於工作日版）
+    #   - 工作日版（週休二日＋扣台灣國定假日）：同樣的需出勤天數跳過週末與國定假日推算完工日
+    #   另保留「自然日曆天均速（孔／日曆天）」供參考週均產能（空白週不計，本週算到今天）
     forecast = {
-        'recent_4w_spans_per_week': 0.0,     # 近 4 個有效週：日曆天速度 × 7
+        'recent_4w_spans_per_week': 0.0,     # 近 4 個有效週：自然週均橋孔（日曆天速度 × 7）
         'latest_week_spans': 0,
-        'overall_spans_per_week': 0.0,       # 全部有效週：日曆天速度 × 7
-        'recent_calendar_rate': 0.0,         # 孔／日曆天（近 4 個有效週）
-        'recent_workday_rate': 0.0,          # 孔／工作天（近 4 個有效週）
+        'overall_spans_per_week': 0.0,       # 全部有效週：自然週均橋孔（日曆天速度 × 7）
+        'recent_calendar_rate': 0.0,         # 孔／自然日曆天（近 4 個有效週，供週產能參考）
+        'recent_workday_rate': 0.0,          # 孔／實際出勤日（近 4 個有效週，用於雙版本完工推估）
         'overall_calendar_rate': 0.0,
         'overall_workday_rate': 0.0,
         'active_weeks': len(weekly_list),
         'work_days': sum(w['work_days'] for w in weekly_list),
         'remaining_spans': metrics.remaining_spans,
         'estimated_weeks': None,
-        'estimated_days': None,              # 日曆天
-        'estimated_finish_date': '',         # 依日曆天速度
-        'estimated_workdays': None,
-        'estimated_finish_date_workday': '', # 依工作天速率（週一至週五）
+        'estimated_days': None,              # 日曆天版：每日工作不休假所需天數
+        'estimated_finish_date': '',         # 日曆天版預計完成日（每日工作）
+        'estimated_workdays': None,          # 工作日版：所需工作日數（不含週末與國定假日）
+        'workday_calendar_days': None,       # 工作日版：實際橫跨之日曆總天數（含週末與國定假日）
+        'estimated_finish_date_workday': '', # 工作日版預計完成日（扣除週末與台灣國定假日）
+        'workday_holidays_skipped': 0,       # 預估期間扣除之週間國定假日天數
         'status_text': '',
     }
     if metrics.remaining_spans <= 0 and metrics.active_total > 0:
         forecast['status_text'] = '全案橋梁外業檢測已全部完成！'
         forecast['estimated_weeks'] = 0.0
+        forecast['estimated_days'] = 0
+        forecast['estimated_workdays'] = 0
+        forecast['workday_calendar_days'] = 0
         forecast['estimated_finish_date'] = metrics.last_inspect_date or today_d.strftime('%Y-%m-%d')
         forecast['estimated_finish_date_workday'] = forecast['estimated_finish_date']
     elif weekly_list:
@@ -521,23 +720,30 @@ def compute_dashboard_metrics(
             overall_spans_per_week=round(o_cal * 7, 1), recent_calendar_rate=round(r_cal, 1),
             recent_workday_rate=round(r_work, 1), overall_calendar_rate=round(o_cal, 1), overall_workday_rate=round(o_work, 1),
         )
-        cal = r_cal or o_cal
-        work = r_work or o_work
-        if cal > 0:
-            days = int(math.ceil(metrics.remaining_spans / cal))
-            finish = today_d + timedelta(days=days)
-            forecast.update(estimated_days=days, estimated_weeks=round(days / 7.0, 1),
-                            estimated_finish_date=finish.strftime('%Y-%m-%d'))
-        if work > 0:
-            wdays = int(math.ceil(metrics.remaining_spans / work))
-            forecast.update(estimated_workdays=wdays,
-                            estimated_finish_date_workday=_add_workdays(today_d, wdays).strftime('%Y-%m-%d'))
+        # 雙版本皆以「實際出勤日均速（孔／出勤日）」計算所需工作天數，確保一週 7 天都工作（日曆天版）永遠快於或等於週休二日＋國定假（工作日版）
+        daily_rate = r_work or o_work or r_cal or o_cal
+        if daily_rate > 0:
+            need_days = int(math.ceil(metrics.remaining_spans / daily_rate))
+            cal_finish = today_d + timedelta(days=need_days)
+            w_finish, h_skip = _add_workdays(today_d, need_days)
+            w_span_days = max(need_days, (w_finish - today_d).days)
+            forecast.update(
+                estimated_days=need_days,
+                estimated_weeks=round(need_days / 7.0, 1),
+                estimated_finish_date=cal_finish.strftime('%Y-%m-%d'),
+                estimated_workdays=need_days,
+                workday_calendar_days=w_span_days,
+                estimated_finish_date_workday=w_finish.strftime('%Y-%m-%d'),
+                workday_holidays_skipped=h_skip,
+            )
         if forecast['estimated_finish_date']:
+            hol_txt = f'、含扣國定假日 {forecast["workday_holidays_skipped"]} 天' if forecast['workday_holidays_skipped'] else ''
+            rate_disp = r_work or o_work or r_cal or o_cal
             forecast['status_text'] = (
-                f'依近 {len(recent)} 個有檢測紀錄的週（空白週不計）：日曆天 {r_cal:.1f} 孔／日（{r_cal * 7:.1f} 孔／週）、'
-                f'工作天 {r_work:.1f} 孔／工作天；剩餘 {metrics.remaining_spans} 孔，'
-                f'日曆天約 {forecast["estimated_days"]} 天（預計 {forecast["estimated_finish_date"]}），'
-                f'工作天約 {forecast["estimated_workdays"]} 天（週一至週五，預計 {forecast["estimated_finish_date_workday"]}）'
+                f'工作日版（扣例假與國定假日{hol_txt}）：{forecast["estimated_finish_date_workday"]}'
+                f'（需 {forecast["estimated_workdays"]} 工作日、跨 {forecast["workday_calendar_days"]} 天）｜'
+                f'日曆天版（每日工作）：{forecast["estimated_finish_date"]}'
+                f'（需 {forecast["estimated_days"]} 天／{forecast["estimated_weeks"]:.1f} 週，均速 {rate_disp:.1f} 孔／日）'
             )
     else:
         forecast['status_text'] = '尚未取得網站檢測日期（請先按「掃描網站檢測日期並更新總表」）'

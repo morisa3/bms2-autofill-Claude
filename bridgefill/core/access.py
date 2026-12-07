@@ -14,7 +14,9 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-LEVELS = ('A', 'B', 'C', 'D')
+UNKNOWN_LEVEL = '未知'
+UNKNOWN_TEXT = '委外檢測，無法得到下橋方式'
+LEVELS = ('A', 'B', 'C', 'D', UNKNOWN_LEVEL)
 POSITIONS = ('A1上游側', 'A1下游側', 'A2上游側', 'A2下游側')
 METHODS = {'D': ('徒步', '既有檢修梯'), 'C': ('架設一截梯', '架設二截梯', '架設三截梯')}
 EQUIPMENT = {'B': ('橋檢車', '高空作業車', '工作船'), 'A': ('空拍機', '水下攝影機')}
@@ -22,7 +24,8 @@ WATER = ('長筒雨鞋', '青蛙裝')
 LEVEL_NAMES = {'A': 'A級（間接檢測）：須配合無人飛行器、水下無人機等設備',
                'B': 'B級（直接檢測）：須搭載輔助載具，如橋梁檢測車、高空工作車或工作船舶',
                'C': 'C級（直接檢測）：須搭設移動梯（O截梯）等設備到達橋下',
-               'D': 'D級（直接檢測）：檢測人員可徒步到達橋下'}
+               'D': 'D級（直接檢測）：檢測人員可徒步到達橋下',
+               UNKNOWN_LEVEL: f'未知（委外代檢核）：自動填入「{UNKNOWN_TEXT}」'}
 
 
 @dataclass
@@ -40,9 +43,14 @@ class Access:
 
 
 def path_text(access):
-    """總表「下橋路徑(ABCD)」：等級＋下橋方式（或需用設備）＋水深裝備＋備註，各一行。"""
+    """總表「下橋路徑(ABCD)」：等級＋下橋方式（或需用設備）＋水深裝備＋備註，各一行；未知則填入委外無法得知說明。"""
     if access.empty:
         return ''
+    if access.level == UNKNOWN_LEVEL:
+        lines = [UNKNOWN_TEXT]
+        if access.note.strip():
+            lines.append(access.note.strip())
+        return '\n'.join(lines)
     lines = [access.level]
     if access.level in ('C', 'D'):
         where = '、'.join(p for p in POSITIONS if p in access.positions)
@@ -59,7 +67,7 @@ def path_text(access):
 
 
 def aux_text(access):
-    """總表「輔助設備(A/B)」：A、B 級寫「等級 換行 設備」；C、D 級空白。"""
+    """總表「輔助設備(A/B)」：A、B 級寫「等級 換行 設備」；C、D 級與未知空白。"""
     if access.level not in EQUIPMENT or not access.equipment:
         return ''
     return access.level + '\n' + '、'.join(e for e in EQUIPMENT[access.level] if e in access.equipment)
@@ -73,7 +81,11 @@ def parse(path, aux=''):
         return Access()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     level = ''
-    if lines and re.fullmatch(r'[ABCD]', lines[0].upper()):
+    if lines and (lines[0] == UNKNOWN_LEVEL or UNKNOWN_TEXT in lines[0] or '無法得到下橋方式' in lines[0]):
+        level = UNKNOWN_LEVEL
+        if lines[0] in (UNKNOWN_LEVEL, UNKNOWN_TEXT) or '無法得到下橋方式' in lines[0]:
+            lines.pop(0)
+    elif lines and re.fullmatch(r'[ABCD]', lines[0].upper()):
         level = lines.pop(0).upper()
     elif re.match(r'^[ABCD](?![A-Za-z0-9])', text.upper()):
         level = text[0].upper()
@@ -82,6 +94,9 @@ def parse(path, aux=''):
     if not level and aux_lines and re.fullmatch(r'[AB]', aux_lines[0].upper()):
         level = aux_lines[0].upper()
     access = Access(level)
+    if level == UNKNOWN_LEVEL:
+        access.note = '\n'.join(line for line in lines if line != UNKNOWN_TEXT)
+        return access
     whole = '\n'.join(lines + aux_lines)
     access.positions = [p for p in POSITIONS if p in whole]
     for candidates in METHODS.values():
@@ -95,8 +110,8 @@ def parse(path, aux=''):
 
 
 def composed(line):
-    """程式組出的行（下橋方式、水深、需用設備）：讀回時不放進備註。"""
-    return bool(re.search(r'下橋$|^水深需要|^需用.*檢測$', line))
+    """程式組出的行（下橋方式、水深、需用設備、委外未知）：讀回時不放進備註。"""
+    return line.strip() == UNKNOWN_TEXT or bool(re.search(r'下橋$|^水深需要|^需用.*檢測$', line))
 
 
 def merge_manual_edits(prev_text: str, prev_auto: str, new_auto: str) -> str:
