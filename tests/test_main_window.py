@@ -1788,13 +1788,32 @@ class MainWindowTests(unittest.TestCase):
             dialog.deleteLater()
             self.close(window)
 
+    def test_logout_site(self):
+        """其他功能 → ⚙ 設定 → 登出 BMS2 網站：確認後開網站登出頁；作業中不登出；監看排程一併暫停。"""
+        opened = []
+        original = screen.QMessageBox.question
+        self.addCleanup(lambda: setattr(screen.QMessageBox, 'question', original))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.view.open = lambda url: opened.append(url)
+            screen.QMessageBox.question = staticmethod(lambda *a, **k: screen.QMessageBox.StandardButton.No)
+            self.assertFalse(window.logout_site())                       # 取消：不登出
+            self.assertEqual(opened, [])
+            screen.QMessageBox.question = staticmethod(lambda *a, **k: screen.QMessageBox.StandardButton.Yes)
+            window.watch_queue.add_items([{'name': '測試橋', 'inventory_id': '1'}])
+            window.watch_queue.enabled = True
+            self.assertTrue(window.logout_site())
+            self.assertTrue(opened[-1].endswith('/bms3/public/public/logout/'))
+            self.assertFalse(window.watch_queue.enabled)                 # 監看排程暫停
+            self.close(window)
+
     def test_steps_and_other_functions_menu(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
                                                          'prior_doc_flat', 'prior_doc_span',
-                                                         'open', 'open_completed', 'temp', 'chiefs', 'login',
+                                                         'open', 'open_completed', 'temp', 'chiefs', 'login', 'logout',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',
                                                          'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})

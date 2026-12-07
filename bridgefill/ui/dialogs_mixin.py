@@ -275,6 +275,29 @@ class DialogsMixin:
         dlg.resize(740, 560)
         dlg.exec()
 
+    def logout_site(self):
+        """其他功能 → ⚙ 設定 → 登出 BMS2 網站：開啟網站的登出頁（與網站頁首「登出」相同），不刪除任何本機資料。
+        掃描、送出等作業進行中不登出；監看排程會先暫停（網站登出後無法輪詢）。"""
+        from ..site.session import LOGOUT_URL
+        if self.busy:
+            QMessageBox.information(self, '登出 BMS2 網站', '目前有作業進行中（掃描、送出或寫入），請等完成或按停止後再登出。')
+            return False
+        watch = getattr(self, 'watch_queue', None)
+        watching = bool(watch is not None and watch.enabled and watch.pending_items())
+        text = '確定登出 BMS2 網站？\n\n登出後左側網站回到登入頁，掃描與回填網站前需重新登入；本機資料（掃描檔、核對進度）不受影響。'
+        if watching:
+            text += '\n\n⚠ 監看排程會一併暫停（剩餘橋梁保留在佇列，重新登入後可在「總表／排程掃描」重新啟用）。'
+        if QMessageBox.question(self, '登出 BMS2 網站', text) != QMessageBox.StandardButton.Yes:
+            return False
+        if watching:
+            watch.enabled = False
+            if hasattr(self, 'update_schedule_label'):
+                self.update_schedule_label()
+        self.show_site(True)
+        self.view.open(LOGOUT_URL)
+        self.log('已登出 BMS2 網站（左側網站回到登入頁）' + ('；監看排程已暫停' if watching else ''))
+        return True
+
     def login_dialog(self):
         """其他功能 → 記住帳號密碼：可存多組（以標籤區分，例：雲林、嘉義），存在 Windows 認證管理員；
         登入頁開啟時自動填入「預設」那組，其他組從「其他功能 → 登入頁填入帳號」選擇。驗證與登入仍由使用者操作。"""

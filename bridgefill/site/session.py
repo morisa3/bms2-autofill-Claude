@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 BASE_URL = 'https://bms2.iot.gov.tw/bms3/'
 LOGIN_URL = BASE_URL + 'public/public/login/'
+LOGOUT_URL = BASE_URL + 'public/public/logout/'      # 網站頁首「登出」連結
 
 # 在頁面中執行，只回傳結構資訊；不讀任何輸入欄位的值。
 PROBE_JS = r"""
