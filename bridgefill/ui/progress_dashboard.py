@@ -40,9 +40,9 @@ class ThermometerBarWidget(QWidget):
         self._pct = max(0.0, min(100.0, float(pct or 0.0)))
         self._hero = hero
         self._show_pct = show_pct
-        self._block_size = 15 if hero else 10
+        self._block_size = 15 if hero else 9
         self._gap = 3 if hero else 2
-        self._text_w = (50 if hero else 38) if show_pct else 0
+        self._text_w = (50 if hero else 36) if show_pct else 0
         total_w = 10 * self._block_size + 9 * self._gap + (5 if show_pct else 0) + self._text_w + 4
         total_h = 24 if hero else 20
         self.setMinimumSize(total_w, total_h)
@@ -155,6 +155,9 @@ class ProgressDashboardWidget(QWidget):
         self.owner = owner
         self._last_metrics: DashboardMetrics | None = None
         self._last_source_label: str = ''
+        self._last_updated_at: str = ''
+        self._stats_mode: str = 'overall'       # 'overall' | 'monthly'
+        self._selected_month: str = ''          # 'YYYY-MM'
         self._build_ui()
         self.apply_theme()
 
@@ -367,6 +370,38 @@ class ProgressDashboardWidget(QWidget):
         self.list_batch_frame.hide()
         root.addWidget(self.list_batch_frame)
 
+        # ── 2.5 統計範圍切換條（總體統計 ⇄ 月份統計＋鄉鎮單月明細） ──
+        self.scope_bar = QFrame()
+        self.scope_bar.setObjectName('BasicBar')
+        sc_lay = QHBoxLayout(self.scope_bar)
+        sc_lay.setContentsMargins(12, 7, 12, 7)
+        sc_lay.setSpacing(12)
+        self._scope_prefix = QLabel('📅 統計範圍：')
+        self.scope_overall_rb = QRadioButton('總體統計（全案累計）')
+        self.scope_monthly_rb = QRadioButton('月份統計（單月＋各鄉鎮完成數）')
+        self.scope_group = QButtonGroup(page)
+        self.scope_group.addButton(self.scope_overall_rb)
+        self.scope_group.addButton(self.scope_monthly_rb)
+        self.scope_overall_rb.setChecked(True)
+
+        self.month_combo = QComboBox()
+        self.month_combo.setMinimumWidth(195)
+        self.month_combo.setEnabled(False)
+        self.month_combo.setToolTip('選擇要檢視的檢測月份（自動依各鄉鎮統計該月外業檢測與系統填寫完成數量）')
+        self.month_combo.addItem('尚無月份資料', '')
+
+        self.scope_hint_lbl = QLabel('目前檢視：全案總體統計')
+        sc_lay.addWidget(self._scope_prefix)
+        sc_lay.addWidget(self.scope_overall_rb)
+        sc_lay.addWidget(self.scope_monthly_rb)
+        sc_lay.addWidget(self.month_combo)
+        sc_lay.addStretch()
+        sc_lay.addWidget(self.scope_hint_lbl)
+        root.addWidget(self.scope_bar)
+
+        self.scope_overall_rb.toggled.connect(self._on_scope_toggled)
+        self.month_combo.activated.connect(self._on_month_selected)
+
         # ── 3. 四張主管級 KPI 溫度計卡片 ──
         kpi_grid = QGridLayout()
         kpi_grid.setHorizontalSpacing(10)
@@ -385,23 +420,24 @@ class ProgressDashboardWidget(QWidget):
         c3, self.kpi_gap_title, self.kpi_gap_big, self.kpi_gap_sub, self.kpi_gap_foot, _ = self._make_kpi_card(
             '檢測與填寫落差（已檢未填）', with_thermo=False
         )
-        # Card 4: 預估檢測完成時間
-        c4, self.kpi_eta_title, self.kpi_eta_big, self.kpi_eta_sub, self.kpi_eta_foot, _ = self._make_kpi_card(
-            '預估檢測完成時間（週橋孔推估）', with_thermo=False
-        )
+        # Card 4: 預估檢測完成時間（拆分工作日版 vs 日曆天版）
+        c4 = self._make_eta_card()
         for idx, card in enumerate((c1, c2, c3, c4)):
             self._kpi_cards.append(card)
             kpi_grid.addWidget(card, 0, idx)
-            kpi_grid.setColumnStretch(idx, 1)
+        kpi_grid.setColumnStretch(0, 10)
+        kpi_grid.setColumnStretch(1, 10)
+        kpi_grid.setColumnStretch(2, 9)
+        kpi_grid.setColumnStretch(3, 14)
         root.addLayout(kpi_grid)
 
-        # ── 4. 主分析雙欄（左：各鄉鎮市雙軌溫度計表 60%｜右：週橋孔進度＋完工預估 40%） ──
+        # ── 4. 主分析雙欄（左：各鄉鎮市雙軌溫度計表 63%｜右：週／月橋孔進度＋完工預估 37%） ──
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
 
         # 左欄：各鄉鎮市進度表
-        town_box = QGroupBox('各鄉鎮市工作進度溫度計（外業檢測 vs 系統填寫）')
-        tb_lay = QVBoxLayout(town_box)
+        self.town_box = QGroupBox('各鄉鎮市工作進度溫度計（外業檢測 vs 系統填寫）')
+        tb_lay = QVBoxLayout(self.town_box)
         tb_lay.setContentsMargins(10, 10, 10, 10)
         tb_lay.setSpacing(6)
 
@@ -424,10 +460,10 @@ class ProgressDashboardWidget(QWidget):
         th.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         th.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
         th.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
-        self.town_table.setColumnWidth(1, 168)
-        self.town_table.setColumnWidth(3, 168)
-        self.town_table.setColumnWidth(5, 52)
-        self.town_table.setColumnWidth(6, 44)
+        self.town_table.setColumnWidth(1, 158)
+        self.town_table.setColumnWidth(3, 158)
+        self.town_table.setColumnWidth(5, 50)
+        self.town_table.setColumnWidth(6, 42)
         self.town_table.setMinimumHeight(210)
         self.town_table.setMaximumHeight(420)
         tb_lay.addWidget(self.town_table)
@@ -437,25 +473,28 @@ class ProgressDashboardWidget(QWidget):
         self.town_empty_lbl.setWordWrap(True)
         tb_lay.addWidget(self.town_empty_lbl)
         self.town_table.hide()
-        split.addWidget(town_box)
+        split.addWidget(self.town_box)
 
-        # 右欄：週橋梁檢測進度（橋孔）＋ 完工時間預估
-        week_box = QGroupBox('週橋梁檢測進度（橋孔統計）與完工預估')
-        wb_lay = QVBoxLayout(week_box)
+        # 右欄：週／月橋梁檢測進度（橋孔）＋ 完工時間預估
+        self.week_box = QGroupBox('週橋梁檢測進度（橋孔統計）與完工預估')
+        wb_lay = QVBoxLayout(self.week_box)
         wb_lay.setContentsMargins(10, 10, 10, 10)
         wb_lay.setSpacing(6)
 
         self.forecast_banner = QLabel('尚未取得網站檢測日期（請先按「🔍 掃描網站檢測日期並更新總表」）')
         self.forecast_banner.setWordWrap(True)
+        self.forecast_banner.setTextFormat(Qt.TextFormat.RichText)
         wb_lay.addWidget(self.forecast_banner)
 
         self.week_table = QTableWidget(0, 5)
         self.week_table.setHorizontalHeaderLabels(['週次（區間）', '本週橋孔產能', '座數', '累計孔', '累計%'])
         self.week_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.week_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.week_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.week_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.week_table.setAlternatingRowColors(True)
         self.week_table.verticalHeader().setVisible(False)
         self.week_table.verticalHeader().setDefaultSectionSize(28)
+        self.week_table.cellClicked.connect(self._on_week_table_clicked)
         wh = self.week_table.horizontalHeader()
         wh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         wh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -475,7 +514,7 @@ class ProgressDashboardWidget(QWidget):
         self.week_empty_lbl.setWordWrap(True)
         wb_lay.addWidget(self.week_empty_lbl)
         self.week_table.hide()
-        split.addWidget(week_box)
+        split.addWidget(self.week_box)
 
         split.setStretchFactor(0, 63)
         split.setStretchFactor(1, 37)
@@ -521,8 +560,7 @@ class ProgressDashboardWidget(QWidget):
 
         def _toggle_backlog(on):
             self.backlog_panel.setVisible(on)
-            cnt = len(self._last_metrics.backlog_list) if self._last_metrics else 0
-            self.backlog_toggle.setText(('▾ ' if on else '▸ ') + f'已檢測未填寫待辦積壓清單（{cnt} 座）')
+            self._refresh_backlog_toggle_text()
         self.backlog_toggle.toggled.connect(_toggle_backlog)
 
         # ── 6. 詳細規則與顏色說明（結構化分區排版） ──
@@ -624,12 +662,85 @@ class ProgressDashboardWidget(QWidget):
         lay.addStretch()
         return card, t_lbl, big_lbl, sub_lbl, foot_lbl, thermo
 
+    def _make_eta_card(self) -> QFrame:
+        """Card 4：預估檢測完成時間（清晰拆分為「工作日版（扣例假與國定假）」與「日曆天版（每日）」雙欄卡片）。"""
+        card = QFrame()
+        card.setObjectName('BasicBar')
+        card.setMinimumWidth(0)
+        card.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 9, 12, 9)
+        lay.setSpacing(5)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(6)
+        self.kpi_eta_title = QLabel('預估檢測完成時間')
+        self.kpi_eta_remain_badge = QLabel('待計算')
+        self.kpi_eta_remain_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        head.addWidget(self.kpi_eta_title, 1)
+        head.addWidget(self.kpi_eta_remain_badge, 0)
+        lay.addLayout(head)
+
+        # 子卡 1：工作日版（扣除週六、週日與台灣國定假日）
+        self.eta_work_box = QFrame(card)
+        w_lay = QVBoxLayout(self.eta_work_box)
+        w_lay.setContentsMargins(8, 5, 8, 5)
+        w_lay.setSpacing(2)
+        w_top = QHBoxLayout()
+        w_top.setContentsMargins(0, 0, 0, 0)
+        w_top.setSpacing(6)
+        self.eta_work_tag = QLabel('工作日版（扣例假與國定假）')
+        self.kpi_eta_work_date = QLabel('—')
+        self.kpi_eta_work_date.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        w_top.addWidget(self.eta_work_tag, 1)
+        w_top.addWidget(self.kpi_eta_work_date, 0)
+        self.kpi_eta_work_meta = QLabel('尚無檢測速率資料')
+        self.kpi_eta_work_meta.setWordWrap(True)
+        w_lay.addLayout(w_top)
+        w_lay.addWidget(self.kpi_eta_work_meta)
+        lay.addWidget(self.eta_work_box)
+
+        # 子卡 2：日曆天版（每日連續計算）
+        self.eta_cal_box = QFrame(card)
+        c_lay = QVBoxLayout(self.eta_cal_box)
+        c_lay.setContentsMargins(8, 5, 8, 5)
+        c_lay.setSpacing(2)
+        c_top = QHBoxLayout()
+        c_top.setContentsMargins(0, 0, 0, 0)
+        c_top.setSpacing(6)
+        self.eta_cal_tag = QLabel('日曆天版（每日工作不休假）')
+        self.kpi_eta_cal_date = QLabel('—')
+        self.kpi_eta_cal_date.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        c_top.addWidget(self.eta_cal_tag, 1)
+        c_top.addWidget(self.kpi_eta_cal_date, 0)
+        self.kpi_eta_cal_meta = QLabel('尚無週橋孔統計')
+        self.kpi_eta_cal_meta.setWordWrap(True)
+        c_lay.addLayout(c_top)
+        c_lay.addWidget(self.kpi_eta_cal_meta)
+        lay.addWidget(self.eta_cal_box)
+
+        self.kpi_eta_foot = QLabel('')
+        self.kpi_eta_foot.setWordWrap(True)
+        lay.addWidget(self.kpi_eta_foot)
+        lay.addStretch()
+
+        # 相容舊屬性名稱（指向工作日版主日期與說明）
+        self.kpi_eta_big = self.kpi_eta_work_date
+        self.kpi_eta_sub = self.kpi_eta_work_meta
+        return card
+
     def apply_theme(self):
         t = theme.tokens()
         dark = theme.is_dark()
         self.list_label.setStyleSheet(f'font-weight:bold; color:{t["accent"] if dark else "#0f2c4c"};')
         self.list_status.setStyleSheet(f'color:{t["text_muted"]}; font-size:9pt;')
         self._target_prefix.setStyleSheet(f'color:{t["header_fg"]};')
+        self._scope_prefix.setStyleSheet(f'font-weight:bold; color:{t["header_fg"]}; font-size:9pt;')
+        self.scope_hint_lbl.setStyleSheet(
+            f'background:{t["surface_subtle"]}; color:{t["header_fg"]}; '
+            f'border:1px solid {t["border"]}; border-radius:10px; padding:2px 9px; font-size:8.4pt;'
+        )
         self.scan_meta_badge.setStyleSheet(
             f'background:{t["surface_subtle"]}; color:{t["header_fg"]}; '
             f'border:1px solid {t["border"]}; border-radius:10px; padding:2px 9px; font-size:8.4pt;'
@@ -644,19 +755,48 @@ class ProgressDashboardWidget(QWidget):
 
         for title_lbl in (self.kpi_insp_title, self.kpi_fill_title, self.kpi_gap_title, self.kpi_eta_title):
             title_lbl.setStyleSheet(f'font-weight:bold; color:{t["header_fg"]}; font-size:9pt;')
-        for sub_lbl in (self.kpi_insp_sub, self.kpi_fill_sub, self.kpi_gap_sub, self.kpi_eta_sub):
+        for sub_lbl in (self.kpi_insp_sub, self.kpi_fill_sub, self.kpi_gap_sub):
             sub_lbl.setStyleSheet(f'color:{t["text"]}; font-size:8.8pt;')
         for foot_lbl in (self.kpi_insp_foot, self.kpi_fill_foot, self.kpi_gap_foot, self.kpi_eta_foot):
-            foot_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.2pt;')
+            foot_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.1pt;')
 
         self.kpi_insp_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{"#38bdf8" if dark else "#0284c7"};')
         self.kpi_fill_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{"#4ade80" if dark else "#15803d"};')
         self.kpi_gap_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{"#fb923c" if dark else "#c2410c"};')
-        self.kpi_eta_big.setStyleSheet(f'font-weight:bold; font-size:15pt; color:{"#c084fc" if dark else "#6d28d9"};')
+
+        # Card 4：工作日版 vs 日曆天版子卡樣式
+        self.kpi_eta_remain_badge.setStyleSheet(
+            f'background:{"#312e81" if dark else "#eef2ff"}; color:{"#c7d2fe" if dark else "#4338ca"}; '
+            f'border:1px solid {"#4f46e5" if dark else "#c7d2fe"}; border-radius:9px; '
+            f'padding:1px 7px; font-size:8pt; font-weight:bold;'
+        )
+        self.eta_work_box.setStyleSheet(
+            f'QFrame{{background:{"#1e1b4b" if dark else "#f5f3ff"}; '
+            f'border:1px solid {"#6d28d9" if dark else "#ddd6fe"}; border-radius:6px;}}'
+        )
+        self.eta_work_tag.setStyleSheet(
+            f'font-weight:bold; font-size:8.2pt; color:{"#ddd6fe" if dark else "#5b21b6"}; border:none;'
+        )
+        self.kpi_eta_work_date.setStyleSheet(
+            f'font-weight:bold; font-size:12pt; color:{"#c084fc" if dark else "#6d28d9"}; border:none;'
+        )
+        self.kpi_eta_work_meta.setStyleSheet(f'color:{t["text"]}; font-size:8.1pt; border:none;')
+
+        self.eta_cal_box.setStyleSheet(
+            f'QFrame{{background:{"#0c2a3e" if dark else "#f0f9ff"}; '
+            f'border:1px solid {"#0284c7" if dark else "#bae6fd"}; border-radius:6px;}}'
+        )
+        self.eta_cal_tag.setStyleSheet(
+            f'font-weight:bold; font-size:8.2pt; color:{"#bae6fd" if dark else "#0369a1"}; border:none;'
+        )
+        self.kpi_eta_cal_date.setStyleSheet(
+            f'font-weight:bold; font-size:12pt; color:{"#38bdf8" if dark else "#0284c7"}; border:none;'
+        )
+        self.kpi_eta_cal_meta.setStyleSheet(f'color:{t["text"]}; font-size:8.1pt; border:none;')
 
         self.forecast_banner.setStyleSheet(
             f'background:{"#1e293b" if dark else "#f0f9ff"}; color:{t["text"]}; '
-            f'border:1px solid {"#334155" if dark else "#bae6fd"}; border-radius:6px; padding:7px 10px; font-size:8.9pt;'
+            f'border:1px solid {"#334155" if dark else "#bae6fd"}; border-radius:6px; padding:7px 10px; font-size:8.7pt;'
         )
         self.town_empty_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.8pt; padding:12px;')
         self.week_empty_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.8pt; padding:12px;')
@@ -669,7 +809,132 @@ class ProgressDashboardWidget(QWidget):
             self._style_feedback_bar(self._feedback_kind)
 
         if self._last_metrics is not None:
-            self.render_metrics(self._last_metrics, source_label=self._last_source_label)
+            self.render_metrics(
+                self._last_metrics,
+                source_label=self._last_source_label,
+                updated_at=self._last_updated_at,
+            )
+
+    @staticmethod
+    def _format_month_label(ym: str) -> str:
+        s = str(ym or '').strip()
+        if len(s) == 7 and s[4] == '-' and s[:4].isdigit() and s[5:7].isdigit():
+            return f'{s[:4]}年{int(s[5:7]):02d}月'
+        return s or '未選擇月份'
+
+    def current_stats_scope(self) -> tuple[str, str]:
+        """回傳目前統計模式 ('overall' | 'monthly', 'YYYY-MM')。"""
+        return self._stats_mode, self._selected_month
+
+    def set_stats_scope(self, mode: str, month: str = ''):
+        """切換統計範圍（'overall' 總體統計 / 'monthly' 月份統計），並即時重新繪製。"""
+        want_monthly = (mode == 'monthly')
+        if want_monthly and self._last_metrics and self._last_metrics.available_months:
+            self._stats_mode = 'monthly'
+            if month and month in self._last_metrics.by_month:
+                self._selected_month = month
+            elif self._selected_month not in self._last_metrics.by_month:
+                self._selected_month = self._last_metrics.available_months[0]
+        elif want_monthly and not self._last_metrics:
+            self._stats_mode = 'monthly'
+            if month:
+                self._selected_month = month
+        else:
+            self._stats_mode = 'overall'
+
+        self.scope_overall_rb.blockSignals(True)
+        self.scope_monthly_rb.blockSignals(True)
+        self.scope_overall_rb.setChecked(self._stats_mode == 'overall')
+        self.scope_monthly_rb.setChecked(self._stats_mode == 'monthly')
+        self.scope_overall_rb.blockSignals(False)
+        self.scope_monthly_rb.blockSignals(False)
+
+        has_months = bool(self._last_metrics and self._last_metrics.available_months)
+        self.month_combo.setEnabled(self._stats_mode == 'monthly' and has_months)
+        if self._selected_month:
+            idx = self.month_combo.findData(self._selected_month)
+            if idx >= 0:
+                self.month_combo.blockSignals(True)
+                self.month_combo.setCurrentIndex(idx)
+                self.month_combo.blockSignals(False)
+
+        if self._last_metrics is not None:
+            self.render_metrics(
+                self._last_metrics,
+                source_label=self._last_source_label,
+                updated_at=self._last_updated_at,
+            )
+
+    def _on_scope_toggled(self, overall_checked: bool):
+        if overall_checked:
+            self.set_stats_scope('overall')
+        else:
+            ym = str(self.month_combo.currentData() or self._selected_month or '')
+            self.set_stats_scope('monthly', ym)
+
+    def _on_month_selected(self, _index: int):
+        ym = str(self.month_combo.currentData() or '')
+        if ym:
+            self.set_stats_scope('monthly', ym)
+
+    def _on_week_table_clicked(self, row: int, _col: int):
+        if self._stats_mode != 'monthly':
+            return
+        it = self.week_table.item(row, 0)
+        if it is None:
+            return
+        ym = str(it.data(Qt.ItemDataRole.UserRole) or '')
+        if ym and ym != self._selected_month:
+            self.set_stats_scope('monthly', ym)
+
+    def _populate_month_combo(self, metrics: DashboardMetrics | None):
+        months = list(metrics.available_months) if (metrics and metrics.available_months) else []
+        self.month_combo.blockSignals(True)
+        self.month_combo.clear()
+        if not months:
+            self.month_combo.addItem('尚無月份資料', '')
+            self.month_combo.setEnabled(False)
+            self._selected_month = ''
+            if self._stats_mode == 'monthly':
+                self._stats_mode = 'overall'
+                self.scope_overall_rb.blockSignals(True)
+                self.scope_monthly_rb.blockSignals(True)
+                self.scope_overall_rb.setChecked(True)
+                self.scope_overall_rb.blockSignals(False)
+                self.scope_monthly_rb.blockSignals(False)
+            self.scope_monthly_rb.setEnabled(False)
+        else:
+            self.scope_monthly_rb.setEnabled(True)
+            for ym in months:
+                entry = metrics.by_month.get(ym, {})
+                lbl = (
+                    f"{self._format_month_label(ym)}（外業 {entry.get('inspected', 0)} 座 / "
+                    f"{entry.get('inspected_spans', 0)} 孔）"
+                )
+                self.month_combo.addItem(lbl, ym)
+            if self._selected_month not in months:
+                self._selected_month = months[0]
+            idx = self.month_combo.findData(self._selected_month)
+            if idx >= 0:
+                self.month_combo.setCurrentIndex(idx)
+            self.month_combo.setEnabled(self._stats_mode == 'monthly')
+        self.month_combo.blockSignals(False)
+
+    def _current_backlog_info(self) -> tuple[list[dict], str]:
+        if self._last_metrics is None:
+            return [], ''
+        if self._stats_mode == 'monthly' and self._selected_month in self._last_metrics.by_month:
+            entry = self._last_metrics.by_month[self._selected_month]
+            return list(entry.get('backlog_list') or []), self._format_month_label(self._selected_month)
+        return list(self._last_metrics.backlog_list or []), ''
+
+    def _refresh_backlog_toggle_text(self):
+        blist, scope_lbl = self._current_backlog_info()
+        prefix = '▾ ' if self.backlog_toggle.isChecked() else '▸ '
+        if scope_lbl:
+            self.backlog_toggle.setText(f'{prefix}已檢測未填寫待辦積壓清單（{scope_lbl}：{len(blist)} 座）')
+        else:
+            self.backlog_toggle.setText(f'{prefix}已檢測未填寫待辦積壓清單（{len(blist)} 座）')
 
     def _style_feedback_bar(self, kind: str):
         dark = theme.is_dark()
@@ -711,27 +976,159 @@ class ProgressDashboardWidget(QWidget):
             if sb is not None:
                 sb.setValue(sb.maximum())
 
+    def _render_eta_card(self, metrics: DashboardMetrics, *, monthly_label: str = ''):
+        """更新 Card 4（以同一實際出勤均速拆分「工作日版（扣例假與國定假）」與「日曆天版（每日工作不休假）」兩張乾淨子卡）。"""
+        fc = metrics.forecast or {}
+        work_date = str(fc.get('estimated_finish_date_workday') or '')
+        cal_date = str(fc.get('estimated_finish_date') or '')
+        est_workdays = fc.get('estimated_workdays')
+        work_span = fc.get('workday_calendar_days')
+        est_days = fc.get('estimated_days')
+        est_wks = fc.get('estimated_weeks')
+        hol_skipped = int(fc.get('workday_holidays_skipped') or 0)
+        r_work = float(fc.get('recent_workday_rate') or 0.0)
+        o_work = float(fc.get('overall_workday_rate') or 0.0)
+        o_wk = float(fc.get('overall_spans_per_week') or 0.0)
+        lw = int(fc.get('latest_week_spans') or 0)
+        act_w = int(fc.get('active_weeks') or 0)
+        work_d = int(fc.get('work_days') or 0)
+        daily_rate = r_work or o_work
+
+        self.kpi_eta_title.setText('全案預估完成時間' if monthly_label else '預估檢測完成時間')
+        if metrics.remaining_spans <= 0 and metrics.active_total > 0:
+            self.kpi_eta_remain_badge.setText('已全數完成')
+            self.kpi_eta_work_date.setText('已完工')
+            self.kpi_eta_work_meta.setText('全案外業檢測橋孔已 100% 完成')
+            self.kpi_eta_cal_date.setText('已完工')
+            self.kpi_eta_cal_meta.setText(f'全期累計 {act_w} 有效週・{work_d} 出勤天')
+            self.kpi_eta_foot.setText('恭喜！所有需檢橋梁皆已完成外業檢測')
+            return
+
+        self.kpi_eta_remain_badge.setText(f'剩 {metrics.remaining_spans} 孔 / {metrics.remaining_bridges} 座')
+        if cal_date or work_date:
+            self.kpi_eta_work_date.setText(work_date or '—')
+            if work_date and est_workdays is not None:
+                span_txt = f'跨 {work_span} 天' if work_span is not None else ''
+                hol_txt = f'含扣國定假 {hol_skipped} 天' if hol_skipped > 0 else '期間無平日國定假'
+                detail = '・'.join(p for p in (span_txt, hol_txt) if p)
+                self.kpi_eta_work_meta.setText(f'需 {est_workdays} 工作日（{detail}）')
+            else:
+                self.kpi_eta_work_meta.setText('尚無工作天速率資料')
+
+            self.kpi_eta_cal_date.setText(cal_date or '—')
+            if cal_date and est_days is not None:
+                wk_txt = f' / {est_wks:.1f} 週' if est_wks is not None else ''
+                self.kpi_eta_cal_meta.setText(f'需 {est_days} 天{wk_txt}（{daily_rate:.1f} 孔/出勤日・最新週 {lw} 孔）')
+            else:
+                self.kpi_eta_cal_meta.setText('尚無出勤速率資料')
+
+            self.kpi_eta_foot.setText(
+                f'近 4 有效週均速 {daily_rate:.1f} 孔/出勤日｜全期 {act_w} 週 {work_d} 出勤天（週均 {o_wk:.1f} 孔/週）'
+            )
+        else:
+            self.kpi_eta_work_date.setText('待掃描')
+            self.kpi_eta_work_meta.setText('扣週六日與台灣國定假日推估')
+            self.kpi_eta_cal_date.setText('待掃描')
+            self.kpi_eta_cal_meta.setText('每日連續推估（按「掃描網站檢測日期」產生）')
+            self.kpi_eta_foot.setText('尚無有效週檢測紀錄')
+
+    def _build_overall_forecast_html(self, metrics: DashboardMetrics) -> str:
+        fc = metrics.forecast or {}
+        if metrics.remaining_spans <= 0 and metrics.active_total > 0:
+            return '<b>🎉 全案外業檢測橋孔已全部完成！</b>'
+        work_date = str(fc.get('estimated_finish_date_workday') or '')
+        cal_date = str(fc.get('estimated_finish_date') or '')
+        if not cal_date and not work_date:
+            return str(fc.get('status_text') or '尚未取得網站檢測日期（請先按「🔍 掃描網站檢測日期並更新總表」）')
+
+        hol_skipped = int(fc.get('workday_holidays_skipped') or 0)
+        hol_note = f'，含扣國定假日 {hol_skipped} 天' if hol_skipped > 0 else ''
+        est_wd = fc.get('estimated_workdays')
+        work_span = fc.get('workday_calendar_days')
+        est_d = fc.get('estimated_days')
+        est_w = fc.get('estimated_weeks')
+        r_work = float(fc.get('recent_workday_rate') or 0.0)
+        o_work = float(fc.get('overall_workday_rate') or 0.0)
+        daily_rate = r_work or o_work
+        act_w = int(fc.get('active_weeks') or 0)
+        work_d = int(fc.get('work_days') or 0)
+
+        span_part = f'、跨 {work_span} 天' if work_span is not None else ''
+        line1 = (
+            f'<div><b>🗓 工作日版</b>（週休二日＋扣國定假）：<b>{work_date or "—"}</b>'
+            f'（需 {est_wd} 工作日{span_part}{hol_note}｜均速 {daily_rate:.1f} 孔／出勤日）</div>'
+        )
+        line2 = (
+            f'<div style="margin-top:3px;"><b>📆 日曆天版</b>（每日工作不休假）：<b>{cal_date or "—"}</b>'
+            f'（需 {est_d} 天 / {est_w:.1f} 週｜同以 {daily_rate:.1f} 孔／日計算｜全期 {act_w} 有效週 {work_d} 出勤天）</div>'
+        )
+        return line1 + line2
+
+    def _render_backlog_section(self, blist: list[dict], *, scope_label: str = ''):
+        dark = theme.is_dark()
+        self._refresh_backlog_toggle_text()
+        if blist:
+            scope_prefix = f'{scope_label}共有' if scope_label else '以下'
+            self.backlog_summary_lbl.setText(
+                f'{scope_prefix} {len(blist)} 座橋梁已於 BMS2 查到檢測紀錄，但總表尚未完成系統填寫（依等待天數由久到近排序，建議優先分派填報）：'
+            )
+            self.backlog_table.setRowCount(len(blist))
+            self.backlog_table.show()
+            for r_i, item in enumerate(blist):
+                for c_i, txt in (
+                    (0, str(item.get('sheet') or '')),
+                    (1, str(item.get('name') or '')),
+                    (2, str(item.get('inventory_id') or '—')),
+                    (3, f"{item.get('spans', 0)} 孔"),
+                    (4, str(item.get('inspect_date') or '')),
+                    (5, f"{item.get('days_waiting', 0)} 天"),
+                ):
+                    it = QTableWidgetItem(txt)
+                    if c_i in (2, 3, 4, 5):
+                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if c_i == 5 and int(item.get('days_waiting', 0)) >= 7:
+                        f = QFont()
+                        f.setBold(True)
+                        it.setFont(f)
+                        it.setForeground(QColor('#f87171' if dark else '#dc2626'))
+                    self.backlog_table.setItem(r_i, c_i, it)
+        else:
+            if scope_label:
+                self.backlog_summary_lbl.setText(f'{scope_label}沒有已檢測但未填寫的積壓橋梁。')
+            else:
+                self.backlog_summary_lbl.setText('目前沒有已檢測但未填寫的積壓橋梁。')
+            self.backlog_table.setRowCount(0)
+            self.backlog_table.hide()
+
     def render_metrics(self, metrics: DashboardMetrics | None, *, source_label: str = '', updated_at: str = ''):
-        """將 DashboardMetrics 完整渲染至四張 KPI 卡、各鄉鎮雙軌溫度計表、週橋孔表與積壓清單。"""
+        """將 DashboardMetrics 完整渲染至四張 KPI 卡、各鄉鎮雙軌溫度計表、週／月橋孔表與積壓清單。"""
         self._last_metrics = metrics
         self._last_source_label = source_label
-        t = theme.tokens()
-        dark = theme.is_dark()
+        self._last_updated_at = updated_at
+        self._populate_month_combo(metrics)
 
         if metrics is None or metrics.total <= 0:
+            self.scope_hint_lbl.setText('目前檢視：尚未載入統計資料')
+            self.kpi_insp_title.setText('外業檢測完成（網站上傳）')
             self.kpi_insp_big.setText('—')
             self.kpi_insp_thermo.set_pct(0.0)
             self.kpi_insp_sub.setText('尚未計算（按「檢測進度計算」或「掃描網站檢測日期」）')
             self.kpi_insp_foot.setText('')
+            self.kpi_fill_title.setText('系統填寫完成（總表登錄）')
             self.kpi_fill_big.setText('—')
             self.kpi_fill_thermo.set_pct(0.0)
             self.kpi_fill_sub.setText('尚未計算')
             self.kpi_fill_foot.setText('')
+            self.kpi_gap_title.setText('檢測與填寫落差（已檢未填）')
             self.kpi_gap_big.setText('—')
             self.kpi_gap_sub.setText('已外業檢測上傳但尚未完成系統填寫')
             self.kpi_gap_foot.setText('')
-            self.kpi_eta_big.setText('—')
-            self.kpi_eta_sub.setText('尚無週橋孔統計')
+            self.kpi_eta_title.setText('預估檢測完成時間')
+            self.kpi_eta_remain_badge.setText('待計算')
+            self.kpi_eta_work_date.setText('—')
+            self.kpi_eta_work_meta.setText('尚無檢測速率資料')
+            self.kpi_eta_cal_date.setText('—')
+            self.kpi_eta_cal_meta.setText('尚無週橋孔統計')
             self.kpi_eta_foot.setText('')
             self.scan_meta_badge.setText('尚無排程快取')
             self.town_table.setRowCount(0)
@@ -742,13 +1139,8 @@ class ProgressDashboardWidget(QWidget):
             self.week_empty_lbl.show()
             self.forecast_banner.setText('尚未取得網站檢測日期（請先按「🔍 掃描網站檢測日期並更新總表」）')
             self.backlog_table.setRowCount(0)
-            self.backlog_toggle.setText(('▾ ' if self.backlog_toggle.isChecked() else '▸ ') + '已檢測未填寫待辦積壓清單（0 座）')
+            self._refresh_backlog_toggle_text()
             return
-
-        denom = metrics.active_total or metrics.total
-        insp_pct = min(100.0, (metrics.inspected_bridges / denom * 100.0) if denom else 0.0)
-        fill_pct = min(100.0, (metrics.filled_bridges / denom * 100.0) if denom else 0.0)
-        span_pct = min(100.0, (metrics.inspected_spans / metrics.total_spans * 100.0) if metrics.total_spans else 0.0)
 
         # Top badge
         meta_parts = []
@@ -762,7 +1154,25 @@ class ProgressDashboardWidget(QWidget):
             meta_parts.append(f'更新 {updated_at}')
         self.scan_meta_badge.setText('｜'.join(meta_parts) if meta_parts else '已計算總表統計')
 
+        if self._stats_mode == 'monthly' and self._selected_month in metrics.by_month:
+            self._render_monthly_view(metrics, self._selected_month)
+        else:
+            self._render_overall_view(metrics)
+
+    def _render_overall_view(self, metrics: DashboardMetrics):
+        dark = theme.is_dark()
+        denom = metrics.active_total or metrics.total
+        insp_pct = min(100.0, (metrics.inspected_bridges / denom * 100.0) if denom else 0.0)
+        fill_pct = min(100.0, (metrics.filled_bridges / denom * 100.0) if denom else 0.0)
+        span_pct = min(100.0, (metrics.inspected_spans / metrics.total_spans * 100.0) if metrics.total_spans else 0.0)
+
+        m_cnt = len(metrics.available_months)
+        self.scope_hint_lbl.setText(
+            f'目前檢視：全案總體統計（共涵蓋 {m_cnt} 個檢測月份）' if m_cnt else '目前檢視：全案總體統計'
+        )
+
         # Card 1: 外業檢測
+        self.kpi_insp_title.setText('外業檢測完成（網站上傳）')
         self.kpi_insp_big.setText(f'{insp_pct:.1f}%')
         self.kpi_insp_thermo.set_pct(insp_pct, f'外業檢測：{metrics.inspected_bridges} / {denom} 座（{insp_pct:.1f}%）')
         self.kpi_insp_sub.setText(
@@ -774,6 +1184,7 @@ class ProgressDashboardWidget(QWidget):
             self.kpi_insp_foot.setText('尚未掃描網站檢測日期（目前以已填寫橋梁推算）')
 
         # Card 2: 系統填寫
+        self.kpi_fill_title.setText('系統填寫完成（總表登錄）')
         self.kpi_fill_big.setText(f'{fill_pct:.1f}%')
         self.kpi_fill_thermo.set_pct(fill_pct, f'系統填寫：{metrics.filled_bridges} / {denom} 座（{fill_pct:.1f}%）')
         sub_split = f'程式 {metrics.filled_program}＋同事 {metrics.filled_manual}' if metrics.filled_manual else f'程式 {metrics.filled_program}'
@@ -781,6 +1192,7 @@ class ProgressDashboardWidget(QWidget):
         self.kpi_fill_foot.setText(f'下橋路徑 {metrics.with_path} 座｜免檢／異動 {metrics.exempt} 座')
 
         # Card 3: 待填寫落差
+        self.kpi_gap_title.setText('檢測與填寫落差（已檢未填）')
         gap = metrics.backlog_bridges
         self.kpi_gap_big.setText(f'{gap} 座')
         gap_color = ('#4ade80' if dark else '#15803d') if gap == 0 else (
@@ -800,36 +1212,31 @@ class ProgressDashboardWidget(QWidget):
             foot3_parts.append(f'缺 ID {metrics.missing_id_count} 座')
         self.kpi_gap_foot.setText('｜'.join(foot3_parts))
 
-        # Card 4: 預估完工時間
-        fc = metrics.forecast or {}
-        eta_date = str(fc.get('estimated_finish_date') or '')
-        est_wks = fc.get('estimated_weeks')
-        r_cal, r_work = fc.get('recent_calendar_rate', 0.0), fc.get('recent_workday_rate', 0.0)
-        o_cal, o_work = fc.get('overall_calendar_rate', 0.0), fc.get('overall_workday_rate', 0.0)
-        lw = fc.get('latest_week_spans', 0)
-        if eta_date:
-            self.kpi_eta_big.setText(eta_date)
-            if metrics.remaining_spans <= 0:
-                self.kpi_eta_sub.setText('全案外業檢測橋孔已全部完成！')
-            else:
-                work_txt = (f'；工作天約 {fc.get("estimated_workdays")} 天（{fc.get("estimated_finish_date_workday")}）'
-                            if fc.get('estimated_finish_date_workday') else '')
-                self.kpi_eta_sub.setText(
-                    f'剩餘 {metrics.remaining_spans} 孔（{metrics.remaining_bridges} 座）：'
-                    f'日曆天約 {fc.get("estimated_days")} 天（{est_wks:.1f} 週）{work_txt}'
-                )
-            self.kpi_eta_foot.setText(
-                f'近 4 個有效週：日曆天 {r_cal:.1f} 孔／日、工作天 {r_work:.1f} 孔／工作天｜最新週 {lw} 孔｜'
-                f'全期（空白週不計，{fc.get("active_weeks", 0)} 週 {fc.get("work_days", 0)} 個工作天）：'
-                f'日曆天 {o_cal:.1f}、工作天 {o_work:.1f} 孔／日'
-            )
-            self.kpi_eta_foot.setWordWrap(True)
-        else:
-            self.kpi_eta_big.setText('待掃描')
-            self.kpi_eta_sub.setText(f'剩餘 {metrics.remaining_spans} 孔（{metrics.remaining_bridges} 座）')
-            self.kpi_eta_foot.setText('請按上方「掃描網站檢測日期」取得週產能')
+        # Card 4: 預估完工時間（拆分工作日版 / 日曆天版）
+        self._render_eta_card(metrics)
 
         # ── 左表：各鄉鎮市雙軌溫度計表（含底部「合計」列） ──
+        self.town_box.setTitle('各鄉鎮市工作進度溫度計（外業檢測 vs 系統填寫）')
+        self.town_table.setRowCount(0)
+        self.town_table.setColumnCount(8)
+        self.town_table.setHorizontalHeaderLabels([
+            '鄉鎮市', '外業檢測溫度計', '檢測(座/孔)',
+            '系統填寫溫度計', '填寫(座)', '落差', '免檢', '路徑',
+        ])
+        th = self.town_table.horizontalHeader()
+        th.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        th.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        th.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        th.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        th.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        self.town_table.setColumnWidth(1, 158)
+        self.town_table.setColumnWidth(3, 158)
+        self.town_table.setColumnWidth(5, 50)
+        self.town_table.setColumnWidth(6, 42)
+
         by_sheet = metrics.by_sheet or []
         if by_sheet:
             self.town_empty_lbl.hide()
@@ -877,7 +1284,6 @@ class ProgressDashboardWidget(QWidget):
                     it_name.setBackground(total_bg)
                 self.town_table.setItem(r_i, 0, it_name)
 
-                # 外業檢測 10 格升溫溫度計
                 w_insp = QWidget()
                 l_insp = QHBoxLayout(w_insp)
                 l_insp.setContentsMargins(6, 2, 4, 2)
@@ -887,7 +1293,6 @@ class ProgressDashboardWidget(QWidget):
                 l_insp.addStretch()
                 self.town_table.setCellWidget(r_i, 1, w_insp)
 
-                # 系統填寫 10 格升溫溫度計
                 w_fill = QWidget()
                 l_fill = QHBoxLayout(w_fill)
                 l_fill.setContentsMargins(6, 2, 4, 2)
@@ -918,13 +1323,20 @@ class ProgressDashboardWidget(QWidget):
             ideal_h = min(420, max(160, 34 + len(rows_data) * 30 + 8))
             self.town_table.setMinimumHeight(ideal_h)
         else:
-            self.town_table.setRowCount(0)
             self.town_table.hide()
             self.town_empty_lbl.show()
 
         # ── 右表：週橋梁檢測進度（橋孔統計） ──
-        self.forecast_banner.setText(str(fc.get('status_text') or '尚未取得週橋孔統計'))
-        weekly = list(reversed(metrics.weekly_spans or []))   # 最新週排最上方，方便主管一眼看本週進度
+        self.week_box.setTitle('週橋梁檢測進度（橋孔統計）與完工預估')
+        self.forecast_banner.setText(self._build_overall_forecast_html(metrics))
+        self.week_table.setRowCount(0)
+        self.week_table.setHorizontalHeaderLabels(['週次（區間）', '本週橋孔產能', '座數', '累計孔', '累計%'])
+        self.week_table.setColumnWidth(0, 134)
+        self.week_table.setColumnWidth(2, 46)
+        self.week_table.setColumnWidth(3, 54)
+        self.week_table.setColumnWidth(4, 54)
+
+        weekly = list(reversed(metrics.weekly_spans or []))
         if weekly:
             self.week_empty_lbl.hide()
             self.week_table.show()
@@ -950,38 +1362,250 @@ class ProgressDashboardWidget(QWidget):
             ideal_wh = min(380, max(150, 34 + len(weekly) * 28 + 8))
             self.week_table.setMinimumHeight(ideal_wh)
         else:
-            self.week_table.setRowCount(0)
             self.week_table.hide()
             self.week_empty_lbl.show()
 
-        # ── 底部：已檢測未填寫待辦積壓清單 ──
-        blist = metrics.backlog_list or []
-        self.backlog_toggle.setText(('▾ ' if self.backlog_toggle.isChecked() else '▸ ') + f'已檢測未填寫待辦積壓清單（{len(blist)} 座）')
-        if blist:
-            self.backlog_summary_lbl.setText(
-                f'以下 {len(blist)} 座橋梁已於 BMS2 查到檢測紀錄，但總表尚未完成系統填寫（依等待天數由久到近排序，建議優先分派填報）：'
-            )
-            self.backlog_table.setRowCount(len(blist))
-            self.backlog_table.show()
-            for r_i, item in enumerate(blist):
+        self._render_backlog_section(metrics.backlog_list or [])
+
+    def _render_monthly_view(self, metrics: DashboardMetrics, month_key: str):
+        dark = theme.is_dark()
+        t = theme.tokens()
+        entry = metrics.by_month.get(month_key, {})
+        mlabel = self._format_month_label(month_key)
+        denom = metrics.active_total or metrics.total
+
+        m_insp = int(entry.get('inspected', 0))
+        m_isp = int(entry.get('inspected_spans', 0))
+        m_fill = int(entry.get('filled', 0))
+        m_prog = int(entry.get('filled_program', 0))
+        m_man = int(entry.get('filled_manual', 0))
+        m_fsp = int(entry.get('filled_spans', 0))
+        m_gap = int(entry.get('backlog', 0))
+        m_wd = int(entry.get('work_days', 0))
+        m_rate = float(entry.get('spans_per_workday', 0.0))
+        cum_sp = int(entry.get('cumulative_spans', 0))
+        cum_pct = float(entry.get('cumulative_pct', 0.0))
+
+        m_sheets = list(entry.get('by_sheet') or [])
+        cum_insp_total = sum(int(s.get('cum_inspected', 0)) for s in m_sheets)
+        cum_fill_total = sum(int(s.get('cum_filled', 0)) for s in m_sheets)
+        cum_insp_pct = min(100.0, (cum_insp_total / denom * 100.0) if denom else 0.0)
+        cum_fill_pct = min(100.0, (cum_fill_total / denom * 100.0) if denom else 0.0)
+        active_towns = sum(1 for s in m_sheets if int(s.get('inspected', 0)) > 0 or int(s.get('filled', 0)) > 0)
+
+        self.scope_hint_lbl.setText(f'目前檢視：{mlabel} 單月統計（有進度鄉鎮 {active_towns} / {len(m_sheets)}）')
+
+        # Card 1: 單月外業檢測完成
+        self.kpi_insp_title.setText(f'{mlabel} 外業檢測完成')
+        self.kpi_insp_big.setText(f'{m_insp} 座')
+        self.kpi_insp_thermo.set_pct(
+            cum_insp_pct,
+            f'截至 {mlabel} 底累計外業：{cum_insp_total}/{denom} 座（{cum_insp_pct:.1f}%）',
+        )
+        share_pct = (m_insp / denom * 100.0) if denom else 0.0
+        self.kpi_insp_sub.setText(f'單月 {m_insp} 座（{m_isp} 孔，佔全案 {share_pct:.1f}%）')
+        self.kpi_insp_foot.setText(
+            f'單月出勤 {m_wd} 天（{m_rate:.1f} 孔/工作天）｜截至月底累計 {cum_insp_total}/{denom} 座'
+        )
+
+        # Card 2: 單月系統填寫完成
+        self.kpi_fill_title.setText(f'{mlabel} 系統填寫完成')
+        self.kpi_fill_big.setText(f'{m_fill} 座')
+        self.kpi_fill_thermo.set_pct(
+            cum_fill_pct,
+            f'截至 {mlabel} 底累計填寫：{cum_fill_total}/{denom} 座（{cum_fill_pct:.1f}%）',
+        )
+        split_txt = f'程式 {m_prog}＋同事 {m_man}' if m_man else f'程式 {m_prog}'
+        self.kpi_fill_sub.setText(f'單月 {m_fill} 座（{split_txt}｜{m_fsp} 孔）')
+        self.kpi_fill_foot.setText(f'截至 {mlabel} 底累計填寫 {cum_fill_total}/{denom} 座（{cum_fill_pct:.1f}%）')
+
+        # Card 3: 單月已檢未填落差
+        self.kpi_gap_title.setText(f'{mlabel} 已檢未填落差')
+        self.kpi_gap_big.setText(f'{m_gap} 座')
+        gap_color = ('#4ade80' if dark else '#15803d') if m_gap == 0 else (
+            ('#f87171' if dark else '#dc2626') if m_gap >= 10 else ('#fb923c' if dark else '#c2410c')
+        )
+        self.kpi_gap_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{gap_color};')
+        self.kpi_gap_sub.setText(
+            f'{mlabel} 外業檢測橋梁已全數完成系統填寫！' if m_gap == 0
+            else f'{mlabel} 外業檢測中尚有 {m_gap} 座待系統填寫'
+        )
+        self.kpi_gap_foot.setText(f'全案累計未填 {metrics.backlog_bridges} 座｜A/B 裝備待檢 {metrics.ab_remaining_count} 座')
+
+        # Card 4: 全案預估完工時間（保留雙版本工作日／日曆天對照）
+        self._render_eta_card(metrics, monthly_label=mlabel)
+
+        # ── 左表：各鄉鎮市單月完成統計（含截至月底累計溫度計＋合計列） ──
+        self.town_box.setTitle(f'各鄉鎮市【{mlabel}】完成數量統計（含截至月底累計進度）')
+        self.town_table.setRowCount(0)
+        self.town_table.setColumnCount(7)
+        self.town_table.setHorizontalHeaderLabels([
+            '鄉鎮市', '截至月底累計溫度計', '當月外業(座/孔)',
+            '當月填寫(座)', '當月未填', '截至月底累計', '全案需檢',
+        ])
+        th = self.town_table.horizontalHeader()
+        th.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        th.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        th.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        th.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self.town_table.setColumnWidth(1, 158)
+        self.town_table.setColumnWidth(4, 70)
+
+        if m_sheets:
+            self.town_empty_lbl.hide()
+            self.town_table.show()
+            short_m = f'{int(month_key[5:7])}月' if len(month_key) == 7 and month_key[5:7].isdigit() else mlabel
+            rows_data = list(m_sheets) + [{
+                'sheet': f'【{short_m}合計】',
+                'inspected': m_insp,
+                'inspected_spans': m_isp,
+                'filled': m_fill,
+                'filled_program': m_prog,
+                'filled_manual': m_man,
+                'filled_spans': m_fsp,
+                'backlog': m_gap,
+                'cum_inspected': cum_insp_total,
+                'cum_inspected_spans': cum_sp,
+                'cum_filled': cum_fill_total,
+                'active_total': denom,
+                'total_spans': metrics.total_spans,
+                '_is_total': True,
+            }]
+            self.town_table.setRowCount(len(rows_data))
+            bold_font = QFont()
+            bold_font.setBold(True)
+            total_bg = QColor('#1e293b' if dark else '#eef2ff')
+            warn_fg = QColor('#fb923c' if dark else '#c2410c')
+            accent_fg = QColor('#38bdf8' if dark else '#0369a1')
+            muted_fg = QColor(t['text_muted'])
+
+            for r_i, s in enumerate(rows_data):
+                is_tot = bool(s.get('_is_total'))
+                s_denom = int(s.get('active_total') or 0)
+                s_tsp = int(s.get('total_spans') or 0)
+                s_mi = int(s.get('inspected', 0))
+                s_misp = int(s.get('inspected_spans', 0))
+                s_mf = int(s.get('filled', 0))
+                s_mp = int(s.get('filled_program', 0))
+                s_mm = int(s.get('filled_manual', 0))
+                s_mg = int(s.get('backlog', 0))
+                s_ci = int(s.get('cum_inspected', 0))
+                s_cisp = int(s.get('cum_inspected_spans', 0))
+                s_cpct = min(100.0, (s_ci / s_denom * 100.0) if s_denom else 0.0)
+
+                it_name = QTableWidgetItem(str(s.get('sheet') or ''))
+                it_name.setFont(bold_font)
+                if is_tot:
+                    it_name.setBackground(total_bg)
+                self.town_table.setItem(r_i, 0, it_name)
+
+                w_cum = QWidget()
+                l_cum = QHBoxLayout(w_cum)
+                l_cum.setContentsMargins(6, 2, 4, 2)
+                bar_cum = ThermometerBarWidget(s_cpct, hero=False, show_pct=True, parent=w_cum)
+                bar_cum.setToolTip(
+                    f'{s.get("sheet")} 截至 {mlabel} 底累計：{s_ci}/{s_denom} 座（{s_cisp}/{s_tsp} 孔，{s_cpct:.1f}%）'
+                )
+                l_cum.addWidget(bar_cum)
+                l_cum.addStretch()
+                self.town_table.setCellWidget(r_i, 1, w_cum)
+
+                insp_txt = f'{s_mi} 座｜{s_misp} 孔' if s_mi else '0'
+                if s_mf:
+                    fill_txt = f'{s_mf} 座 ({s_mp}+{s_mm})' if s_mm else f'{s_mf} 座'
+                else:
+                    fill_txt = '0'
+                gap_txt = f'{s_mg} 座' if s_mg else '0'
+                cum_txt = f'{s_ci}/{s_denom} 座'
+                tot_txt = f'{s_denom} 座｜{s_tsp} 孔'
+
                 for c_i, txt in (
-                    (0, str(item.get('sheet') or '')),
-                    (1, str(item.get('name') or '')),
-                    (2, str(item.get('inventory_id') or '—')),
-                    (3, f"{item.get('spans', 0)} 孔"),
-                    (4, str(item.get('inspect_date') or '')),
-                    (5, f"{item.get('days_waiting', 0)} 天"),
+                    (2, insp_txt),
+                    (3, fill_txt),
+                    (4, gap_txt),
+                    (5, cum_txt),
+                    (6, tot_txt),
                 ):
                     it = QTableWidgetItem(txt)
-                    if c_i in (2, 3, 4, 5):
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    if c_i == 5 and int(item.get('days_waiting', 0)) >= 7:
-                        f = QFont()
-                        f.setBold(True)
-                        it.setFont(f)
-                        it.setForeground(QColor('#f87171' if dark else '#dc2626'))
-                    self.backlog_table.setItem(r_i, c_i, it)
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if is_tot:
+                        it.setFont(bold_font)
+                        it.setBackground(total_bg)
+                    elif c_i == 2 and s_mi > 0:
+                        it.setFont(bold_font)
+                        it.setForeground(accent_fg)
+                    elif c_i in (2, 3) and txt == '0':
+                        it.setForeground(muted_fg)
+                    if c_i == 4 and s_mg > 0:
+                        it.setFont(bold_font)
+                        it.setForeground(warn_fg)
+                    self.town_table.setItem(r_i, c_i, it)
+
+            ideal_h = min(420, max(160, 34 + len(rows_data) * 30 + 8))
+            self.town_table.setMinimumHeight(ideal_h)
         else:
-            self.backlog_summary_lbl.setText('目前沒有已檢測但未填寫的積壓橋梁。')
-            self.backlog_table.setRowCount(0)
-            self.backlog_table.hide()
+            self.town_table.hide()
+            self.town_empty_lbl.show()
+
+        # ── 右表：各月份檢測進度總覽（點選任一月份即切換） ──
+        self.week_box.setTitle('各月份檢測進度總覽（點選月份可快速切換）')
+        self.forecast_banner.setText(
+            f'<div><b>📅 {mlabel} 單月摘要</b>：外業檢測 <b>{m_insp} 座（{m_isp} 孔）</b>｜系統填寫 <b>{m_fill} 座</b>'
+            f'｜出勤 <b>{m_wd} 天</b>（平均 {m_rate:.1f} 孔／工作天）</div>'
+            f'<div style="margin-top:3px;">截至 {mlabel} 底全案橋孔累計：<b>{cum_pct:.1f}%</b>（{cum_sp} / {metrics.total_spans} 孔）'
+            f'｜點選下方任一月份列即可切換各鄉鎮單月明細</div>'
+        )
+        self.week_table.setRowCount(0)
+        self.week_table.setHorizontalHeaderLabels(['月份', '單月橋孔產能', '外業座', '填寫座', '累計%'])
+        self.week_table.setColumnWidth(0, 108)
+        self.week_table.setColumnWidth(2, 50)
+        self.week_table.setColumnWidth(3, 50)
+        self.week_table.setColumnWidth(4, 56)
+
+        monthly_rows = list(metrics.monthly_summary or [])
+        if monthly_rows:
+            self.week_empty_lbl.hide()
+            self.week_table.show()
+            max_sp = max((int(m.get('inspected_spans', 0)) for m in monthly_rows), default=1) or 1
+            self.week_table.setRowCount(len(monthly_rows))
+            bold_font = QFont()
+            bold_font.setBold(True)
+            sel_bg = QColor('#1e3a5f' if dark else '#dbeafe')
+
+            for r_i, m in enumerate(monthly_rows):
+                ym = str(m.get('month') or '')
+                is_sel = (ym == month_key)
+                it_m = QTableWidgetItem(self._format_month_label(ym))
+                it_m.setData(Qt.ItemDataRole.UserRole, ym)
+                it_m.setToolTip(f'點選切換檢視 {self._format_month_label(ym)} 各鄉鎮完成數量')
+                if is_sel:
+                    it_m.setFont(bold_font)
+                    it_m.setBackground(sel_bg)
+                self.week_table.setItem(r_i, 0, it_m)
+
+                self.week_table.setCellWidget(
+                    r_i, 1, _SpanBarCell(int(m.get('inspected_spans', 0)), max_sp, self.week_table)
+                )
+
+                for c_i, txt in (
+                    (2, str(m.get('inspected', 0))),
+                    (3, str(m.get('filled', 0))),
+                    (4, f"{float(m.get('cumulative_pct', 0.0)):.1f}%"),
+                ):
+                    it = QTableWidgetItem(txt)
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if is_sel:
+                        it.setFont(bold_font)
+                        it.setBackground(sel_bg)
+                    self.week_table.setItem(r_i, c_i, it)
+
+            ideal_wh = min(380, max(150, 34 + len(monthly_rows) * 28 + 8))
+            self.week_table.setMinimumHeight(ideal_wh)
+        else:
+            self.week_table.hide()
+            self.week_empty_lbl.show()
+
+        self._render_backlog_section(list(entry.get('backlog_list') or []), scope_label=mlabel)

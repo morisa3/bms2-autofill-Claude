@@ -432,9 +432,14 @@ class SpeedWithoutGapWeeksTests(unittest.TestCase):
         self.assertAlmostEqual(fc['overall_calendar_rate'], round(43 / 21, 1))  # 3 個有效週 × 7 天，空白週不計
         self.assertAlmostEqual(fc['overall_spans_per_week'], round(43 / 21 * 7, 1))
         self.assertAlmostEqual(fc['overall_workday_rate'], round(43 / 4, 1))
-        self.assertEqual(fc['estimated_days'], 30)                               # 60 ÷ (43/21) 無條件進位
-        self.assertEqual(fc['estimated_workdays'], 6)                            # 60 ÷ 10.75
+        # 日曆天版（每日工作不休假）與工作日版（週休二日＋扣國定假）同以實際出勤均速 10.75 孔/日計算：
+        # 60 ÷ 10.75 = 6 天 → 日曆天版 2026-12-12（必快於工作日版 2026-12-14，跨 8 天）
+        self.assertEqual(fc['estimated_days'], 6)
+        self.assertEqual(fc['estimated_finish_date'], '2026-12-12')
+        self.assertEqual(fc['estimated_workdays'], 6)
+        self.assertEqual(fc['workday_calendar_days'], 8)
         self.assertEqual(fc['estimated_finish_date_workday'], '2026-12-14')      # 12/7 起 6 個工作天（週一至週五）
+        self.assertLessEqual(fc['estimated_finish_date'], fc['estimated_finish_date_workday'])
 
     def test_current_week_counts_only_to_today(self):
         from datetime import date
@@ -443,3 +448,136 @@ class SpeedWithoutGapWeeksTests(unittest.TestCase):
                    {'name': 'B', 'sheet': '甲', 'spans': 10}]
         fc = compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 1)).forecast   # 週二：本週只算 2 天
         self.assertAlmostEqual(fc['recent_calendar_rate'], 7.0)
+
+
+class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
+    """v6.3：工作日版扣除週末與台灣國定假日、日曆天版分開顯示，以及月份統計＋各鄉鎮單月完成數切換。"""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_workday_forecast_skips_weekends_and_taiwan_national_holidays(self):
+        # 2026-12-25 (週五 行憲紀念日) 與 2027-01-01 (週五 元旦) 皆為平日國定假日
+        self.assertFalse(progress_tracker.is_workday(date(2026, 12, 25)))
+        self.assertFalse(progress_tracker.is_workday(date(2027, 1, 1)))
+        self.assertFalse(progress_tracker.is_workday(date(2026, 12, 26)))  # 週六
+        self.assertTrue(progress_tracker.is_workday(date(2026, 12, 24)))   # 週四
+
+        # 從 2026-12-23 (週三) 起算 6 個工作日：
+        # 12/24(1) → [12/25國定假, 12/26六, 12/27日] → 12/28(2), 12/29(3), 12/30(4), 12/31(5)
+        # → [1/1元旦, 1/2六, 1/3日] → 2027-01-04(6)
+        finish, skipped = progress_tracker._add_workdays(date(2026, 12, 23), 6)
+        self.assertEqual(finish, date(2027, 1, 4))
+        self.assertEqual(skipped, 2)
+
+        # 端到端 compute_dashboard_metrics 驗證工作日版 vs 日曆天版分開計算
+        bridges = [
+            {'sheet': '01.臺西', 'name': '甲橋', 'spans': '10', 'inspect_date': '2026-12-21', 'done': True, 'done_kind': 'program'},
+            {'sheet': '01.臺西', 'name': '乙橋', 'spans': '10', 'inspect_date': '2026-12-22', 'done': True, 'done_kind': 'program'},
+            {'sheet': '01.臺西', 'name': '待檢橋', 'spans': '60', 'inspect_date': '', 'done': False},
+        ]
+        m = progress_tracker.compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 23))
+        fc = m.forecast
+        # 均速 20 孔 / 2 出勤天 = 10.0 孔/出勤日 → 60 孔需 6 天出勤：
+        # - 工作日版（週休二日＋扣 12/25 與 1/1 國定假）：需 6 工作日、跨 12 天 → 2027-01-04
+        # - 日曆天版（每日工作不休假）：需 6 天（0.9 週）→ 2026-12-29（必快於工作日版！）
+        self.assertEqual(fc['estimated_workdays'], 6)
+        self.assertEqual(fc['workday_calendar_days'], 12)
+        self.assertEqual(fc['workday_holidays_skipped'], 2)
+        self.assertEqual(fc['estimated_finish_date_workday'], '2027-01-04')
+        self.assertEqual(fc['estimated_days'], 6)
+        self.assertEqual(fc['estimated_finish_date'], '2026-12-29')
+        self.assertLess(fc['estimated_finish_date'], fc['estimated_finish_date_workday'])
+        self.assertLess(fc['estimated_days'], fc['workday_calendar_days'])
+
+    def test_monthly_breakdown_by_township_and_dashboard_switching(self):
+        from bridgefill.ui import theme
+        from bridgefill.ui.progress_dashboard import ProgressDashboardWidget
+
+        bridges = [
+            {'sheet': '01.臺西', 'name': '臺西N1', 'inventory_id': '27181', 'spans': '4',
+             'inspect_date': '2026-11-10', 'done': True, 'done_kind': 'program', 'access_path': 'D'},
+            {'sheet': '01.臺西', 'name': '老雄橋', 'inventory_id': '23383', 'spans': '6',
+             'inspect_date': '2026-11-24', 'done': False, 'done_kind': '', 'access_path': 'C'},
+            {'sheet': '02.二崙', 'name': '崙仔橋', 'inventory_id': '22689', 'spans': '8',
+             'inspect_date': '2026-11-18', 'done': True, 'done_kind': 'manual', 'access_path': 'B'},
+            {'sheet': '02.二崙', 'name': '二崙N3', 'inventory_id': '22701', 'spans': '10',
+             'inspect_date': '2026-12-03', 'done': True, 'done_kind': 'program', 'access_path': 'D'},
+            {'sheet': '03.西螺', 'name': '西螺N1', 'inventory_id': '25001', 'spans': '12',
+             'inspect_date': '', 'done': False, 'done_kind': '', 'access_path': 'A'},
+        ]
+        m = progress_tracker.compute_dashboard_metrics(
+            bridges, {'last_scan_date': '2026-12-05', 'records': {}}, today=date(2026, 12, 5)
+        )
+        self.assertEqual(m.available_months, ['2026-12', '2026-11'])
+        nov = m.by_month['2026-11']
+        self.assertEqual(nov['inspected'], 3)
+        self.assertEqual(nov['inspected_spans'], 18)
+        self.assertEqual(nov['filled'], 2)
+        self.assertEqual(nov['filled_program'], 1)
+        self.assertEqual(nov['filled_manual'], 1)
+        self.assertEqual(nov['backlog'], 1)
+        nov_by_sheet = {s['sheet']: s for s in nov['by_sheet']}
+        self.assertEqual(nov_by_sheet['01.臺西']['inspected'], 2)
+        self.assertEqual(nov_by_sheet['01.臺西']['inspected_spans'], 10)
+        self.assertEqual(nov_by_sheet['01.臺西']['backlog'], 1)
+        self.assertEqual(nov_by_sheet['02.二崙']['inspected'], 1)
+        self.assertEqual(nov_by_sheet['02.二崙']['filled_manual'], 1)
+        self.assertEqual(nov_by_sheet['03.西螺']['inspected'], 0)
+
+        dec = m.by_month['2026-12']
+        self.assertEqual(dec['inspected'], 1)
+        self.assertEqual(dec['inspected_spans'], 10)
+        dec_by_sheet = {s['sheet']: s for s in dec['by_sheet']}
+        self.assertEqual(dec_by_sheet['02.二崙']['inspected'], 1)
+        self.assertEqual(dec_by_sheet['02.二崙']['cum_inspected'], 2)
+
+        owner = type('_Owner', (), {k: (lambda *a, **kw: None) for k in (
+            'list_mode_changed', 'use_google_profile', 'scan_site_inspect_dates',
+            'refresh_cloud_progress', 'open_bridge_list_target', 'pick_list_file',
+            'google_settings_dialog', 'export_cloud_xlsx', 'open_schedule_dir',
+            '_on_list_batch_action_clicked', 'open_new_list_workflow_dialog',
+        )})()
+        dash = ProgressDashboardWidget(owner)
+        dash.resize(1320, 860)
+        dash.render_metrics(m, source_label='測試總表', updated_at='21:20')
+
+        # 預設為總體統計，且 Card 4 同時顯示工作日版與日曆天版預估完成日期
+        self.assertEqual(dash.current_stats_scope()[0], 'overall')
+        self.assertEqual(dash.kpi_eta_work_date.text(), m.forecast['estimated_finish_date_workday'])
+        self.assertEqual(dash.kpi_eta_cal_date.text(), m.forecast['estimated_finish_date'])
+        self.assertEqual(dash.town_table.columnCount(), 8)
+
+        # 切換至 2026-11 月份統計
+        dash.set_stats_scope('monthly', '2026-11')
+        self.assertEqual(dash.current_stats_scope(), ('monthly', '2026-11'))
+        self.assertEqual(dash.kpi_insp_big.text(), '3 座')
+        self.assertEqual(dash.kpi_fill_big.text(), '2 座')
+        self.assertEqual(dash.kpi_gap_big.text(), '1 座')
+        self.assertEqual(dash.town_table.columnCount(), 7)
+        self.assertEqual(dash.town_table.rowCount(), 4)  # 3 鄉鎮 + 合計
+        self.assertEqual(dash.town_table.item(0, 2).text(), '2 座｜10 孔')
+        self.assertEqual(dash.town_table.item(1, 2).text(), '1 座｜8 孔')
+        self.assertEqual(dash.town_table.item(2, 2).text(), '0')
+        self.assertEqual(dash.week_table.rowCount(), 2)  # 2026-12, 2026-11
+        self.assertEqual(dash.backlog_table.rowCount(), 1)
+
+        # 點選右表第一列（2026-12）快速切換月份
+        dash._on_week_table_clicked(0, 0)
+        self.assertEqual(dash.current_stats_scope(), ('monthly', '2026-12'))
+        self.assertEqual(dash.kpi_insp_big.text(), '1 座')
+        self.assertEqual(dash.backlog_table.rowCount(), 0)
+
+        # 切回總體統計並在深色主題下正常渲染
+        dash.set_stats_scope('overall')
+        self.assertEqual(dash.current_stats_scope()[0], 'overall')
+        self.assertEqual(dash.town_table.columnCount(), 8)
+        self.assertEqual(dash.kpi_insp_big.text(), '80.0%')
+        theme.apply(self.app, 'dark')
+        dash.apply_theme()
+        dash.grab()
+        theme.apply(self.app, 'light')
+        dash.deleteLater()

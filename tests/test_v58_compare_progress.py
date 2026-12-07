@@ -213,6 +213,82 @@ class SideCompareCoreTests(unittest.TestCase):
         self.assertIsNone(by_right['c_extra'].left)
         html_out = render_side_compare_html(model)
         self.assertIn('前期無缺失', html_out)
+        # c_cap 與 p_cap 數量 1 式且括號 (13處) 一致，僅去贅字規則寫法差異 → 應標記為一致
+        self.assertEqual(by_right['c_cap'].right.diff_status, 'same')
+        self.assertEqual(by_right['c_cap'].right.diff_fields, set())
+
+    def test_same_amount_rule_reworded_remark_not_counted_as_diff(self):
+        """數量與單位一致，僅因規則修正寫法（去構件贅字、標準化 (1式)、同義詞等）不列入差異；數量或幾何／處數改變仍標註差異。"""
+        prior_scan = {
+            'header': {'橋梁名稱': '興同橋', '檢測日期': '2025-06-18'},
+            'rows': [
+                _row('橋台', '位置：橋頭｜編號：A001', 'abutment', '1', '100', {'位置': '橋頭', '編號': 'A001'},
+                     defects=[
+                         _defect('p1', 'mp1', '2411', '其他損傷', '持續追蹤', '1', '式', 'A1 表面龜裂(0.3mm*0.9)@30cm'),
+                     ]),
+                _row('橋台', '位置：橋尾｜編號：A002', 'abutment', '2', '100', {'位置': '橋尾', '編號': 'A002'},
+                     defects=[
+                         _defect('p2', 'mp2', '3122', '混凝土剝落、破碎、鋼筋外露、銹蝕', '混凝土修復，鋼筋銹蝕處理，水刀鑿除',
+                                 '0.75', '平方公尺', 'A2 橋台背牆 混凝土破損鋼筋外露(1.5m*0.5m)'),
+                     ]),
+                _row('引道路堤', '位置：橋頭', 'approach_bank', '3', '100', {'位置': '橋頭'},
+                     defects=[
+                         _defect('p3', 'mp3', '2211', '路面損傷', '瀝青混凝土鋪面', '100', '平方公尺', 'A1 引道路堤老化(10m*10m)'),
+                     ]),
+                _row('其他', '設施類別：照明設施', 'other', '4', '100', {'設施類別': '照明設施'},
+                     defects=[
+                         _defect('p4', 'mp4', '2122', '照明設施燈箱蓋遺失', '例行養護', '1', '式', 'S1-L,R 路燈燈蓋脫落或遺失(13處)'),
+                         _defect('p5', 'mp5', '2122', '其他損傷', '混凝土修復', '4', '平方公尺', 'A1 混凝土剝落(1m*4m)'),
+                     ]),
+            ],
+        }
+        current_scan = {
+            'header': {'橋梁名稱': '興同橋', '檢測日期': '2026-11-30'},
+            'rows': [
+                _row('橋台', '位置：橋頭｜編號：A001', 'abutment', '1', '200', {'位置': '橋頭', '編號': 'A001'},
+                     defects=[
+                         # 數量 1 式一致，僅寫法改為 (1式)；維修工法漏填（空白）仍應標註 method 變動，但 remark 不應標註
+                         _defect('c1', 'mc1', '2411', '其他損傷', '', '1', '式', 'A1 表面龜裂。(1式)'),
+                     ]),
+                _row('橋台', '位置：橋尾｜編號：A002', 'abutment', '2', '200', {'位置': '橋尾', '編號': 'A002'},
+                     defects=[
+                         # 數量 0.75 平方公尺一致，去「橋台背牆」＋尺寸對調 → 整列應為一致
+                         _defect('c2', 'mc2', '3122', '混凝土剝落、破碎、鋼筋外露、銹蝕', '混凝土修復，鋼筋銹蝕處理，水刀鑿除',
+                                 '0.75', '平方公尺', 'A2 混凝土破損鋼筋外露。(0.5m*1.5m)'),
+                     ]),
+                _row('引道路堤', '位置：橋頭', 'approach_bank', '3', '200', {'位置': '橋頭'},
+                     defects=[
+                         # 數量 100 → 50 改變 → amount 與 remark 都必須標註差異
+                         _defect('c3', 'mc3', '2211', '路面損傷', '瀝青混凝土鋪面', '50', '平方公尺', 'A1 表面剝離。(5m*10m)'),
+                     ]),
+                _row('其他', '設施類別：照明設施', 'other', '4', '200', {'設施類別': '照明設施'},
+                     defects=[
+                         # 數量皆 1 式，但括號內 13處 → 10處 實質改變 → remark 仍須標註差異
+                         _defect('c4', 'mc4', '2122', '照明設施燈箱蓋遺失', '例行養護', '1', '式', 'S1-L,R 燈蓋遺失。(10處)'),
+                         # 面積皆 4 平方公尺，但幾何形狀 1m*4m → 2m*2m 實質改變 → remark 仍須標註差異
+                         _defect('c5', 'mc5', '2122', '其他損傷', '混凝土修復', '4', '平方公尺', 'A1 混凝土剝落。(2m*2m)'),
+                     ]),
+            ],
+        }
+        model = build_side_compare(prior_scan, current_scan)
+        by_cid = {r.der_id: r for s in model.sections for r in s.current_rows if r.der_id}
+
+        # c2：數量 0.75 平方公尺一致＋僅去贅字與長寬對調 → 完全一致
+        self.assertEqual(by_cid['c2'].diff_status, 'same')
+        self.assertEqual(by_cid['c2'].diff_fields, set())
+
+        # c1：數量 1 式一致，remark 不標差異，但維修工法變空白仍標 method 差異
+        self.assertEqual(by_cid['c1'].diff_status, 'changed')
+        self.assertIn('method', by_cid['c1'].diff_fields)
+        self.assertNotIn('remark', by_cid['c1'].diff_fields)
+
+        # c3：數量 100 → 50 改變 → amount 與 remark 皆標差異
+        self.assertIn('amount', by_cid['c3'].diff_fields)
+        self.assertIn('remark', by_cid['c3'].diff_fields)
+
+        # c4（13處→10處）與 c5（1m*4m→2m*2m）實質幾何／處數改變 → remark 皆維持標註差異
+        self.assertIn('remark', by_cid['c4'].diff_fields)
+        self.assertIn('remark', by_cid['c5'].diff_fields)
 
 
 class PriorImportMappedTests(unittest.TestCase):

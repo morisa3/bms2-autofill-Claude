@@ -241,7 +241,7 @@ class SideCompareWidget(QWidget):
         root.addLayout(filter_row)
 
         self.legend_label = QLabel(
-            '圖例：黃底＝本期新增或欄位實質變動（僅補句號／括號／長寬對調不計變動）｜紅底＝U 值上升｜藍底＝U 值下降｜綠底＝已維修／已消失｜橘底＝前期獨有'
+            '圖例：黃底＝本期新增或欄位實質變動（數量一致僅規則修正寫法／補句號／括號／長寬對調不計變動）｜紅底＝U 值上升｜藍底＝U 值下降｜綠底＝已維修／已消失｜橘底＝前期獨有'
             '　｜　點擊列尾 [照片] 直接彈出照片檢視小窗'
         )
         self.legend_label.setWordWrap(True)

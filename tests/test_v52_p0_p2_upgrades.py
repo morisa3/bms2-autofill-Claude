@@ -379,6 +379,21 @@ class P2AtomicAndQualityAuditTests(unittest.TestCase):
         )
         self.assertEqual(ok_warnings, [])
 
+    def test_audit_reads_site_price_field(self):
+        """網站表單的單價欄位名稱是 price：有填 4000 不可再提醒「單價為 0 或空白」（6.3.002，二崙N37 橋面板）。"""
+        filled = Defect(period='本期', row=('f', '1'), component='橋面板', label='S1',
+                        deru='3 2 3 3', deterioration='混凝土剝落、破碎、鋼筋外露、銹蝕',
+                        fields={'method': '混凝土修復，鋼筋銹蝕處理，水刀鑿除', 'price': '4000', 'u': '3',
+                                'remark': 'S1-0-0~2-6 混凝土蜂窩鋼筋外露'})
+        blank = Defect(period='本期', row=('f', '2'), component='橋面板', label='S2',
+                       deru='3 2 3 3', deterioration='混凝土剝落、破碎、鋼筋外露、銹蝕',
+                       fields={'method': '混凝土修復，鋼筋銹蝕處理，水刀鑿除', 'price': '', 'u': '3', 'remark': 'x'})
+        head = {'檢測日期': '2026-12-07'}
+        ok = audit_before_sync([Pair(kind=KIND_NEW, prior=None, current=filled)], current_header=head, current_year='2026')
+        self.assertEqual(ok, [])
+        bad = audit_before_sync([Pair(kind=KIND_NEW, prior=None, current=blank)], current_header=head, current_year='2026')
+        self.assertTrue(any('單價為 0 或空白' in w for w in bad))
+
 
 class PriorIntegrityAndSelfHealingTests(unittest.TestCase):
     def _good_prior(self, inv_id='22454'):

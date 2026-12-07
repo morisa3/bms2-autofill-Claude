@@ -564,7 +564,7 @@ def audit_before_sync(pairs, review=None, current_header=None, current_year=None
         if u_num >= 3:
             tag = f"{cur.component}{(' ' + cur.code) if getattr(cur, 'code', '') else ''}"
             method = _val('method')
-            price_str = _val('unit_price')
+            price_str = _val('price') or _val('unit_price')     # 欄位名稱是 price（網站「單價」）；unit_price 為舊寫法相容
             if not method or method in ('建議持續觀測', '無', '—'):
                 u3_no_method.append(tag)
             try:

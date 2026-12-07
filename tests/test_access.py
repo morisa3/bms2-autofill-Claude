@@ -40,6 +40,25 @@ class AccessTextTests(unittest.TestCase):
         self.assertEqual(ac.parse('D 徒步').level, 'D')
         self.assertTrue(ac.parse('', '').empty)
 
+    def test_unknown_outsourced_level(self):
+        """委外代檢核橋梁：選擇「未知」自動填入「委外檢測，無法得到下橋方式」，支援回讀與等級切換。"""
+        u = ac.Access(ac.UNKNOWN_LEVEL)
+        self.assertEqual(ac.path_text(u), '委外檢測，無法得到下橋方式')
+        self.assertEqual(ac.aux_text(u), '')
+
+        u_note = ac.Access(ac.UNKNOWN_LEVEL, note='已函請廠商補件')
+        self.assertEqual(ac.path_text(u_note), '委外檢測，無法得到下橋方式\n已函請廠商補件')
+        back = ac.parse(ac.path_text(u_note), '')
+        self.assertEqual(back.level, ac.UNKNOWN_LEVEL)
+        self.assertEqual(back.note, '已函請廠商補件')
+        self.assertEqual(ac.path_text(back), ac.path_text(u_note))
+
+        # 切換等級時自動替換委外文字，但保留使用者自定義行
+        switched = ac.merge_manual_edits('委外檢測，無法得到下橋方式\n自定義備註', '委外檢測，無法得到下橋方式', 'D\nA1上游側徒步下橋')
+        self.assertEqual(switched, 'D\nA1上游側徒步下橋\n自定義備註')
+        switched_back = ac.merge_manual_edits('D\nA1上游側徒步下橋\n自定義備註', 'D\nA1上游側徒步下橋', '委外檢測，無法得到下橋方式')
+        self.assertEqual(switched_back, '委外檢測，無法得到下橋方式\n自定義備註')
+
     def test_save_load_with_manual_text(self):
         with tempfile.TemporaryDirectory() as folder:
             value = ac.Access('C', ['A1下游側'], '架設一截梯')
