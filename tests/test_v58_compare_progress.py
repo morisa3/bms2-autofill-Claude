@@ -487,3 +487,29 @@ class ProgressUiAndDialogTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GoodToDefectSamePositionTests(unittest.TestCase):
+    """6.3.003：前期良好、本期同位置新增劣化 → 同一列對齊，不再出現「前期無缺失」＋「本期無缺失（疑似漏建）」重複列。"""
+
+    def test_good_prior_and_new_defect_share_one_row(self):
+        from bridgefill.core.side_compare import CompareRow, _align_section_rows
+        prior = [CompareRow(position='S1/1G2', d='1', row_kind='good'),
+                 CompareRow(position='S1/1G3', d='1', row_kind='good')]
+        current = [CompareRow(position='S1/1G2', d='2', e='1', r='1', u='1', deterioration='塗裝劣化',
+                              remark='[新增] 1G2 螺栓群塗裝剝落', row_kind='defect'),
+                   CompareRow(position='S1/1G3', d='1', row_kind='good')]
+        aligned = _align_section_rows(prior, current, {})
+        self.assertEqual(len(aligned), 2)
+        first = aligned[0]
+        self.assertEqual((first.left.position, first.left.row_kind), ('S1/1G2', 'good'))
+        self.assertEqual((first.right.position, first.right.diff_status), ('S1/1G2', 'added'))
+        self.assertTrue(all(ar.left is not None and ar.right is not None for ar in aligned))
+
+    def test_defect_prior_and_good_current_share_one_row(self):
+        from bridgefill.core.side_compare import CompareRow, _align_section_rows
+        prior = [CompareRow(position='A1', d='2', e='2', r='1', u='2', deterioration='裂縫', remark='裂縫', row_kind='defect')]
+        current = [CompareRow(position='A1', d='1', row_kind='good')]
+        aligned = _align_section_rows(prior, current, {})
+        self.assertEqual(len(aligned), 1)
+        self.assertEqual(aligned[0].left.diff_status, 'removed')
