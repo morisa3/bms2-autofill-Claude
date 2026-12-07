@@ -33,6 +33,8 @@ class FillMixin:
         self.refresh_fill_table()
         self.refresh_table()
         self.update_summary()
+        if hasattr(self, 'auto_fill_urgent_custom_fields'):
+            self.auto_fill_urgent_custom_fields(force=False)
 
     def save_completed_output(self, export_pairs, export_review, heights_rows=None, access_texts=None,
                               custom_rows=None, excel_target=None, is_skip_fix=False):

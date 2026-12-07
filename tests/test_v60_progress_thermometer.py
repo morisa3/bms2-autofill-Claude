@@ -581,3 +581,233 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         dash.grab()
         theme.apply(self.app, 'light')
         dash.deleteLater()
+
+    def test_v65_center_view_switcher_township_filters_and_six_week_pager(self):
+        from bridgefill.ui.progress_dashboard import ProgressDashboardWidget
+
+        # 8 週紀錄 + 3 座已檢未填 + 4 座尚未檢測（含 A/B 裝備與缺 ID）
+        bridges = [
+            {'sheet': '13.莿桐', 'serial': '1', 'name': '莿桐1', 'inventory_id': '27101', 'spans': '4', 'inspect_date': '2026-10-20', 'done': True, 'done_kind': 'program', 'access_path': 'D'},
+            {'sheet': '13.莿桐', 'serial': '2', 'name': '莿桐2', 'inventory_id': '27102', 'spans': '6', 'inspect_date': '2026-10-28', 'done': True, 'done_kind': 'manual', 'access_path': 'C'},
+            {'sheet': '13.莿桐', 'serial': '3', 'name': '莿桐待填', 'inventory_id': '27103', 'spans': '8', 'inspect_date': '2026-11-04', 'done': False, 'access_path': 'D'},
+            {'sheet': '13.莿桐', 'serial': '4', 'name': '莿桐未檢A', 'inventory_id': '27104', 'spans': '12', 'inspect_date': '', 'done': False, 'access_path': 'A(空拍機)'},
+            {'sheet': '14.西螺', 'serial': '1', 'name': '西螺1', 'inventory_id': '25001', 'spans': '10', 'inspect_date': '2026-11-11', 'done': True, 'done_kind': 'program', 'access_path': 'D'},
+            {'sheet': '14.西螺', 'serial': '2', 'name': '西螺待填', 'inventory_id': '25002', 'spans': '12', 'inspect_date': '2026-11-18', 'done': False, 'access_path': 'C'},
+            {'sheet': '14.西螺', 'serial': '3', 'name': '西螺未檢無ID', 'inventory_id': '', 'spans': '8', 'inspect_date': '', 'done': False, 'access_path': 'D'},
+            {'sheet': '15.二崙', 'serial': '1', 'name': '二崙1', 'inventory_id': '22689', 'spans': '16', 'inspect_date': '2026-11-25', 'done': True, 'done_kind': 'manual', 'access_path': 'B(橋檢車)'},
+            {'sheet': '15.二崙', 'serial': '2', 'name': '二崙待填', 'inventory_id': '22701', 'spans': '20', 'inspect_date': '2026-12-03', 'done': False, 'access_path': 'D'},
+            {'sheet': '15.二崙', 'serial': '3', 'name': '二崙3', 'inventory_id': '22709', 'spans': '14', 'inspect_date': '2026-12-07', 'done': True, 'done_kind': 'program', 'access_path': 'D'},
+            {'sheet': '98.加強', 'serial': '1', 'name': '加強未檢B', 'inventory_id': '98001', 'spans': '22', 'inspect_date': '', 'done': False, 'access_path': 'B(橋檢車)'},
+            {'sheet': '98.加強', 'serial': '2', 'name': '加強未檢2', 'inventory_id': '98002', 'spans': '18', 'inspect_date': '', 'done': False, 'access_path': '委外檢測，無法得到下橋方式'},
+        ]
+        m = progress_tracker.compute_dashboard_metrics(
+            bridges, {'last_scan_date': '2026-12-07', 'records': {}}, today=date(2026, 12, 7)
+        )
+        self.assertEqual(len(m.weekly_spans), 8)
+        self.assertEqual(len(m.backlog_list), 3)
+        self.assertEqual(len(m.uninspected_list), 4)
+
+        owner = type('_Owner', (), {k: (lambda *a, **kw: None) for k in (
+            'list_mode_changed', 'use_google_profile', 'scan_site_inspect_dates',
+            'refresh_cloud_progress', 'open_bridge_list_target', 'pick_list_file',
+            'google_settings_dialog', 'export_cloud_xlsx', 'open_schedule_dir',
+            '_on_list_batch_action_clicked', 'open_new_list_workflow_dialog',
+        )})()
+        dash = ProgressDashboardWidget(owner)
+        dash.resize(1340, 860)
+        dash.render_metrics(m, source_label='測試總表', updated_at='22:45')
+
+        # 1) 精簡按鈕文字與說明按鈕到位
+        self.assertIn('更新最新檢測進度', dash.btn_scan_dates.text())
+        self.assertEqual(dash.chk_full_rescan.text(), '重新掃描')
+        self.assertEqual(dash.btn_open_target.text(), '開啟試算表')
+        self.assertEqual(dash.btn_cloud_cfg.text(), '同步設定')
+        self.assertEqual(dash.btn_cloud_export.text(), '輸出Excel檔…')
+        self.assertIn('規則與顏色說明', dash.btn_rules_help.text())
+        self.assertIn('說明', dash.btn_eta_help.text())
+
+        # 2) 超過 6 週自動啟用 6 週分頁切換（8 週 → 第 1 頁 6 週、第 2 頁 2 週、全部模式 8 週）
+        self.assertFalse(dash.week_pager_bar.isHidden())
+        self.assertEqual(dash.week_table.rowCount(), 6)
+        dash._step_week_page(1)
+        self.assertEqual(dash.week_table.rowCount(), 2)
+        dash.btn_week_show_all.setChecked(True)
+        self.assertEqual(dash.week_table.rowCount(), 8)
+        dash.btn_week_show_all.setChecked(False)
+        self.assertEqual(dash.week_table.rowCount(), 2)
+
+        # 3) 中央視圖直接切換「已檢測未填寫清單」與鄉鎮篩選
+        dash.set_center_view('backlog')
+        self.assertEqual(dash.current_center_view(), 'backlog')
+        self.assertEqual(dash.center_stack.currentIndex(), 1)
+        self.assertEqual(dash.backlog_table.rowCount(), 3)
+        dash.set_backlog_sheet_filter('13.莿桐')
+        self.assertEqual(dash.backlog_table.rowCount(), 1)
+        self.assertEqual(dash.backlog_table.item(0, 2).text(), '莿桐待填')
+        dash.set_backlog_sheet_filter('')
+        self.assertEqual(dash.backlog_table.rowCount(), 3)
+
+        # 4) 中央視圖直接切換「尚未檢測橋梁清單」、鄉鎮篩選與 A/B 裝備／缺 ID 篩選
+        dash.set_center_view('uninspected')
+        self.assertEqual(dash.current_center_view(), 'uninspected')
+        self.assertEqual(dash.center_stack.currentIndex(), 2)
+        self.assertEqual(dash.uninsp_table.rowCount(), 4)
+        dash.set_uninspected_sheet_filter('98.加強')
+        self.assertEqual(dash.uninsp_table.rowCount(), 2)
+        dash.set_uninspected_sheet_filter('')
+        dash.chk_uninsp_ab.setChecked(True)
+        self.assertEqual(dash.uninsp_table.rowCount(), 2)
+        dash.chk_uninsp_ab.setChecked(False)
+        dash.chk_uninsp_noid.setChecked(True)
+        self.assertEqual(dash.uninsp_table.rowCount(), 1)
+        self.assertEqual(dash.uninsp_table.item(0, 2).text(), '西螺未檢無ID')
+        dash.chk_uninsp_noid.setChecked(False)
+
+        # 5) 收合與展開資料區
+        dash.center_collapse_btn.setChecked(False)
+        self.assertTrue(dash.center_stack.isHidden())
+        dash.set_center_view('overview', expand=True)
+        self.assertFalse(dash.center_stack.isHidden())
+        self.assertEqual(dash.center_stack.currentIndex(), 0)
+        dash.deleteLater()
+
+    def test_v66_no_new_defect_completeness_view_and_u3_auto_import(self):
+        from bridgefill.core import list_fields
+        from bridgefill.core.custom_schema import SheetSchema
+        from bridgefill.core.matching import Defect, Pair
+        from bridgefill.core.opinion import Entry
+        from bridgefill.core.review import Review
+        from bridgefill.ui.custom_fields_mixin import CustomFieldsMixin
+        from bridgefill.ui.progress_dashboard import ProgressDashboardWidget
+        from PySide6.QtWidgets import QWidget
+
+        # 1) 本期無新增 U=2 劣化時寫入「本期無新增劣化」，U≧3 維持原樣不鎖定
+        src = list_fields.Sources(
+            inventory_id='27101',
+            header={'橋梁名稱': '莿桐一號橋', '檢測日期': '2026-12-07'},
+            prior_items=[],
+            new_items=[],
+            current_entries=[],
+        )
+        _, vals, _ = list_fields.build(src)
+        self.assertEqual(vals['new2'], list_fields.NO_NEW_DEFECT_TEXT)
+        self.assertEqual(vals['new3'], '無')
+
+        # 2) 非跨水橋判讀（陸橋橋名／道路跨越物體免檢淨高，水系橋需檢淨高）
+        self.assertTrue(progress_tracker.is_non_water_bridge('莿桐陸橋', ''))
+        self.assertTrue(progress_tracker.is_non_water_bridge('平交道橋', '省道台1線'))
+        self.assertFalse(progress_tracker.is_non_water_bridge('新虎尾溪橋', '新虎尾溪'))
+        self.assertFalse(progress_tracker.is_non_water_bridge('農路排水橋', '農路排水溝'))
+
+        # 3) 本機 Excel 端到端讀取＋表單完整性檢核＋中央「已填寫橋梁清單」雙層篩選
+        schema = SheetSchema()
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / '115完整性總表.xlsx'
+            wb = Workbook()
+            ws = wb.active
+            ws.title = '13.莿桐'
+            ws.append([
+                '序號', '二代系統ID', '橋梁名稱', '跨數', '跨越物體', '下橋路徑(ABCD)', '輔助設備(A/B)',
+                '115年新增劣化(U=2)', '本期梁下淨高(m)', '護欄高度不足(是/否)', '橋下堆積物(是/否)',
+                '疑似鹽害橋梁(是/否)', '六張基本照片拍攝(是/否)',
+                '橋名牌損壞、遺失\n或內容錯誤', '是否有限重牌', '基本資料變動', '應維修構件', '應維修\n處理建議',
+                '系統填寫完成',
+            ])
+            ws.append([
+                1, 27101, '莿桐一號橋', 4, '新虎尾溪', 'D', '',
+                '本期無新增劣化', '3.20', '否', '否', '否', '是',
+                '良好', '否', '無', '無', '無', '2026-12-01',
+            ])
+            ws.append([
+                2, 27102, '莿桐高架陸橋', 6, '省道台1線', 'A(空拍機)', '空拍機',
+                '1.S1橋面板裂縫(115年)', '', '否', '否', '否', '是',
+                '良好', '否', '無', '無', '無', '2026-12-02',
+            ])
+            ws.append([
+                3, 27103, '莿桐缺漏橋', 3, '濁水溪排水', 'B(橋檢車)', '',
+                '無', 'H=_m', '否', '', '否', '否',
+                '良好', '否', '', '', '', '2026-12-03',
+            ])
+            wb.save(p)
+
+            cat = load_list_bridges(local_path=p)
+            m = progress_tracker.compute_dashboard_metrics(
+                cat['bridges'], {'last_scan_date': '2026-12-07', 'records': {}},
+                today=date(2026, 12, 7), schema=schema,
+            )
+            self.assertEqual(len(m.filled_list), 3)
+            self.assertEqual(m.complete_bridges, 2)
+            self.assertEqual(m.incomplete_bridges, 1)
+            inc = next(i for i in m.filled_list if i['name'] == '莿桐缺漏橋')
+            self.assertEqual(set(inc['issue_codes']), {'aux', 'defect', 'height', 'custom', 'flags'})
+            self.assertIn('應維修構件', inc['missing_custom_names'])
+            self.assertIn('基本資料變動', inc['missing_custom_names'])
+            self.assertTrue(inc['photos_no'])
+
+            owner = type('_Owner', (), {k: (lambda *a, **kw: None) for k in (
+                'list_mode_changed', 'use_google_profile', 'scan_site_inspect_dates',
+                'refresh_cloud_progress', 'open_bridge_list_target', 'pick_list_file',
+                'google_settings_dialog', 'export_cloud_xlsx', 'open_schedule_dir',
+                '_on_list_batch_action_clicked', 'open_new_list_workflow_dialog',
+            )})()
+            dash = ProgressDashboardWidget(owner)
+            dash.resize(1360, 860)
+            dash.render_metrics(m, source_label='測試總表', updated_at='23:40')
+            dash.set_center_view('filled')
+            self.assertEqual(dash.current_center_view(), 'filled')
+            self.assertEqual(dash.filled_table.rowCount(), 3)
+            dash.set_filled_issue_filter('incomplete')
+            self.assertEqual(dash.filled_table.rowCount(), 1)
+            self.assertIn('缺自訂(3)', dash.filled_table.item(0, 6).text())
+            self.assertIn('應維修構件', dash.filled_table.item(0, 6).toolTip())
+            dash.set_filled_issue_filter('complete')
+            self.assertEqual(dash.filled_table.rowCount(), 2)
+            dash.deleteLater()
+
+            # 4) U≧3 自動導入 ⑤ 自訂項目（有 U≧3 自動帶構件與工法、無 U≧3 帶「無」、手動修改後不覆蓋、force=True 可重帶）
+            class _CustomHost(CustomFieldsMixin, QWidget):
+                pass
+
+            ch = _CustomHost()
+            ch.review_dir = Path(tmp) / 'review'
+            ch.review_dir.mkdir(parents=True, exist_ok=True)
+            ch.init_custom_schema(Path(tmp))
+            ch.review = Review(bridge='二崙N37', current_date='2026-12-07')
+            ch.inventory = '22689'
+            ch.current_header = {'橋梁編號': 'EL37'}
+            ch.access_bridge = None
+            ch._effective_access_bridge = lambda: {'name': '二崙N37', 'date': '2026-12-07', 'standalone': False}
+            ch.write_access_to_list = lambda: None
+            u3_def = Defect(
+                period='本期', row=('f', '1'), component='橋面板', label='S1',
+                deru='3 2 3 3', deterioration='混凝土剝落鋼筋外露',
+                fields={'method': '混凝土修復，鋼筋銹蝕處理，水刀鑿除', 'u': '3', 'remark': 'S1 混凝土剝落鋼筋外露。(2m*1m)'},
+            )
+            p_u3 = Pair(kind='新增', prior=None, current=u3_def)
+            ch.pairs = [p_u3]
+            ch.planned_values = None
+            custom_box = ch.build_custom_box()
+            self.assertIsNotNone(custom_box)
+
+            ch.load_custom_for_access()
+            self.assertIn('橋面板', ch.custom_field_values.get('repair_members', ''))
+            self.assertIn('混凝土修復', ch.custom_field_values.get('repair_advice', ''))
+
+            # 手動修改後再次觸發不覆蓋，按「重新帶入」force=True 才重帶
+            ch._set_custom_value('repair_members', '人工微調構件', manual=True)
+            ch.auto_fill_urgent_custom_fields(force=False)
+            self.assertEqual(ch.custom_field_values['repair_members'], '人工微調構件')
+            ch.auto_fill_urgent_custom_fields(force=True)
+            self.assertIn('橋面板', ch.custom_field_values['repair_members'])
+
+            # 若本期沒有 U≧3 缺失 → 自動帶入「無」
+            u2_def = Defect(
+                period='本期', row=('f', '2'), component='橋面板', label='S2',
+                deru='2 2 1 2', deterioration='混凝土裂縫',
+                fields={'method': '建議持續觀測', 'u': '2', 'remark': 'S2 混凝土裂縫。(1m)'},
+            )
+            ch.pairs = [Pair(kind='新增', prior=None, current=u2_def)]
+            ch.auto_fill_urgent_custom_fields(force=False)
+            self.assertEqual(ch.custom_field_values['repair_members'], '無')
+            self.assertEqual(ch.custom_field_values['repair_advice'], '無')
+            ch.deleteLater()

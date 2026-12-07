@@ -30,6 +30,50 @@ from .ui_constants import (
 )
 
 
+class _SteppedChoiceScrollArea(QScrollArea):
+    """【…】待填區專屬有段式捲動容器：每滾動一格精準對齊一列，並依總列數自動貼合整列高度避免半列截斷。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._row_step = 34
+        self._total_rows = 0
+        self._max_visible = 4
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+    def configure_stepped_rows(self, *, row_step: int = 34, total_rows: int = 0, max_visible: int = 4):
+        self._row_step = max(24, int(row_step))
+        self._total_rows = max(0, int(total_rows))
+        self._max_visible = max(1, int(max_visible))
+        vis = max(1, min(self._total_rows, self._max_visible)) if self._total_rows else 1
+        # 與 choice_box（row_count * row_step + 2）精準對齊，確保最底列完整顯示且不露出下一列半截
+        exact_h = vis * self._row_step + 2
+        self.setFixedHeight(exact_h)
+        sb = self.verticalScrollBar()
+        sb.setSingleStep(self._row_step)
+        sb.setPageStep(self._row_step * vis)
+        if self._total_rows <= self._max_visible:
+            sb.setValue(0)
+
+    def wheelEvent(self, event):
+        sb = self.verticalScrollBar()
+        if sb is None or sb.maximum() <= 0:
+            super().wheelEvent(event)
+            return
+        dy = event.angleDelta().y()
+        if dy == 0:
+            super().wheelEvent(event)
+            return
+        steps = -1 if dy > 0 else 1
+        cur_row = round(sb.value() / self._row_step)
+        max_row = max(0, (sb.maximum() + self._row_step - 1) // self._row_step)
+        target_row = max(0, min(max_row, cur_row + steps))
+        sb.setValue(min(sb.maximum(), target_row * self._row_step))
+        event.accept()
+
+
 class WindowLayoutMixin:
     def _build_top_bar(self, supervisor_path):
         """上方工具列：橋名、開始掃描、總表選橋／排程、歷史紀錄、網站顯示、副螢幕、停止、其他功能與操作速查。"""
@@ -126,8 +170,6 @@ class WindowLayoutMixin:
         self.menu_actions['keys_reload'] = settings_menu.addAction(
             '重新掃描金鑰資料夾…', lambda: self.autoload_key_files(force=True, interactive=True)
         )
-        settings_menu.addSeparator()
-        self.menu_actions['theme_toggle'] = settings_menu.addAction('切換日間／夜間模式', self.toggle_theme_mode)
         self.photo_titles_path = (Path(supervisor_path).parent if supervisor_path else RULES_DIR) / 'photo_titles.json'
         load_custom(self.photo_titles_path)                  # 各縣市政府自訂的六張照片標題（設定入口在 ④ 基本照片頁）
         self.init_custom_schema(Path(supervisor_path).parent if supervisor_path else RULES_DIR)
@@ -160,7 +202,12 @@ class WindowLayoutMixin:
             '本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog
         )
         dev_menu.addSeparator()
+        self.menu_actions['schedule_dir'] = dev_menu.addAction(
+            '開啟排程快取資料夾（user_data\\schedule）', self.open_schedule_dir
+        )
         self.menu_actions['temp'] = dev_menu.addAction('開啟暫存資料夾', self.open_folder)
+        self.more.addSeparator()
+        self.menu_actions['theme_toggle'] = self.more.addAction('🌙 切換為夜間模式（目前日間）', self.toggle_theme_mode)
 
         self.schedules, self.schedule_alive = [], True       # 排程清單：[{at: 時間, names: [橋名…]}]（可多筆累加）
         self.watch_queue = WatchQueue()                      # 監看時段輪詢佇列（從總表勾選、上傳穩定緩衝）
@@ -181,15 +228,15 @@ class WindowLayoutMixin:
         help_btn.setToolTip('查看 30 秒作業流程圖與顏色意義速查表')
         help_btn.clicked.connect(self.show_quick_guide)
         self.buttons['help'] = help_btn
-        theme_btn = QPushButton('🌙 夜間')
-        theme_btn.setToolTip('即時切換日間模式／夜間模式（自動記住偏好，並徹底隔絕 Windows 深色模式文字異常）')
-        theme_btn.clicked.connect(self.toggle_theme_mode)
-        self.buttons['theme'] = theme_btn
+        logout_btn = QPushButton('登出網站')
+        logout_btn.setToolTip('登出 BMS2 網站並回到登入頁（不刪除任何本機資料；作業進行中不會登出）')
+        logout_btn.clicked.connect(self.logout_site)
+        self.buttons['logout'] = logout_btn
         self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         bar.addWidget(self.mode_switch)
         bar.addWidget(more)
-        bar.addWidget(theme_btn)
+        bar.addWidget(logout_btn)
         bar.addWidget(help_btn)
         self.summary = QLabel('登入網站後，輸入橋名按「開始」：程式自動查詢、找出本期與前期、掃描並配對。目前全程唯讀，不修改網站。')
         self.summary.setWordWrap(True)
@@ -560,15 +607,12 @@ class WindowLayoutMixin:
         cc_lay.addLayout(cc_head)
         self.choice_box = QWidget()
         self.choice_form = QGridLayout(self.choice_box)
-        self.choice_form.setContentsMargins(0, 0, 0, 0)
-        self.choice_form.setHorizontalSpacing(10)
-        self.choice_form.setVerticalSpacing(5)
+        self.choice_form.setContentsMargins(4, 3, 4, 3)
+        self.choice_form.setHorizontalSpacing(8)
+        self.choice_form.setVerticalSpacing(6)
+        self.choice_form.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.choice_form.setColumnStretch(1, 1)
-        self.choice_form.setColumnStretch(3, 1)
-        self.choice_scroll = QScrollArea()
-        self.choice_scroll.setWidgetResizable(True)
-        self.choice_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.choice_scroll.setMaximumHeight(185)
+        self.choice_scroll = _SteppedChoiceScrollArea()
         self.choice_scroll.setWidget(self.choice_box)
         cc_lay.addWidget(self.choice_scroll)
 

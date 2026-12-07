@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.0.0 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.6.0 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
@@ -7,11 +7,11 @@
  * 3. 右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」
  *    - 執行身分：「我」
  *    - 誰可以存取：「所有人」
- * 4. 複製部署後的「網頁應用程式網址」與你設定的 SECRET_TOKEN，貼進填報助手「工作進度溫度計 → 設定 Google 連線」即可。
+ * 4. 複製部署後的「網頁應用程式網址」與你設定的 SECRET_TOKEN，貼進填報助手「工作進度溫度計 → 同步設定」即可。
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.0.0';
+const SCRIPT_VERSION = '6.6.0';
 
 
 const SECRET_TOKEN = 'yunlin-bridge-115';
@@ -263,8 +263,19 @@ function handleListBridges(onlySheet) {
     const codeCol = heads[normKey('橋梁編號')] || 0;
     const spansCol = heads[normKey('跨數')] || heads[normKey('總橋孔數')] || 0;
     const auxCol = heads[normKey('輔助設備(A/B)')] || 0;
+    const crossCol = heads[normKey('跨越物體')] || 0;
+    const guardCol = heads[normKey('護欄高度不足(是/否)')] || 0;
+    const wasteCol = heads[normKey('橋下堆積物(是/否)')] || 0;
+    const saltCol = heads[normKey('疑似鹽害橋梁(是/否)')] || 0;
+    const photoCol = heads[normKey('六張基本照片拍攝(是/否)')] || 0;
     const inspectDateCol = heads[normKey('系統檢測完成日期')] || heads[normKey('檢測完成日期')] || 0;
     const cols = statusColumns(heads);
+    // 收集除核心基本／劣化欄以外的自訂欄位索引（單次 list_bridges 請求附帶已填布林／精簡值供表單完整性檢核）
+    const coreIdxSet = {};
+    [idCol, nameCol, serialCol, codeCol, spansCol, auxCol, crossCol, guardCol, wasteCol, saltCol, photoCol,
+      inspectDateCol, cols.doneCol, cols.pathCol, cols.heightCol, cols.new1Col, cols.new2Col, cols.new3Col, cols.specialCol]
+      .forEach(c => { if (c) coreIdxSet[c] = true; });
+    const headEntries = Object.keys(heads).map(k => [k, heads[k]]).filter(pair => pair[1] && !coreIdxSet[pair[1]]);
     const vals = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     const nameBgs = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getBackgrounds() : null;
     let sTotal = 0, sDone = 0, sProg = 0, sMan = 0, sEx = 0, sPath = 0;
@@ -284,6 +295,15 @@ function handleListBridges(onlySheet) {
       else if (st.done_kind === 'program') { sDone++; sProg++; }
       else if (st.done_kind === 'manual') { sDone++; sMan++; }
       if (pathVal) sPath++;
+      const rowValues = {};
+      if (st.done) {
+        for (let h = 0; h < headEntries.length; h++) {
+          const hk = headEntries[h][0];
+          const cIdx = headEntries[h][1];
+          const cv = String(r[cIdx - 1] || '').trim();
+          if (cv) rowValues[hk] = cv.length > 40 ? cv.slice(0, 40) : cv;
+        }
+      }
       bridges.push({
         sheet: sheet.getName(),
         row: i + 2,
@@ -301,6 +321,15 @@ function handleListBridges(onlySheet) {
         exempt_reason: st.exempt_reason,
         access_path: pathVal,
         access_aux: auxCol ? String(r[auxCol - 1] || '').trim() : '',
+        crossover: crossCol ? String(r[crossCol - 1] || '').trim() : '',
+        new2: cols.new2Col ? String(r[cols.new2Col - 1] || '').trim().slice(0, 40) : '',
+        height_now: cols.heightCol ? String(r[cols.heightCol - 1] || '').trim() : '',
+        guard: guardCol ? String(r[guardCol - 1] || '').trim() : '',
+        waste: wasteCol ? String(r[wasteCol - 1] || '').trim() : '',
+        salt: saltCol ? String(r[saltCol - 1] || '').trim() : '',
+        photos: photoCol ? String(r[photoCol - 1] || '').trim() : '',
+        row_values: rowValues,
+        has_completeness: true,
       });
     }
     total += sTotal;

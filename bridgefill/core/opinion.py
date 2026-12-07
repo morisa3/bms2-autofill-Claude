@@ -54,6 +54,7 @@ FOUNDATION_TAIL = ('，觀察主河道流心偏向【橋墩PO】，研判【可�
                    '建議【列入颱洪期間應注意橋梁／一年內維修並於維修前列入颱洪期間應注意橋梁／辦理詳細檢測／定期觀測河床變化】。')
 CHOICE = re.compile(r'【([^】]*／[^】]*)】')
 BLANK = re.compile(r'【[^】／]*】')
+UNIT_BLANK = re.compile(r'^【[＿_]+([A-Za-z%％°℃㎜㎝㎞公尺公分毫米]+)】$')
 STYLE_DETAILED, STYLE_COMPACT = 'detailed', 'compact'
 HIGH_E_OPTIONS = '持續追蹤／三年內派工修復／一年內派工修復'
 
@@ -478,11 +479,33 @@ def upgrade_saved(items, values):
     return [dict(item) for item in items], {upgrade_text(k): v for k, v in (values or {}).items()}
 
 
+def blank_unit(placeholder):
+    """擷取待填佔位符中的固有單位（例：【＿m】→ 'm'；無固有單位回傳 ''）。"""
+    m = UNIT_BLANK.match(str(placeholder or '').strip())
+    return m.group(1) if m else ''
+
+
+def format_blank_value(placeholder, value):
+    """套用待填值時自動保留佔位符原有單位（例：【＿m】填入 '15' → '15m'；已帶 '15m' 或 '15公尺' 不重複附加）。"""
+    v = str(value or '').strip()
+    if not v:
+        return ''
+    unit = blank_unit(placeholder)
+    if not unit:
+        return v
+    low, ulow = v.lower(), unit.lower()
+    if low.endswith(ulow):
+        return v
+    if ulow == 'm' and (v.endswith('公尺') or low.endswith('cm') or v.endswith('公分')):
+        return v
+    return v + unit
+
+
 def apply_choices(text, chosen):
-    """chosen：{'【A／B】': 'A', '【＿m】': '15m'}；選定或填寫後括號消失。"""
+    """chosen：{'【A／B】': 'A', '【＿m】': '15'}（或 '15m'）；選定或填寫後括號消失並自動保留【＿m】等單位。"""
     for placeholder, value in (chosen or {}).items():
         if value:
-            text = text.replace(placeholder, value)
+            text = text.replace(placeholder, format_blank_value(placeholder, value))
     return text
 
 

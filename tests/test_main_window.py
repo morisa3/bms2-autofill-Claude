@@ -1813,10 +1813,14 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
                                                          'prior_doc_flat', 'prior_doc_span',
-                                                         'open', 'open_completed', 'temp', 'chiefs', 'login', 'logout',
+                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'login', 'logout',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',
                                                          'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})
+            # v6.4.001：夜間模式收進「其他功能」選單，頂部工具列原位置改放「登出網站」按鈕
+            self.assertNotIn('theme', window.buttons)
+            self.assertIn('logout', window.buttons)
+            self.assertIn('theme_toggle', window.menu_actions)
             self.assertFalse(window.buttons['export'].isEnabled())      # 尚未配對不能輸出
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫
             self.close(window)

@@ -216,3 +216,101 @@ class CompactOpinionTests(unittest.TestCase):
         self.assertIn('橋台混凝土剝落鋼筋外露，建議三年內派工修復。', done)
         self.assertIn('橋墩混凝土裂縫，建議持續追蹤。', done)
         self.assertEqual(unresolved(done), [])
+
+
+class UnitBlankAndSteppedChoiceTests(unittest.TestCase):
+    """v6.4.001：【＿m】填純數字自動保留單位 m，以及【…】待填區有段式捲動與單／雙欄自適應。"""
+
+    def test_unit_blank_keeps_trailing_m_without_duplication(self):
+        from bridgefill.core.opinion import TEMPLATES, blank_unit, format_blank_value
+
+        self.assertEqual(blank_unit('【＿m】'), 'm')
+        self.assertEqual(blank_unit('【周邊劣化情形描述】'), '')
+        self.assertEqual(format_blank_value('【＿m】', '15'), '15m')
+        self.assertEqual(format_blank_value('【＿m】', '15.5'), '15.5m')
+        self.assertEqual(format_blank_value('【＿m】', '15m'), '15m')
+        self.assertEqual(format_blank_value('【＿m】', '15M'), '15M')
+        self.assertEqual(format_blank_value('【＿m】', '15公尺'), '15公尺')
+
+        done = apply_choices(TEMPLATES[1], {'【＿m】': '20', '【護岸／護床工】': '護床工'})
+        self.assertIn('本橋護床工發生', done)
+        self.assertIn('約20m處', done)
+        self.assertNotIn('20mm', done)
+
+    def test_stepped_choice_scroll_and_responsive_columns(self):
+        import os
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QToolButton, QVBoxLayout, QWidget
+        from bridgefill.core.opinion import OpinionItem, TEMPLATES
+        from bridgefill.ui.opinion_mixin import OpinionMixin
+        from bridgefill.ui.window_layout_mixin import _SteppedChoiceScrollArea
+
+        app = QApplication.instance() or QApplication([])
+
+        class _Host(OpinionMixin, QWidget):
+            def __init__(self):
+                super().__init__()
+                self.pairs = []
+                self.current_header = {'總橋孔數': '3'}
+                self.opinion_items = [OpinionItem(TEMPLATES[1], 'standard', True)]
+                self.opinion_values = {}
+                self.height_line = ''
+                self.opinion_loading = False
+                lay = QVBoxLayout(self)
+                self.choice_card = QFrame()
+                cc = QVBoxLayout(self.choice_card)
+                self.choice_heading = QLabel('')
+                self.choice_toggle_btn = QToolButton()
+                self.choice_toggle_btn.setCheckable(True)
+                self.choice_toggle_btn.setChecked(True)
+                cc.addWidget(self.choice_heading)
+                self.choice_box = QWidget()
+                self.choice_form = QGridLayout(self.choice_box)
+                self.choice_form.setContentsMargins(4, 3, 4, 3)
+                self.choice_form.setHorizontalSpacing(8)
+                self.choice_form.setVerticalSpacing(6)
+                self.choice_scroll = _SteppedChoiceScrollArea()
+                self.choice_scroll.setWidget(self.choice_box)
+                cc.addWidget(self.choice_scroll)
+                self.opinion_edit = QPlainTextEdit()
+                self.opinion_status = QLabel()
+                lay.addWidget(self.choice_card)
+                lay.addWidget(self.opinion_edit)
+
+            def save_opinion(self):
+                pass
+
+        host = _Host()
+        host.resize(460, 420)
+        host.show()
+        app.processEvents()
+        host.recompose(panel=True)
+        app.processEvents()
+
+        # 窄螢幕自動採單欄，且【＿m】輸入 12 會即時輸出「約12m處」
+        self.assertEqual(host._choice_cols, 1)
+        self.assertIsInstance(host.opinion_inputs['【＿m】'], QLineEdit)
+        host.opinion_inputs['【＿m】'].setText('12')
+        self.assertIn('約12m處', host.opinion_edit.toPlainText())
+
+        # 有段式捲動：滾輪向下 1 格精準前進一個 row_step（34px）
+        sb = host.choice_scroll.verticalScrollBar()
+        self.assertGreater(sb.maximum(), 0)
+        self.assertEqual(sb.singleStep(), 34)
+        ev = QWheelEvent(
+            QPointF(10, 10), QPointF(10, 10),
+            host.choice_scroll.rect().topLeft(),
+            host.choice_scroll.rect().topLeft() - host.choice_scroll.rect().topLeft() + type(host.choice_scroll.rect().topLeft())(0, -120),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        host.choice_scroll.wheelEvent(ev)
+        self.assertEqual(sb.value(), 34)
+
+        # 寬螢幕自動展開為雙欄
+        host.resize(760, 420)
+        app.processEvents()
+        host.fill_choice_panel()
+        self.assertEqual(host._choice_cols, 2)
+        host.deleteLater()

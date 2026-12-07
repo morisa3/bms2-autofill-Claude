@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .list_fields import NO_NEW_DEFECT_TEXT, is_height_placeholder, key as header_key
 from .scheduler import display_township, is_demolished
 from .storage import atomic_write_json, safe_segment
 
@@ -281,6 +282,171 @@ class DashboardMetrics:
     monthly_summary: list[dict] = field(default_factory=list)
     forecast: dict = field(default_factory=dict)
     backlog_list: list[dict] = field(default_factory=list)
+    uninspected_list: list[dict] = field(default_factory=list)
+    filled_list: list[dict] = field(default_factory=list)
+    complete_bridges: int = 0
+    incomplete_bridges: int = 0
+    completeness_available: bool = True
+
+
+_NON_WATER_NAME_RE = re.compile(r'(?:陸橋|高架橋|立交橋|天橋)')
+_WATER_CROSS_RE = re.compile(r'(?:溪|河|川|圳|溝|排|渠|水|湖|港|塘|埤|灣|海|溪流|野溪|灌溉)')
+_ROAD_RAIL_CROSS_RE = re.compile(r'(?:道路|鐵路|高鐵|省道|縣道|鄉道|農路|國道|快速道路|平交道|街|路|巷|步道|自行車道)')
+
+
+def is_non_water_bridge(name: str, crossover: str = '') -> bool:
+    """判讀是否為非跨水橋（免填梁下淨高）：橋名含陸橋／高架橋／立交橋，或跨越物體為道路／鐵路且非水系。"""
+    if _NON_WATER_NAME_RE.search(str(name or '')):
+        return True
+    cross = str(crossover or '').strip()
+    if cross and _ROAD_RAIL_CROSS_RE.search(cross) and not _WATER_CROSS_RE.search(cross):
+        return True
+    return False
+
+
+def _has_real_new2(text: str) -> bool:
+    s = str(text or '').strip()
+    if not s or s in ('無', '-', '—', '－', 'N/A', 'n/a', '無新增'):
+        return False
+    return True
+
+
+def _extract_custom_spec(schema) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """從 SheetSchema 擷取 (自訂欄位清單 [(header_key, 顯示名)], 四項系統檢核 [(bridge_key, 顯示名)])。"""
+    if schema is None:
+        return [], [('guard', '護欄高度不足'), ('waste', '橋下堆積物'), ('salt', '疑似鹽害橋梁'), ('photos', '六張基本照片')]
+    custom_spec = []
+    for cf in getattr(schema, 'custom_fields', ()) or ():
+        head = str(cf.get('header') or cf.get('label') or '').strip()
+        label = str(cf.get('label') or head.replace('\n', '')).strip()
+        hk = header_key(head)
+        if hk and label:
+            custom_spec.append((hk, label))
+    flag_spec = []
+    if getattr(schema, 'include_guard', True):
+        flag_spec.append(('guard', '護欄高度不足'))
+    if getattr(schema, 'include_waste', True):
+        flag_spec.append(('waste', '橋下堆積物'))
+    if getattr(schema, 'include_salt', True):
+        flag_spec.append(('salt', '疑似鹽害橋梁'))
+    if getattr(schema, 'include_photos', True):
+        flag_spec.append(('photos', '六張基本照片'))
+    return custom_spec, flag_spec
+
+
+def evaluate_bridge_completeness(
+    bridge: dict,
+    *,
+    custom_spec: list[tuple[str, str]] = (),
+    flag_spec: list[tuple[str, str]] = (),
+) -> dict:
+    """檢核單座已填寫橋梁的表單完整性（下橋路徑／A、B 輔助設備／本期劣化 U=2／本期淨高／自訂項目／四項檢核／ID）。"""
+    bname = str(bridge.get('name') or '').strip()
+    bid = _clean_id(bridge.get('id') or bridge.get('inventory_id'))
+    apath = str(bridge.get('access_path') or '').strip()
+    aux = str(bridge.get('access_aux') or '').strip()
+    crossover = str(bridge.get('crossover') or '').strip()
+    new2 = str(bridge.get('new2') or '').strip()
+    height_now = str(bridge.get('height_now') or '').strip()
+    has_full = bool(bridge.get('has_completeness', False))
+    row_values = bridge.get('row_values') if isinstance(bridge.get('row_values'), dict) else {}
+
+    non_water = is_non_water_bridge(bname, crossover)
+    issue_codes: list[str] = []
+    issue_tags: list[str] = []
+    checks: list[str] = []
+
+    # 1) 下橋路徑與 A/B 輔助設備
+    if not apath:
+        issue_codes.append('path')
+        issue_tags.append('缺下橋路徑')
+        checks.append('✕ 下橋路徑：未填')
+    elif _is_ab_access(apath) and not aux:
+        issue_codes.append('aux')
+        issue_tags.append('缺輔助設備')
+        checks.append(f'✓ 下橋路徑：{apath}')
+        checks.append('✕ 輔助設備(A/B)：A/B 級橋梁尚未填寫輔助設備')
+    else:
+        checks.append(f'✓ 下橋路徑：{apath}')
+
+    if has_full:
+        # 2) 本期劣化資料（鎖定新增劣化 U=2：有實際劣化或「本期無新增劣化」皆視為完整；U=3 不鎖定）
+        if _has_real_new2(new2):
+            tag = '本期無新增劣化' if NO_NEW_DEFECT_TEXT in new2 else '已填寫'
+            checks.append(f'✓ 本期劣化(U=2)：{tag}')
+        else:
+            issue_codes.append('defect')
+            issue_tags.append('缺本期劣化')
+            checks.append('✕ 本期劣化(U=2)：空白或仍為「無」（核對無新增應寫入「本期無新增劣化」）')
+
+        # 3) 本期淨高（非跨水橋自動免檢；跨水橋若空白或僅為 H=_m／P1=_m 佔位則標記缺漏）
+        if non_water:
+            checks.append('✓ 本期淨高：非跨水橋（免填）')
+        elif height_now and not is_height_placeholder(height_now):
+            checks.append(f'✓ 本期淨高：{height_now}')
+        else:
+            issue_codes.append('height')
+            issue_tags.append('缺本期淨高')
+            checks.append('✕ 本期淨高：尚未填寫實測數值')
+
+        # 4) 自訂資料（逐欄檢查目前作用表單之 custom_fields，ToolTip 條列缺少項目）
+        missing_custom: list[str] = []
+        if custom_spec:
+            for hk, label in custom_spec:
+                val = str(row_values.get(hk) or '').strip()
+                if not val:
+                    missing_custom.append(label)
+            if missing_custom:
+                issue_codes.append('custom')
+                issue_tags.append(f'缺自訂({len(missing_custom)})')
+                checks.append('✕ 自訂資料缺少：' + '、'.join(missing_custom))
+            else:
+                checks.append(f'✓ 自訂資料：{len(custom_spec)} 項皆已填寫')
+
+        # 5) 四項系統檢核（是/否）與六張照片提醒
+        missing_flags: list[str] = []
+        photos_no = False
+        if flag_spec:
+            for fk, flabel in flag_spec:
+                fv = str(bridge.get(fk) or '').strip()
+                if not fv:
+                    missing_flags.append(flabel)
+                elif fk == 'photos' and fv in ('否', '無', 'N', 'n'):
+                    photos_no = True
+            if missing_flags:
+                issue_codes.append('flags')
+                issue_tags.append(f'缺基本檢核({len(missing_flags)})')
+                checks.append('✕ 基本檢核空白：' + '、'.join(missing_flags))
+            else:
+                checks.append('✓ 四項基本檢核：皆已填寫' + ('（⚠ 六張照片為「否」）' if photos_no else ''))
+    else:
+        missing_custom = []
+        missing_flags = []
+        photos_no = False
+        checks.append('ℹ 雲端腳本尚未更新至 Code.gs v6.6.0，僅檢核下橋路徑與 ID')
+
+    # 6) 二代系統 ID
+    if not bid:
+        issue_codes.append('id')
+        issue_tags.append('缺ID')
+        checks.append('✕ 二代系統ID：未填')
+    else:
+        checks.append(f'✓ 二代系統ID：{bid}')
+
+    complete = len(issue_codes) == 0
+    summary = '✓ 資料完整' if complete else '｜'.join(issue_tags)
+    return {
+        'complete': complete,
+        'issue_codes': issue_codes,
+        'issue_tags': issue_tags,
+        'summary': summary,
+        'tooltip': '\n'.join(checks),
+        'non_water': non_water,
+        'missing_custom_names': missing_custom,
+        'missing_flag_names': missing_flags,
+        'photos_no': photos_no,
+        'has_full': has_full,
+    }
 
 
 def _is_ab_access(path_text: str) -> bool:
@@ -381,11 +547,13 @@ def compute_dashboard_metrics(
     schedule_cache: dict | None = None,
     *,
     today: date | None = None,
+    schema=None,
 ) -> DashboardMetrics:
     """整合總表橋梁清單與 user_data\\schedule\\ 檢測日期紀錄，產出工作進度溫度計完整統計與完工預估。"""
     today_d = today or date.today()
     cache = schedule_cache if isinstance(schedule_cache, dict) else {}
     sched_records = cache.get('records') if isinstance(cache.get('records'), dict) else {}
+    custom_spec, flag_spec = _extract_custom_spec(schema)
 
     # 雙索引查找快取內的檢測日期
     sched_by_id: dict[str, dict] = {}
@@ -408,6 +576,9 @@ def compute_dashboard_metrics(
     week_buckets: dict[tuple[int, int], dict] = {}
     all_inspect_dates: list[date] = []
     backlog_items: list[dict] = []
+    uninspected_items: list[dict] = []
+    filled_items: list[dict] = []
+    any_full_comp = False
     # 月份統計用逐橋正規化紀錄（用於組裝各月總覽、該月各鄉鎮完成數量與截至月底累計）
     bridge_month_rows: list[dict] = []
 
@@ -495,8 +666,19 @@ def compute_dashboard_metrics(
             metrics.inspected_bridges += 1
             metrics.inspected_spans += spans
         else:
-            if _is_ab_access(apath):
+            is_ab = _is_ab_access(apath)
+            if is_ab:
                 metrics.ab_remaining_count += 1
+            uninspected_items.append({
+                'sheet': sheet,
+                'serial': serial_txt,
+                'name': bname,
+                'inventory_id': bid,
+                'spans': spans,
+                'access_path': apath,
+                'is_ab': is_ab,
+                'missing_id': not bool(bid),
+            })
 
         if is_filled:
             slot['filled'] += 1
@@ -509,6 +691,30 @@ def compute_dashboard_metrics(
             else:
                 slot['filled_manual'] += 1
                 metrics.filled_manual += 1
+            comp = evaluate_bridge_completeness(b, custom_spec=custom_spec, flag_spec=flag_spec)
+            if comp['has_full']:
+                any_full_comp = True
+            filled_items.append({
+                'sheet': sheet,
+                'serial': serial_txt,
+                'name': bname,
+                'inventory_id': bid,
+                'spans': spans,
+                'done_kind': 'program' if is_done_prog else 'manual',
+                'done_date': done_date,
+                'inspect_date': inspect_date,
+                'access_path': apath,
+                'height_now': str(b.get('height_now') or '').strip(),
+                'non_water': comp['non_water'],
+                'complete': comp['complete'],
+                'issue_codes': comp['issue_codes'],
+                'issue_tags': comp['issue_tags'],
+                'summary': comp['summary'],
+                'tooltip': comp['tooltip'],
+                'missing_custom_names': comp['missing_custom_names'],
+                'missing_flag_names': comp['missing_flag_names'],
+                'photos_no': comp['photos_no'],
+            })
         elif inspect_date:
             # 外業已檢測上傳，但尚未完成系統填寫 → 待填寫落差！
             slot['backlog'] += 1
@@ -517,11 +723,13 @@ def compute_dashboard_metrics(
             days_wait = max(0, (today_d - d_obj).days) if d_obj else 0
             backlog_items.append({
                 'sheet': sheet,
+                'serial': serial_txt,
                 'name': bname,
                 'inventory_id': bid,
                 'spans': spans,
                 'inspect_date': inspect_date,
                 'days_waiting': days_wait,
+                'access_path': apath,
             })
 
         # 依實際檢測日期統計每週橋孔數（ISO 週次）
@@ -562,9 +770,14 @@ def compute_dashboard_metrics(
         })
     metrics.weekly_spans = weekly_list
 
-    # 待填寫積壓清單：依等待天數由久到近排序
+    # 待填寫積壓清單：依等待天數由久到近排序；未檢測與已填寫清單維持總表鄉鎮與原列順序
     backlog_items.sort(key=lambda x: (-x['days_waiting'], x['inspect_date'], x['sheet'], x['name']))
     metrics.backlog_list = backlog_items
+    metrics.uninspected_list = uninspected_items
+    metrics.filled_list = filled_items
+    metrics.complete_bridges = sum(1 for item in filled_items if item['complete'])
+    metrics.incomplete_bridges = len(filled_items) - metrics.complete_bridges
+    metrics.completeness_available = any_full_comp or (len(filled_items) == 0)
 
     # 月份統計（依 inspect_month 與 fill_month 彙整各月份總數與各鄉鎮單月完成數量）
     month_set: set[str] = set()

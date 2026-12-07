@@ -408,6 +408,23 @@ def railing_low(railing, date):
 
 
 NEW_BRIDGE_TEXT = '本橋為新建橋梁，未有前期資料'   # 新橋沒有前期紀錄時前期格子寫這句
+NO_NEW_DEFECT_TEXT = '本期無新增劣化'                # 本期核對完成但無新增 U=2 劣化時寫入新增劣化(U=2)作完整性判讀
+
+
+def extract_urgent_summary(entries):
+    """從缺失 Entry 清單彙整所有 U≧3 之 (應維修構件文字, 應維修處理建議文字)（供總表同步與 ⑤ 自訂項目共用）。"""
+    urgent = [e for e in (entries or ()) if getattr(e, 'u', 0) >= 3]
+    if not urgent:
+        return '', ''
+    names = [
+        expansion_prefix(e.context) + (display_name(e.component, '', locations(e), e.context) or e.component)
+        for e in urgent
+    ]
+    members_txt = '、'.join(dict.fromkeys(n for n in names if n))
+    advice_txt = '、'.join(dict.fromkeys(
+        str(e.fields.get('method', '') or '').strip() for e in urgent if str(e.fields.get('method', '') or '').strip()
+    ))
+    return members_txt, advice_txt
 
 
 @dataclass
@@ -475,6 +492,9 @@ def build(sources):
         new = defect_lines(sources.new_items)
         for bucket in (1, 2, 3):
             values[f'new{bucket}'] = new[bucket]
+        # 本期核對完成但無新增 U=2 劣化時，於新增劣化(U=2)寫入「本期無新增劣化」作為完整性判讀（U=3 維持原樣不鎖定）
+        if not str(values.get('new2') or '').strip() or str(values.get('new2') or '').strip() == '無':
+            values['new2'] = NO_NEW_DEFECT_TEXT
     if sources.repairs is not None and not sources.current_only:   # None：維修紀錄讀不到，這兩欄不更新
         values['repairs'] = repair_text(sources.repairs, sources.repaired_now)
         values['repaired'], more_notes = reappeared(sources.repairs, sources.later_defects, sources.before_year,
@@ -490,16 +510,10 @@ def build(sources):
     if sources.current_height:
         values['height_now'] = sources.current_height
     urgent_source = sources.current_entries if sources.new_items is not None else [e for e, _ in (sources.prior_items or [])]
-    urgent = [e for e in urgent_source if e.u >= 3]
-    if sources.new_items is not None or urgent:
-        names = [
-            expansion_prefix(e.context) + (display_name(e.component, '', locations(e), e.context) or e.component)
-            for e in urgent
-        ]
-        values['members'] = '、'.join(dict.fromkeys(n for n in names if n)) or ''
-        values['advice'] = '、'.join(dict.fromkeys(
-            str(e.fields.get('method', '') or '').strip() for e in urgent if str(e.fields.get('method', '') or '').strip()
-        ))
+    members_txt, advice_txt = extract_urgent_summary(urgent_source)
+    if sources.new_items is not None or members_txt:
+        values['members'] = members_txt
+        values['advice'] = advice_txt
     if sources.new_items is not None:
         river = [e for e in sources.current_entries if e.component in RIVER_PARTS
                  or any(w in e.remark for w in RIVER_TEXT)]

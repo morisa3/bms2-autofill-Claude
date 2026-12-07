@@ -356,6 +356,16 @@ def load_list_bridges(local_path=None, google_client=None):
                 'exempt': exempt,
                 'exempt_reason': exempt_reason,
                 'access_path': access_path,
+                'access_aux': str(b.get('access_aux') or '').strip(),
+                'crossover': str(b.get('crossover') or '').strip(),
+                'new2': str(b.get('new2') or '').strip(),
+                'height_now': str(b.get('height_now') or '').strip(),
+                'guard': str(b.get('guard') or '').strip(),
+                'waste': str(b.get('waste') or '').strip(),
+                'salt': str(b.get('salt') or '').strip(),
+                'photos': str(b.get('photos') or '').strip(),
+                'row_values': dict(b.get('row_values') or {}) if isinstance(b.get('row_values'), dict) else {},
+                'has_completeness': bool(b.get('has_completeness') or ('new2' in b) or ('height_now' in b)),
                 'row': row_no,
             })
         return {'sheets': sheets, 'bridges': bridges}
@@ -384,6 +394,12 @@ def load_list_bridges(local_path=None, google_client=None):
         n2_k = header_key('新增劣化(U=2)')
         n3_k = header_key('新增劣化(U≧3)')
         path_k = header_key('下橋路徑(ABCD)')
+        aux_k = header_key('輔助設備(A/B)')
+        cross_k = header_key('跨越物體')
+        guard_k = header_key('護欄高度不足(是/否)')
+        waste_k = header_key('橋下堆積物(是/否)')
+        salt_k = header_key('疑似鹽害橋梁(是/否)')
+        photos_k = header_key('六張基本照片拍攝(是/否)')
         for ws in wb.worksheets:
             if ws.title.strip() in SKIP_SHEETS:
                 continue
@@ -413,6 +429,13 @@ def load_list_bridges(local_path=None, google_client=None):
             n_idxs = [c for c in (col_map.get(n1_k), col_map.get(n2_k), col_map.get(n3_k)) if c is not None]
             spi = _find_special_idx(col_map)
             pi = col_map.get(path_k)
+            aux_i = col_map.get(aux_k)
+            cross_i = col_map.get(cross_k)
+            n2_i = col_map.get(n2_k)
+            guard_i = col_map.get(guard_k)
+            waste_i = col_map.get(waste_k)
+            salt_i = col_map.get(salt_k)
+            photos_i = col_map.get(photos_k)
             sheet_entries = []
             for offset, row in enumerate(rows[header_idx + 1:], header_idx + 2):
                 def _val(idx):
@@ -436,6 +459,14 @@ def load_list_bridges(local_path=None, google_client=None):
                 )
                 raw_serial = _val(seri)
                 serial_txt = str(int(raw_serial)) if isinstance(raw_serial, float) and raw_serial.is_integer() else str(raw_serial or '').strip()
+                row_values = {}
+                if st['done']:
+                    for hk, cidx in col_map.items():
+                        rv = _val(cidx)
+                        if rv not in (None, ''):
+                            s_rv = str(rv).strip()
+                            if s_rv:
+                                row_values[hk] = s_rv[:60]
                 sheet_entries.append({
                     'sheet': ws.title,
                     'township': display_township(ws.title),
@@ -454,6 +485,16 @@ def load_list_bridges(local_path=None, google_client=None):
                     'exempt': st['exempt'],
                     'exempt_reason': st['exempt_reason'],
                     'access_path': str(_val(pi) or '').strip(),
+                    'access_aux': str(_val(aux_i) or '').strip(),
+                    'crossover': str(_val(cross_i) or '').strip(),
+                    'new2': str(_val(n2_i) or '').strip(),
+                    'height_now': str(_val(hi) or '').strip(),
+                    'guard': str(_val(guard_i) or '').strip(),
+                    'waste': str(_val(waste_i) or '').strip(),
+                    'salt': str(_val(salt_i) or '').strip(),
+                    'photos': str(_val(photos_i) or '').strip(),
+                    'row_values': row_values,
+                    'has_completeness': True,
                     'row': offset,
                 })
             if sheet_entries:
