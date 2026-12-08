@@ -268,7 +268,7 @@ def saved_sessions(scan_dir, review_dir):
         township_folder = path.parent.parent.name if path.parent.name == NOW_DATA_FOLDER else header.get('總表鄉鎮', '')
         found.append({
             'bridge': bridge, 'date': date, 'path': path, 'pending': pending, 'edits': edits,
-            'county': meta.get('county') or '未分縣市', 'township': township_folder, 'book': session_book(path, temp_root, header),
+            'county': meta.get('county') or '', 'township': township_folder, 'book': session_book(path, temp_root, header),
             'completed': completed, 'output_path': sib_out if completed else None,
             'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
         })
