@@ -291,6 +291,7 @@ def session_files(item, scan_dir, review_dir, sessions=()):
         scan_dir / safe(f'{date}-{bridge}-基本資料.json'),
         legacy_review,
         legacy_review.with_name(legacy_review.name.replace('-審查.json', '-填寫.json')),
+        legacy_review.with_name(safe(f'{date}-{bridge}-自訂項目.json')),     # ⑤ 其他自訂項目（6.6 起自動帶入 U≧3）
     ]
     if sib_check is not None:
         files.append(sib_check)

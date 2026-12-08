@@ -1237,12 +1237,12 @@ class MainWindowTests(unittest.TestCase):
             window.tabs.setCurrentWidget(window.fill_tab)            # 產生填寫進度檔
             window.fill_log.mark(window.fill_items[0].key, '已完成', window.fill_items[0].target)
             files = sorted(p.name for p in Path(folder).rglob('*.json') if 'layout' not in p.name)
-            self.assertEqual(len(files), 5)                           # 本期、前期、基本資料、審查、填寫
+            self.assertEqual(len(files), 6)                           # 本期、前期、基本資料、審查、填寫、自訂項目（6.6 自動帶入 U≧3）
             window.fill_history()
             self.assertTrue(window.history_menu.actions()[-1].text().startswith('清除歷史紀錄'))
             window.choose_history = lambda sessions: []               # 取消：不刪
             window.clear_history()
-            self.assertEqual(len([p for p in Path(folder).rglob('*.json') if 'layout' not in p.name]), 5)
+            self.assertEqual(len([p for p in Path(folder).rglob('*.json') if 'layout' not in p.name]), 6)
             window.choose_history = lambda sessions: sessions
             window.confirm_clear = lambda items: True
             window.clear_history()
@@ -1355,7 +1355,8 @@ class MainWindowTests(unittest.TestCase):
             window.review.set_edit(pair, {'u': '4' if pair.current.deru[3:4] != '4' else '1'})
             path = window.export_report()
             names = load_workbook(path).sheetnames
-            self.assertEqual(names, ['前後期比對', 'U值增減', '新增劣化', '未建（漏建）劣化', '淨高'])
+            # 6.6：U 改成 4（U≧3）會自動帶入 ⑤「其他自訂項目」（應維修構件與處理建議），多一張工作表
+            self.assertEqual(names, ['前後期比對', 'U值增減', '新增劣化', '未建（漏建）劣化', '淨高', '其他自訂項目'])
             book = load_workbook(path)
             self.assertIsNone(book['前後期比對']['H1'].value)                           # 淨高只在「淨高」工作表（2026-11-26）
             rows = [[c.value for c in row] for row in book['淨高'].iter_rows(min_row=2)]
