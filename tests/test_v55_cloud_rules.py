@@ -265,6 +265,206 @@ class V55CloudRulesTest(unittest.TestCase):
         self.assertEqual(host.card.rules, [])
         self.assertEqual(host.cloud_rules_count, 0)
 
+    def test_v670_full_rules_cloud_sync_updates_local_backup_and_preserves_configs(self):
+        """v6.7.000.0：完整規則表雲端化 → 同步時驗證、自動備份舊檔、原子覆寫本機檔並即時重載同義詞與規則。"""
+        from bridgefill.core.rule_cloud import (
+            export_full_rules_upload_package, sync_full_rules_to_local_xlsx,
+        )
+        from bridgefill.core import excel_config, synonyms
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # 1) 產生雲端完整規則上傳包（應含原有 35 個工作表＋3 個雲端輔助工作表）
+            pkg_path = td_path / 'upload_pkg.xlsx'
+            export_full_rules_upload_package(rules_file(), pkg_path)
+            wb_pkg = load_workbook(pkg_path, read_only=True, data_only=True)
+            self.assertIn('通用規則', wb_pkg.sheetnames)
+            self.assertIn('樣態同義詞', wb_pkg.sheetnames)
+            self.assertIn(TEMPLATE_SHEET, wb_pkg.sheetnames)
+            self.assertIn(EXPAND_SHEET, wb_pkg.sheetnames)
+            self.assertIn(GUIDE_SHEET, wb_pkg.sheetnames)
+            wb_pkg.close()
+            # 驗證 read_rules 不會把「新增規則清單」誤讀成正式規則
+            pkg_rules, pkg_err = load_rules_checked(pkg_path)
+            self.assertEqual(pkg_err, '')
+            self.assertFalse(any(str(r.get('source', '')).startswith(TEMPLATE_SHEET) for r in pkg_rules))
+
+            # 2) 建立模擬本機備份檔，先讀一次暖機快取
+            local_backup = td_path / '劣化說明與維修單價v3.xlsx'
+            backup_dir = td_path / 'backup'
+            export_full_rules_upload_package(rules_file(), local_backup)
+            old_rules, err0 = load_rules_checked(local_backup)
+            self.assertEqual(err0, '')
+            self.assertGreater(len(old_rules), 400)
+
+            # 3) 模擬 Google Apps Script export_full_rules 回傳（含自訂新規則＋更新後的樣態同義詞＋參數）
+            cloud_payload = {
+                'ok': True,
+                'version': RULES_SCRIPT_VERSION,
+                'title': '115年雲端劣化規則表',
+                'has_full_rules': True,
+                'sheets': [
+                    {
+                        'name': '通用規則',
+                        'rows': [
+                            ['劣化類型', '劣化樣態', '維修工法', '處單價', '平方公尺單價', '處理方式', '任一關鍵字', '劣化ID'],
+                            ['其他損傷', '雲端同步測試植生', '其他(雲端同步清除)', 777, '', '自動', '雲端同步測試植生', 'C-901'],
+                        ],
+                        'fills': [['#1e3a5f'] * 8, [''] * 8],
+                        'merges': [],
+                        'freeze_rows': 1,
+                        'freeze_cols': 0,
+                    },
+                    {
+                        'name': '引道路堤',
+                        'rows': [
+                            ['劣化類型', '劣化樣態', '維修工法', '平方公尺單價', '處理方式', '任一關鍵字', '劣化ID'],
+                            ['路堤損傷', 'AC雲端新增剝離', '舖設瀝青混凝土舖面', 420, '自動', 'AC雲端新增剝離', '1-99'],
+                        ],
+                        'fills': [['#1e3a5f'] * 7, [''] * 7],
+                        'merges': [],
+                        'freeze_rows': 1,
+                        'freeze_cols': 1,
+                    },
+                    {
+                        'name': '樣態同義詞',
+                        'rows': [
+                            ['說明橫幅列', '', '', '', ''],
+                            ['標準樣態', '同義寫法', '來源', '適用U值', '適用構件'],
+                            ['AC雲端新增剝離', '雲端舊寫法剝離', '雲端測試', '', '引道路堤'],
+                        ],
+                        'fills': [['#e2e8f0'] * 5, ['#cbd5e1'] * 5, [''] * 5],
+                        'merges': ['A1:E1'],
+                        'freeze_rows': 2,
+                        'freeze_cols': 0,
+                    },
+                    {
+                        'name': '參數',
+                        'rows': [
+                            ['參數說明列', '', '', '', ''],
+                            ['參數', '最小', '最大', '單位', '說明'],
+                            ['大面積判定 E 值', 4, '', '', '雲端調整為4'],
+                        ],
+                        'fills': [],
+                        'merges': ['A1:E1'],
+                        'freeze_rows': 2,
+                        'freeze_cols': 0,
+                    },
+                ],
+                'new_rules_rows': [
+                    {
+                        '狀態': '待審核',
+                        '劣化ID': 'C-88',
+                        '適用構件': '主梁',
+                        '劣化類型': '其他損傷',
+                        '劣化樣態': '雲端待審核樣態',
+                        '維修工法': '雲端待審核工法',
+                        '處單價': '1234',
+                        '處理方式': '自動',
+                    },
+                ],
+            }
+
+            # 4) 透過 RulesMixin.sync_cloud_full_rules 執行完整同步
+            class _FullMockClient:
+                def export_full_rules(self):
+                    return cloud_payload
+
+            host = _FakeCloudHost(old_rules, _FullMockClient())
+            host.rules_path = local_backup
+            # 將 BACKUP_DIR 導向臨時目錄避免汙染 repo
+            import bridgefill.ui.rules_mixin as rm
+            orig_bk = rm.BACKUP_DIR
+            rm.BACKUP_DIR = backup_dir
+            try:
+                ok, mode, msg = host.sync_cloud_full_rules(force=True, quiet=False)
+            finally:
+                rm.BACKUP_DIR = orig_bk
+
+            self.assertTrue(ok, msg)
+            self.assertEqual(mode, 'full_synced')
+            self.assertIn('已同步雲端完整規則表', msg)
+            # 本機備份檔已更新且舊檔確實有備份
+            backups = list(backup_dir.glob('規則表雲端同步備份-*.xlsx'))
+            self.assertEqual(len(backups), 1)
+            # 新規則＋雲端待審核新規則皆已生效
+            self.assertTrue(any(r.get('pattern') == 'AC雲端新增剝離' and str(r.get('price')) == '420' for r in host._local_rules))
+            self.assertTrue(any(r.get('pattern') == '雲端待審核樣態' for r in host.rules))
+            self.assertEqual(host.cloud_rules_count, 1)
+            # 同義詞與參數表快取已即時更新
+            syn_tbl = synonyms.read_tables(local_backup)
+            self.assertTrue(any(s == 'AC雲端新增剝離' and alias == '雲端舊寫法剝離' for s, alias, *_ in syn_tbl['patterns']))
+            cfg_tbl = excel_config.read_config(local_backup)
+            self.assertEqual(cfg_tbl.get('params', {}).get('大面積判定 E 值', {}).get('min'), 4.0)
+
+            # 5) 驗證防護：若雲端回傳空表／無效表，絕不可破壞本機備份檔
+            before_size = local_backup.stat().st_size
+            with self.assertRaises(Exception):
+                sync_full_rules_to_local_xlsx({'sheets': [{'name': '說明', 'rows': [['只有說明']]}]}, local_backup, backup_dir=backup_dir)
+            self.assertEqual(local_backup.stat().st_size, before_size)
+
+        # 6) 確認 RulesCode.gs v6.7.0 含 export_full_rules、import_full_rules 與完整規則表識別
+        root = Path(__file__).resolve().parents[1]
+        rules_gs = (root / 'templates' / 'scripts' / 'RulesCode.gs').read_text(encoding='utf-8')
+        for marker in (
+            'export_full_rules', 'handleExportFullRules', 'import_full_rules', 'handleImportFullRules',
+            'isFullRulesSpreadsheet', 'has_full_rules', 'new_rules_rows', 'AUX_SHEETS',
+        ):
+            self.assertIn(marker, rules_gs)
+
+    def test_v670_upload_full_rules_to_existing_cloud_sheet_roundtrip(self):
+        """v6.7.000.0：直接導入本機完整規則表到原 Google 試算表（不換網址、分批上傳、保護輔助表且可無損同步回本機）。"""
+        from bridgefill.core.rule_cloud import (
+            read_local_rules_workbook_for_upload, sync_full_rules_to_local_xlsx, upload_full_rules_to_cloud,
+        )
+
+        sheets_data = read_local_rules_workbook_for_upload(rules_file())
+        self.assertGreaterEqual(len(sheets_data), 30)
+        names = [s['name'] for s in sheets_data]
+        self.assertIn('通用規則', names)
+        self.assertIn('樣態同義詞', names)
+        self.assertIn('參數', names)
+        self.assertNotIn(TEMPLATE_SHEET, names)
+        self.assertNotIn(EXPAND_SHEET, names)
+
+        received_batches = []
+        uploaded_sheets = []
+
+        class _MockUploadClient:
+            def import_full_rules(self, batch, overwrite=False):
+                received_batches.append((len(batch), overwrite))
+                uploaded_sheets.extend(batch)
+                return {
+                    'ok': True,
+                    'created': [s['name'] for s in batch],
+                    'updated': [],
+                    'skipped': [],
+                    'title': '舊版雲端規則管理表',
+                    'sheet_url': 'https://docs.google.com/spreadsheets/d/same-url',
+                }
+
+        progress_ticks = []
+        res = upload_full_rules_to_cloud(
+            _MockUploadClient(), rules_file(), overwrite=False, batch_size=6,
+            progress_cb=lambda done, total, bnames: progress_ticks.append((done, total)),
+        )
+        self.assertEqual(res['total_sheets'], len(sheets_data))
+        self.assertEqual(len(res['created']), len(sheets_data))
+        self.assertGreaterEqual(len(received_batches), 5)
+        self.assertEqual(progress_ticks[-1], (len(sheets_data), len(sheets_data)))
+
+        # 往返驗證：把剛剛上傳的資料直接透過 sync_full_rules_to_local_xlsx 同步回新檔，應讀出相同規模之規則
+        orig_rules, orig_err = load_rules_checked(rules_file())
+        self.assertEqual(orig_err, '')
+        with tempfile.TemporaryDirectory() as td:
+            roundtrip_path = Path(td) / 'roundtrip_v3.xlsx'
+            info = sync_full_rules_to_local_xlsx(
+                {'title': '舊版雲端規則管理表', 'has_full_rules': True, 'sheets': uploaded_sheets},
+                roundtrip_path,
+            )
+            self.assertEqual(info['sheet_count'], len(sheets_data))
+            self.assertEqual(info['rule_count'], len(orig_rules))
+
 
 if __name__ == '__main__':
     unittest.main()

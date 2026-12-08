@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .list_fields import NO_NEW_DEFECT_TEXT, is_height_placeholder, key as header_key
-from .scheduler import display_township, is_demolished
+from .scheduler import display_township, find_exempt_reason, is_demolished
 from .storage import atomic_write_json, safe_segment
 
 INSPECT_DATE_HEADER = '系統檢測完成日期'
@@ -601,7 +601,17 @@ def compute_dashboard_metrics(
 
         serial_txt = str(b.get('serial') or '').strip()
         done_kind = str(b.get('done_kind') or '').strip()
-        is_exempt = bool(b.get('exempt')) or done_kind == 'exempt' or is_demolished(bname) or ('解除管養' in serial_txt) or ('免檢' in serial_txt)
+        is_exempt = (
+            bool(b.get('exempt'))
+            or done_kind == 'exempt'
+            or is_demolished(bname)
+            or bool(find_exempt_reason(
+                b.get('special_note') or '',
+                bname,
+                serial_txt,
+                name_strike=bool(b.get('name_strike')),
+            ))
+        )
         if is_exempt:
             slot['exempt'] += 1
             metrics.exempt += 1

@@ -22,7 +22,10 @@ from openpyxl import load_workbook
 from .bridge_list import DONE_HEAD, INSPECT_DATE_HEAD, key as header_key
 
 DEMOLISHED_RE = re.compile(r'已拆除|拆除|已廢除|廢棄|停用')
-EXEMPT_KEYWORDS = ('已拆除', '已損毀', '解除管養', '待移交', '免檢')
+EXEMPT_KEYWORDS = (
+    '已拆除', '已改建', '原橋改建', '重複建檔', '重覆建檔',
+    '已移交', '待移交', '移交', '已損毀', '解除管養', '免檢',
+)
 EMPTY_MARKERS = frozenset({'', '無', '無新增', '-', '—', '–', 'N/A', 'n/a', 'NA', 'na'})
 TOWNSHIP_SUFFIX_RE = re.compile(r'(?:鄉|鎮|市|區)$')
 SHEET_NOISE_RE = re.compile(r'[\(（][^()（）]*[\)）]|\d+年?|\s+')
@@ -50,24 +53,37 @@ def has_meaningful_value(val):
     return bool(text) and text not in EMPTY_MARKERS
 
 
-def find_exempt_reason(special_note='', name='', serial=''):
-    """若備註／橋名／序號標示已拆除、已損毀、解除管養、待移交或免檢，回傳該關鍵字。"""
+def _is_strike_val(val):
+    """判斷雲端／本機傳入的刪除線旗標（支援 True / 1 / 'line-through'）。"""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    s = str(val or '').strip().lower()
+    return s in ('1', 'true', 'line-through', 'strike')
+
+
+def find_exempt_reason(special_note='', name='', serial='', *, name_strike=False):
+    """若備註／橋名／序號標示五類異動免檢關鍵字（已拆除、已改建／原橋改建、重複建檔、已移交／待移交／移交、已損毀、解除管養、免檢），
+    或橋梁名稱儲存格有刪除線標記，回傳對應原因。"""
     hay = ' '.join(str(x or '') for x in (special_note, name, serial))
     for kw in EXEMPT_KEYWORDS:
         if kw in hay:
             return kw
+    if _is_strike_val(name_strike):
+        return '刪除線異動'
     return ''
 
 
 def classify_bridge_status(done_val='', name_bg='', height_now='', new_defects=(),
-                           special_note='', name='', serial=''):
+                           special_note='', name='', serial='', *, name_strike=False):
     """綜合判斷一座橋的填報狀態：
-    - exempt：已拆除／已損毀／解除管養／待移交／免檢（不應出現在未完成待辦清單）
+    - exempt：已拆除／已改建／原橋改建／重複建檔／移交／已損毀／解除管養／免檢，或橋名加刪除線（不應出現在未完成待辦清單）
     - program：「系統填寫完成」有值
     - manual：系統填寫完成為空，但橋名綠底、已填本期梁下淨高、或本期新增劣化任一欄有實質內容（同事手動處理）
     - ''：尚未完成
     """
-    exempt_reason = find_exempt_reason(special_note, name, serial)
+    exempt_reason = find_exempt_reason(special_note, name, serial, name_strike=name_strike)
     if exempt_reason:
         return {
             'done': False,
@@ -116,6 +132,11 @@ def _cell_rgb(cell):
     if fg is None or getattr(fg, 'type', None) != 'rgb':
         return ''
     return str(getattr(fg, 'rgb', '') or '')
+
+
+def _cell_strike(cell):
+    font = getattr(cell, 'font', None)
+    return bool(getattr(font, 'strike', False))
 
 
 def _find_special_idx(col_map):
@@ -252,9 +273,16 @@ def load_list_bridges(local_path=None, google_client=None):
                     n_idxs = [c for c in (col_map.get(n1_k), col_map.get(n2_k), col_map.get(n3_k)) if c is not None]
                     spi = _find_special_idx(col_map)
                     pi = col_map.get(path_k)
+                    sh_fills = sh.get('fills') or []
+                    sh_strikes = sh.get('strikes') or []
                     for offset, rvals in enumerate(sh.get('rows') or [], start=2):
                         def _v(idx):
                             return rvals[idx] if idx is not None and idx < len(rvals) else ''
+                        r_zero = offset - 2
+                        fills_r = sh_fills[r_zero] if r_zero < len(sh_fills) else []
+                        strikes_r = sh_strikes[r_zero] if r_zero < len(sh_strikes) else []
+                        name_bg_v = fills_r[ni] if ni is not None and ni < len(fills_r) else ''
+                        name_strike_v = _is_strike_val(strikes_r[ni]) if ni is not None and ni < len(strikes_r) else False
                         bid = _clean_id(_v(ii)) if ii is not None else ''
                         bn = str(_v(ni) or '').strip() if ni is not None else ''
                         if si is not None:
@@ -268,13 +296,17 @@ def load_list_bridges(local_path=None, google_client=None):
                         if not has_done_kind and (bn or bid):
                             st = classify_bridge_status(
                                 done_val=_v(di),
+                                name_bg=name_bg_v,
                                 height_now=_v(hi),
                                 new_defects=[_v(c) for c in n_idxs],
                                 special_note=_v(spi),
                                 name=bn,
                                 serial=_v(seri),
+                                name_strike=name_strike_v,
                             )
                             st['access_path'] = str(_v(pi) or '').strip()
+                            st['special_note'] = str(_v(spi) or '').strip()
+                            st['name_strike'] = name_strike_v
                             st['done_date'] = _clean_date_val(_v(di))
                             st['inspect_date'] = _clean_date_val(_v(ins_i)) if ins_i is not None else ''
                             status_by_row[(sname, offset)] = st
@@ -304,6 +336,8 @@ def load_list_bridges(local_path=None, google_client=None):
                 )
             raw_done = b.get('done') if b.get('done') not in (None, '') else str(b.get(DONE_HEAD) or '').strip()
             access_path = str(b.get('access_path') or '').strip()
+            special_note = str(b.get('special_note') or '').strip()
+            name_strike = _is_strike_val(b.get('name_strike'))
             done_date = _clean_date_val(b.get('done_date') or (raw_done if str(raw_done).strip().lower() != 'manual' else ''))
             inspect_date = _clean_date_val(b.get('inspect_date') or b.get(INSPECT_DATE_HEAD) or '')
             if 'done_kind' in b:
@@ -311,6 +345,15 @@ def load_list_bridges(local_path=None, google_client=None):
                 done_reason = str(b.get('done_reason') or '').strip()
                 exempt = bool(b.get('exempt') or done_kind == 'exempt')
                 exempt_reason = str(b.get('exempt_reason') or '').strip()
+                if not exempt:
+                    local_ex = find_exempt_reason(
+                        special_note, name, b.get('serial') or b.get('序號') or '',
+                        name_strike=name_strike,
+                    )
+                    if local_ex:
+                        exempt = True
+                        exempt_reason = local_ex
+                        done_kind = 'exempt'
                 done_flag = (not exempt) and (done_kind in ('program', 'manual') or bool(raw_done))
             else:
                 extra_st = (
@@ -325,13 +368,17 @@ def load_list_bridges(local_path=None, google_client=None):
                     exempt = bool(extra_st['exempt'])
                     exempt_reason = extra_st['exempt_reason']
                     access_path = access_path or extra_st.get('access_path', '')
+                    special_note = special_note or extra_st.get('special_note', '')
+                    name_strike = name_strike or bool(extra_st.get('name_strike'))
                     done_date = done_date or extra_st.get('done_date', '')
                     inspect_date = inspect_date or extra_st.get('inspect_date', '')
                 else:
                     st = classify_bridge_status(
                         done_val=raw_done,
+                        special_note=special_note,
                         name=name,
                         serial=b.get('serial') or '',
+                        name_strike=name_strike,
                     )
                     done_flag = st['done']
                     done_kind = st['done_kind']
@@ -355,6 +402,8 @@ def load_list_bridges(local_path=None, google_client=None):
                 'inspect_date': inspect_date,
                 'exempt': exempt,
                 'exempt_reason': exempt_reason,
+                'special_note': special_note,
+                'name_strike': name_strike,
                 'access_path': access_path,
                 'access_aux': str(b.get('access_aux') or '').strip(),
                 'crossover': str(b.get('crossover') or '').strip(),
@@ -448,14 +497,17 @@ def load_list_bridges(local_path=None, google_client=None):
                 bcode = str(_val(ci) or '').strip()
                 spans_val = _clean_spans(_val(si))
                 raw_done_v = _val(di)
+                name_strike = _cell_strike(name_cell)
+                special_txt = str(_val(spi) or '').strip()
                 st = classify_bridge_status(
                     done_val=raw_done_v,
                     name_bg=_cell_rgb(name_cell),
                     height_now=_val(hi),
                     new_defects=[_val(c) for c in n_idxs],
-                    special_note=_val(spi),
+                    special_note=special_txt,
                     name=bname,
                     serial=_val(seri),
+                    name_strike=name_strike,
                 )
                 raw_serial = _val(seri)
                 serial_txt = str(int(raw_serial)) if isinstance(raw_serial, float) and raw_serial.is_integer() else str(raw_serial or '').strip()
@@ -484,6 +536,8 @@ def load_list_bridges(local_path=None, google_client=None):
                     'inspect_date': _clean_date_val(_val(ins_i)) if ins_i is not None else '',
                     'exempt': st['exempt'],
                     'exempt_reason': st['exempt_reason'],
+                    'special_note': special_txt,
+                    'name_strike': name_strike,
                     'access_path': str(_val(pi) or '').strip(),
                     'access_aux': str(_val(aux_i) or '').strip(),
                     'crossover': str(_val(cross_i) or '').strip(),

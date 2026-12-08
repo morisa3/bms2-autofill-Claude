@@ -146,11 +146,17 @@ def _cell(row, col, name):
     return row[idx] if idx is not None and idx < len(row) else None
 
 
+def clear_cache():
+    """清除已快取的 Excel 設定工作表（雲端同步覆寫本機規則表後立即生效）。"""
+    _cache.clear()
+
+
 def read_config(path):
     """讀取規則表內全部設定工作表並快取。讀不到回傳空結構（呼叫端退回預設值）。"""
     path = Path(path)
     try:
-        key = (str(path), path.stat().st_mtime)
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
     except OSError:
         return {}
     if key in _cache:

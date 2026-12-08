@@ -6,6 +6,7 @@
 - 需要交付正式 Excel 時，呼叫 export_to_xlsx() 由雲端抓取資料並以本機 38 欄標準版型產出 .xlsx。
 本模組只使用 Python 標準函式庫與 openpyxl，不依賴 Qt。
 """
+from copy import copy
 import json
 import re
 import urllib.error
@@ -25,8 +26,8 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '6.6.0'        # templates/scripts/Code.gs 至少要這個版本（ping 回傳 version，含 batch_inspect_dates 與表單完整性欄位）
-RULES_SCRIPT_VERSION = '5.5.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含「既有規則擴建」工作表）
+SCRIPT_VERSION = '6.6.1'        # templates/scripts/Code.gs 至少要這個版本（含五類異動規則、刪除線辨識與匯出保留刪除線）
+RULES_SCRIPT_VERSION = '6.7.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含完整規則表雲端匯出 export_full_rules）
 
 
 def _version_tuple(text):
@@ -473,8 +474,16 @@ def compare_excel_with_cloud(excel_path, cloud_data, fill_blank_only=False):
     return results
 
 
+def _is_strike(val):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    return str(val or '').strip().lower() in ('1', 'true', 'line-through', 'strike')
+
+
 def build_xlsx_from_cloud(data, output_path, year=None):
-    """將 export_all 回傳的 JSON 資料套用 38 欄標準版型產出 .xlsx（純本機邏輯，可離線測試）。"""
+    """將 export_all 回傳的 JSON 資料套用 38 欄標準版型產出 .xlsx（純本機邏輯，可離線測試；保留雲端底色與刪除線）。"""
     year = year or (datetime.now().year - 1911)
     sheets_data = data.get('sheets') or []
     if not sheets_data:
@@ -492,6 +501,7 @@ def build_xlsx_from_cloud(data, output_path, year=None):
         raw_rows = item.get('rows') or []
         raw_fills = item.get('fills') or []
         raw_notes = item.get('notes') or []
+        raw_strikes = item.get('strikes') or []
         sheet = book.active if first else book.create_sheet()
         first = False
         sheet.title = title
@@ -502,10 +512,12 @@ def build_xlsx_from_cloud(data, output_path, year=None):
         src_indices = [src_map.get(k) for k in std_keys] + [i for i, _ in extra_cols]
         sheet.append(final_heads)
         row_count = 0
+        kept_src_rows = []
         for r_idx, row_vals in enumerate(raw_rows):
             if not any(v not in (None, '') for v in row_vals):
                 continue
             row_count += 1
+            kept_src_rows.append(r_idx)
             out_row = row_count + 1
             fills_row = raw_fills[r_idx] if r_idx < len(raw_fills) else []
             notes_row = raw_notes[r_idx] if r_idx < len(raw_notes) else []
@@ -519,14 +531,23 @@ def build_xlsx_from_cloud(data, output_path, year=None):
                 if src_i is not None and src_i < len(notes_row) and str(notes_row[src_i] or '').strip():
                     bl.note_cell(cell, str(notes_row[src_i]))
         style_template(sheet, max(row_count + 1, 2))
-        # 套回雲端保留底色（style_template 不蓋掉資料格底色，確保標記維持）
-        for r_idx in range(row_count):
-            fills_row = raw_fills[r_idx] if r_idx < len(raw_fills) else []
+        # 套回雲端保留底色與刪除線（依原始非空列索引對齊，確保空白列跳過時不位移、style_template 後仍保留刪除線）
+        for out_idx, src_r in enumerate(kept_src_rows):
+            out_row = out_idx + 2
+            fills_row = raw_fills[src_r] if src_r < len(raw_fills) else []
+            strikes_row = raw_strikes[src_r] if src_r < len(raw_strikes) else []
             for col, src_i in enumerate(src_indices, 1):
-                if src_i is not None and src_i < len(fills_row):
+                if src_i is None:
+                    continue
+                cell = sheet.cell(out_row, col)
+                if src_i < len(fills_row):
                     bg = str(fills_row[src_i] or '').strip().lstrip('#').upper()
                     if len(bg) == 6 and bg not in ('FFFFFF', '000000'):
-                        sheet.cell(r_idx + 2, col).fill = PatternFill('solid', fgColor='FF' + bg, bgColor='FF' + bg)
+                        cell.fill = PatternFill('solid', fgColor='FF' + bg, bgColor='FF' + bg)
+                if src_i < len(strikes_row) and _is_strike(strikes_row[src_i]):
+                    f = copy(cell.font)
+                    f.strike = True
+                    cell.font = f
         add_formulas(sheet)
         add_notes(sheet)
         fit(sheet)

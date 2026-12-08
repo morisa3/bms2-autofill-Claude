@@ -17,6 +17,11 @@ _path = None
 _cache = {}
 
 
+def clear_cache():
+    """清除已快取的樣態同義詞與位置代碼表（雲端同步更新本機規則表後立即生效）。"""
+    _cache.clear()
+
+
 def configure(path):
     """使用中的規則表（editing.load_rules 讀取時設定）。"""
     global _path
@@ -31,7 +36,8 @@ def read_tables(path):
     """回傳 {'patterns': [(標準, 同義, U值, 構件集合)], 'locations': [(寫法, 標準, 構件集合)]}；讀不到回傳空表。"""
     path = Path(path)
     try:
-        key = (str(path), path.stat().st_mtime)
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
     except OSError:
         return {'patterns': [], 'locations': []}
     if key in _cache:
