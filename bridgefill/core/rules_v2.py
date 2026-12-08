@@ -32,6 +32,13 @@ COMMON_SHEET = '通用規則'
 DET_MAP_SHEET = '構件劣化類型對照'
 
 
+
+def canonical_rule_id(value) -> str:
+    """劣化ID 標準寫法：去掉第一段的前導零（01-01、05-01/平方公尺 → 1-01、5-01/平方公尺；G-01、14-36 不變）。
+    雲端規則表同步後 ID 可能混用 01-01 與 1-01，統一後同一條規則不會被當成兩條。"""
+    return re.sub(r'^0+(\d)', r'\1', str(value or '').strip())
+
+
 def words(value):
     return [w.strip() for w in str(value or '').split('、') if w.strip()]
 
@@ -241,7 +248,7 @@ def read_rules(path):
                 targets = _resolve_targets(fields.get('適用構件'), sheet_targets, is_common)
                 if not targets:
                     continue
-                base_id = str(fields['劣化ID']).strip()
+                base_id = canonical_rule_id(fields['劣化ID'])     # 01-01 與 1-01 視為同一條（雲端同步後格式可能混用）
                 det_groups = _expand_deteriorations(fields.get('劣化類型'), targets, det_map)
                 structured = {k: v for k, v in fields.items() if v not in (None, '')}
 
