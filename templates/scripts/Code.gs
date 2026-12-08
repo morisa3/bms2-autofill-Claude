@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.6.0 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.6.1 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
@@ -11,7 +11,7 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.6.0';
+const SCRIPT_VERSION = '6.6.1';
 
 
 const SECRET_TOKEN = 'yunlin-bridge-115';
@@ -100,7 +100,10 @@ function sheetHeadersMap(sheet) {
   return map;
 }
 
-const EXEMPT_KEYWORDS = ['已拆除', '已損毀', '解除管養', '待移交', '免檢'];
+const EXEMPT_KEYWORDS = [
+  '已拆除', '已改建', '原橋改建', '重複建檔', '重覆建檔',
+  '已移交', '待移交', '移交', '已損毀', '解除管養', '免檢',
+];
 const EMPTY_MARKERS = { '': 1, '無': 1, '無新增': 1, '-': 1, '—': 1, '–': 1, 'N/A': 1, 'n/a': 1, 'NA': 1, 'na': 1 };
 
 function isGreenHex(hex) {
@@ -119,11 +122,12 @@ function hasMeaningfulValue(val) {
   return s !== '' && !EMPTY_MARKERS[s];
 }
 
-function findExemptReason(specialNote, name, serial) {
+function findExemptReason(specialNote, name, serial, nameStrike) {
   const hay = [specialNote, name, serial].map(v => String(v == null ? '' : v)).join(' ');
   for (const kw of EXEMPT_KEYWORDS) {
     if (hay.indexOf(kw) >= 0) return kw;
   }
+  if (nameStrike) return '刪除線異動';
   return '';
 }
 
@@ -148,9 +152,9 @@ function statusColumns(heads) {
   };
 }
 
-function classifyRowStatus(r, nameBg, name, serial, cols) {
+function classifyRowStatus(r, nameBg, name, serial, cols, nameStrike) {
   const specialVal = cols.specialCol ? String(r[cols.specialCol - 1] || '').trim() : '';
-  const exemptReason = findExemptReason(specialVal, name, serial);
+  const exemptReason = findExemptReason(specialVal, name, serial, !!nameStrike);
   if (exemptReason) {
     return { done: false, done_kind: 'exempt', done_reason: '', exempt: true, exempt_reason: exemptReason };
   }
@@ -190,6 +194,7 @@ function computeProgressStats(ss, onlySheet) {
     const cols = statusColumns(heads);
     const vals = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     const nameBgs = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getBackgrounds() : null;
+    const nameLines = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getFontLines() : null;
     let sTotal = 0, sDone = 0, sProg = 0, sMan = 0, sEx = 0, sPath = 0;
     for (let i = 0; i < vals.length; i++) {
       const r = vals[i];
@@ -198,7 +203,8 @@ function computeProgressStats(ss, onlySheet) {
       if (!id && !name) continue;
       const serial = serialCol ? String(r[serialCol - 1] || '').trim() : '';
       const bg = nameBgs ? nameBgs[i][0] : '';
-      const st = classifyRowStatus(r, bg, name, serial, cols);
+      const isStrike = nameLines ? (nameLines[i][0] === 'line-through') : false;
+      const st = classifyRowStatus(r, bg, name, serial, cols, isStrike);
       sTotal++;
       if (st.exempt) sEx++;
       else if (st.done_kind === 'program') { sDone++; sProg++; }
@@ -278,6 +284,7 @@ function handleListBridges(onlySheet) {
     const headEntries = Object.keys(heads).map(k => [k, heads[k]]).filter(pair => pair[1] && !coreIdxSet[pair[1]]);
     const vals = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     const nameBgs = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getBackgrounds() : null;
+    const nameLines = nameCol ? sheet.getRange(2, nameCol, lastRow - 1, 1).getFontLines() : null;
     let sTotal = 0, sDone = 0, sProg = 0, sMan = 0, sEx = 0, sPath = 0;
     for (let i = 0; i < vals.length; i++) {
       const r = vals[i];
@@ -288,8 +295,10 @@ function handleListBridges(onlySheet) {
       const doneVal = cols.doneCol ? String(r[cols.doneCol - 1] || '').trim() : '';
       const inspectDateVal = inspectDateCol ? String(r[inspectDateCol - 1] || '').trim().slice(0, 10) : '';
       const pathVal = cols.pathCol ? String(r[cols.pathCol - 1] || '').trim() : '';
+      const specialVal = cols.specialCol ? String(r[cols.specialCol - 1] || '').trim() : '';
       const bg = nameBgs ? nameBgs[i][0] : '';
-      const st = classifyRowStatus(r, bg, name, serial, cols);
+      const isStrike = nameLines ? (nameLines[i][0] === 'line-through') : false;
+      const st = classifyRowStatus(r, bg, name, serial, cols, isStrike);
       sTotal++;
       if (st.exempt) sEx++;
       else if (st.done_kind === 'program') { sDone++; sProg++; }
@@ -319,6 +328,8 @@ function handleListBridges(onlySheet) {
         done_reason: st.done_reason,
         exempt: st.exempt,
         exempt_reason: st.exempt_reason,
+        special_note: specialVal,
+        name_strike: isStrike,
         access_path: pathVal,
         access_aux: auxCol ? String(r[auxCol - 1] || '').trim() : '',
         crossover: crossCol ? String(r[crossCol - 1] || '').trim() : '',
@@ -782,16 +793,18 @@ function handleExportAll() {
     if (lastRow < 1 || lastCol < 1) continue;
     const headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
     if (lastRow < 2) {
-      out.push({ name: sheet.getName(), headers: headers, rows: [], fills: [], notes: [] });
+      out.push({ name: sheet.getName(), headers: headers, rows: [], fills: [], notes: [], strikes: [] });
       continue;
     }
     const range = sheet.getRange(2, 1, lastRow - 1, lastCol);
+    const fontLines = range.getFontLines();
     out.push({
       name: sheet.getName(),
       headers: headers,
       rows: range.getDisplayValues(),
       fills: range.getBackgrounds(),
       notes: range.getNotes(),
+      strikes: fontLines.map(row => row.map(fl => fl === 'line-through' ? 1 : 0)),
     });
   }
   return { ok: true, title: ss.getName(), sheets: out };

@@ -275,7 +275,7 @@ class ScheduleMixin:
         search.setClearButtonEnabled(True)
         only_undone = QCheckBox('只顯示尚未完成')
         only_undone.setChecked(not single)  # 排程預設只看未完成；單選照片／下橋路徑預設看全部橋梁
-        only_undone.setToolTip('自動隱藏程式已完成、同事已手動填寫（橋名綠底／本期淨高／新增劣化）與已拆除／已損毀／待移交等免檢橋梁')
+        only_undone.setToolTip('自動隱藏程式已完成、同事已手動填寫（橋名綠底／本期淨高／新增劣化）與已拆除／已改建／重複建檔／移交／已損毀或刪除線等免檢橋梁')
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
         filter_row.addWidget(QLabel('鄉鎮工作表'))

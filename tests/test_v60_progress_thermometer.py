@@ -811,3 +811,133 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
             self.assertEqual(ch.custom_field_values['repair_members'], '無')
             self.assertEqual(ch.custom_field_values['repair_advice'], '無')
             ch.deleteLater()
+
+
+class V661ExemptAndStrikethroughTests(unittest.TestCase):
+    """v6.6.1：五類異動免檢規則（已拆除／已改建／重複建檔／移交／已損毀）＋刪除線辨識＋匯出 Excel 保留刪除線與底色。"""
+
+    def test_five_exempt_categories_and_strikethrough_in_excel(self):
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+        from bridgefill.core.scheduler import load_list_bridges, find_exempt_reason
+        from bridgefill.core.progress_tracker import compute_dashboard_metrics
+
+        # 單獨檢查五類關鍵字與刪除線
+        self.assertEqual(find_exempt_reason('資料標示已拆除'), '已拆除')
+        self.assertEqual(find_exempt_reason('原橋改建'), '原橋改建')
+        self.assertEqual(find_exempt_reason('橋梁已改建'), '已改建')
+        self.assertEqual(find_exempt_reason('重複建檔'), '重複建檔')
+        self.assertEqual(find_exempt_reason('待移交'), '待移交')
+        self.assertEqual(find_exempt_reason('已移交'), '已移交')
+        self.assertEqual(find_exempt_reason('標示已損毀'), '已損毀')
+        self.assertEqual(find_exempt_reason('', '測試橋', '', name_strike=True), '刪除線異動')
+        # 改建中（尚有實際檢測與系統填寫）不可誤判為免檢
+        self.assertEqual(find_exempt_reason('原址改建中', '後庄一號橋', '11'), '')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'list.xlsx'
+            wb = Workbook()
+            ws = wb.active
+            ws.title = '15.二崙'
+            ws.append(['序號', '二代系統ID', '橋梁名稱', '跨數', '其他檢測特殊情形\nex:水深無法檢測..', '系統填寫完成', '系統檢測完成日期'])
+            ws.append([1, '101', '仁愛橋-647', 1, '資料標示已拆除', None, None])
+            ws.append([2, '102', '引西圳橋', 1, '原橋改建', None, None])
+            ws.append([3, '103', '雲44跨越橋', 1, '重複建檔', None, None])
+            ws.append([4, '104', '大義橋', 2, '待移交', None, None])
+            ws.append([5, '105', '二崙N32', 10, '標示已損毀', None, None])
+            ws.append([6, '106', '刪除線未寫備註橋', 1, '', None, None])
+            ws['C7'].font = Font(name='標楷體', size=10, strike=True)
+            ws.append([7, '107', '後庄一號橋', 1, '原址改建中', '2026-12-07', '2026-12-07'])
+            ws.append([8, '108', '正常待檢橋', 2, '', None, None])
+            wb.save(p)
+
+            loaded = load_list_bridges(local_path=p)
+            by_name = {b['name']: b for b in loaded['bridges']}
+            for nm, exp_reason in (
+                ('仁愛橋-647', '已拆除'),
+                ('引西圳橋', '原橋改建'),
+                ('雲44跨越橋', '重複建檔'),
+                ('大義橋', '待移交'),
+                ('二崙N32', '已損毀'),
+                ('刪除線未寫備註橋', '刪除線異動'),
+            ):
+                self.assertTrue(by_name[nm]['exempt'], f'{nm} 應判為免檢')
+                self.assertEqual(by_name[nm]['exempt_reason'], exp_reason)
+            self.assertFalse(by_name['後庄一號橋']['exempt'])
+            self.assertTrue(by_name['後庄一號橋']['done'])
+            self.assertFalse(by_name['正常待檢橋']['exempt'])
+
+            metrics = compute_dashboard_metrics(loaded['bridges'])
+            self.assertEqual(metrics.total, 8)
+            self.assertEqual(metrics.exempt, 6)
+            self.assertEqual(metrics.active_total, 2)
+            self.assertEqual(metrics.filled_bridges, 1)
+            self.assertEqual(metrics.inspected_bridges, 1)
+
+    def test_cloud_export_preserves_strikethrough_and_fills_across_blank_rows(self):
+        from openpyxl import load_workbook
+        from bridgefill.core.google_sync import build_xlsx_from_cloud
+        from bridgefill.core.scheduler import load_list_bridges
+
+        cloud_data = {
+            'sheets': [{
+                'name': '15.二崙',
+                'headers': ['序號', '二代系統ID', '橋梁名稱', '跨數', '其他檢測特殊情形\nex:水深無法檢測..', '系統填寫完成'],
+                'rows': [
+                    ['1', '201', '正常橋', '2', '', '2026-12-01'],
+                    ['', '', '', '', '', ''],  # 中間夾雜空白列，確認不造成底色與刪除線位移
+                    ['2', '202', '二崙N32', '10', '標示已損毀', ''],
+                    ['3', '203', '僅加刪除線異動橋', '1', '', ''],
+                ],
+                'fills': [
+                    ['#ffffff', '#ffffff', '#ffff00', '#ffffff', '#ffffff', '#ffffff'],
+                    ['#ffffff'] * 6,
+                    ['#f4cccc'] * 6,
+                    ['#f4cccc'] * 6,
+                ],
+                'notes': [[''] * 6 for _ in range(4)],
+                'strikes': [
+                    [0, 0, 0, 0, 0, 0],
+                    [0, 0, 0, 0, 0, 0],
+                    [1, 1, 1, 1, 1, 1],
+                    ['line-through'] * 6,
+                ],
+            }],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'exported.xlsx'
+            build_xlsx_from_cloud(cloud_data, out, year=115)
+            wb = load_workbook(out)
+            ws = wb['15.二崙']
+            # 標準 38 欄：D 欄為橋梁名稱
+            self.assertEqual(ws['D2'].value, '正常橋')
+            self.assertFalse(bool(ws['D2'].font.strike))
+            self.assertEqual(ws['D2'].fill.fgColor.rgb, 'FFFFFF00')
+
+            self.assertEqual(ws['D3'].value, '二崙N32')
+            self.assertTrue(bool(ws['D3'].font.strike))
+            self.assertTrue(bool(ws['A3'].font.strike))
+            self.assertEqual(ws['D3'].fill.fgColor.rgb, 'FFF4CCCC')
+
+            self.assertEqual(ws['D4'].value, '僅加刪除線異動橋')
+            self.assertTrue(bool(ws['D4'].font.strike))
+            self.assertEqual(ws['D4'].fill.fgColor.rgb, 'FFF4CCCC')
+            wb.close()
+
+            # 匯出後的 Excel 重新載入，兩座刪除線橋都應自動辨識為免檢
+            reloaded = load_list_bridges(local_path=out)
+            by_name = {b['name']: b for b in reloaded['bridges']}
+            self.assertFalse(by_name['正常橋']['exempt'])
+            self.assertTrue(by_name['二崙N32']['exempt'])
+            self.assertEqual(by_name['二崙N32']['exempt_reason'], '已損毀')
+            self.assertTrue(by_name['僅加刪除線異動橋']['exempt'])
+            self.assertEqual(by_name['僅加刪除線異動橋']['exempt_reason'], '刪除線異動')
+
+    def test_code_gs_v661_sync_keywords_and_font_lines(self):
+        from bridgefill.core import google_sync as gs
+        code_gs = (Path(__file__).resolve().parent.parent / 'templates' / 'scripts' / 'Code.gs').read_text(encoding='utf-8')
+        self.assertIn(f"const SCRIPT_VERSION = '{gs.SCRIPT_VERSION}';", code_gs)
+        for kw in ('已拆除', '已改建', '原橋改建', '重複建檔', '待移交', '已移交', '已損毀'):
+            self.assertIn(kw, code_gs)
+        self.assertIn('getFontLines()', code_gs)
+        self.assertIn('strikes:', code_gs)

@@ -215,14 +215,17 @@ def saved_sessions(scan_dir, review_dir):
             if p.is_file():
                 candidates.append((1, p))
 
+    from .scan_index import get_scan_index
+    idx = get_scan_index((temp_root, scan_dir, review_dir))
+
     found = []
     seen = set()
     for _prio, path in sorted(candidates, key=lambda x: (x[0], -x[1].stat().st_mtime)):
-        try:
-            header = json.loads(path.read_text(encoding='utf-8')).get('header', {})
-        except (OSError, ValueError):
+        meta = idx.get_file_meta(path)
+        if not meta or not meta.get('ok'):
             continue
-        bridge, date = header.get('橋梁名稱', ''), header.get('檢測日期', '')
+        bridge, date = meta.get('bridge', ''), meta.get('date', '')
+        header = {'橋梁名稱': bridge, '檢測日期': date, '總表名稱': meta.get('book', ''), '總表鄉鎮': meta.get('township_hdr', '')}
         dedup_key = (bridge, date)
         if bridge and date and dedup_key in seen:
             continue
@@ -236,13 +239,11 @@ def saved_sessions(scan_dir, review_dir):
         pending = edits = None
         updated = path.stat().st_mtime
         if review_file.exists():
-            try:
-                review = Review.load(review_file)
-                pending = sum(1 for d in review.decisions.values() if d.status == PENDING)
-                edits = len(review.edits)
-                updated = max(updated, review_file.stat().st_mtime)
-            except (OSError, ValueError, TypeError):
-                pass
+            rmeta = idx.get_file_meta(review_file)
+            if rmeta and rmeta.get('ok'):
+                pending = rmeta.get('pending')
+                edits = rmeta.get('edits')
+                updated = max(updated, (rmeta.get('mtime_ns') or 0) / 1e9)
         filled = unsure = None
         fill_file = review_file.with_name(
             review_file.name.replace('-核對.json', '-填寫.json').replace('-審查.json', '-填寫.json')
@@ -252,13 +253,11 @@ def saved_sessions(scan_dir, review_dir):
             if alt_fill.exists():
                 fill_file = alt_fill
         if fill_file.exists():
-            try:
-                entries = json.loads(fill_file.read_text(encoding='utf-8')).get('entries', {})
-                filled = sum(1 for e in entries.values() if e.get('status') == '已完成')
-                unsure = sum(1 for e in entries.values() if e.get('status') == '待確認')
-                updated = max(updated, fill_file.stat().st_mtime)
-            except (OSError, ValueError):
-                pass
+            fmeta = idx.get_file_meta(fill_file)
+            if fmeta and fmeta.get('ok'):
+                filled = fmeta.get('filled')
+                unsure = fmeta.get('unsure')
+                updated = max(updated, (fmeta.get('mtime_ns') or 0) / 1e9)
         sib_out = sibling_output_for_current(path, bridge, date)
         completed = bool(sib_out is not None and sib_out.exists())
         if completed:
@@ -269,7 +268,7 @@ def saved_sessions(scan_dir, review_dir):
         township_folder = path.parent.parent.name if path.parent.name == NOW_DATA_FOLDER else header.get('總表鄉鎮', '')
         found.append({
             'bridge': bridge, 'date': date, 'path': path, 'pending': pending, 'edits': edits,
-            'county': county_of(header), 'township': township_folder, 'book': session_book(path, temp_root, header),
+            'county': meta.get('county') or '未分縣市', 'township': township_folder, 'book': session_book(path, temp_root, header),
             'completed': completed, 'output_path': sib_out if completed else None,
             'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
         })

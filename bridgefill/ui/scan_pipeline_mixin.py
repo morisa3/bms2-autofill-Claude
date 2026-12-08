@@ -61,6 +61,11 @@ class ScanPipelineMixin:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in fname)
         atomic_write_json(path, data, indent=2, ensure_ascii=False, default=str)
+        try:
+            from ..core.scan_index import get_scan_index
+            get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None), getattr(self, 'temp_dir', None))).record_file(path)
+        except Exception:
+            pass
         return path
 
     def scan_and_match(self):
@@ -399,6 +404,11 @@ class ScanPipelineMixin:
             stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
             dest = dest_dir / f'{stamp}-{path.name}'
             shutil.move(str(path), str(dest))
+            try:
+                from ..core.scan_index import get_scan_index
+                get_scan_index((store_dir, getattr(self, 'scan_dir', None))).drop_file(path)
+            except Exception:
+                pass
             logger(f'⚠ 偵測到不完整前期檔 {path.name}（{reason}），已備份移至 {dest.name} 並將自動重新掃描')
         except OSError as error:
             logger(f'⚠ 偵測到不完整前期檔 {path.name}（{reason}），略過不沿用（搬移備份失敗：{error}）')
@@ -464,13 +474,13 @@ class ScanPipelineMixin:
         return temp_bucket(self.temp_dir, county, township, kind, book)
 
     def stored_files(self, pattern, agency=''):
-        """存放資料夾中符合 pattern 的檔案：只找目前登入縣市（管理機關）的資料夾；不知道縣市時找全部。舊位置（temp\\scan）另計。"""
+        """存放資料夾中符合 pattern 的檔案（透過增量索引高速查找，避免 500+ 檔時每次 rglob 遍歷整棵資料夾）。"""
+        from ..core.scan_index import get_scan_index
         agency = government(agency) or self.login_agency
-        base = self.store_dir / self.safe_name(agency) if agency else self.store_dir
-        found = sorted(base.rglob(pattern), key=lambda p: p.name) if base.is_dir() else []
-        if not found and base != self.store_dir and self.store_dir.is_dir():   # 縣市資料夾沒有：找全部（含「未分縣市」）
-            found = sorted(self.store_dir.rglob(pattern), key=lambda p: p.name)
-        return found
+        store_dir = getattr(self, 'store_dir', None)
+        if not store_dir or not Path(store_dir).is_dir():
+            return []
+        return get_scan_index((store_dir,)).find_stored_files(pattern, store_dir, agency=agency)
 
     def prior_files(self, bridge):
         """這座橋的前期掃描檔（舊位置 temp\\scan 與新的存放資料夾），依檔名（日期）排序。"""
@@ -490,6 +500,11 @@ class ScanPipelineMixin:
             label = self.safe_name(f"{stamp}-{values.get('bridge_name') or name}-基本資料.json")
             atomic_write_json(folder / label, values, indent=2, ensure_ascii=False)
             self._last_basic_file, self._last_basic_inventory = folder / label, str(inventory)   # 橋孔資料表讀到後補存
+            try:
+                from ..core.scan_index import get_scan_index
+                get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None))).record_file(folder / label)
+            except Exception:
+                pass
         except OSError as error:
             self.log(f'基本資料存檔失敗：{error}')
         return values

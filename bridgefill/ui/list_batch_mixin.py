@@ -23,7 +23,7 @@ from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
 from .progress_ui import run_with_progress
 from .review_card import WheelSafeCombo
-from .ui_constants import BridgeChoice, LIST_CHECKPOINT, PRIOR_FOLDER, changed_rows, history_text, roc_year_of
+from .ui_constants import BridgeChoice, LIST_CHECKPOINT, PRIOR_FOLDER, changed_rows, history_text, roc_year_of, run_bg
 
 
 def format_batch_duration(seconds):
@@ -415,6 +415,12 @@ class ListBatchMixin:
                 != QMessageBox.StandardButton.Yes:
             return 0, notes
         moved, more = store_organize.apply(moves)
+        if moved:
+            try:
+                from ..core.scan_index import get_scan_index
+                get_scan_index((self.store_dir, self.scan_dir, getattr(self, 'temp_dir', None))).invalidate()
+            except Exception:
+                pass
         notes += more
         summary = f'依總表歸類：已搬移 {moved}／{len(moves)} 個檔案' + (f'；{len(notes)} 個未搬移' if notes else '')
         self.log(summary + ('：' + '；'.join(notes) if notes else ''))
@@ -431,8 +437,10 @@ class ListBatchMixin:
                 return False
             if self.layout_ratios().get('suppress_organize_prompt'):
                 return False
-        unorganized = store_organize.find_unorganized_files(self.store_dir, self.scan_dir, review_dir=self.review_dir,
-                                                            book=self.list_book_name())
+        unorganized = run_bg(
+            store_organize.find_unorganized_files,
+            self.store_dir, self.scan_dir, review_dir=self.review_dir, book=self.list_book_name(),
+        )
         if not unorganized:
             return False
         has_list = (self.list_is_google() and self.google_client() is not None) or \
@@ -481,6 +489,11 @@ class ListBatchMixin:
             try:
                 shutil.move(str(path), str(target / path.name))
                 moved += 1
+                try:
+                    from ..core.scan_index import get_scan_index
+                    get_scan_index((self.store_dir, self.scan_dir)).drop_file(path)
+                except Exception:
+                    pass
             except OSError as error:
                 self.log(f'舊前期掃描檔無法移動：{path.name}：{error}')
         return moved

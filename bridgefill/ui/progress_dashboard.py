@@ -939,20 +939,22 @@ class ProgressDashboardWidget(QWidget):
         color_grid = QGridLayout()
         color_grid.setHorizontalSpacing(10)
         color_grid.setVerticalSpacing(7)
-        for r_i, (badge_txt, bg_c, fg_c, bd_c, desc_txt) in enumerate((
-            ('橋名 黃底', '#fff2cc', '#8a5a00', '#e6c25a',
+        for r_i, (badge_txt, bg_c, fg_c, bd_c, extra_css, desc_txt) in enumerate((
+            ('橋名 黃底', '#fff2cc', '#8a5a00', '#e6c25a', '',
              'Google 試算表：已完成或已填下橋路徑（條件式格式）；本機 Excel：已填寫下橋路徑'),
-            ('橋名 綠底', '#d4edda', '#1b5e20', '#81c784',
+            ('橋名 綠底', '#d4edda', '#1b5e20', '#81c784', '',
              '本機 Excel：① 核對、② 回填、③ 填寫意見皆已完成並填入「系統填寫完成」日期（優先於黃底）'),
-            ('儲存格 橘底', '#f8cbad', '#9a3412', '#f4a261',
+            ('儲存格 橘底', '#f8cbad', '#9a3412', '#f4a261', '',
              '總表原值與網站基本資料不同（系統保留原值並加上附註提醒，不直接覆寫，請人工核對）'),
+            ('異動／免檢列', '#f4cccc', '#7f1d1d', '#e5989b', 'text-decoration:line-through;',
+             '「其他檢測特殊情形／橋名／序號」含已拆除、已改建／原橋改建、重複建檔、已移交／待移交／移交、已損毀、解除管養、免檢，或橋梁名稱套用刪除線 → 自動計入免檢／異動並自應檢分母扣除（輸出 Excel 檔同步保留刪除線與底色）'),
         )):
             badge = QLabel(badge_txt)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.setFixedWidth(92)
+            badge.setFixedWidth(96)
             badge.setStyleSheet(
                 f'background:{bg_c}; color:{fg_c}; border:1px solid {bd_c}; border-radius:4px; '
-                f'font-weight:bold; font-size:8.6pt; padding:3px 6px;'
+                f'font-weight:bold; font-size:8.6pt; padding:3px 6px; {extra_css}'
             )
             desc_l = QLabel(desc_txt)
             desc_l.setWordWrap(True)

@@ -212,12 +212,15 @@ def _rule_override_key(rule, component):
 
 def read_rules(path):
     """讀取 v2 或 v3 規則表 → 與 v1.00 read_repairs 相同格式的規則清單（note 由結構化欄位還原）。"""
+    skip_aux = frozenset({'新增規則清單', '既有規則擴建', '使用與雲端連線說明'})
     workbook = load_workbook(path, read_only=True, data_only=True)
     common_rules = []
     specific_rules = []
     try:
         det_map = _read_det_map(workbook)
         for sheet in workbook:
+            if sheet.title in skip_aux:
+                continue
             rows = sheet.iter_rows(values_only=True)
             headers = [str(h or '').strip() for h in next(rows, ())]
             if not (is_v2_headers(headers) or is_v3_headers(headers)):
