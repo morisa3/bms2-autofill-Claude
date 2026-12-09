@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -153,14 +154,16 @@ class PriorSheetMixin:
         return {}
 
     def collect_prior_photos(self, selected, plans, u_set, parent=None):
-        """附前期缺失照片：找出勾選 U 值的缺失照片並下載到 user_data\\photo_cache\\{der_id}\\（已下載的直接沿用）。
+        """前期缺失照片：找出勾選 U 值的缺失照片，下載到這座橋前期檔旁的「[檢測日期]橋名-劣化照片\\{der_id}\\」
+        （workspace\\scan\\…\\pre-brigdedata\\ 內；已下載的直接沿用，舊版 user_data\\photo_cache 的照片自動搬過來）。
         舊的前期快取沒有照片網址時，唯讀開該筆第二級檢視頁補讀，並寫回前期檔（下次不必再開）。
         全程唯讀：只開檢視頁與下載圖片，不送出、不刪除。回傳 ({照片網址: 本機檔}, [未取得說明])。"""
         from ..core.local_files import USER_DATA_DIR
         from ..core.storage import atomic_write_json
         from ..site.pages import parse_damage_photos
         from .fetcher import SessionExpiredError
-        cache_root = USER_DATA_DIR / 'photo_cache'
+        legacy_root = USER_DATA_DIR / 'photo_cache'          # 6.9.001 以前的位置
+        folders = {id(plan): self.prior_photo_folder(e, plan) for e, plan in zip(selected, plans)}
         items = [(plan, e) for plan in plans for _t, _b, e in photo_entries(plan, u_set)]
         files, notes = {}, []
         if not items:
@@ -194,7 +197,11 @@ class PriorSheetMixin:
                             dirty.add(id(found[0]))
                     for url in entry.photos:
                         name = self.safe_name(url.rstrip('/').rsplit('/', 1)[-1]) or 'photo.jpg'
-                        dest = cache_root / self.safe_name(entry.der_id or 'unknown') / name
+                        dest = folders[id(plan)] / self.safe_name(entry.der_id or 'unknown') / name
+                        old = legacy_root / self.safe_name(entry.der_id or 'unknown') / name
+                        if not dest.is_file() and old.is_file():       # 舊位置的照片搬過來，不重抓
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(old), str(dest))
                         if not (dest.is_file() and dest.stat().st_size > 0):
                             self.fetcher.download_file(url, dest)
                             self.fetcher.pause(getattr(self.fetcher, 'delay_ms', 300))     # 慢慢抓，不連續大量下載
@@ -218,6 +225,19 @@ class PriorSheetMixin:
                     self.log(f'前期檔寫回照片網址失敗（{path.name}）：{error}')
         self.log(f'前期缺失照片：{len(items)} 筆缺失，取得 {len(files)} 張照片' + (f'；{len(notes)} 項未取得' if notes else ''))
         return files, notes
+
+    def prior_photo_folder(self, entry, plan):
+        """這座橋的前期缺失照片資料夾：前期檔所在的 pre-brigdedata 內「[檢測日期]橋名-劣化照片」；
+        沒有前期檔時放到依縣市／總表／鄉鎮分類的 workspace\\scan\\…\\pre-brigdedata。"""
+        from ..core.storage import PRIOR_FOLDER, REPAIR_FOLDER
+        path = entry.get('path')
+        if entry.get('has_file') and isinstance(path, Path) and path.parent.is_dir():
+            base = path.parent.parent if path.parent.name == REPAIR_FOLDER else path.parent
+        else:
+            header = (entry.get('scan') or {}).get('header') or {}
+            base = self.store_folder(PRIOR_FOLDER, header.get('管理機關', ''), header=header,
+                                     sheet=entry.get('sheet') or '')
+        return base / self.safe_name(f'[{plan.prior_date or "未記錄"}]{plan.bridge_name}-劣化照片')
 
     def _load_entry_full_data(self, entry: dict) -> None:
         """延遲載入單座橋的完整 *-前期.json 與 *-基本資料.json（僅於實際輸出該橋時呼叫）。"""
