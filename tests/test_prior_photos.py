@@ -6,7 +6,7 @@ from pathlib import Path
 from docx import Document
 
 from bridgefill.core.prior_sheet import build_prior_plan, defect_view_url, photo_entries
-from bridgefill.core.prior_sheet_docx import export_prior_docx
+from bridgefill.core.prior_sheet_docx import export_prior_docx, export_prior_photo_docx
 from bridgefill.site.pages import parse_damage_photos
 
 EDIT_PAGE = '''<html><head><base href="https://bms2.iot.gov.tw/bms3/"></head><body>
@@ -82,6 +82,13 @@ class PhotoPagesTests(unittest.TestCase):
             self.assertEqual(len(with_mark.inline_shapes), 3)
             plain = Document(str(export_prior_docx(plan, Path(td) / 'c.docx')))
             self.assertEqual(len(plain.inline_shapes), 0)            # 沒勾附照片：版面不變
+
+            # 6.9.002：照片另存獨立檔（文字前期資料不含照片）
+            alone = Document(str(export_prior_photo_docx([plan, plan], Path(td) / 'p.docx', {2, 3}, files)))
+            self.assertEqual(len(alone.inline_shapes), 6)            # 兩座各 3 張（含示意圖）
+            self.assertNotIn('橋梁定期檢測前期資料表', '\n'.join(p.text for p in alone.paragraphs))
+            self.assertIn('缺失照片', alone.sections[0].header.paragraphs[0].text)
+            self.assertIsNone(export_prior_photo_docx(plan, Path(td) / 'none.docx', {4}, files))   # 沒有 U=4：不產生檔
 
 
 if __name__ == '__main__':
