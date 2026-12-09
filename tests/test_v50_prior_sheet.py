@@ -199,25 +199,25 @@ class PriorSheetV5Tests(unittest.TestCase):
         self.assertEqual([z.title for z in plan.zones], ['一、上構部分', '二、下構部分'])
 
         upper_zone, lower_zone = plan.zones[0], plan.zones[1]
+        # 6.8.003：A1／A2 伸縮縫只有漏水 → 歸下構；橋尾側上構沒有其他構件，不再出現「橋尾側（上構）」
         self.assertEqual(
             [g.key for g in upper_zone.groups],
-            ['upper_head', 'upper_tail', 'upper_overall', 'upper_span_2'],
+            ['upper_head', 'upper_overall', 'upper_span_2'],
         )
-        self.assertEqual([b.display_name for b in upper_zone.groups[0].blocks], ['引道路堤護欄', '伸縮縫'])
-        self.assertEqual([b.display_name for b in upper_zone.groups[1].blocks], ['伸縮縫'])
+        self.assertEqual([b.display_name for b in upper_zone.groups[0].blocks], ['引道路堤護欄'])
         self.assertEqual(
-            [b.display_name for b in upper_zone.groups[2].blocks],
+            [b.display_name for b in upper_zone.groups[1].blocks],
             ['橋梁排水設施', '橋護欄', '河道', '護床工', '其他'],
         )
         # 第 2 跨上構：伸縮縫為純漏水已歸下構，僅留特殊拱橋構件（立柱 → 拱肋 → 橫桿）
-        self.assertEqual([b.display_name for b in upper_zone.groups[3].blocks], ['立柱', '拱肋', '橫桿'])
+        self.assertEqual([b.display_name for b in upper_zone.groups[2].blocks], ['立柱', '拱肋', '橫桿'])
 
         self.assertEqual(
             [g.key for g in lower_zone.groups],
             ['lower_head', 'lower_span_1', 'lower_span_2', 'lower_span_3', 'lower_tail'],
         )
-        # 橋頭側下構：橋台基礎 → 橋台（維持原版型與指定順序，不合併為無法檢測）
-        self.assertEqual([b.display_name for b in lower_zone.groups[0].blocks], ['橋台基礎', '橋台'])
+        # 橋頭側下構：橋台基礎 → 橋台 → 伸縮縫（A1 漏水）
+        self.assertEqual([b.display_name for b in lower_zone.groups[0].blocks], ['橋台基礎', '橋台', '伸縮縫'])
         # 第 1 跨下構：主梁 → 伸縮縫（漏水） → 墩柱與帽梁
         self.assertEqual(
             [b.display_name for b in lower_zone.groups[1].blocks],
@@ -228,8 +228,8 @@ class PriorSheetV5Tests(unittest.TestCase):
             [b.display_name for b in lower_zone.groups[2].blocks],
             ['主梁', '橋墩基礎', '伸縮縫'],
         )
-        # 橋尾側下構：橋台
-        self.assertEqual([b.display_name for b in lower_zone.groups[4].blocks], ['橋台'])
+        # 橋尾側下構：橋台 → 伸縮縫（A2 漏水）
+        self.assertEqual([b.display_name for b in lower_zone.groups[4].blocks], ['橋台', '伸縮縫'])
 
         # 不分跨模式：單一區段，含 1.1 特殊橋構件放上構
         flat_plan = build_prior_plan(scan, mode='flat')
@@ -478,3 +478,25 @@ class PriorSheetV5Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HeadTailJointLeakTests(unittest.TestCase):
+    """6.8.003：分跨輸出時，橋頭／橋尾（A1／A2）伸縮縫的漏水／滲水也歸下構（與各跨相同），其他劣化留上構。"""
+
+    def test_a1_a2_joint_leak_goes_to_lower(self):
+        scan = _multi_span_meinan()
+        for row in scan['rows']:
+            if row['component'] == '伸縮縫' and row['columns'].get('編號') == 'A001':
+                row['defects'].append(_defect('2 4 1 2', '伸縮縫間雜物堆積', '空氣壓縮機伸縮縫清除', '14', '公尺', 'A1 積土(14m)'))
+        plan = build_prior_plan(scan, mode='span')
+        where = {}
+        for z in plan.zones:
+            for g in z.groups:
+                for b in g.blocks:
+                    if b.component == '伸縮縫':
+                        for e in b.entries:
+                            where.setdefault(e.remark, []).append(g.key)
+        self.assertEqual(where['A1 滲水(14m)'], ['lower_head'])
+        self.assertEqual(where['A2 漏水(15m)'], ['lower_tail'])
+        self.assertEqual(where['A1 積土(14m)'], ['upper_head'])           # 非漏水留上構
+        self.assertEqual(where['P1 漏水'], ['lower_span_1'])               # 各跨原本規則不變
