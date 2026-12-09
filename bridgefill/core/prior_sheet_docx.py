@@ -452,14 +452,16 @@ def _photo_stream(path: Path, max_px: int = 1000):
         return str(path)
 
 
-def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_files: dict, include_mark: bool):
+def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_files: dict, include_mark: bool,
+                        page_break: bool = True):
     """前期缺失照片：依前期資料表相同區段順序（分跨：橋頭側→各跨→橋尾側），每筆缺失一個表格（構件／位置／DERU／劣化類型、
     工法與備註、照片每列 3 張）。不放位置表、不放檢測日期。"""
     import re as _re
     items = photo_entries(plan, photo_u)
     if not items:
         return 0
-    doc.add_page_break()
+    if page_break:
+        doc.add_page_break()
     u_txt = '、'.join(str(u) for u in sorted({int(u) for u in photo_u}))
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -540,16 +542,9 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
     return placed
 
 
-def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
-                      include_check_col: bool = False, photo_u=None, photo_files: dict | None = None,
-                      include_mark: bool = True) -> Path:
-    """輸出優化版前期資料 Word 檔（.docx），支援單座或多座合併（每座自動換頁）。"""
-    plan_list = [plans] if isinstance(plans, PriorSheetPlan) else list(plans)
-    out = Path(path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-
+def _new_document(header_text: str) -> Document:
+    """A4 直式、1.2cm 邊界、標楷體；頁首橋名、頁尾「第 n 頁／共 n 頁」（前期資料與缺失照片共用）。"""
     doc = Document()
-    # 全文件基礎字型
     normal_style = doc.styles['Normal']
     normal_style.font.name = _FONT_NAME
     normal_style.font.size = Pt(9)
@@ -565,17 +560,9 @@ def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
     section.header_distance = Cm(0.6)
     section.footer_distance = Cm(0.6)
 
-    # 頁首與頁尾（頁碼）
     hdr = section.header.paragraphs[0]
     hdr.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    if len(plan_list) == 1:
-        p0 = plan_list[0]
-        mode_tag = '分跨' if p0.mode == 'span' else '不分跨'
-        hdr_text = f'{p0.bridge_name}｜前期檢測資料（{p0.prior_date or "未記錄"}・{mode_tag}）'
-    else:
-        mode_tag = '分跨' if plan_list[0].mode == 'span' else '不分跨'
-        hdr_text = f'橋梁定期檢測前期資料彙整（共 {len(plan_list)} 座・{mode_tag}）'
-    _set_run_font(hdr.add_run(hdr_text), size_pt=8.0, color=_BLACK)
+    _set_run_font(hdr.add_run(header_text), size_pt=8.0, color=_BLACK)
 
     ftr = section.footer.paragraphs[0]
     ftr.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -584,16 +571,61 @@ def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
     _set_run_font(ftr.add_run(' 頁 ／ 共 '), size_pt=8.0, color=_BLACK)
     _add_page_field(ftr, 'NUMPAGES', size_pt=8.0)
     _set_run_font(ftr.add_run(' 頁'), size_pt=8.0, color=_BLACK)
+    return doc
 
+
+def _header_text(plan_list: list[PriorSheetPlan], kind: str) -> str:
+    mode_tag = '分跨' if plan_list[0].mode == 'span' else '不分跨'
+    if len(plan_list) == 1:
+        p0 = plan_list[0]
+        return f'{p0.bridge_name}｜前期{kind}（{p0.prior_date or "未記錄"}・{mode_tag}）'
+    label = '資料' if kind == '檢測資料' else kind
+    return f'橋梁定期檢測前期{label}彙整（共 {len(plan_list)} 座・{mode_tag}）'
+
+
+def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
+                      include_check_col: bool = False, photo_u=None, photo_files: dict | None = None,
+                      include_mark: bool = True) -> Path:
+    """輸出優化版前期資料 Word 檔（.docx），支援單座或多座合併（每座自動換頁）。
+    photo_u 有值時照片頁接在同一檔後面（6.9.002 起介面改為另存缺失照片檔，見 export_prior_photo_docx）。"""
+    plan_list = [plans] if isinstance(plans, PriorSheetPlan) else list(plans)
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc = _new_document(_header_text(plan_list, '檢測資料'))
     for idx, plan in enumerate(plan_list):
         if idx > 0:
             doc.add_page_break()
         _render_plan_into_doc(doc, plan, include_check_col=include_check_col)
         if photo_u:
             _render_photo_pages(doc, plan, photo_u, photo_files or {}, include_mark)
-
     doc.save(str(out))
     return out
+
+
+def export_prior_photo_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path, photo_u,
+                            photo_files: dict | None = None, include_mark: bool = True) -> Path | None:
+    """前期缺失照片獨立 Word 檔（與文字前期資料分開）：依前期資料表同一順序，每座橋從新頁開始。
+    沒有任何符合 U 值的缺失時不產生檔案，回傳 None。"""
+    plan_list = [plans] if isinstance(plans, PriorSheetPlan) else list(plans)
+    plan_list = [p for p in plan_list if photo_entries(p, photo_u)]
+    if not plan_list:
+        return None
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc = _new_document(_header_text(plan_list, '缺失照片'))
+    for idx, plan in enumerate(plan_list):
+        _render_photo_pages(doc, plan, photo_u, photo_files or {}, include_mark, page_break=idx > 0)
+    doc.save(str(out))
+    return out
+
+
+def export_prior_photo_pdf(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path, photo_u,
+                           photo_files: dict | None = None, include_mark: bool = True) -> Path | None:
+    """前期缺失照片獨立 PDF（先產生同版面的 Word 暫存檔再轉檔）。"""
+    out = Path(path)
+    with tempfile.TemporaryDirectory() as folder:
+        docx = export_prior_photo_docx(plans, Path(folder) / (out.stem + '.docx'), photo_u, photo_files, include_mark)
+        return convert_docx_to_pdf(docx, out) if docx else None
 
 
 def _word_to_pdf(docx: Path, pdf: Path, timeout: int) -> bool:

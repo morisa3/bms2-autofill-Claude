@@ -27,7 +27,7 @@ from ..core.prior_sheet import (
     PRIOR_DOC_DIR, build_prior_plan, check_mode_compatibility, detect_multi_span,
     PdfConvertError, export_prior_docx, export_prior_pdf, export_prior_pdfs, export_prior_xlsx,
     load_access_lookup_from_excel, load_access_lookup_from_google, lookup_access_for_scan, lookup_meta_for_scan,
-    photo_entries,
+    photo_entries, export_prior_photo_docx, export_prior_photo_pdf,
 )
 from ..core.scan_index import get_scan_index
 from ..core.scheduler import display_township
@@ -926,10 +926,10 @@ class PriorSheetMixin:
         row_opt.addStretch()
         opt_lay.addLayout(row_opt)
 
-        # 附前期缺失照片（依 U 值勾選；照片頁依同一區段順序排列，不放位置表與檢測日期）
+        # 另存前期缺失照片檔（依 U 值勾選；與文字前期資料分開輸出，依同一區段順序排列，不放位置表與檢測日期）
         row_photo = QHBoxLayout()
-        cb_photos = QCheckBox('附前期缺失照片：')
-        cb_photos.setToolTip('在前期資料表後面加上缺失照片頁（依分跨／不分跨同一順序排列）。'
+        cb_photos = QCheckBox('另存前期缺失照片檔：')
+        cb_photos.setToolTip('另外輸出一份「前期缺失照片」檔（與文字前期資料分開；依分跨／不分跨同一順序排列）。'
                              '需要左側網站已登入；照片下載一次後存在本機，下次直接沿用。')
         cb_photo_u = {u: QCheckBox(f'U={u}') for u in (1, 2, 3, 4)}
         for u, box in cb_photo_u.items():
@@ -1103,7 +1103,7 @@ class PriorSheetMixin:
             if cb_photos.isChecked():
                 u_set = {u for u, box in cb_photo_u.items() if box.isChecked()}
                 if not u_set:
-                    QMessageBox.information(dlg, '附前期缺失照片', '請至少勾選一個 U 值。')
+                    QMessageBox.information(dlg, '前期缺失照片', '請至少勾選一個 U 值。')
                     return
                 files, notes = self.collect_prior_photos(selected, plans, u_set, dlg)
                 photo_opts = {'photo_u': u_set, 'photo_files': files, 'include_mark': cb_mark.isChecked()}
@@ -1114,7 +1114,7 @@ class PriorSheetMixin:
             safe = self.safe_name if hasattr(self, 'safe_name') else (lambda s: str(s).replace('/', '_'))
             stamp = datetime.now().strftime('%Y-%m-%d')
 
-            total_steps = (1 if merge_all else len(plans)) + (1 if cb_pdf.isChecked() else 0)
+            total_steps = (1 if merge_all else len(plans)) + (1 if cb_pdf.isChecked() else 0) + (1 if photo_opts else 0)
             out_prog = BusyProgressDialog(
                 dlg, f'正在建立前期資料（{mode_name}）',
                 f'準備排版輸出 {len(plans)} 座橋梁…',
@@ -1126,14 +1126,14 @@ class PriorSheetMixin:
                     base_name = safe(f'{stamp}-前期資料彙整-{len(plans)}座({mode_name})')
                     out_prog.set_step(f'正在排版彙整檔（{len(plans)} 座橋）…', step_done, total_steps)
                     if cb_docx.isChecked():
-                        created.append(run_bg(export_prior_docx, plans, out_dir / f'{base_name}.docx', include_check_col=check_col, **photo_opts))
+                        created.append(run_bg(export_prior_docx, plans, out_dir / f'{base_name}.docx', include_check_col=check_col))
                     if cb_xlsx.isChecked():
                         created.append(run_bg(export_prior_xlsx, plans, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                     step_done += 1
                     out_prog.set_step('Word／Excel 排版完成', step_done, total_steps)
                     if cb_pdf.isChecked():
                         out_prog.set_step('正在轉換為 PDF 檔案…', step_done, total_steps, detail='呼叫 Word／LibreOffice 轉檔中，請稍候')
-                        created.append(run_bg(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col, **photo_opts))
+                        created.append(run_bg(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
                         step_done += 1
                         out_prog.set_step('PDF 轉換完成', step_done, total_steps)
                 else:
@@ -1147,7 +1147,7 @@ class PriorSheetMixin:
                             detail=f'輸出檔案：{base_name}',
                         )
                         if cb_docx.isChecked():
-                            created.append(run_bg(export_prior_docx, plan, out_dir / f'{base_name}.docx', include_check_col=check_col, **photo_opts))
+                            created.append(run_bg(export_prior_docx, plan, out_dir / f'{base_name}.docx', include_check_col=check_col))
                         if cb_xlsx.isChecked():
                             created.append(run_bg(export_prior_xlsx, plan, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                         if cb_pdf.isChecked():
@@ -1160,9 +1160,27 @@ class PriorSheetMixin:
                             step_done, total_steps,
                             detail='Word／LibreOffice 轉檔中，完成後將自動提示',
                         )
-                        created.extend(run_bg(export_prior_pdfs, pdf_jobs, include_check_col=check_col, **photo_opts))
+                        created.extend(run_bg(export_prior_pdfs, pdf_jobs, include_check_col=check_col))
                         step_done += 1
                         out_prog.set_step('PDF 批次轉換完成', step_done, total_steps)
+                if photo_opts:                                   # 缺失照片另存一份（與文字前期資料分開）
+                    out_prog.set_step('正在輸出前期缺失照片檔…', step_done, total_steps, detail='照片縮小後放入 Word，請稍候')
+                    if merge_all:
+                        photo_jobs = [(plans, safe(f'{stamp}-前期缺失照片彙整-{len(plans)}座({mode_name})'))]
+                    else:
+                        photo_jobs = [(p, safe(f"{(p.prior_date + '-') if p.prior_date else ''}{p.bridge_name}-前期缺失照片({mode_name})"))
+                                      for p in plans]
+                    for target, name in photo_jobs:
+                        if cb_docx.isChecked() or not cb_pdf.isChecked():     # 只勾 Excel 時照片仍輸出 Word
+                            made = run_bg(export_prior_photo_docx, target, out_dir / f'{name}.docx', **photo_opts)
+                            if made:
+                                created.append(made)
+                        if cb_pdf.isChecked():
+                            made = run_bg(export_prior_photo_pdf, target, out_dir / f'{name}.pdf', **photo_opts)
+                            if made:
+                                created.append(made)
+                    step_done += 1
+                    out_prog.set_step('前期缺失照片檔完成', step_done, total_steps)
             except PdfConvertError as err:
                 out_prog.finish()
                 if not created:
