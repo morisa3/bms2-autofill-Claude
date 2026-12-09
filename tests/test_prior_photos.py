@@ -73,6 +73,11 @@ class PhotoPagesTests(unittest.TestCase):
             self.assertIn('前期缺失照片（U＝2、3）', text)
             self.assertNotIn('拍攝日期', text)
             self.assertEqual(len(doc.inline_shapes), 2)              # 示意圖不附：u2、u3 兩張
+            heads = [[c.text for c in t.rows[0].cells] for t in doc.tables[-2:]]
+            self.assertTrue(all(h[0] == '檢測項目' and 'D' in h and '損壞位置' in h and h[-1] == '損壞原因' for h in heads))
+            self.assertTrue(all(t.rows[2].cells[0].text == '建議維修工法' and t.rows[2].cells[-1].text == '備註'
+                                for t in doc.tables[-2:]))      # 比照網站定期檢測子表的逐筆缺失表格式
+            self.assertTrue(all(t.rows[4].cells[0].text == '檢測照片' for t in doc.tables[-2:]))
             with_mark = Document(str(export_prior_docx(plan, Path(td) / 'b.docx', photo_u={2, 3}, photo_files=files)))
             self.assertEqual(len(with_mark.inline_shapes), 3)
             plain = Document(str(export_prior_docx(plan, Path(td) / 'c.docx')))

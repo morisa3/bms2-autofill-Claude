@@ -371,6 +371,9 @@ class SheetEntry:
     is_defect: bool = False
     status: str = ''
     repair_status: str = ''    # 現場比對用：「已維修」或「未修／□」或空白（無缺失）
+    d_location: str = ''       # 損壞位置（照片頁用，比照網站定期檢測子表）
+    reason: str = ''           # 損壞原因
+    price: str = ''            # 單價
     photos: list = field(default_factory=list)   # 第二級頁「損壞照片」網址（掃描時記下；舊快取沒有時由 view_url 補讀）
     der_id: str = ''
     view_url: str = ''         # 第二級檢視頁（唯讀），補讀照片網址用
@@ -839,6 +842,9 @@ def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
                 is_defect=True,
                 status='缺失',
                 repair_status=rep_label,
+                d_location=str(f.get('d_location') or '').strip(),
+                reason=str(f.get('reason') or '').strip(),
+                price=str(f.get('price') or '').strip(),
                 photos=list(d.get('photos') or []),
                 der_id=str(d.get('der_id') or ''),
                 view_url=defect_view_url(keys, d.get('der_id')),
