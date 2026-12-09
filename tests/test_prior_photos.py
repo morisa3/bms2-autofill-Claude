@@ -1,0 +1,83 @@
+"""6.9：前期資料表附前期缺失照片（依 U 值、依分跨順序；不放位置表與檢測日期）。"""
+import tempfile
+import unittest
+from pathlib import Path
+
+from docx import Document
+
+from bridgefill.core.prior_sheet import build_prior_plan, defect_view_url, photo_entries
+from bridgefill.core.prior_sheet_docx import export_prior_docx
+from bridgefill.site.pages import parse_damage_photos
+
+EDIT_PAGE = '''<html><head><base href="https://bms2.iot.gov.tw/bms3/"></head><body>
+<table id="main"><tr><th><div class="h4">損壞照片</div><hr></th></tr><tr><td>
+<div class="row"><div class="col-sm-2"><a data-fancybox="gallery" href="/bms3/upload/inspect/20261105_1_mark.jpg">
+<img src="/bms3/upload/inspect/20261105_1_mark.jpg"></a></div>
+<div class="col-sm-10"><a href="https://bms2.iot.gov.tw/bms3/inspect/damage_photo/edit/6839613/_popup,1/">修改</a>
+<a href="https://bms2.iot.gov.tw/bms3/inspect/damage_photo/delete/6839613/_popup,1/">刪除</a> 拍攝日期：2026-11-05</div></div>
+<div class="row"><div class="col-sm-2"><a data-fancybox="gallery" href="/bms3/upload/inspect/20261105_1_real_0_take.jpg">
+<img src="/bms3/upload/inspect/20261105_1_real_0_take.jpg"></a></div></div>
+</td></tr></table></body></html>'''
+
+
+def _row(comp, cols, deru, keys=None, defects=None):
+    return {'component': comp, 'columns': cols, 'deru': deru, 'status': '缺失' if defects else '良好',
+            'keys': keys or {}, 'defects': defects or []}
+
+
+def _defect(deru, det, remark, der, photos=()):
+    return {'deru': deru, 'status': '缺失', 'deterioration': det, 'der_id': der, 'photos': list(photos),
+            'fields': {'deterioration': det, 'method': '修補', 'amount': '1', 'unit': '處', 'remark': remark}}
+
+
+class PhotoParseTests(unittest.TestCase):
+    def test_gallery_photos_only_no_delete_or_edit(self):
+        urls = parse_damage_photos(EDIT_PAGE, 'https://bms2.iot.gov.tw/bms3/inspect/damage/edit_damage/der_id,1/')
+        self.assertEqual(urls, ['https://bms2.iot.gov.tw/bms3/upload/inspect/20261105_1_mark.jpg',
+                                'https://bms2.iot.gov.tw/bms3/upload/inspect/20261105_1_real_0_take.jpg'])
+        self.assertFalse(any('delete' in u or 'edit' in u for u in urls))
+
+    def test_view_url(self):
+        url = defect_view_url({'inspect_id': '9', 'component_form': 'girder', 'component_id': '7'}, '55')
+        self.assertTrue(url.endswith('view_damage/der_id,55/inspect_id,9/component_form,girder/component_id,7/_popup,1/'))
+        self.assertEqual(defect_view_url({}, '55'), '')
+
+
+class PhotoPagesTests(unittest.TestCase):
+    def scan(self):
+        keys = {'inspect_id': '9', 'component_form': 'x', 'component_id': '1'}
+        return {'header': {'橋梁名稱': '測試橋', '檢測日期': '2025-05-01', '總橋孔數': '2'}, 'rows': [
+            _row('主梁', {'位置': 'S002', '編號': '2G1'}, '2 1 2 3', keys, [_defect('2 1 2 3', '裂縫', 'S2 裂縫', '30', ['u3.jpg'])]),
+            _row('主梁', {'位置': 'S001', '編號': '1G1'}, '2 1 2 2', keys, [_defect('2 1 2 2', '剝落', 'S1 剝落', '10', ['u2.jpg', 'm_mark.jpg'])]),
+            _row('橋台', {'位置': '橋頭', '編號': 'A001'}, '2 1 1 1', keys, [_defect('2 1 1 1', '植生', 'A1 植生', '20', ['u1.jpg'])]),
+        ]}
+
+    def test_u_filter_and_span_order(self):
+        plan = build_prior_plan(self.scan(), mode='span')
+        picked = [e.der_id for _t, _b, e in photo_entries(plan, {2, 3})]
+        self.assertEqual(picked, ['10', '30'])                       # U=1 不附；第 1 跨在第 2 跨前
+        self.assertEqual([e.der_id for _t, _b, e in photo_entries(plan, {1, 2, 3, 4})][0], '20')   # 橋頭側最前
+
+    def test_docx_photo_pages(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as td:
+            files = {}
+            for name in ('u2.jpg', 'u3.jpg', 'm_mark.jpg'):
+                p = Path(td) / name
+                Image.new('RGB', (1600, 1200), (120, 90, 60)).save(p)
+                files[name] = p
+            plan = build_prior_plan(self.scan(), mode='span')
+            out = export_prior_docx(plan, Path(td) / 'a.docx', photo_u={2, 3}, photo_files=files, include_mark=False)
+            doc = Document(str(out))
+            text = '\n'.join(p.text for p in doc.paragraphs)
+            self.assertIn('前期缺失照片（U＝2、3）', text)
+            self.assertNotIn('拍攝日期', text)
+            self.assertEqual(len(doc.inline_shapes), 2)              # 示意圖不附：u2、u3 兩張
+            with_mark = Document(str(export_prior_docx(plan, Path(td) / 'b.docx', photo_u={2, 3}, photo_files=files)))
+            self.assertEqual(len(with_mark.inline_shapes), 3)
+            plain = Document(str(export_prior_docx(plan, Path(td) / 'c.docx')))
+            self.assertEqual(len(plain.inline_shapes), 0)            # 沒勾附照片：版面不變
+
+
+if __name__ == '__main__':
+    unittest.main()

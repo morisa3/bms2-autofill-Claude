@@ -371,6 +371,9 @@ class SheetEntry:
     is_defect: bool = False
     status: str = ''
     repair_status: str = ''    # 現場比對用：「已維修」或「未修／□」或空白（無缺失）
+    photos: list = field(default_factory=list)   # 第二級頁「損壞照片」網址（掃描時記下；舊快取沒有時由 view_url 補讀）
+    der_id: str = ''
+    view_url: str = ''         # 第二級檢視頁（唯讀），補讀照片網址用
 
 
 @dataclass
@@ -788,10 +791,36 @@ def _short_col_header(col_name: str) -> str:
     return c
 
 
+def defect_view_url(keys: dict, der_id) -> str:
+    """第二級檢視頁網址（唯讀）：由構件列的 inspect_id／component_form／component_id 與缺失 der_id 組成；缺資料回傳空白。"""
+    der = str(der_id or '').strip()
+    need = [str((keys or {}).get(k) or '').strip() for k in ('inspect_id', 'component_form', 'component_id')]
+    if not der or not all(need):
+        return ''
+    return ('https://bms2.iot.gov.tw/bms3/inspect/damage/view_damage/'
+            f'der_id,{der}/inspect_id,{need[0]}/component_form,{need[1]}/component_id,{need[2]}/_popup,1/')
+
+
+def photo_entries(plan, u_values) -> list[tuple[str, 'ComponentBlock', 'SheetEntry']]:
+    """要附照片的缺失（依前期資料表的區段順序：分跨依橋頭→各跨→橋尾），只取 U 在 u_values 的缺失。
+    回傳 [(區段標題, 構件區塊, 缺失)]。"""
+    wanted = {str(u) for u in (u_values or ())}
+    found = []
+    for zone in plan.zones:
+        for grp in zone.groups:
+            title = '｜'.join(t for t in (zone.title, grp.title) if t)
+            for block in grp.blocks:
+                for e in block.entries:
+                    if e.is_defect and str(e.u).strip() in wanted:
+                        found.append((title, block, e))
+    return found
+
+
 def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
     cols = dict(row.get('columns') or {})
     defects = [d for d in (row.get('defects') or []) if d.get('status') == '缺失' or (d.get('fields') or {}).get('deterioration') or d.get('deterioration')]
     row_rep_raw = str(row.get('repair_status') or row.get('維修狀態') or '').strip()
+    keys = dict(row.get('keys') or {})
     entries: list[SheetEntry] = []
     if defects:
         for d in defects:
@@ -810,6 +839,9 @@ def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
                 is_defect=True,
                 status='缺失',
                 repair_status=rep_label,
+                photos=list(d.get('photos') or []),
+                der_id=str(d.get('der_id') or ''),
+                view_url=defect_view_url(keys, d.get('der_id')),
             ))
     elif not defects_only:
         dv, ev, rv, uv = _split_deru(row.get('deru') or '', row.get('status') or '')

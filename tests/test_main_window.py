@@ -1808,6 +1808,49 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(window.watch_queue.enabled)                 # 監看排程暫停
             self.close(window)
 
+    def test_collect_prior_photos(self):
+        """附前期缺失照片：舊快取沒有照片網址時唯讀開檢視頁補讀並寫回前期檔；已下載的不重抓；只取勾選的 U 值。"""
+        import json
+        from bridgefill.core import local_files
+        from bridgefill.core.prior_sheet import build_prior_plan
+        page = ('<html><body><div class="panel"><div class="panel-heading"><span>損壞照片</span></div>'
+                '<a data-fancybox="gallery" href="https://bms2.iot.gov.tw/bms3/upload/a_real_0_take.jpg"><img></a>'
+                '<a href="https://bms2.iot.gov.tw/bms3/inspect/damage_photo/delete/1/">刪除</a></div></body></html>')
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            self.addCleanup(setattr, local_files, 'USER_DATA_DIR', local_files.USER_DATA_DIR)
+            local_files.USER_DATA_DIR = Path(folder) / 'user_data'
+            keys = {'inspect_id': '9', 'component_form': 'girder', 'component_id': '7'}
+            scan = {'header': {'橋梁名稱': '測試橋', '檢測日期': '2025-05-01'}, 'rows': [
+                {'component': '主梁', 'columns': {'位置': 'S001', '編號': '1G1'}, 'deru': '2 1 2 2', 'status': '缺失',
+                 'keys': keys, 'defects': [
+                     {'deru': '2 1 2 2', 'status': '缺失', 'der_id': '55', 'deterioration': '剝落',
+                      'fields': {'deterioration': '剝落', 'remark': 'S1 剝落'}},
+                     {'deru': '2 1 2 1', 'status': '缺失', 'der_id': '56', 'deterioration': '植生',
+                      'fields': {'deterioration': '植生', 'remark': 'S1 植生'}}]}]}
+            path = Path(folder) / '2025-05-01-測試橋-前期.json'
+            path.write_text(json.dumps(scan, ensure_ascii=False), encoding='utf-8')
+            opened, downloads = [], []
+            window.fetcher.get = lambda url, retries=2: opened.append(url) or page
+            window.fetcher.download_file = lambda url, dest: downloads.append(url) or (
+                Path(dest).parent.mkdir(parents=True, exist_ok=True), Path(dest).write_bytes(b'jpg'))
+            window.fetcher.pause = lambda ms: None
+            entry = {'scan': scan, 'path': path, 'has_file': True}
+            plan = build_prior_plan(scan, mode='flat')
+            files, notes = window.collect_prior_photos([entry], [plan], {2, 3, 4})
+            self.assertEqual(notes, [])
+            self.assertEqual(len(opened), 1)                                  # 只補讀 U=2 那筆的檢視頁
+            self.assertIn('view_damage/der_id,55/', opened[0])
+            self.assertEqual(downloads, ['https://bms2.iot.gov.tw/bms3/upload/a_real_0_take.jpg'])
+            self.assertEqual(list(files), downloads)
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(saved['rows'][0]['defects'][0]['photos'], downloads)   # 寫回前期檔
+            plan2 = build_prior_plan(saved, mode='flat')
+            files2, _ = window.collect_prior_photos([{'scan': saved, 'path': path, 'has_file': True}], [plan2], {2})
+            self.assertEqual((len(opened), len(downloads)), (1, 1))          # 第二次：不再開頁、不重抓
+            self.assertEqual(list(files2), downloads)
+            self.close(window)
+
     def test_steps_and_other_functions_menu(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

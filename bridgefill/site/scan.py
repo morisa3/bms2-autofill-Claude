@@ -6,7 +6,7 @@ fetcher 只能開啟 is_read_only_url() 允許的網址，送出、刪除、更�
 import re
 from dataclasses import asdict, dataclass, field
 
-from .pages import (DEFECT, GOOD, UNABLE, check_count, parse_basic_data, parse_defect_form, parse_defect_list,
+from .pages import (DEFECT, GOOD, UNABLE, check_count, parse_damage_photos, parse_basic_data, parse_defect_form, parse_defect_list,
                     parse_defect_view, parse_girders, parse_history, parse_inspection, parse_slabs, parse_spans,
                     previous_inspection, url_params)
 
@@ -146,7 +146,9 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
                     fail(f'表單網址不在唯讀清單：{url}')
                     continue
                 try:
-                    form = (parse_defect_view if mode == 'view' else parse_defect_form)(fetch(url))
+                    page_html = fetch(url)
+                    form = (parse_defect_view if mode == 'view' else parse_defect_form)(page_html)
+                    record['photos'] = parse_damage_photos(page_html, url)   # 照片網址（同一頁已讀，不另開網頁）
                 except Stopped:
                     raise
                 except Exception as error:
