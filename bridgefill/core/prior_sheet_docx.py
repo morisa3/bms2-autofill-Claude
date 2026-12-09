@@ -405,6 +405,37 @@ def _render_plan_into_doc(doc: Document, plan: PriorSheetPlan, include_check_col
                 _add_component_table(doc, block, include_check_col=include_check_col)
 
 
+def _apply_grid_widths(table, widths_cm: list[float]):
+    """固定欄寬：寫入 tblGrid 與每格 tcW（合併格＝所跨欄寬總和）；合併儲存格之後呼叫，Word 與 LibreOffice 都照比例顯示。"""
+    tbl = table._tbl
+    grid = tbl.tblGrid
+    for col, w in zip(grid.findall(qn('w:gridCol')), widths_cm):
+        col.set(qn('w:w'), str(round(w * 567)))
+    for tr in tbl.tr_lst:
+        pos = 0
+        for tc in tr.tc_lst:
+            tc_pr = tc.get_or_add_tcPr()
+            span_el = tc_pr.find(qn('w:gridSpan'))
+            n = int(span_el.get(qn('w:val'))) if span_el is not None else 1
+            tc_w = tc_pr.find(qn('w:tcW'))
+            if tc_w is None:
+                tc_w = OxmlElement('w:tcW')
+                tc_pr.insert(0, tc_w)
+            tc_w.set(qn('w:w'), str(round(sum(widths_cm[pos:pos + n]) * 567)))
+            tc_w.set(qn('w:type'), 'dxa')
+            pos += n
+
+
+def _shade(cell, fill: str):
+    """儲存格底色（照片頁表頭比照網站定期檢測子表的淡灰底）。"""
+    tc_pr = cell._tc.get_or_add_tcPr()
+    shd = OxmlElement('w:shd')
+    shd.set(qn('w:val'), 'clear')
+    shd.set(qn('w:color'), 'auto')
+    shd.set(qn('w:fill'), fill)
+    tc_pr.append(shd)
+
+
 def _photo_stream(path: Path, max_px: int = 1000):
     """照片縮到長邊 max_px、JPEG 品質 80 再放進 Word（現場用夠清楚，檔案小很多）；讀不到 PIL 時直接用原檔。"""
     try:
@@ -439,41 +470,71 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
     sub_p.paragraph_format.keep_with_next = True
     _set_run_font(sub_p.add_run(f'{plan.bridge_name}｜共 {len(items)} 筆'), size_pt=8.8, color=_BLACK)
     placed, current = 0, None
-    widths = [6.2, 6.2, 6.2]
+    # 欄寬比照網站「橋梁定期檢測子表」逐筆缺失表（12 欄，等比例縮到本頁可用寬 18.6cm）
+    site = [1.52, 1.23, 1.26, 1.40, 0.53, 0.53, 0.53, 0.53, 1.39, 1.86, 3.25, 4.97]
+    widths = [round(w * 18.6 / sum(site), 2) for w in site]
+    grey = 'E7E6E6'
+
+    def span(row, a, b, value, head=False, align=WD_ALIGN_PARAGRAPH.CENTER):
+        cell = row.cells[a] if a == b else row.cells[a].merge(row.cells[b])
+        _write_cell(cell, value, size_pt=9, bold=False, align=align)
+        if head:
+            _shade(cell, grey)
+        return cell
+
     for title, block, e in items:
         if title and title != current:
             _add_group_heading(doc, title)
             current = title
         files = [Path(photo_files[u]) for u in e.photos
                  if u in photo_files and Path(photo_files[u]).is_file() and (include_mark or not _re.search(r'_mark\.', u, _re.I))]
-        rows = 2 + max(1, (len(files) + 2) // 3)
-        table = doc.add_table(rows=rows, cols=3)
+        photo_rows = max(1, (len(files) + 2) // 3)
+        table = doc.add_table(rows=4 + photo_rows, cols=12)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
         _set_table_borders(table)
         _set_table_fixed_layout(table, widths)
-        pos = ' '.join(str(e.columns.get(c) or '').strip() for c in block.id_columns if str(e.columns.get(c) or '').strip())
-        head = table.rows[0].cells[0].merge(table.rows[0].cells[2])
-        _write_cell(head, f'{block.display_name}｜{pos or "—"}｜D{e.d or "_"} E{e.e or "_"} R{e.r or "_"} U{e.u or "_"}｜{e.deterioration}',
-                    size_pt=9, bold=True)
-        info = table.rows[1].cells[0].merge(table.rows[1].cells[2])
-        qty = f'{e.amount}{e.unit}' if e.amount else ''
-        _write_cell(info, '｜'.join(t for t in (e.method, qty, f'備註：{e.remark}' if e.remark else '') if t), size_pt=8.5)
-        for r in table.rows[:2]:
+        ids = [str(e.columns.get(c) or '').strip() for c in block.id_columns]
+        pos, num = (ids + ['', ''])[:2]
+        r0, r1, r2, r3 = table.rows[:4]
+        for (a, b, label) in ((0, 1, '檢測項目'), (2, 2, '位置'), (3, 3, '編號'), (4, 4, 'D'), (5, 5, 'E'), (6, 6, 'R'),
+                              (7, 7, 'U'), (8, 9, '損壞位置'), (10, 10, '劣化類型'), (11, 11, '損壞原因')):
+            span(r0, a, b, label, head=True)
+        for (a, b, value) in ((0, 1, block.display_name), (2, 2, pos), (3, 3, num), (4, 4, e.d), (5, 5, e.e), (6, 6, e.r),
+                              (7, 7, e.u), (8, 9, e.d_location), (10, 10, e.deterioration), (11, 11, e.reason)):
+            span(r1, a, b, value)
+        for (a, b, label) in ((0, 7, '建議維修工法'), (8, 8, '數量'), (9, 9, '單位'), (10, 10, '單價'), (11, 11, '備註')):
+            span(r2, a, b, label, head=True)
+        span(r3, 0, 7, e.method)
+        span(r3, 8, 8, e.amount)
+        span(r3, 9, 9, e.unit)
+        span(r3, 10, 10, e.price)
+        span(r3, 11, 11, e.remark, align=WD_ALIGN_PARAGRAPH.LEFT)
+        # 照片列：每列 3 格（第 2～8、9～11、12 欄合併，寬約 5.9／6.4／4.9cm），一格一張（寬 4.2cm），超過 3 張往下加列
+        groups = ((1, 7), (8, 10), (11, 11))
+        for pr in range(photo_rows):
+            row = table.rows[4 + pr]
+            label = row.cells[0]
+            _write_cell(label, '檢測照片' if pr == 0 else '', size_pt=9, align=WD_ALIGN_PARAGRAPH.CENTER)
+            _shade(label, grey)
+            for gi, (a, b2) in enumerate(groups):
+                cell = row.cells[a] if a == b2 else row.cells[a].merge(row.cells[b2])
+                idx = pr * 3 + gi
+                para = cell.paragraphs[0]
+                para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                if not files and pr == 0 and gi == 0:
+                    _write_cell(cell, '（網站沒有照片或照片讀取失敗）', size_pt=8.5)
+                    continue
+                if idx >= len(files):
+                    continue
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                try:
+                    para.add_run().add_picture(_photo_stream(files[idx]), width=Cm(4.2))
+                    placed += 1
+                except Exception:
+                    _write_cell(cell, '（照片無法開啟）', size_pt=8)
+        for r in table.rows:
             _set_row_cant_split(r)
-        if not files:
-            cell = table.rows[2].cells[0].merge(table.rows[2].cells[2])
-            _write_cell(cell, '（網站沒有照片或照片讀取失敗）', size_pt=8.5)
-        for i, f in enumerate(files):
-            cell = table.rows[2 + i // 3].cells[i % 3]
-            para = cell.paragraphs[0]
-            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            try:
-                para.add_run().add_picture(_photo_stream(f), width=Cm(5.8))
-                placed += 1
-            except Exception:
-                _write_cell(cell, '（照片無法開啟）', size_pt=8)
-        for r in table.rows[2:]:
-            _set_row_cant_split(r)
+        _apply_grid_widths(table, widths)
         gap = doc.add_paragraph()
         gap.paragraph_format.space_after = Pt(4)
     return placed
