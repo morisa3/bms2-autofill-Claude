@@ -429,6 +429,37 @@ def parse_defect_view(source):
     return DefectForm('', '', {}, fields, {})
 
 
+_PHOTO_BAD = re.compile(r'delete|update|_submit|/add/|insert|remove|save|/edit/', re.I)
+
+
+def parse_damage_photos(source, base_url=''):
+    """第二級（編輯或檢視）頁「損壞照片」區的照片網址（原圖連結，依網頁順序；示意圖檔名含 _mark、實拍含 _take）。
+    只讀圖片網址；同區的「修改／刪除」連結一律排除，也不會開啟。"""
+    doc = tree(source)
+    base = page_base(doc) if doc.xpath('//base/@href') else (base_url or SITE_BASE)
+    heads = [el for el in doc.iter() if isinstance(el.tag, str) and (el.text or '').strip() == '損壞照片']
+    if not heads:
+        return []
+    urls = []
+    for a in heads[-1].xpath('following::a[@data-fancybox] | following::img[not(ancestor::a[@data-fancybox])]'):
+        href = a.get('href') if a.tag == 'a' else a.get('src')
+        url = resolve(href or '', base)
+        if url and not url.startswith('http'):
+            url = urljoin(base_url or SITE_BASE, url)
+        if not url or url.startswith(('javascript', '#')) or _PHOTO_BAD.search(url):
+            continue
+        if not re.search(r'\.(jpe?g|png|gif|bmp|webp)(\?|$)', url, re.I):
+            continue
+        if url not in urls:
+            urls.append(url)
+    return urls
+
+
+def photo_kind(url):
+    """'mark'（示意圖）或 'real'（實拍照片）。"""
+    return 'mark' if re.search(r'_mark\.', str(url or ''), re.I) else 'real'
+
+
 # ---------------------------------------------------------------- 歷史定期檢測紀錄
 
 @dataclass

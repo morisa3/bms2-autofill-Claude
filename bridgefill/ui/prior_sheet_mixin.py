@@ -27,6 +27,7 @@ from ..core.prior_sheet import (
     PRIOR_DOC_DIR, build_prior_plan, check_mode_compatibility, detect_multi_span,
     PdfConvertError, export_prior_docx, export_prior_pdf, export_prior_pdfs, export_prior_xlsx,
     load_access_lookup_from_excel, load_access_lookup_from_google, lookup_access_for_scan, lookup_meta_for_scan,
+    photo_entries,
 )
 from ..core.scan_index import get_scan_index
 from ..core.scheduler import display_township
@@ -150,6 +151,73 @@ class PriorSheetMixin:
             if loaded:
                 return loaded
         return {}
+
+    def collect_prior_photos(self, selected, plans, u_set, parent=None):
+        """附前期缺失照片：找出勾選 U 值的缺失照片並下載到 user_data\\photo_cache\\{der_id}\\（已下載的直接沿用）。
+        舊的前期快取沒有照片網址時，唯讀開該筆第二級檢視頁補讀，並寫回前期檔（下次不必再開）。
+        全程唯讀：只開檢視頁與下載圖片，不送出、不刪除。回傳 ({照片網址: 本機檔}, [未取得說明])。"""
+        from ..core.local_files import USER_DATA_DIR
+        from ..core.storage import atomic_write_json
+        from ..site.pages import parse_damage_photos
+        from .fetcher import SessionExpiredError
+        cache_root = USER_DATA_DIR / 'photo_cache'
+        items = [(plan, e) for plan in plans for _t, _b, e in photo_entries(plan, u_set)]
+        files, notes = {}, []
+        if not items:
+            return files, notes
+        if getattr(self, 'busy', False):
+            return files, ['目前有其他作業進行中，這次沒有附照片']
+        by_der = {}                                          # der_id → 前期檔裡的缺失紀錄（補讀照片網址後寫回）
+        for e in selected:
+            for row in (e.get('scan') or {}).get('rows') or []:
+                for d in row.get('defects') or []:
+                    if d.get('der_id'):
+                        by_der[str(d['der_id'])] = (e, d)
+        dirty = set()
+        self.set_busy(True)
+        self.stop_requested = False
+        prog = BusyProgressDialog(parent or self, '下載前期缺失照片', f'準備讀取 {len(items)} 筆缺失照片…',
+                                  total=len(items), detail='唯讀下載，已下載過的照片直接沿用',
+                                  on_cancel=lambda: setattr(self, 'stop_requested', True)).start()
+        try:
+            for n, (plan, entry) in enumerate(items, 1):
+                if self.stop_requested:
+                    notes.append('使用者停止下載，其餘照片未附')
+                    break
+                prog.set_step(f'{plan.bridge_name}：第 {n}／{len(items)} 筆（{entry.deterioration}）', n - 1, len(items))
+                try:
+                    if not entry.photos and entry.view_url:
+                        entry.photos = parse_damage_photos(self.fetcher.get(entry.view_url), entry.view_url)
+                        found = by_der.get(entry.der_id)
+                        if found is not None:
+                            found[1]['photos'] = list(entry.photos)
+                            dirty.add(id(found[0]))
+                    for url in entry.photos:
+                        name = self.safe_name(url.rstrip('/').rsplit('/', 1)[-1]) or 'photo.jpg'
+                        dest = cache_root / self.safe_name(entry.der_id or 'unknown') / name
+                        if not (dest.is_file() and dest.stat().st_size > 0):
+                            self.fetcher.download_file(url, dest)
+                            self.fetcher.pause(getattr(self.fetcher, 'delay_ms', 300))     # 慢慢抓，不連續大量下載
+                        if dest.is_file():
+                            files[url] = dest
+                except SessionExpiredError as error:
+                    notes.append(f'網站登入已逾時，照片下載中止：{error}')
+                    break
+                except (FetchError, PermissionError, OSError, ValueError) as error:
+                    notes.append(f'{plan.bridge_name} {entry.deterioration}（{entry.remark[:20]}）：{error}')
+                prog.set_step(f'已完成 {n}／{len(items)} 筆', n, len(items))
+        finally:
+            prog.finish()
+            self.set_busy(False)
+        for e in selected:                                   # 補讀到的照片網址寫回前期檔
+            path = e.get('path')
+            if id(e) in dirty and e.get('has_file') and isinstance(path, Path) and path.is_file():
+                try:
+                    atomic_write_json(path, e['scan'], indent=2, ensure_ascii=False)
+                except OSError as error:
+                    self.log(f'前期檔寫回照片網址失敗（{path.name}）：{error}')
+        self.log(f'前期缺失照片：{len(items)} 筆缺失，取得 {len(files)} 張照片' + (f'；{len(notes)} 項未取得' if notes else ''))
+        return files, notes
 
     def _load_entry_full_data(self, entry: dict) -> None:
         """延遲載入單座橋的完整 *-前期.json 與 *-基本資料.json（僅於實際輸出該橋時呼叫）。"""
@@ -858,6 +926,27 @@ class PriorSheetMixin:
         row_opt.addStretch()
         opt_lay.addLayout(row_opt)
 
+        # 附前期缺失照片（依 U 值勾選；照片頁依同一區段順序排列，不放位置表與檢測日期）
+        row_photo = QHBoxLayout()
+        cb_photos = QCheckBox('附前期缺失照片：')
+        cb_photos.setToolTip('在前期資料表後面加上缺失照片頁（依分跨／不分跨同一順序排列）。'
+                             '需要左側網站已登入；照片下載一次後存在本機，下次直接沿用。')
+        cb_photo_u = {u: QCheckBox(f'U={u}') for u in (1, 2, 3, 4)}
+        for u, box in cb_photo_u.items():
+            box.setChecked(u >= 2)
+            box.setEnabled(False)
+        cb_mark = QCheckBox('含示意圖')
+        cb_mark.setChecked(True)
+        cb_mark.setEnabled(False)
+        cb_mark.setToolTip('網站每筆缺失的第一張多半是構件示意圖（標出位置），多跨橋現場對位用')
+        cb_photos.toggled.connect(lambda on: [b.setEnabled(on) for b in (*cb_photo_u.values(), cb_mark)])
+        row_photo.addWidget(cb_photos)
+        for box in cb_photo_u.values():
+            row_photo.addWidget(box)
+        row_photo.addWidget(cb_mark)
+        row_photo.addStretch()
+        opt_lay.addLayout(row_photo)
+
         out_dir_row = QHBoxLayout()
         out_dir_edit = QLineEdit(str(PRIOR_DOC_DIR))
         btn_pick_dir = QPushButton('變更資料夾…')
@@ -1010,6 +1099,17 @@ class PriorSheetMixin:
                         inventory_id=e.get('inventory_id', ''),
                     )
                 )
+            photo_opts = {}
+            if cb_photos.isChecked():
+                u_set = {u for u, box in cb_photo_u.items() if box.isChecked()}
+                if not u_set:
+                    QMessageBox.information(dlg, '附前期缺失照片', '請至少勾選一個 U 值。')
+                    return
+                files, notes = self.collect_prior_photos(selected, plans, u_set, dlg)
+                photo_opts = {'photo_u': u_set, 'photo_files': files, 'include_mark': cb_mark.isChecked()}
+                if notes:
+                    QMessageBox.warning(dlg, '部分照片未取得', '\n'.join(notes[:15]) + ('\n…' if len(notes) > 15 else '')
+                                        + '\n\n其餘照片照常輸出；缺的照片格會註明。')
             created: list[Path] = []
             safe = self.safe_name if hasattr(self, 'safe_name') else (lambda s: str(s).replace('/', '_'))
             stamp = datetime.now().strftime('%Y-%m-%d')
@@ -1026,14 +1126,14 @@ class PriorSheetMixin:
                     base_name = safe(f'{stamp}-前期資料彙整-{len(plans)}座({mode_name})')
                     out_prog.set_step(f'正在排版彙整檔（{len(plans)} 座橋）…', step_done, total_steps)
                     if cb_docx.isChecked():
-                        created.append(run_bg(export_prior_docx, plans, out_dir / f'{base_name}.docx', include_check_col=check_col))
+                        created.append(run_bg(export_prior_docx, plans, out_dir / f'{base_name}.docx', include_check_col=check_col, **photo_opts))
                     if cb_xlsx.isChecked():
                         created.append(run_bg(export_prior_xlsx, plans, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                     step_done += 1
                     out_prog.set_step('Word／Excel 排版完成', step_done, total_steps)
                     if cb_pdf.isChecked():
                         out_prog.set_step('正在轉換為 PDF 檔案…', step_done, total_steps, detail='呼叫 Word／LibreOffice 轉檔中，請稍候')
-                        created.append(run_bg(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
+                        created.append(run_bg(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col, **photo_opts))
                         step_done += 1
                         out_prog.set_step('PDF 轉換完成', step_done, total_steps)
                 else:
@@ -1047,7 +1147,7 @@ class PriorSheetMixin:
                             detail=f'輸出檔案：{base_name}',
                         )
                         if cb_docx.isChecked():
-                            created.append(run_bg(export_prior_docx, plan, out_dir / f'{base_name}.docx', include_check_col=check_col))
+                            created.append(run_bg(export_prior_docx, plan, out_dir / f'{base_name}.docx', include_check_col=check_col, **photo_opts))
                         if cb_xlsx.isChecked():
                             created.append(run_bg(export_prior_xlsx, plan, out_dir / f'{base_name}.xlsx', include_check_col=check_col))
                         if cb_pdf.isChecked():
@@ -1060,7 +1160,7 @@ class PriorSheetMixin:
                             step_done, total_steps,
                             detail='Word／LibreOffice 轉檔中，完成後將自動提示',
                         )
-                        created.extend(run_bg(export_prior_pdfs, pdf_jobs, include_check_col=check_col))
+                        created.extend(run_bg(export_prior_pdfs, pdf_jobs, include_check_col=check_col, **photo_opts))
                         step_done += 1
                         out_prog.set_step('PDF 批次轉換完成', step_done, total_steps)
             except PdfConvertError as err:

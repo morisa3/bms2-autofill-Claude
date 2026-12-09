@@ -18,7 +18,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header
+from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header, photo_entries
 
 
 class PdfConvertError(RuntimeError):
@@ -405,8 +405,83 @@ def _render_plan_into_doc(doc: Document, plan: PriorSheetPlan, include_check_col
                 _add_component_table(doc, block, include_check_col=include_check_col)
 
 
+def _photo_stream(path: Path, max_px: int = 1000):
+    """照片縮到長邊 max_px、JPEG 品質 80 再放進 Word（現場用夠清楚，檔案小很多）；讀不到 PIL 時直接用原檔。"""
+    try:
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(path) as img:
+            img = img.convert('RGB')
+            img.thumbnail((max_px, max_px))
+            buf = BytesIO()
+            img.save(buf, 'JPEG', quality=80)
+            buf.seek(0)
+            return buf
+    except Exception:
+        return str(path)
+
+
+def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_files: dict, include_mark: bool):
+    """前期缺失照片：依前期資料表相同區段順序（分跨：橋頭側→各跨→橋尾側），每筆缺失一個表格（構件／位置／DERU／劣化類型、
+    工法與備註、照片每列 3 張）。不放位置表、不放檢測日期。"""
+    import re as _re
+    items = photo_entries(plan, photo_u)
+    if not items:
+        return 0
+    doc.add_page_break()
+    u_txt = '、'.join(str(u) for u in sorted({int(u) for u in photo_u}))
+    title_p = doc.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title_p.paragraph_format.keep_with_next = True
+    _set_run_font(title_p.add_run(f'前期缺失照片（U＝{u_txt}）'), size_pt=13, bold=True, color=_BLACK)
+    sub_p = doc.add_paragraph()
+    sub_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    sub_p.paragraph_format.keep_with_next = True
+    _set_run_font(sub_p.add_run(f'{plan.bridge_name}｜共 {len(items)} 筆'), size_pt=8.8, color=_BLACK)
+    placed, current = 0, None
+    widths = [6.2, 6.2, 6.2]
+    for title, block, e in items:
+        if title and title != current:
+            _add_group_heading(doc, title)
+            current = title
+        files = [Path(photo_files[u]) for u in e.photos
+                 if u in photo_files and Path(photo_files[u]).is_file() and (include_mark or not _re.search(r'_mark\.', u, _re.I))]
+        rows = 2 + max(1, (len(files) + 2) // 3)
+        table = doc.add_table(rows=rows, cols=3)
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_table_borders(table)
+        _set_table_fixed_layout(table, widths)
+        pos = ' '.join(str(e.columns.get(c) or '').strip() for c in block.id_columns if str(e.columns.get(c) or '').strip())
+        head = table.rows[0].cells[0].merge(table.rows[0].cells[2])
+        _write_cell(head, f'{block.display_name}｜{pos or "—"}｜D{e.d or "_"} E{e.e or "_"} R{e.r or "_"} U{e.u or "_"}｜{e.deterioration}',
+                    size_pt=9, bold=True)
+        info = table.rows[1].cells[0].merge(table.rows[1].cells[2])
+        qty = f'{e.amount}{e.unit}' if e.amount else ''
+        _write_cell(info, '｜'.join(t for t in (e.method, qty, f'備註：{e.remark}' if e.remark else '') if t), size_pt=8.5)
+        for r in table.rows[:2]:
+            _set_row_cant_split(r)
+        if not files:
+            cell = table.rows[2].cells[0].merge(table.rows[2].cells[2])
+            _write_cell(cell, '（網站沒有照片或照片讀取失敗）', size_pt=8.5)
+        for i, f in enumerate(files):
+            cell = table.rows[2 + i // 3].cells[i % 3]
+            para = cell.paragraphs[0]
+            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            try:
+                para.add_run().add_picture(_photo_stream(f), width=Cm(5.8))
+                placed += 1
+            except Exception:
+                _write_cell(cell, '（照片無法開啟）', size_pt=8)
+        for r in table.rows[2:]:
+            _set_row_cant_split(r)
+        gap = doc.add_paragraph()
+        gap.paragraph_format.space_after = Pt(4)
+    return placed
+
+
 def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
-                      include_check_col: bool = False) -> Path:
+                      include_check_col: bool = False, photo_u=None, photo_files: dict | None = None,
+                      include_mark: bool = True) -> Path:
     """輸出優化版前期資料 Word 檔（.docx），支援單座或多座合併（每座自動換頁）。"""
     plan_list = [plans] if isinstance(plans, PriorSheetPlan) else list(plans)
     out = Path(path)
@@ -453,6 +528,8 @@ def export_prior_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
         if idx > 0:
             doc.add_page_break()
         _render_plan_into_doc(doc, plan, include_check_col=include_check_col)
+        if photo_u:
+            _render_photo_pages(doc, plan, photo_u, photo_files or {}, include_mark)
 
     doc.save(str(out))
     return out
@@ -572,16 +649,16 @@ def convert_many_docx_to_pdf(pairs: list[tuple[str | Path, str | Path]], timeout
 
 
 def export_prior_pdf(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
-                     include_check_col: bool = False) -> Path:
+                     include_check_col: bool = False, **photo_opts) -> Path:
     """輸出前期資料 PDF：先產生同版面的 Word 檔（暫存），再轉成 PDF。"""
     out = Path(path)
     with tempfile.TemporaryDirectory() as folder:
-        docx = export_prior_docx(plans, Path(folder) / (out.stem + '.docx'), include_check_col=include_check_col)
+        docx = export_prior_docx(plans, Path(folder) / (out.stem + '.docx'), include_check_col=include_check_col, **photo_opts)
         return convert_docx_to_pdf(docx, out)
 
 
 def export_prior_pdfs(items: list[tuple[PriorSheetPlan | list[PriorSheetPlan], str | Path]],
-                      include_check_col: bool = False) -> list[Path]:
+                      include_check_col: bool = False, **photo_opts) -> list[Path]:
     """批次輸出多份前期資料 PDF（共用單一 Word COM 實例大幅減少起停耗時）。"""
     if not items:
         return []
@@ -590,7 +667,7 @@ def export_prior_pdfs(items: list[tuple[PriorSheetPlan | list[PriorSheetPlan], s
         for idx, (plans, target) in enumerate(items):
             out = Path(target)
             tmp_docx = Path(folder) / f'{idx:03d}-{out.stem}.docx'
-            export_prior_docx(plans, tmp_docx, include_check_col=include_check_col)
+            export_prior_docx(plans, tmp_docx, include_check_col=include_check_col, **photo_opts)
             pairs.append((tmp_docx, out))
         return convert_many_docx_to_pdf(pairs)
 
