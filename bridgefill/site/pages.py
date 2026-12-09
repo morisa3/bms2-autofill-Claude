@@ -663,7 +663,97 @@ def parse_basic_data(source):
             spans = parse_distribution(values['distribution'])
         except ValueError as error:
             problems.append(str(error))
+    fields = basic_page_fields(doc)
+    if fields:
+        values['site_fields'] = fields             # 基本資料頁全部欄位（標籤 → 顯示值），供 CAD 等外部腳本使用
+        values['cad'] = cad_summary(fields, values)
     return BasicData(values, spans, problems)
+
+
+_FIELD_SKIP = {'返回列表', '建檔人員', '建檔單位'}
+
+
+def basic_page_fields(doc):
+    """基本資料頁每個「標題格 → 內容格」的顯示值（唯讀解析，不含按鈕與異動申請 up_* 欄）：
+    下拉選單取選定項目文字、輸入框取值（多個以空白連接，例：竣工年月 89 4）、純文字格取文字（例：主梁型式、腐蝕等級）。"""
+    found = {}
+    # 網站載入後才用 JavaScript 選定的值（轄下機關、所在區鄉、結構型式、附掛管線…）：setNameValue('town','鹿谷')、setCheckbox("structure[]",'梁式橋')
+    scripted = {}
+    for script in doc.xpath('//script/text()'):
+        for name, value in re.findall(r"""set(?:NameValue|Checkbox)\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]*)['"]""", script):
+            if value.strip():
+                scripted.setdefault(name, []).append(value.strip())
+    for th in doc.xpath('//th'):
+        label = re.sub(r'[\s*＊]+', '', text(th))
+        td = th.getnext()
+        if not label or td is None or td.tag != 'td' or label in _FIELD_SKIP or label in found:
+            continue
+        names = [n for n in td.xpath('.//input/@name | .//select/@name | .//textarea/@name') if n]
+        if names and all(n.startswith('up_') for n in names):
+            continue                                   # 異動申請欄（空白的重複欄位）
+        parts = []
+        for el in td.xpath('.//select | .//input | .//textarea'):
+            kind = (el.get('type') or '').lower()
+            if el.tag == 'select':
+                chosen = el.xpath('.//option[@selected]')
+                if chosen and text(chosen[0]):
+                    parts.append(text(chosen[0]))
+            elif el.tag == 'textarea':
+                if (el.text or '').strip():
+                    parts.append(el.text.strip())
+            elif kind in ('button', 'submit', 'image', 'file') or (el.get('name') or '').endswith('_type'):
+                continue
+            elif kind in ('checkbox', 'radio'):
+                if el.get('checked') is not None and (el.get('value') or '').strip():
+                    parts.append(el.get('value').strip())
+            elif (el.get('value') or '').strip():
+                parts.append(el.get('value').strip())
+        has_controls = bool(td.xpath('.//select | .//input[not(@type="hidden")] | .//textarea'))
+        if not parts:
+            parts = [v for n in names for v in scripted.get(n, [])]
+        parts = list(dict.fromkeys(parts))
+        if label == '竣工年月' and len(parts) == 2:
+            value = f'{parts[0]}年{parts[1]}月'
+        elif label.endswith('里程') and len(parts) == 2:
+            value = f'{parts[0]}K+{parts[1]}M'
+        elif parts:
+            value = ' '.join(parts)
+        else:
+            value = '' if has_controls else text(td)       # 有選單／勾選框但沒選：空白（不把全部選項當值）
+        value = re.sub(r'\s+', ' ', value).strip()
+        if value:
+            found[label] = value
+    if scripted.get('structure[]') and not found.get('結構型式'):     # 結構型式在巢狀勾選表內，直接取網站選定值
+        found['結構型式'] = '、'.join(dict.fromkeys(scripted['structure[]']))
+    return found
+
+
+def cad_summary(fields, values=None):
+    """CAD 腳本用的橋梁摘要（欄名比照維修案清單：系統ID、鄉鎮、橋梁名稱、橋梁總長、淨寬、跨距分配、主梁型式、
+    竣工／橋齡、路線、腐蝕等級(碳鋼／鋅)、跨越物體、管理機關、轄下機關、橋頭／橋尾 GPS、參考地標）。網站沒有的欄位留空。"""
+    values = values or {}
+    get = lambda *keys: next((fields[k] for k in keys if fields.get(k)), '')  # noqa: E731
+    built = get('竣工年月')
+    year = re.match(r'^\s*(\d{2,3})', built)
+    from datetime import date
+    age = str(date.today().year - 1911 - int(year[1])) if year else ''
+    w_min, w_max = values.get('width_min', ''), values.get('width_max', '')
+    width = w_min if not w_max or w_max == w_min else f'{w_min}~{w_max}'
+    return {
+        '系統ID': get('系統ID'), '橋梁名稱': get('橋梁名稱'), '橋梁編號': get('橋梁編號'),
+        '所在縣市': get('所在縣市'), '鄉鎮': get('所在區鄉'),
+        '橋梁總長(M)': values.get('total_length', '') or get('橋梁總長'),
+        '淨寬(M)': width, '跨距分配': values.get('distribution', '') or get('跨距分配'),
+        '總橋孔數': get('總橋孔數'), '結構型式': get('結構型式'), '主梁材質': get('主梁材質'), '主梁型式': get('主梁型式'),
+        '竣工年月': built, '竣工年': year[1] if year else (built or ''), '橋齡': age,
+        '竣工/橋齡': f'{year[1]}/{age}' if year else (built or ''),
+        '路線': values.get('route', '') or get('路線'), '道路等級': get('道路等級'),
+        '腐蝕等級(碳鋼)': get('腐蝕等級(碳鋼)'), '腐蝕等級(鋅)': get('腐蝕等級(鋅)'),
+        '跨越物體': get('跨越物體'), '管理機關': get('管理機關'), '轄下機關': get('轄下機關'),
+        '橋頭GPS經度': get('橋頭GPS經度'), '橋頭GPS緯度': get('橋頭GPS緯度'),
+        '橋尾GPS經度': get('橋尾GPS經度'), '橋尾GPS緯度': get('橋尾GPS緯度'),
+        '參考地標': get('參考地標'),
+    }
 
 
 @dataclass

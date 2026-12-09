@@ -82,6 +82,7 @@ LOWER_END_ORDER = (
     '橋台基礎',
     '橋台',
     '端牆',
+    '伸縮縫',             # 橋頭／橋尾（A1／A2）伸縮縫：僅漏水、滲水放到下構（與各跨相同規則）
     '支承／支承墊／阻尼裝置',
     '防落設施',
 )
@@ -1032,7 +1033,9 @@ def _build_multi_span_zones(raw_rows: list[dict], defects_only: bool,
             span_nums.add(int(zkey.split('_')[1]))
         if canon == '伸縮縫':
             if zkey in ('head', 'tail'):
+                # 橋頭／橋尾（A1／A2）伸縮縫與各跨相同：漏水／滲水歸下構，其餘留上構
                 upper_by_zone.setdefault(zkey, []).append(r)
+                lower_by_zone.setdefault(zkey, []).append(r)
             elif zkey.startswith('span_'):
                 # 跨別伸縮縫：非漏水／滲水與 E=0 合併列於「第1跨～第n跨（上構）」；僅漏水／滲水放各跨下構
                 upper_span_joints.append(r)
@@ -1059,11 +1062,11 @@ def _build_multi_span_zones(raw_rows: list[dict], defects_only: bool,
     # ── 一、上構部分 ──
     upper_groups: list[GroupSection] = []
     if upper_by_zone.get('head'):
-        blks = _build_blocks_for_rows(upper_by_zone['head'], _UPPER_END_IDX, defects_only, joint_mode='all')
+        blks = _build_blocks_for_rows(upper_by_zone['head'], _UPPER_END_IDX, defects_only, joint_mode='upper')
         if blks:
             upper_groups.append(GroupSection('upper_head', '橋頭側（上構）', blks))
     if upper_by_zone.get('tail'):
-        blks = _build_blocks_for_rows(upper_by_zone['tail'], _UPPER_END_IDX, defects_only, joint_mode='all')
+        blks = _build_blocks_for_rows(upper_by_zone['tail'], _UPPER_END_IDX, defects_only, joint_mode='upper')
         if blks:
             upper_groups.append(GroupSection('upper_tail', '橋尾側（上構）', blks))
     if upper_by_zone.get('overall'):
