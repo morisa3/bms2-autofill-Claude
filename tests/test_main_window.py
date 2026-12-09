@@ -1843,12 +1843,23 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn('view_damage/der_id,55/', opened[0])
             self.assertEqual(downloads, ['https://bms2.iot.gov.tw/bms3/upload/a_real_0_take.jpg'])
             self.assertEqual(list(files), downloads)
+            # 照片放在前期檔旁「[檢測日期]橋名-劣化照片\{der_id}\」（workspace 內，不放 user_data）
+            self.assertEqual(files[downloads[0]], Path(folder) / '[2025-05-01]測試橋-劣化照片' / '55' / 'a_real_0_take.jpg')
             saved = json.loads(path.read_text(encoding='utf-8'))
             self.assertEqual(saved['rows'][0]['defects'][0]['photos'], downloads)   # 寫回前期檔
             plan2 = build_prior_plan(saved, mode='flat')
             files2, _ = window.collect_prior_photos([{'scan': saved, 'path': path, 'has_file': True}], [plan2], {2})
             self.assertEqual((len(opened), len(downloads)), (1, 1))          # 第二次：不再開頁、不重抓
             self.assertEqual(list(files2), downloads)
+            # 舊版 user_data\photo_cache 的照片：搬到新位置，不重抓
+            files2[downloads[0]].unlink()
+            old = local_files.USER_DATA_DIR / 'photo_cache' / '55' / 'a_real_0_take.jpg'
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_bytes(b'old')
+            files3, _ = window.collect_prior_photos([{'scan': saved, 'path': path, 'has_file': True}], [plan2], {2})
+            self.assertEqual(len(downloads), 1)
+            self.assertFalse(old.exists())
+            self.assertEqual(files3[downloads[0]].read_bytes(), b'old')
             self.close(window)
 
     def test_steps_and_other_functions_menu(self):

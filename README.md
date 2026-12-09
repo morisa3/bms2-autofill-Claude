@@ -6,7 +6,7 @@
 - 操作說明（簡易版—填寫用）：[templates/docs/操作說明_簡易版.md](templates/docs/操作說明_簡易版.md)
 - 操作說明（詳細版—建檔＋填寫用）：[templates/docs/操作說明_詳細版.md](templates/docs/操作說明_詳細版.md)
 - 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
-- 版本紀錄（目前 `v6.9.002.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- 版本紀錄（目前 `v6.9.003.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
 - Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
 - 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
 - 劣化維修規則本機備份檔：`templates/rules/劣化說明與維修單價v3.xlsx`（雲端同步時自動更新）
@@ -34,7 +34,7 @@ bridgefill/
 | 資料夾 | 內容 |
 |---|---|
 | `templates\` | 套用文件：`rules\` 規則表、`sheets\` 預設總表、`scripts\` Apps Script（`Code.gs`／`RulesCode.gs`）、`docs\` 說明文件 |
-| `workspace\` | 建立資料：`scan\{縣市政府}\{總表名稱}\{總表鄉鎮}\pre-brigdedata\`（前期；維修追溯的舊期與維修紀錄在 `pre-brigdedata\brigde-repair\`）、`pre-brigdeFEdata\`（基本資料）；`temp\{縣市政府}\{總表名稱}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
+| `workspace\` | 建立資料：`scan\{縣市政府}\{總表名稱}\{總表鄉鎮}\pre-brigdedata\`（前期；維修追溯的舊期與維修紀錄在 `pre-brigdedata\brigde-repair\`，前期缺失照片在 `pre-brigdedata\[檢測日期]橋名-劣化照片\`）、`pre-brigdeFEdata\`（基本資料）；`temp\{縣市政府}\{總表名稱}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
 | `output\` | 輸出資料：`reports\` 比對 Excel、`prior_sheets\` 前期資料 Word／PDF／Excel、`exported_lists\` 匯出總表 |
 | `user_data\` | 使用者資料：`layout.json`、`keys\`（Google 總表／規則表 `.json` 金鑰自動讀取區）、`schedule\`（各總表網站檢測日期與開工日可遷移排程快取，不上傳雲端）、`browser-profile\`、`review\`、`backup\`、`log\`（交接分享時可依需求遷移 `keys\` 與 `schedule\`） |
 
