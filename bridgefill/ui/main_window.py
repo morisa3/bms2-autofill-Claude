@@ -762,6 +762,13 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         return data.get('values', data) if isinstance(data, dict) else {}
 
     def closeEvent(self, event):
+        if self.busy and not getattr(self, '_force_close', False):
+            # 掃描／讀取途中關閉：外層事件迴圈返回後還會用到頁面與元件，先停止，停好再關（避免已釋放物件被存取而閃退）
+            self.stop_requested = True
+            event.ignore()
+            QMessageBox.information(self, '作業進行中', '目前有掃描或讀取作業進行中，已要求停止。\n'
+                                    '請等目前這一頁完成、狀態列顯示停止後再關閉視窗。')
+            return
         if hasattr(self, 'cleanup_photo_previews'):
             self.cleanup_photo_previews(clear_slots=False, all_bridges=True)
         if self.site_window is not None:
@@ -794,8 +801,48 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+_CRASH_LOG = None
+
+
+def enable_crash_log():
+    """閃退紀錄：程式在 C++（Qt／內嵌瀏覽器）層崩潰時 Python 不會丟例外、也不會寫錯誤紀錄。
+    開啟 faulthandler 把崩潰當下所有執行緒的程式位置寫到 user_data\\log\\閃退紀錄.txt，
+    Qt 的嚴重錯誤訊息（qCritical／qFatal）也一併記下，方便找出是哪個操作造成。檔案超過 1MB 時只保留後半。"""
+    global _CRASH_LOG
+    if _CRASH_LOG is not None:
+        return _CRASH_LOG
+    import faulthandler
+    from ..core.local_files import LOG_DIR
+    from ..version import VERSION
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        path = LOG_DIR / '閃退紀錄.txt'
+        if path.is_file() and path.stat().st_size > 1_000_000:
+            data = path.read_bytes()
+            path.write_bytes(data[len(data) // 2:])
+        handle = open(path, 'a', encoding='utf-8')
+        handle.write(f'\n===== 啟動 {datetime.now():%Y-%m-%d %H:%M:%S}（v{VERSION}）=====\n')
+        handle.flush()
+        faulthandler.enable(file=handle, all_threads=True)
+    except OSError:
+        return None
+
+    def qt_messages(kind, _context, message):
+        if kind in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+            try:
+                handle.write(f'{datetime.now():%H:%M:%S} Qt {kind.name}: {message}\n')
+                handle.flush()
+            except (OSError, ValueError):
+                pass
+    qInstallMessageHandler(qt_messages)
+    _CRASH_LOG = handle
+    return handle
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    enable_crash_log()
     app = QApplication.instance() or QApplication(sys.argv[:1])
     window = MainWindow()
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）

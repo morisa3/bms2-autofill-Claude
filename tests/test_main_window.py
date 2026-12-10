@@ -126,6 +126,7 @@ class MainWindowTests(unittest.TestCase):
         return target
 
     def close(self, window):
+        window._force_close = True                  # 測試結束直接關（不等作業停止）
         window.close()
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -1860,6 +1861,23 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(len(downloads), 1)
             self.assertFalse(old.exists())
             self.assertEqual(files3[downloads[0]].read_bytes(), b'old')
+            self.close(window)
+
+    def test_close_while_busy_stops_first(self):
+        """6.9.004：掃描／讀取途中按關閉：先要求停止、不關閉（避免釋放頁面後外層迴圈又存取而閃退）。"""
+        shown = []
+        original = screen.QMessageBox.information
+        self.addCleanup(lambda: setattr(screen.QMessageBox, 'information', original))
+        screen.QMessageBox.information = staticmethod(lambda _p, title, text, *a: shown.append(title))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.set_busy(True)
+            window.stop_requested = False
+            window.close()
+            self.assertTrue(window.isVisible())
+            self.assertTrue(window.stop_requested)
+            self.assertEqual(shown, ['作業進行中'])
+            window.set_busy(False)
             self.close(window)
 
     def test_steps_and_other_functions_menu(self):

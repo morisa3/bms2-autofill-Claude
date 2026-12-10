@@ -303,37 +303,46 @@ def row_detail_url(row):
             f'component_form,{form}/component_id,{cid}/inspect_id,{iid}/inventory_id,{inv}/from,result/view,/')
 
 
-def run_bg(fn, *args, **kwargs):
-    """在背景執行緒執行阻塞式網路呼叫（如 Google 試算表 Apps Script），期間保持 Qt 介面流暢不凍結。"""
+def wait_thread(fn, *args, **kwargs):
+    """在背景執行緒執行 fn，主執行緒以「本執行緒的 QTimer 每 25ms 檢查完成旗標」等候，期間介面照常回應。
+    背景執行緒完全不碰任何 Qt 物件（不 emit、不建立 QObject）：避免背景執行緒對主執行緒已回收的 QObject 發訊號，
+    或最後一個參考在背景執行緒釋放而跨執行緒刪除 QObject（6.9.004 前偶發無聲閃退的元凶之一）。"""
     import threading
-    from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
+    from PySide6.QtCore import QEventLoop, QTimer
 
-    if QCoreApplication.instance() is None:
-        return fn(*args, **kwargs)
-
-    class _Done(QObject):
-        finished = Signal()
-
-    emitter = _Done()
-    loop = QEventLoop()
-    emitter.finished.connect(loop.quit, Qt.ConnectionType.QueuedConnection)
-    box = {'done': False}
+    box = {}
+    done = threading.Event()
 
     def worker():
         try:
             box['value'] = fn(*args, **kwargs)
-        except BaseException as err:
+        except BaseException as err:          # 交回主執行緒再拋出
             box['error'] = err
         finally:
-            box['done'] = True
-            emitter.finished.emit()
+            done.set()
 
     threading.Thread(target=worker, daemon=True).start()
-    if not box['done']:
-        loop.exec()
+    if not done.wait(0.02):                   # 很快完成的工作不必進事件迴圈
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.setInterval(25)
+        timer.timeout.connect(lambda: done.is_set() and loop.quit())
+        timer.start()
+        if not done.is_set():
+            loop.exec()
+        timer.stop()
     if 'error' in box:
         raise box['error']
     return box.get('value')
+
+
+def run_bg(fn, *args, **kwargs):
+    """在背景執行緒執行阻塞式網路呼叫（如 Google 試算表 Apps Script），期間保持 Qt 介面流暢不凍結。"""
+    from PySide6.QtCore import QCoreApplication
+
+    if QCoreApplication.instance() is None:
+        return fn(*args, **kwargs)
+    return wait_thread(fn, *args, **kwargs)
 
 
 def open_photos(view, url, photos_only=False):
