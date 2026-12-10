@@ -115,9 +115,11 @@ class PageFetcher:
         return False
 
     def pause(self, ms):
-        loop = QEventLoop()
-        QTimer.singleShot(ms, loop.quit)
+        loop, timer = QEventLoop(), QTimer(singleShot=True)
+        timer.timeout.connect(loop.quit)
+        timer.start(max(0, int(ms)))
         loop.exec()
+        timer.stop()                       # 不留下延後觸發的計時器
 
     def html(self):
         box = {}
@@ -126,15 +128,37 @@ class PageFetcher:
         def got(value):
             box['html'] = value
             loop.quit()
+        timer = QTimer(singleShot=True)
+        timer.timeout.connect(loop.quit)
         self.page.toHtml(got)
-        QTimer.singleShot(self.timeout_ms, loop.quit)
-        loop.exec()
+        timer.start(self.timeout_ms)
+        if 'html' not in box:              # toHtml 可能同步回呼
+            loop.exec()
+        timer.stop()                       # 頁面已讀完：取消 30 秒逾時計時器，不留懸空計時器
         if 'html' not in box:
             raise FetchError('讀取網頁內容逾時')
         return box['html']
 
     # ------------------------------------------------------------ 讀取
+    # ------------------------------------------------------------ 防重入
+    # 隱藏頁面只有一個：讀取途中（巢狀事件迴圈）若別的功能又要讀網站，兩層同時搶 loadFinished／toHtml 會讓 WebEngine 崩潰。
+    # 對外的讀取方法同一時間只允許一個；第二個直接回「網站讀取中」錯誤（各功能原本就會處理 FetchError），不再疊著讀。
+    def _enter(self, what):
+        if getattr(self, '_active', ''):
+            raise FetchError(f'網站正在讀取（{self._active}），請等目前作業完成再操作')
+        self._active = what
+
+    def _leave(self):
+        self._active = ''
+
     def get(self, url, retries=2):
+        self._enter('讀取網頁')
+        try:
+            return self._get(url, retries)
+        finally:
+            self._leave()
+
+    def _get(self, url, retries=2):
         url = absolute(url)
         if not is_read_only_url(url):
             raise PermissionError(f'不在唯讀清單，拒絕開啟：{url}')
@@ -162,6 +186,13 @@ class PageFetcher:
 
     def download_file(self, url, dest_path):
         """沿用目前已登入的瀏覽器 Session，唯讀下載單張照片至 dest_path（供 ④ 基本照片回讀預覽用）。"""
+        self._enter('下載照片')
+        try:
+            return self._download_file(url, dest_path)
+        finally:
+            self._leave()
+
+    def _download_file(self, url, dest_path):
         url = absolute(url)
         if not is_read_only_image_url(url):
             raise PermissionError(f'不在唯讀照片下載清單，拒絕下載：{url}')
@@ -257,13 +288,20 @@ class PageFetcher:
         return self.get(url)
 
     def search(self, name):
+        self._enter('查詢橋梁')
+        try:
+            return self._search(name)
+        finally:
+            self._leave()
+
+    def _search(self, name):
         """在「定期檢測 → 進階查詢」頁的橋梁名稱欄填入 name、按「開始查詢」，回傳查詢結果頁 HTML。
         這是唯一會在網站上填欄位、按按鈕的動作：只填橋梁名稱、只按同一表單內的「開始查詢」，
         結果必須是查詢結果頁（/inspect/inspect/result/）才接受。查詢不會修改資料。"""
         name = (name or '').strip()
         if not name:
             raise ValueError('請輸入橋名')
-        self.get(SEARCH_URL)
+        self._get(SEARCH_URL)
         self.requests.append(f'{SEARCH_URL}#查詢:{name}')
         self.page.runJavaScript(f"""(() => {{
             const box = document.getElementById('bridge_name');
@@ -286,6 +324,13 @@ class PageFetcher:
         return content
 
     def search_by_date_range(self, start_date, end_date, *, on_page=None, max_pages=100, stopped=None):
+        self._enter('查詢檢測日期')
+        try:
+            return self._search_by_date_range(start_date, end_date, on_page=on_page, max_pages=max_pages, stopped=stopped)
+        finally:
+            self._leave()
+
+    def _search_by_date_range(self, start_date, end_date, *, on_page=None, max_pages=100, stopped=None):
         """在「定期檢測 → 進階查詢」頁鎖定檢測日期區間（start_date ~ end_date）並分頁讀取結果（純唯讀）。
 
         - 不修改「管理機關」等使用者帳號預設條件，只填入檢測日期起訖並按下同一表單的「開始查詢」。
@@ -297,7 +342,7 @@ class PageFetcher:
         if not start_s or not end_s:
             raise ValueError('請指定查詢起訖日期（YYYY-MM-DD）')
 
-        self.get(SEARCH_URL)
+        self._get(SEARCH_URL)
         self.requests.append(f'{SEARCH_URL}#日期查詢:{start_s}~{end_s}')
         self.page.runJavaScript(f"""(() => {{
             const startVal = {json.dumps(start_s)};
@@ -389,7 +434,7 @@ class PageFetcher:
 
             next_url = str(info.get('next_url') or '').strip()
             if next_url and is_read_only_url(absolute(next_url)):
-                content = self.get(next_url)
+                content = self._get(next_url)
                 cur_page = next_page
                 continue
 
@@ -399,7 +444,7 @@ class PageFetcher:
             self.page.runJavaScript(f"""(() => {{
                 const target = {json.dumps(str(next_page))};
                 // 只點分頁連結：網址含刪除／修改／送出等字樣的一律排除（唯讀）
-                const bad = /delete|update|_submit|\/add\/|insert|remove|save|edit/i;
+                const bad = /delete|update|_submit|\\/add\\/|insert|remove|save|edit/i;
                 const links = Array.from(document.querySelectorAll('a'))
                     .filter(a => !bad.test(a.getAttribute('href') || '') && !bad.test(a.getAttribute('onclick') || ''));
                 const exact = links.find(a => (a.textContent || '').trim() === target);
@@ -444,6 +489,13 @@ class PageFetcher:
         }
 
     def call(self, page_url, action, ready_text):
+        self._enter('讀取列表')
+        try:
+            return self._call(page_url, action, ready_text)
+        finally:
+            self._leave()
+
+    def _call(self, page_url, action, ready_text):
         """在 page_url 頁內呼叫網站的列表函式 xajax_set_action_ajax(action)，等內容出現 ready_text 後回傳 HTML。"""
         if not is_read_only_ajax(action):
             raise PermissionError(f'不在唯讀清單，拒絕呼叫：{action}')

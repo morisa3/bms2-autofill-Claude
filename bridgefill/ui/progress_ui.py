@@ -9,10 +9,9 @@
 """
 from __future__ import annotations
 
-import threading
 import time
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QTimer, Qt
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout,
 )
@@ -166,36 +165,14 @@ def run_with_progress(parent, title: str, message: str, fn, *args, detail: str =
     if QCoreApplication.instance() is None:
         return fn(*args, **kwargs)
 
-    class _Done(QObject):
-        finished = Signal()
+    from .ui_constants import wait_thread
 
     dialog = BusyProgressDialog(parent, title, message, total=0, detail=detail)
     dialog.start()
-
-    emitter = _Done()
-    loop = QEventLoop()
-    emitter.finished.connect(loop.quit, Qt.ConnectionType.QueuedConnection)
-    box: dict = {'done': False}
-
-    def worker():
-        try:
-            box['value'] = fn(*args, **kwargs)
-        except BaseException as err:
-            box['error'] = err
-        finally:
-            box['done'] = True
-            emitter.finished.emit()
-
     try:
-        threading.Thread(target=worker, daemon=True).start()
-        if not box['done']:
-            loop.exec()
+        return wait_thread(fn, *args, **kwargs)     # 背景執行緒不碰 Qt 物件（見 wait_thread）
     finally:
         dialog.finish()
-
-    if 'error' in box:
-        raise box['error']
-    return box.get('value')
 
 
 class InlineProgressBanner(QFrame):
