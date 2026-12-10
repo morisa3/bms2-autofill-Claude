@@ -380,25 +380,57 @@ def write_row(workbook, sources, only=None):
         if cell.has_style is False and col > 1:
             cell._style = copy(sheet.cell(row, col - 1)._style)
         unlock(cell)
-    # 欄杆至河床高度：若為多跨超過 8 墩（如 25 墩）或非公式且四項數值齊全，直接精準計算寫入
+    # 雙向高度公式：自檢（填本期梁下淨高）→ 欄杆至河床高度套用正向公式；委外（填欄杆至河床高度）→ 本期梁下淨高套用反推公式
     rtb_col = heads.get(key('欄杆至河床高度(m)'))
     if rtb_col:
+        from openpyxl.utils import get_column_letter
+        from .list_fields import compute_height_from_railing
+        from .list_template import MAX_SPANS, height_from_railing_formula, railing_formula
         h_now_c = heads.get(key(COLUMNS['height_now']))
         h_pri_c = heads.get(key(COLUMNS['height_prior']))
         r_c = heads.get(key(COLUMNS['railing']))
         s_c = heads.get(key('橋面板厚(m)'))
         g_c = heads.get(key('大梁高度(m)'))
         if r_c and s_c and g_c and (h_now_c or h_pri_c):
-            hv_now = sheet.cell(row, h_now_c).value if h_now_c else None
-            hv_pri = sheet.cell(row, h_pri_c).value if h_pri_c else None
-            active_h = hv_now if hv_now not in (None, '') else hv_pri
-            piers = PIER_HEIGHT.findall(unicodedata.normalize('NFKC', str(active_h or '')))
+            cols_map = {
+                '淨高': get_column_letter(h_now_c) if h_now_c else '',
+                '前期淨高': get_column_letter(h_pri_c) if h_pri_c else '',
+                '欄杆至河床': get_column_letter(rtb_col),
+                '欄杆高度': get_column_letter(r_c),
+                '橋面板厚': get_column_letter(s_c),
+                '大梁高度': get_column_letter(g_c),
+            }
+            custom_map = getattr(sources, 'custom_values', None) or {}
+            outsourced_rtb = bool(str(custom_map.get('欄杆至河床高度(m)') or '').strip())
             rtb_cell = sheet.cell(row, rtb_col)
-            if len(piers) > 8 or (not str(rtb_cell.value or '').startswith('=') and rtb_cell.value in (None, '')):
-                computed = compute_railing_to_bed(active_h, sheet.cell(row, r_c).value, sheet.cell(row, s_c).value,
-                                                  sheet.cell(row, g_c).value)
-                if computed != '':
-                    rtb_cell.value = computed
+            now_cell = sheet.cell(row, h_now_c) if h_now_c else None
+            hv_now = now_cell.value if now_cell else None
+            hv_pri = sheet.cell(row, h_pri_c).value if h_pri_c else None
+            rtb_is_literal = rtb_cell.value not in (None, '') and not str(rtb_cell.value).startswith('=')
+            now_is_blank_or_formula = hv_now in (None, '') or str(hv_now).startswith('=')
+            if (outsourced_rtb or (rtb_is_literal and now_is_blank_or_formula)) and rtb_is_literal and now_cell is not None:
+                # 委外檢測：保留「欄杆至河床高度(m)」實值，「本期梁下淨高(m)」寫入反推公式（>8 墩直接計算）
+                piers = PIER_HEIGHT.findall(unicodedata.normalize('NFKC', str(rtb_cell.value or '')))
+                if len(piers) > MAX_SPANS:
+                    calc = compute_height_from_railing(
+                        rtb_cell.value, sheet.cell(row, r_c).value, sheet.cell(row, s_c).value, sheet.cell(row, g_c).value
+                    )
+                    if calc:
+                        now_cell.value = calc['sheet_text']
+                else:
+                    now_cell.value = height_from_railing_formula(row, cols_map)
+                now_cell.number_format = HEIGHT_FORMAT
+            else:
+                active_h = hv_now if hv_now not in (None, '') else hv_pri
+                piers = PIER_HEIGHT.findall(unicodedata.normalize('NFKC', str(active_h or '')))
+                if len(piers) > MAX_SPANS:
+                    computed = compute_railing_to_bed(active_h, sheet.cell(row, r_c).value, sheet.cell(row, s_c).value,
+                                                      sheet.cell(row, g_c).value)
+                    if computed != '':
+                        rtb_cell.value = computed
+                        rtb_cell.number_format = HEIGHT_FORMAT
+                elif not rtb_is_literal and h_now_c:
+                    rtb_cell.value = railing_formula(row, cols_map)
                     rtb_cell.number_format = HEIGHT_FORMAT
     keep_columns_visible(sheet)                        # 欄位不隱藏、不縮得太小（西螺版型）
     widen(sheet, row)                                  # 寫入的文字較長：欄寬放大（最多 MAX_WIDTH）、列高跟著調整

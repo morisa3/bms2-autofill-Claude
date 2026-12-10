@@ -23,11 +23,20 @@ from .prior_sheet import detect_multi_span
 from .scheduler import display_township
 from .storage import atomic_write_json, safe_segment
 
-INDEX_VERSION = 2          # 2：縣市改回與 review.county_of 相同寫法（雲林縣；判斷不出時空白），舊索引自動重建
+INDEX_VERSION = 2
 
 _DATE_PREFIX_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})-(.+)$')
 _TOWNSHIP_RE = re.compile(r'([\u4e00-\u9fff]{1,6}(?:鄉|鎮|市|區))')
 _SKIP_DIR_NAMES = frozenset({'__pycache__', 'photo-preview', 'backup', 'log'})
+
+
+def _county_of_header(header: dict) -> str:
+    """與 review.county_of() 完全一致：所在地優先（例：雲林縣莿桐鄉 → 雲林縣），否則管理機關（雲林縣政府 → 雲林縣），判斷不出回傳原管理機關或空白。"""
+    for key in ('所在地', '管理機關'):
+        m = re.match(r'^\s*(\S{2}[縣市])', str(header.get(key) or ''))
+        if m:
+            return m.group(1).replace('台', '臺')
+    return str(header.get('管理機關') or '').strip()
 
 
 def _norm_key(path: str | Path) -> str:
@@ -166,8 +175,7 @@ def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | 
         fdate, fbridge = _parse_bridge_from_filename(path.name, suffix)
         bname = str(header.get('橋梁名稱') or fbridge or '').strip()
         cdate = str(header.get('檢測日期') or fdate or '').strip()
-        from .review import county_of                 # 與歷史紀錄原本的顯示一致（例：雲林縣；判斷不出時空白，不顯示「未分縣市」）
-        county = county_of(header)
+        county = _county_of_header(header)
         base.update({
             'ok': True,
             'bridge': bname,

@@ -156,8 +156,10 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.side_toggle.setChecked(bool(saved.get('work_side')))
         if 'export_auto_open' in saved:
             self.export_auto_open.setChecked(bool(saved.get('export_auto_open')))
-        if saved.get('opinion_style') == STYLE_COMPACT:
-            self.opinion_style_combo.setCurrentIndex(1)
+        saved_style = saved.get('opinion_style') or STYLE_COMPACT
+        style_idx = self.opinion_style_combo.findData(saved_style)
+        if style_idx >= 0:
+            self.opinion_style_combo.setCurrentIndex(style_idx)
         if saved.get('log_hidden'):
             self.log_toggle.setChecked(False)
         self.view.open(url)
@@ -205,6 +207,18 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.buttons['export'].setEnabled(not busy and bool(self.pairs))
         for key in FILL_BUTTONS:
             self.buttons[key].setEnabled(not busy and bool(self.pairs))
+        for key in ('opinion_write', 'photo_upload'):
+            btn = self.buttons.get(key)
+            if btn is not None:
+                btn.setEnabled(not busy and bool(self.pairs))
+        if hasattr(self, '_update_manual_sync_button'):
+            self._update_manual_sync_button()
+        dash = getattr(self, 'progress_dashboard', None)
+        if dash is not None:
+            for attr in ('btn_scan_dates', 'btn_export_cloud', 'btn_refresh_stats'):
+                w = getattr(dash, attr, None)
+                if w is not None:
+                    w.setEnabled(not busy)
         if hasattr(self, 'fill_component'):
             self.refresh_send_buttons()          # 送出選取／此構件：依選取與構件決定能不能按
         self.start_button.setEnabled(not busy)
@@ -801,48 +815,14 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-_CRASH_LOG = None
-
-
-def enable_crash_log():
-    """閃退紀錄：程式在 C++（Qt／內嵌瀏覽器）層崩潰時 Python 不會丟例外、也不會寫錯誤紀錄。
-    開啟 faulthandler 把崩潰當下所有執行緒的程式位置寫到 user_data\\log\\閃退紀錄.txt，
-    Qt 的嚴重錯誤訊息（qCritical／qFatal）也一併記下，方便找出是哪個操作造成。檔案超過 1MB 時只保留後半。"""
-    global _CRASH_LOG
-    if _CRASH_LOG is not None:
-        return _CRASH_LOG
-    import faulthandler
-    from ..core.local_files import LOG_DIR
-    from ..version import VERSION
-    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
-    try:
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
-        path = LOG_DIR / '閃退紀錄.txt'
-        if path.is_file() and path.stat().st_size > 1_000_000:
-            data = path.read_bytes()
-            path.write_bytes(data[len(data) // 2:])
-        handle = open(path, 'a', encoding='utf-8')
-        handle.write(f'\n===== 啟動 {datetime.now():%Y-%m-%d %H:%M:%S}（v{VERSION}）=====\n')
-        handle.flush()
-        faulthandler.enable(file=handle, all_threads=True)
-    except OSError:
-        return None
-
-    def qt_messages(kind, _context, message):
-        if kind in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
-            try:
-                handle.write(f'{datetime.now():%H:%M:%S} Qt {kind.name}: {message}\n')
-                handle.flush()
-            except (OSError, ValueError):
-                pass
-    qInstallMessageHandler(qt_messages)
-    _CRASH_LOG = handle
-    return handle
-
-
 def main(argv=None):
+    try:
+        from ..core.crash_guard import install_crash_handlers, install_qt_crash_handler
+        install_crash_handlers()
+        install_qt_crash_handler()
+    except Exception:
+        pass
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    enable_crash_log()
     app = QApplication.instance() or QApplication(sys.argv[:1])
     window = MainWindow()
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）

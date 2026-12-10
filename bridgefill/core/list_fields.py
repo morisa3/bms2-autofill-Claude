@@ -9,7 +9,11 @@ from .opinion import Entry, compress, display_name, expansion_prefix, locations,
 
 DONE_HEAD = '系統填寫完成'
 CHECK_FILL = 'FFF8CBAD'          # 與系統不同、本期淨高有變化：橘底
-DONE_FILL = 'FFB7E1CD'           # 系統填寫完成：橋名綠底
+DONE_FILL = 'FF93C47D'           # 三大類皆完整（下橋路徑＋劣化＆淨高＋橋名牌＆限重牌）：飽滿綠
+MAIN_DONE_FILL = 'FFD9EAD3'      # 主體完成（下橋路徑＋劣化＆淨高），僅缺橋名牌／限重牌：淺薄荷綠
+CORE_ONLY_FILL = 'FFCFE2F3'      # 內業劣化＆淨高已完成，只缺下橋路徑：淺藍
+PATH_ONLY_FILL = 'FFFFFF00'      # 僅填下橋路徑：亮黃
+CUSTOM_ONLY_FILL = 'FFEFEFEF'    # 僅填橋名牌／限重牌（次要自訂項目）：淺灰
 RIVER_PARTS = ('河道', '護床工', '橋墩或橋基保護設施', '橋墩保護設施', '橋基保護設施')
 RIVER_TEXT = ('護岸', '護床', '固床', '河道', '護坦', '保護工')
 
@@ -276,6 +280,176 @@ def compute_railing_to_bed(height_value, railing, slab, girder):
     return ''
 
 
+def _parse_decimal_m(value):
+    """解析公尺數值（容忍尾端 m／公尺與全形數字）；無法解析回傳 None。"""
+    if value in (None, ''):
+        return None
+    text = unicodedata.normalize('NFKC', str(value)).strip()
+    text = re.sub(r'(?:公尺|m)$', '', text, flags=re.I).strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return None
+
+
+def parse_height_map(text):
+    """解析單跨或多跨高度字串 → [(鍵, Decimal), ...]（例：'P1=5.80、P2=5.65' → [('P1', 5.80), ('P2', 5.65)]；
+    單跨 '5.80' 或 'H=5.80m' → [('H', 5.80)]）。無法解析回傳空清單。"""
+    raw = unicodedata.normalize('NFKC', str(text or '')).strip()
+    if not raw:
+        return []
+    piers = PIER_HEIGHT.findall(raw)
+    if piers:
+        seen = {}
+        order = []
+        for n, v in piers:
+            k = f'P{int(n)}'
+            if k not in seen:
+                order.append(k)
+            seen[k] = Decimal(v)
+        return [(k, seen[k]) for k in order]
+    span = SPAN_HEIGHT.search(raw) or DIRECT_HEIGHT.search(raw)
+    if span:
+        return [('H', Decimal(span[1]))]
+    plain = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:m|公尺)?', raw, re.I)
+    if plain:
+        return [('H', Decimal(plain[1]))]
+    return []
+
+
+def compute_height_from_railing(railing_to_bed, railing, slab, girder):
+    """由欄杆至河床高度回推本期梁下淨高＝欄杆至河床高度－（欄杆高度＋橋面板厚＋大梁高度）。
+    回傳 dict：{pairs: [(key, Decimal)], opinion_values: 'P1=3.50m、P2=3.40m', sheet_text: 'P01=3.50\\nP02=3.40',
+    negative: [key, ...], extra: Decimal}；無法計算回傳 None。"""
+    r_d, s_d, g_d = (_parse_decimal_m(x) for x in (railing, slab, girder))
+    if None in (r_d, s_d, g_d):
+        return None
+    parsed = parse_height_map(railing_to_bed)
+    if not parsed:
+        return None
+    extra = r_d + s_d + g_d
+    result_pairs = []
+    negative = []
+    for k, val in parsed:
+        h = (val - extra).quantize(Decimal('0.01'))
+        result_pairs.append((k, h))
+        if h <= 0:
+            negative.append(k)
+    if len(result_pairs) == 1 and result_pairs[0][0] == 'H':
+        h_str = f'{result_pairs[0][1]:.2f}'
+        opinion_values = f'H={h_str}m'
+        sheet_text = h_str
+    else:
+        opinion_values = '、'.join(f'{k}={h:.2f}m' for k, h in result_pairs)
+        sheet_text = '\n'.join(
+            f'P{int(k[1:]):02d}={h:.2f}' if k.startswith('P') and k[1:].isdigit() else f'{k}={h:.2f}'
+            for k, h in result_pairs
+        )
+    return {
+        'pairs': result_pairs,
+        'opinion_values': opinion_values,
+        'sheet_text': sheet_text,
+        'negative': negative,
+        'extra': extra,
+    }
+
+
+def verify_height_against_opinion(railing_to_bed, railing, slab, girder, opinion_text, *, has_girder=True, tolerance=Decimal('0.02')):
+    """檢核「欄杆至河床高度(m)」回推之梁下淨高與「③ 檢測員意見」中的淨高是否一致。
+
+    回傳 dict：
+    - status: 'no_rtb' | 'incomplete' | 'invalid' | 'match' | 'mismatch'
+    - missing: 缺少的尺寸欄位名稱清單（status=='incomplete' 時）
+    - expected_opinion_line: '梁下淨高：P1=3.50m、P2=3.40m'（可覆蓋 ③ 淨高行）
+    - expected_sheet_value: 寫入總表用字串（'3.50' 或 'P01=3.50\\nP02=3.40'）
+    - diffs: 逐墩差異說明清單
+    - message: 一行摘要訊息
+    """
+    rtb_str = str(railing_to_bed or '').strip()
+    if not rtb_str:
+        return {
+            'status': 'no_rtb',
+            'missing': [],
+            'expected_opinion_line': '',
+            'expected_sheet_value': '',
+            'diffs': [],
+            'message': '未填欄杆至河床高度：以 ③ 檢測員意見所輸入淨高為主',
+        }
+    missing = []
+    for label, val in (('護欄高度', railing), ('橋面板厚', slab), ('大梁高度', girder)):
+        if _parse_decimal_m(val) is None:
+            missing.append(label)
+    if missing:
+        return {
+            'status': 'incomplete',
+            'missing': missing,
+            'expected_opinion_line': '',
+            'expected_sheet_value': '',
+            'diffs': [],
+            'message': f'尚缺「{"、".join(missing)}」數值，補齊後即可自動回推淨高並檢核 ③ 意見',
+        }
+    calc = compute_height_from_railing(rtb_str, railing, slab, girder)
+    if calc is None:
+        return {
+            'status': 'invalid',
+            'missing': [],
+            'expected_opinion_line': '',
+            'expected_sheet_value': '',
+            'diffs': [],
+            'message': '欄杆至河床高度格式無法辨識（單跨請填數字如 5.80；多跨請填 P1=5.80、P2=5.65）',
+        }
+    title = '梁下淨高' if has_girder else '橋下淨高'
+    expected_line = f"{title}：{calc['opinion_values']}"
+    if calc['negative']:
+        return {
+            'status': 'invalid',
+            'missing': [],
+            'expected_opinion_line': expected_line,
+            'expected_sheet_value': calc['sheet_text'],
+            'diffs': [f'{k} 回推淨高 ≦ 0（{v:.2f}m），請檢查高度或板厚／大梁單位是否為公尺' for k, v in calc['pairs'] if k in calc['negative']],
+            'message': f'⚠ 回推淨高異常（≦ 0m）：{calc["opinion_values"]}，請檢查輸入數值單位（須為 m）',
+        }
+
+    # 解析 ③ 意見中的淨高
+    from .opinion import height_text as _opinion_height_text
+    op_height_section = _opinion_height_text(opinion_text) or str(opinion_text or '')
+    op_pairs = parse_height_map(op_height_section)
+    op_map = dict(op_pairs)
+    calc_map = dict(calc['pairs'])
+    diffs = []
+    for k, exp_v in calc['pairs']:
+        got_v = op_map.get(k)
+        if got_v is None:
+            diffs.append(f'{k}：意見未填 ≠ 回推 {exp_v:.2f}m')
+        elif abs(got_v - exp_v) > tolerance:
+            delta = got_v - exp_v
+            sign = '+' if delta > 0 else ''
+            diffs.append(f'{k}：意見 {got_v:.2f}m ≠ 回推 {exp_v:.2f}m（差 {sign}{delta:.2f}m）')
+    for k, got_v in op_pairs:
+        if k not in calc_map:
+            diffs.append(f'{k}：意見多出 {got_v:.2f}m（欄杆至河床高度未列此墩）')
+
+    if not diffs:
+        return {
+            'status': 'match',
+            'missing': [],
+            'expected_opinion_line': expected_line,
+            'expected_sheet_value': calc['sheet_text'],
+            'diffs': [],
+            'message': f'✓ 回推淨高與 ③ 意見一致（{expected_line}）',
+        }
+    return {
+        'status': 'mismatch',
+        'missing': [],
+        'expected_opinion_line': expected_line,
+        'expected_sheet_value': calc['sheet_text'],
+        'diffs': diffs,
+        'message': f'⚠ 回推淨高（{calc["opinion_values"]}）與 ③ 意見不一致：' + '；'.join(diffs[:4]),
+    }
+
+
 def heights_differ(listed, current):
     def parse(text):
         text = unicodedata.normalize('NFKC', str(text or ''))
@@ -491,10 +665,9 @@ def build(sources):
     if sources.new_items is not None:
         new = defect_lines(sources.new_items)
         for bucket in (1, 2, 3):
-            values[f'new{bucket}'] = new[bucket]
-        # 本期核對完成但無新增 U=2 劣化時，於新增劣化(U=2)寫入「本期無新增劣化」作為完整性判讀（U=3 維持原樣不鎖定）
-        if not str(values.get('new2') or '').strip() or str(values.get('new2') or '').strip() == '無':
-            values['new2'] = NO_NEW_DEFECT_TEXT
+            raw_new = str(new[bucket] or '').strip()
+            # 本期核對完成但該級無新增劣化時，U=1、U=2、U≧3 一律寫入「本期無新增劣化」作為完整性判讀
+            values[f'new{bucket}'] = NO_NEW_DEFECT_TEXT if (not raw_new or raw_new == '無') else raw_new
     if sources.repairs is not None and not sources.current_only:   # None：維修紀錄讀不到，這兩欄不更新
         values['repairs'] = repair_text(sources.repairs, sources.repaired_now)
         values['repaired'], more_notes = reappeared(sources.repairs, sources.later_defects, sources.before_year,

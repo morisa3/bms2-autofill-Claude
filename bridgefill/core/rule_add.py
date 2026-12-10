@@ -97,7 +97,7 @@ def next_id(sheet, id_col):
     for (value,) in sheet.iter_rows(min_row=2, min_col=id_col, max_col=id_col, values_only=True):
         found = re.fullmatch(r'(\d+)-(\d+)', str(value or '').strip())
         if found:
-            prefix = str(int(found[1]))                       # 01-05 與 1-05 同一組，新 ID 用不補零的寫法
+            prefix = str(int(found[1]))      # 統一不補前導零（04-01 → 前綴 4）
             numbers.append(int(found[2]))
     return f'{prefix}-{max(numbers, default=0) + 1:02d}' if prefix else ''
 
@@ -359,12 +359,12 @@ def similar_existing_rules(rule, rules, limit=6):
 
 
 def append_rule_keyword(path, rule_id, keyword, sheet_hint='', note='', backup_dir=None):
-    """將新詞彙補充到既有規則列（以劣化ID定位）的「任一關鍵字」欄（不重複建規則列）。
+    """將新詞彙補充到既有規則列（以劣化ID定位，容忍 01-01／1-01 前導零差異）的「任一關鍵字」欄（不重複建規則列）。
     回傳 (rule_id, sheet_title, updated_keywords, changed, row_snapshot)。"""
+    from .rules_v2 import normalize_rule_id
     path = Path(path)
     keyword = str(keyword or '').strip()
-    from .rules_v2 import canonical_rule_id
-    rule_id = canonical_rule_id(rule_id)
+    rule_id = normalize_rule_id(rule_id)
     if not keyword or not rule_id:
         raise ValueError('請指定劣化ID與欲補充的關鍵字')
 
@@ -386,7 +386,7 @@ def append_rule_keyword(path, rule_id, keyword, sheet_hint='', note='', backup_d
         kw_col = headers.index('任一關鍵字') + 1
         note_col = (headers.index('說明') + 1) if '說明' in headers else None
         for r in range(2, ws.max_row + 1):
-            if canonical_rule_id(ws.cell(r, id_col).value) != rule_id:   # 01-01 與 1-01 視為同一條
+            if normalize_rule_id(ws.cell(r, id_col).value) != rule_id:
                 continue
             cur_kw = str(ws.cell(r, kw_col).value or '').strip()
             parts = [w.strip() for w in re.split(r'[,，、;\n]+', cur_kw) if w.strip()]

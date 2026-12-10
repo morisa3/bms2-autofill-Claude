@@ -26,7 +26,7 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '6.6.1'        # templates/scripts/Code.gs 至少要這個版本（含五類異動規則、刪除線辨識與匯出保留刪除線）
+SCRIPT_VERSION = '6.10.0'       # templates/scripts/Code.gs 至少要這個版本（含 6 色完整度標註、U=1/2/3 無新增劣化回填與雙向高度公式）
 RULES_SCRIPT_VERSION = '6.7.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含完整規則表雲端匯出 export_full_rules）
 
 
@@ -327,7 +327,7 @@ CURRENT_DATA_KEYS = {
     bl.key(bl.COLUMNS[k]) for k in ('new1', 'new2', 'new3', 'height_now', 'members', 'advice',
                                     'river', 'guard', 'waste', 'salt', 'photos', 'path', 'aux', 'done')
 }
-GREEN_HEX_ENDS = {'B7E1CD', '92D050', 'C6EFCE', 'D9EAD3', 'A9D08E', 'E2EFDA'}
+GREEN_HEX_ENDS = {'B7E1CD', '92D050', 'C6EFCE', 'D9EAD3', 'A9D08E', 'E2EFDA', '93C47D'}
 
 
 def _cell_str(value):
@@ -502,6 +502,7 @@ def build_xlsx_from_cloud(data, output_path, year=None):
         raw_fills = item.get('fills') or []
         raw_notes = item.get('notes') or []
         raw_strikes = item.get('strikes') or []
+        raw_height_modes = item.get('height_modes') or {}
         sheet = book.active if first else book.create_sheet()
         first = False
         sheet.title = title
@@ -548,7 +549,12 @@ def build_xlsx_from_cloud(data, output_path, year=None):
                     f = copy(cell.font)
                     f.strike = True
                     cell.font = f
-        add_formulas(sheet)
+        out_height_modes = {}
+        for out_idx, src_r in enumerate(kept_src_rows):
+            mode = raw_height_modes.get(str(src_r)) or raw_height_modes.get(src_r)
+            if mode:
+                out_height_modes[out_idx + 2] = mode
+        add_formulas(sheet, height_modes=out_height_modes)
         add_notes(sheet)
         fit(sheet)
         report.append(f'{title}：匯出 {row_count} 座')

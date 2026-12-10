@@ -134,7 +134,7 @@ class GuideTests(unittest.TestCase):
             book = load_workbook(new_template(Path(folder) / 't.xlsx', 115, ['西螺']))
             self.assertEqual(book.sheetnames, [GUIDE_SHEET, '西螺'])
             text = ' '.join(str(c.value) for row in book[GUIDE_SHEET].iter_rows() for c in row if c.value)
-            for word in ('序號 綠底', '橋梁名稱 綠底', 'A級（間接檢測）', 'D級（直接檢測）', '輔助設備', '填報助手產生'):
+            for word in ('序號 綠底', '橋梁名稱 飽滿綠', '橋梁名稱 淺薄荷綠', '本期無新增劣化', 'A級（間接檢測）', 'D級（直接檢測）', '輔助設備', '填報助手產生'):
                 self.assertIn(word, text)
             import_prior(Path(folder) / 't.xlsx', Path(folder) / 'n.xlsx', 116)          # 重新導入：說明頁不重複
             self.assertEqual(load_workbook(Path(folder) / 'n.xlsx').sheetnames.count(GUIDE_SHEET), 1)

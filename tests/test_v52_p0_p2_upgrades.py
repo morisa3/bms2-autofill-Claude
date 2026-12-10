@@ -670,7 +670,7 @@ class SmartCompletionDetectionTests(unittest.TestCase):
         host = DummyMixin()
         text = host._format_cloud_status_text(SimpleNamespace(url='https://script.google.com/macros/s/demo/exec'))
         self.assertIn('68／100 座', text)
-        self.assertIn('程式 23＋同事手填 45', text)
+        self.assertIn('程式 23＋手動填寫 45', text)
         self.assertIn('免檢／異動 4 座', text)
 
     def test_batch_progress_panel_and_duration_formatting(self):

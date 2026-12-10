@@ -247,7 +247,7 @@ class ReviewCard(QWidget):
         self.editors['remark'].textEdited.connect(self.remark_typed)
         self.editors['d_location'].textEdited.connect(self.location_typed)
         self.editors['amount'].textEdited.connect(self.amount_typed)
-        self.editors['unit'].activated.connect(self.amount_typed)
+        self.editors['unit'].activated.connect(self.unit_activated)
         for combo in self.deru:
             combo.currentTextChanged.connect(self.mark)
         for editor in self.editors.values():
@@ -546,11 +546,12 @@ class ReviewCard(QWidget):
             self.editors['remark'].setText(f'{text.strip()} {description}{tail}'.strip())
 
     def amount_typed(self, *_):
-        """數量或單位改了：計數單位（處、個…）或公尺的單一範圍，備註範圍跟著改；面積、體積由備註換算數量。"""
+        """數量或單位改了：計數單位（處、個…，不含「式」）或公尺的單一範圍，備註範圍跟著改；
+        單位為「式」時備註保留實測尺寸（例：(5m)、(5m*2m)），不改寫成 (5式)。"""
         remark = self.editors['remark'].text().strip()
         amount, unit = self.editors['amount'].text().strip(), self.editors['unit'].currentText().strip()
         size = size_part(remark)
-        if not remark or not amount:
+        if not remark or not amount or unit == '式':
             return
         if unit in COUNT_UNITS and (not size or re.fullmatch(r'[\(（]\s*[\d.]+\s*\D*[\)）]', size)):
             new = f'({amount}{unit})'
@@ -560,6 +561,18 @@ class ReviewCard(QWidget):
             return
         body = remark[:len(remark) - len(size)].rstrip() if size else remark.rstrip()
         self.editors['remark'].setText((body if body.endswith('。') else body.rstrip('。') + '。') + new)
+
+    def unit_activated(self, *_):
+        """使用者從單位下拉手動切換單位：切為「式」時保留備註實測尺寸（例：(5m)），數量自動設為 1。"""
+        unit = self.editors['unit'].currentText().strip()
+        if unit == '式':
+            remark = self.editors['remark'].text().strip()
+            size = size_part(remark)
+            # 備註不是明確「(N式)」時，保留原實測尺寸並將數量歸為 1
+            if not (size and re.fullmatch(r'[\(（]\s*[\d.]+\s*式\s*[\)）]', size)):
+                self.editors['amount'].setText('1')
+            return
+        self.amount_typed()
 
     def set_fill_status(self, item):
         """說明這一筆的填寫情況（不放按鈕）：需確認（黃）、會修改網站（綠）、已送出（藍）。要填的值在本期欄。"""
@@ -635,6 +648,7 @@ class ReviewCard(QWidget):
         self.edit_status.setText(f'與網站不同 {changed} 欄' if changed else '與網站相同')
 
     def apply_rule(self, rule):
+        prev_unit = self.editors['unit'].currentText().strip()
         if rule['deterioration']:
             self.editors['deterioration'].setCurrentText(rule['deterioration'])
         self.editors['method'].setText(rule['method'])
@@ -644,15 +658,24 @@ class ReviewCard(QWidget):
         if not remark or rule['pattern'] not in remark:
             remark = self.compose(rule['pattern'])
         self.editors['remark'].setText(remark)
-        # 依規則單位由備註尺寸重算數量與位置（例：前期 1 式、(10m*2m) → 平方公尺 20）
+        # 依規則單位由備註尺寸重算數量與位置（例：前期 1 式、(10m*2m) → 平方公尺 20；
+        # 反之 5 公尺、(5m) 套用單位為「式」的規則 → 數量改為 1、單位「式」、備註保留 (5m)）
+        target_unit = rule['unit'].replace('／', '/')
         try:
             info = parse_remark(remark, rule['pattern'], rule['unit'], aliases(rule.get('note', '')))
         except ValueError:
+            if target_unit == '式' and (prev_unit != '式' or not self.editors['amount'].text().strip()):
+                self.editors['amount'].setText('1')
             return
-        if info.unit == rule['unit'].replace('／', '/'):
+        if info.unit == target_unit:
             self.editors['amount'].setText(info.amount)
             self.editors['d_location'].setText(info.location)
             self.editors['remark'].setText(info.text)
+        elif target_unit == '式':
+            self.editors['d_location'].setText(info.location)
+            self.editors['remark'].setText(info.text)
+            if prev_unit != '式' or not self.editors['amount'].text().strip():
+                self.editors['amount'].setText('1')
 
     def pick_rule(self, index):
         rule = self.rule.itemData(index)

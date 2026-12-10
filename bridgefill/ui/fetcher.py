@@ -84,24 +84,53 @@ class PageFetcher:
         self.rewrite = rewrite or (lambda url: url)   # 測試用：把正式網址導向本機
         self.requests = []
         self.pages = {}          # 網址 → (實際網址, HTML)，供讀不到資料時存檔診斷
+        self._in_use = False     # 防止巢狀 QEventLoop 重入搶用同一個隱藏 QWebEnginePage
+        self._active_loops = set()
+
+    def _run_loop(self, loop, timer=None, timeout_ms=None):
+        """安全執行局部 QEventLoop：一律追蹤生命週期並在 finally 停止計時器，防止懸空 QTimer 閃退。"""
+        self._active_loops.add(loop)
+        try:
+            if timer is not None and timeout_ms is not None:
+                timer.start(timeout_ms)
+            loop.exec()
+        finally:
+            self._active_loops.discard(loop)
+            if timer is not None:
+                try:
+                    timer.stop()
+                    timer.deleteLater()
+                except RuntimeError:
+                    pass
 
     # ------------------------------------------------------------ 等待工具
     def wait(self, signal, timeout=None):
         """等到 signal 觸發或逾時。回傳 (是否觸發, signal 參數)。"""
-        loop, box = QEventLoop(), {}
-        timer = QTimer(singleShot=True)
-        timer.timeout.connect(loop.quit)
+        loop, box = QEventLoop(), {'closed': False}
+        timer = QTimer()
+        timer.setSingleShot(True)
+
+        def on_timeout():
+            if not box['closed'] and shiboken6.isValid(loop) and loop.isRunning():
+                loop.quit()
 
         def done(*args):
+            if box['closed']:
+                return
             box['args'] = args
-            loop.quit()
+            if shiboken6.isValid(loop) and loop.isRunning():
+                loop.quit()
+
+        timer.timeout.connect(on_timeout)
         signal.connect(done)
-        timer.start(timeout or self.timeout_ms)
-        loop.exec()
         try:
-            signal.disconnect(done)
-        except RuntimeError:     # 等待期間頁面已被釋放（例：切換分頁或關閉視窗）
-            pass
+            self._run_loop(loop, timer, timeout or self.timeout_ms)
+        finally:
+            box['closed'] = True
+            try:
+                signal.disconnect(done)
+            except (RuntimeError, TypeError):     # 等待期間頁面已被釋放（例：切換分頁或關閉視窗）
+                pass
         return 'args' in box, box.get('args', ())
 
     def wait_until(self, check, timeout=None, interval=300):
@@ -115,87 +144,82 @@ class PageFetcher:
         return False
 
     def pause(self, ms):
-        loop, timer = QEventLoop(), QTimer(singleShot=True)
-        timer.timeout.connect(loop.quit)
-        timer.start(max(0, int(ms)))
-        loop.exec()
-        timer.stop()                       # 不留下延後觸發的計時器
+        if ms <= 0:
+            return
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: loop.quit() if shiboken6.isValid(loop) and loop.isRunning() else None)
+        self._run_loop(loop, timer, ms)
 
     def html(self):
-        box = {}
+        if self.page is None or not shiboken6.isValid(self.page):
+            raise FetchError('讀取中途頁面已關閉')
+        box = {'closed': False}
         loop = QEventLoop()
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: loop.quit() if not box['closed'] and shiboken6.isValid(loop) and loop.isRunning() else None)
 
         def got(value):
+            if box['closed']:
+                return
             box['html'] = value
-            loop.quit()
-        timer = QTimer(singleShot=True)
-        timer.timeout.connect(loop.quit)
+            if shiboken6.isValid(loop) and loop.isRunning():
+                loop.quit()
+
         self.page.toHtml(got)
-        timer.start(self.timeout_ms)
-        if 'html' not in box:              # toHtml 可能同步回呼
-            loop.exec()
-        timer.stop()                       # 頁面已讀完：取消 30 秒逾時計時器，不留懸空計時器
+        try:
+            self._run_loop(loop, timer, self.timeout_ms)
+        finally:
+            box['closed'] = True
         if 'html' not in box:
             raise FetchError('讀取網頁內容逾時')
         return box['html']
 
     # ------------------------------------------------------------ 讀取
-    # ------------------------------------------------------------ 防重入
-    # 隱藏頁面只有一個：讀取途中（巢狀事件迴圈）若別的功能又要讀網站，兩層同時搶 loadFinished／toHtml 會讓 WebEngine 崩潰。
-    # 對外的讀取方法同一時間只允許一個；第二個直接回「網站讀取中」錯誤（各功能原本就會處理 FetchError），不再疊著讀。
-    def _enter(self, what):
-        if getattr(self, '_active', ''):
-            raise FetchError(f'網站正在讀取（{self._active}），請等目前作業完成再操作')
-        self._active = what
-
-    def _leave(self):
-        self._active = ''
-
-    def get(self, url, retries=2):
-        self._enter('讀取網頁')
-        try:
-            return self._get(url, retries)
-        finally:
-            self._leave()
-
-    def _get(self, url, retries=2):
+    def get(self, url, retries=2, _internal=False):
+        """_internal=True：search／search_by_date_range 自己流程內的讀取（外層已佔用頁面），不視為重入。"""
         url = absolute(url)
         if not is_read_only_url(url):
             raise PermissionError(f'不在唯讀清單，拒絕開啟：{url}')
-        last_error = None
-        for attempt in range(max(0, int(retries)) + 1):
-            self.requests.append(url)
-            try:
-                final, content = self.load(url)
-                self.remember(url, content, final)
-                if is_login_redirect(final, content, url):
-                    raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
-                self.pause(self.delay_ms)
-                return content
-            except SessionExpiredError:
-                raise
-            except FetchError as err:
-                last_error = err
-                msg = str(err)
-                # 頁面已關閉不重試；網路瞬斷或連線逾時自動短暫退避重試
-                if '已關閉' in msg or attempt >= max(0, int(retries)):
+        if self._in_use and not _internal:
+            raise FetchError('目前正在讀取網站資料，請等目前操作完成後再試')
+        previous, self._in_use = self._in_use, True
+        try:
+            last_error = None
+            for attempt in range(max(0, int(retries)) + 1):
+                self.requests.append(url)
+                try:
+                    final, content = self.load(url)
+                    self.remember(url, content, final)
+                    if is_login_redirect(final, content, url):
+                        raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
+                    self.pause(self.delay_ms)
+                    return content
+                except SessionExpiredError:
                     raise
-                wait_ms = min(2000 * (attempt + 1), max(self.delay_ms * 4, 1000))
-                self.pause(wait_ms)
-        raise last_error
+                except FetchError as err:
+                    last_error = err
+                    msg = str(err)
+                    # 頁面已關閉不重試；網路瞬斷或連線逾時自動短暫退避重試
+                    if '已關閉' in msg or attempt >= max(0, int(retries)):
+                        raise
+                    wait_ms = min(2000 * (attempt + 1), max(self.delay_ms * 4, 1000))
+                    self.pause(wait_ms)
+            raise last_error
+        finally:
+            self._in_use = previous
 
     def download_file(self, url, dest_path):
         """沿用目前已登入的瀏覽器 Session，唯讀下載單張照片至 dest_path（供 ④ 基本照片回讀預覽用）。"""
-        self._enter('下載照片')
-        try:
-            return self._download_file(url, dest_path)
-        finally:
-            self._leave()
-
-    def _download_file(self, url, dest_path):
         url = absolute(url)
         if not is_read_only_image_url(url):
             raise PermissionError(f'不在唯讀照片下載清單，拒絕下載：{url}')
+        if self._in_use:
+            raise FetchError('目前正在讀取網站資料，請等目前操作完成後再試')
+        if self.page is None or not shiboken6.isValid(self.page):
+            raise FetchError(f'讀取中途頁面已關閉：{url}')
         dest = Path(dest_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
@@ -206,36 +230,42 @@ class PageFetcher:
         target = self.rewrite(url)
         self.requests.append(url)
         loop = QEventLoop()
-        timer = QTimer(singleShot=True)
-        timer.timeout.connect(loop.quit)
-        box = {'req': None, 'done': False}
+        timer = QTimer()
+        timer.setSingleShot(True)
+        box = {'req': None, 'done': False, 'closed': False}
+        timer.timeout.connect(lambda: loop.quit() if not box['closed'] and shiboken6.isValid(loop) and loop.isRunning() else None)
 
         def on_download(req):
-            if box['req'] is not None:
+            if box['closed'] or box['req'] is not None:
                 return
             box['req'] = req
             req.setDownloadDirectory(str(dest.parent))
             req.setDownloadFileName(dest.name)
 
             def on_finished():
+                if box['closed']:
+                    return
                 if req.isFinished():
                     box['done'] = True
-                    loop.quit()
+                    if shiboken6.isValid(loop) and loop.isRunning():
+                        loop.quit()
 
             req.isFinishedChanged.connect(on_finished)
             req.accept()
             if req.isFinished():
                 on_finished()
 
+        self._in_use = True
         self.profile.downloadRequested.connect(on_download)
         try:
             self.page.download(QUrl(target), dest.name)
-            timer.start(self.timeout_ms)
-            loop.exec()
+            self._run_loop(loop, timer, self.timeout_ms)
         finally:
+            box['closed'] = True
+            self._in_use = False
             try:
                 self.profile.downloadRequested.disconnect(on_download)
-            except RuntimeError:
+            except (RuntimeError, TypeError):
                 pass
         req = box['req']
         if req is None or not box['done']:
@@ -263,6 +293,8 @@ class PageFetcher:
         return dest
 
     def load(self, url):
+        if self.page is None or not shiboken6.isValid(self.page):
+            raise FetchError(f'讀取中途頁面已關閉：{url}')
         self.page.load(QUrl(self.rewrite(url)))
         finished, args = self.wait(self.page.loadFinished)
         if self.page is None or not shiboken6.isValid(self.page):
@@ -279,20 +311,37 @@ class PageFetcher:
         self.pages[url] = (final or self.page.url().toString(), content)
 
     def release(self):
-        """關閉前先釋放隱藏頁面，再釋放共用的設定檔。"""
+        """關閉前先結束所有等待中的事件迴圈並釋放隱藏頁面，再釋放共用的設定檔。"""
+        for loop in list(self._active_loops):
+            try:
+                if shiboken6.isValid(loop) and loop.isRunning():
+                    loop.quit()
+            except RuntimeError:
+                pass
+        self._active_loops.clear()
         if self.page is not None:
-            shiboken6.delete(self.page)
+            try:
+                if shiboken6.isValid(self.page):
+                    shiboken6.delete(self.page)
+            except RuntimeError:
+                pass
             self.page = None
 
     def __call__(self, url):
         return self.get(url)
 
-    def search(self, name):
-        self._enter('查詢橋梁')
+    def _exclusive(self, fn, *args, **kwargs):
+        """整段流程佔用隱藏頁面（查詢、日期查詢分頁、列表呼叫），途中其他功能要讀網站一律回「讀取中」，不重入。"""
+        if self._in_use:
+            raise FetchError('目前正在讀取網站資料，請等目前操作完成後再試')
+        self._in_use = True
         try:
-            return self._search(name)
+            return fn(*args, **kwargs)
         finally:
-            self._leave()
+            self._in_use = False
+
+    def search(self, name):
+        return self._exclusive(self._search, name)
 
     def _search(self, name):
         """在「定期檢測 → 進階查詢」頁的橋梁名稱欄填入 name、按「開始查詢」，回傳查詢結果頁 HTML。
@@ -301,7 +350,7 @@ class PageFetcher:
         name = (name or '').strip()
         if not name:
             raise ValueError('請輸入橋名')
-        self._get(SEARCH_URL)
+        self.get(SEARCH_URL, _internal=True)
         self.requests.append(f'{SEARCH_URL}#查詢:{name}')
         self.page.runJavaScript(f"""(() => {{
             const box = document.getElementById('bridge_name');
@@ -324,11 +373,8 @@ class PageFetcher:
         return content
 
     def search_by_date_range(self, start_date, end_date, *, on_page=None, max_pages=100, stopped=None):
-        self._enter('查詢檢測日期')
-        try:
-            return self._search_by_date_range(start_date, end_date, on_page=on_page, max_pages=max_pages, stopped=stopped)
-        finally:
-            self._leave()
+        return self._exclusive(self._search_by_date_range, start_date, end_date, on_page=on_page,
+                               max_pages=max_pages, stopped=stopped)
 
     def _search_by_date_range(self, start_date, end_date, *, on_page=None, max_pages=100, stopped=None):
         """在「定期檢測 → 進階查詢」頁鎖定檢測日期區間（start_date ~ end_date）並分頁讀取結果（純唯讀）。
@@ -342,7 +388,7 @@ class PageFetcher:
         if not start_s or not end_s:
             raise ValueError('請指定查詢起訖日期（YYYY-MM-DD）')
 
-        self._get(SEARCH_URL)
+        self.get(SEARCH_URL, _internal=True)
         self.requests.append(f'{SEARCH_URL}#日期查詢:{start_s}~{end_s}')
         self.page.runJavaScript(f"""(() => {{
             const startVal = {json.dumps(start_s)};
@@ -434,7 +480,7 @@ class PageFetcher:
 
             next_url = str(info.get('next_url') or '').strip()
             if next_url and is_read_only_url(absolute(next_url)):
-                content = self._get(next_url)
+                content = self.get(next_url, _internal=True)
                 cur_page = next_page
                 continue
 
@@ -489,14 +535,10 @@ class PageFetcher:
         }
 
     def call(self, page_url, action, ready_text):
-        self._enter('讀取列表')
-        try:
-            return self._call(page_url, action, ready_text)
-        finally:
-            self._leave()
+        """在 page_url 頁內呼叫網站的列表函式 xajax_set_action_ajax(action)，等內容出現 ready_text 後回傳 HTML。"""
+        return self._exclusive(self._call, page_url, action, ready_text)
 
     def _call(self, page_url, action, ready_text):
-        """在 page_url 頁內呼叫網站的列表函式 xajax_set_action_ajax(action)，等內容出現 ready_text 後回傳 HTML。"""
         if not is_read_only_ajax(action):
             raise PermissionError(f'不在唯讀清單，拒絕呼叫：{action}')
         page_url = absolute(page_url)

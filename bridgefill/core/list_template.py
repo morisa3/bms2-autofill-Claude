@@ -99,6 +99,24 @@ def railing_formula(row, columns):
     return f'=IF(OR({s}="",COUNT({u},{v},{w})<3),"",IFERROR(ROUND({s}+{extra},2),{spans}))'
 
 
+def height_from_railing_formula(row, columns):
+    """委外檢測反推公式：本期梁下淨高(m)＝欄杆至河床高度(m)－（欄杆高度＋橋面板厚＋大梁高度）。
+    Excel 與 Google 試算表皆相容（不用 LET／REGEX）；支援單跨數字與多跨 P01=5.80 換行格式。
+    columns：{'欄杆至河床': 欄名, '欄杆高度'、'橋面板厚'、'大梁高度': 欄名}"""
+    s = f"{columns['欄杆至河床']}{row}"
+    u, v, w = (f'{columns[name]}{row}' for name in ('欄杆高度', '橋面板厚', '大梁高度'))
+    extra = f'({u}+{v}+{w})'
+    text = f'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({s},"：","="),":","="),"m","")'
+    pieces = []
+    for k in range(1, MAX_SPANS + 1):
+        line = f'TRIM(MID(SUBSTITUTE({text},CHAR(10),REPT(" ",99)),{(k - 1) * 99 + 1},99))'
+        lead = '' if k == 1 else 'CHAR(10)&'
+        value = f'TEXT(ROUND(VALUE(MID({line},FIND("=",{line})+1,20))-{extra},2),"0.00")'
+        pieces.append(f'IF({line}="","",{lead}IFERROR(LEFT({line},FIND("=",{line}))&{value},{line}))')
+    spans = '&'.join(pieces)
+    return f'=IF(OR({s}="",COUNT({u},{v},{w})<3),"",IFERROR(ROUND({s}-{extra},2),{spans}))'
+
+
 def area_formula(row, length, width):
     return f'=IF(OR({length}{row}="",{width}{row}=""),"",ROUND({length}{row}*{width}{row},2))'
 
@@ -209,33 +227,57 @@ def convert_sheet(sheet, template):
     return len(rows), dropped
 
 
-def add_formulas(sheet):
-    """橋孔面積（有此欄時）、欄杆至河床高度公式（超過 8 墩如 25 墩大跨橋改直接計算寫入，避免公式截斷）；回傳處理列數。"""
+def add_formulas(sheet, height_modes=None):
+    """橋孔面積（有此欄時）、雙向高度公式：
+    - 預設／自檢（本期淨高有實值）：「欄杆至河床高度(m)」填入 ＋（欄杆＋板厚＋大梁）公式（超過 8 墩直接計算）；
+    - 委外檢測（height_modes[row] == 'rtb' 或 欄杆至河床高度有實值且本期淨高空白）：「本期梁下淨高(m)」填入 －（欄杆＋板厚＋大梁）反推公式，保留委外原始欄杆至河床高度實值！
+    回傳處理列數。"""
     from .bridge_list import PIER_HEIGHT, compute_railing_to_bed
+    from .list_fields import compute_height_from_railing
     heads = [c.value for c in sheet[1]]
     letter = lambda name: get_column_letter(column(heads, name)) if column(heads, name) else None   # noqa: E731
     area, length, width = letter('橋孔面積(橋長*淨寬)'), letter('橋長'), letter('最大淨寬')
     railing = letter('欄杆至河床高度(m)')
     now = letter('本期梁下淨高(m)') or letter('梁下淨高(m)')
     prior = letter('前期梁下淨高(m)')
-    columns = {'淨高': now, '前期淨高': prior,
+    columns = {'淨高': now, '前期淨高': prior, '欄杆至河床': railing,
                '欄杆高度': letter('欄杆高度(m)'), '橋面板厚': letter('橋面板厚(m)'), '大梁高度': letter('大梁高度(m)')}
+    modes = height_modes or {}
     count = 0
     for row in range(2, last_data_row(sheet) + 1):
         if area and length and width:
             sheet[f'{area}{row}'] = area_formula(row, length, width)
         if railing and now and all(columns[k] for k in ('欄杆高度', '橋面板厚', '大梁高度')):
             h_now = sheet[f'{now}{row}'].value
-            h_prior = sheet[f'{prior}{row}'].value if prior else None
-            active_h = h_now if h_now not in (None, '') else h_prior
-            piers = PIER_HEIGHT.findall(unicodedata.normalize('NFKC', str(active_h or '')))
-            if len(piers) > MAX_SPANS:
-                computed = compute_railing_to_bed(active_h, sheet[f"{columns['欄杆高度']}{row}"].value,
-                                                  sheet[f"{columns['橋面板厚']}{row}"].value,
-                                                  sheet[f"{columns['大梁高度']}{row}"].value)
-                sheet[f'{railing}{row}'] = computed or railing_formula(row, columns)
+            h_pri = sheet[f'{prior}{row}'].value if prior else None
+            rtb_val = sheet[f'{railing}{row}'].value
+            rtb_is_literal = rtb_val not in (None, '') and not str(rtb_val).startswith('=')
+            now_is_blank_or_formula = h_now in (None, '') or str(h_now).startswith('=')
+            pri_is_blank = h_pri in (None, '')
+            is_outsourced = (modes.get(row) == 'rtb') or (
+                rtb_is_literal and (str(h_now or '').startswith('=') or (now_is_blank_or_formula and pri_is_blank))
+            )
+            if is_outsourced and rtb_is_literal:
+                piers = PIER_HEIGHT.findall(unicodedata.normalize('NFKC', str(rtb_val or '')))
+                if len(piers) > MAX_SPANS:
+                    calc = compute_height_from_railing(
+                        rtb_val, sheet[f"{columns['欄杆高度']}{row}"].value,
+                        sheet[f"{columns['橋面板厚']}{row}"].value,
+                        sheet[f"{columns['大梁高度']}{row}"].value,
+                    )
+                    sheet[f'{now}{row}'] = (calc['sheet_text'] if calc else None) or height_from_railing_formula(row, columns)
+                else:
+                    sheet[f'{now}{row}'] = height_from_railing_formula(row, columns)
             else:
-                sheet[f'{railing}{row}'] = railing_formula(row, columns)
+                active_h = h_now if h_now not in (None, '') else h_pri
+                piers = PIER_HEIGHT.findall(unicodedata.normalize('NFKC', str(active_h or '')))
+                if len(piers) > MAX_SPANS:
+                    computed = compute_railing_to_bed(active_h, sheet[f"{columns['欄杆高度']}{row}"].value,
+                                                      sheet[f"{columns['橋面板厚']}{row}"].value,
+                                                      sheet[f"{columns['大梁高度']}{row}"].value)
+                    sheet[f'{railing}{row}'] = computed or railing_formula(row, columns)
+                else:
+                    sheet[f'{railing}{row}'] = railing_formula(row, columns)
         count += 1
     return count
 
@@ -452,11 +494,16 @@ GUIDE = [
     ('序號 黃底', '尚未完成：建檔中斷、讀取失敗或缺二代系統ID（補 ID 後按「建立前期劣化資料」選「接續」）。'),
     ('序號「（新增）」', '導入前期總表時，本期清單有、前期沒有的橋（加在工作表最後）。'),
     ('序號「（解除管養）」', '導入前期總表時，前期有、本期清單沒有的橋。'),
-    ('橋梁名稱 黃底', '「下橋路徑」已填寫（現場檢測完成）。'),
-    ('橋梁名稱 綠底', '程式核對、送出、檢測員意見都已完成，「系統填寫完成」欄有日期（優先於黃底）。'),
+    ('橋梁名稱 飽滿綠', '三大類皆完整：① 下橋路徑、② 新增劣化＋本期淨高（陸橋／非跨水橋免填淨高）、③ 自訂項目（橋名牌＋限重牌）全部填寫完成。'),
+    ('橋梁名稱 淺薄荷綠', '主體已完成：① 下橋路徑 ＋ ② 新增劣化與本期淨高皆已填齊，僅缺次要自訂項目（橋名牌或限重牌）。'),
+    ('橋梁名稱 淺藍', '內業已完成：② 新增劣化與本期淨高皆已填齊，僅缺 ① 下橋路徑。'),
+    ('橋梁名稱 亮黃', '外業已完成：① 「下橋路徑」已填寫，尚缺 ② 新增劣化或跨水橋本期淨高。'),
+    ('橋梁名稱 淺灰', '僅填寫次要自訂項目（橋名牌／限重牌），① 下橋路徑與 ② 劣化／淨高均未開始。'),
     ('儲存格 橘底', '與系統資料不同（備註寫有系統值，程式不覆寫，請確認）。'),
-    ('異動／免檢列（刪除線）', '「其他檢測特殊情形／橋名／序號」標示已拆除、已改建／原橋改建、重複建檔、已移交／待移交／移交、已損毀、解除管養、免檢，或橋梁名稱套用刪除線時，進度統計自動計入免檢／異動並自應檢分母扣除；由雲端輸出 Excel 檔時亦完整保留刪除線與底色。'),
+    ('異動／免檢列（刪除線）', '「其他檢測特殊情形／橋名／序號」標示已拆除、已改建／原橋改建、重複建檔、已移交／待移交／移交、已損毀、解除管養、免檢，或橋梁名稱套用刪除線時，保留原標記底色且進度統計自動自應檢分母扣除；由雲端輸出 Excel 檔時亦完整保留刪除線與底色。'),
     ('備註「填報助手產生」', '前期資料（前期觀測劣化、前期淨高、過去維修紀錄）由程式寫入。人工修正後，程式同步時不會覆寫；要讓程式重新產生，刪掉內容或備註即可。本期資料不加備註，每次同步以最新為準。'),
+    ('「本期無新增劣化」說明', '核對完成後，若本期於 U=1、U=2 或 U≧3 該分級沒有新增劣化，程式會於該欄明確寫入「本期無新增劣化」（不再留白或只寫「無」），用以區分「已核對確實無新增」與「尚未填寫」。'),
+    ('「系統填寫完成」欄', '有填日期識別為「程式處理」；空白但已填本期劣化或淨高（橋名綠底）則識別為「手動填寫」，進度統計皆計入已完成並清楚拆分來源。'),
     ('下橋路徑（ABCD）判定標準', None),
     ('A級（間接檢測）', '須配合無人飛行器（UAV）、水下無人機（ROV）等設備進行檢測。'),
     ('B級（直接檢測）', '須搭載輔助載具始能辦理檢測，如橋梁檢測車、高空工作車或工作船舶等。'),
@@ -473,8 +520,7 @@ GUIDE = [
                        '不同時標橘底並加備註，不覆寫。'),
     ('程式整理', '前期觀測劣化、本期新增劣化（依 U=1、U=2、U≧3 分欄並標年份）、過去維修紀錄、已維修構件狀況、前期／本期淨高、'
              '應維修構件、應維修處理建議、河工設施損壞、護欄高度不足、橋下堆積物、疑似鹽害橋梁、六張基本照片拍攝、系統填寫完成。'),
-    ('公式', '橋孔面積＝橋長×最大淨寬；欄杆至河床高度＝梁下淨高（本期有填用本期，否則前期）＋欄杆高度＋橋面板厚＋大梁高度，'
-           '多跨逐墩計算。'),
+    ('公式', '橋孔面積＝橋長×最大淨寬；自檢填「本期梁下淨高(m)」時，欄杆至河床高度自動套用正向公式（＋欄杆＋板厚＋大梁）；委外檢測填「欄杆至河床高度(m)」時，本期梁下淨高自動套用反向公式（－欄杆－板厚－大梁），單跨／多跨逐墩計算。'),
     ('現場選擇', '下橋路徑、輔助設備：在填報助手 ⑤ 比對資料輸出選擇（或手打），隨比對資料輸出、同步時寫入；也可直接在總表填寫，'
              '填報助手開啟該橋時會讀回。'),
     ('人工填寫', '序號、基本資料變動、大梁高度、橋名牌損壞／遺失／內容錯誤、是否有限重牌、其他檢測特殊情形。'),
@@ -497,8 +543,12 @@ def add_guide(book):
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     sheet['A1'] = '橋梁總表說明（由公路橋梁填報助手產生）'
     sheet['A1'].font = Font(name='標楷體', size=14, bold=True)
-    samples = {'序號 綠底': 'FF92D050', '序號 黃底': 'FFFFFF00', '橋梁名稱 黃底': 'FFFFFF00',
-               '橋梁名稱 綠底': 'FFB7E1CD', '儲存格 橘底': 'FFF8CBAD'}
+    samples = {
+        '序號 綠底': 'FF92D050', '序號 黃底': 'FFFFFF00',
+        '橋梁名稱 飽滿綠': 'FF93C47D', '橋梁名稱 淺薄荷綠': 'FFD9EAD3',
+        '橋梁名稱 淺藍': 'FFCFE2F3', '橋梁名稱 亮黃': 'FFFFFF00',
+        '橋梁名稱 淺灰': 'FFEFEFEF', '儲存格 橘底': 'FFF8CBAD',
+    }
     row = 3
     for name, text in GUIDE:
         if text is None:                                 # 段落標題

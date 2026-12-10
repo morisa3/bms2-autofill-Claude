@@ -498,6 +498,9 @@ class PhotoExportMixin:
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return False
+        if not info.get('standalone') and hasattr(self, 'guard_height_mismatch_before_write'):
+            if not self.guard_height_mismatch_before_write('單獨寫入總表'):
+                return False
         self.save_access()
         if hasattr(self, 'save_custom_for_access'):
             self.save_custom_for_access()
@@ -517,7 +520,8 @@ class PhotoExportMixin:
                 )
             except GoogleSyncError as error:
                 self.log(f'下橋路徑寫入 Google 試算表失敗：{error}')
-                QMessageBox.warning(self, '單獨寫入總表', str(error))
+                msg = self._format_list_sync_error(error, name, inv) if hasattr(self, '_format_list_sync_error') else str(error)
+                QMessageBox.warning(self, '單獨寫入總表失敗（請檢查目標總表）', msg)
                 return False
             finally:
                 self.set_busy(False)
@@ -544,7 +548,8 @@ class PhotoExportMixin:
             )
         except bridge_list.ListError as error:
             self.log(f'下橋路徑寫入 Excel 總表失敗：{error}')
-            QMessageBox.warning(self, '單獨寫入總表', str(error))
+            msg = self._format_list_sync_error(error, name, inv) if hasattr(self, '_format_list_sync_error') else str(error)
+            QMessageBox.warning(self, '單獨寫入總表失敗（請檢查目標總表）', msg)
             return False
         finally:
             self.set_busy(False)
@@ -575,6 +580,10 @@ class PhotoExportMixin:
         if not self.pairs:
             QMessageBox.information(self, '比對資料輸出', '請先輸入橋名按「開始」完成掃描與配對。')
             return None
+        is_skip_fix = 'fix' in (getattr(self.review, 'skipped', {}) or {})
+        if not is_skip_fix and hasattr(self, 'guard_height_mismatch_before_write'):
+            if not self.guard_height_mismatch_before_write('輸出 Excel'):
+                return None
         target = self.output_dir / report_name(self.review.bridge, self.review.current_date)
         extra_sheets = {k for k in ('U值增減', '新增劣化', '未建（漏建）劣化')
                         if k in self.export_options and self.export_options[k].isChecked()}
@@ -583,7 +592,6 @@ class PhotoExportMixin:
         custom_cb = self.export_options.get('其他自訂項目')
         want_custom = bool(custom_cb is not None and not custom_cb.isHidden() and custom_cb.isChecked())
         custom_rows = self.export_custom_sheet_rows() if (want_custom and hasattr(self, 'export_custom_sheet_rows')) else None
-        is_skip_fix = 'fix' in (getattr(self.review, 'skipped', {}) or {})
 
         export_pairs = self.pairs
         export_review = self.review
@@ -639,6 +647,7 @@ class PhotoExportMixin:
         for w in qa_warnings:
             self.log(f'⚠ 品質快檢提醒：{w}')
 
+        sync_failed = False
         if is_skip_fix:
             self.export_status.setText(f'✓ 已以「認可模式（最大化模糊比對）」輸出：{target}（未自動同步總表，請核對後視需要至 ⑥ 手動同步）'
                                        + (f'｜⚠ 快檢提醒 {len(qa_warnings)} 項（見紀錄）' if qa_warnings else ''))
@@ -652,21 +661,35 @@ class PhotoExportMixin:
             list_ready = (self.list_is_google() and self.google_client() is not None) or \
                 (not self.list_is_google() and self.list_path() is not None and self.list_path().is_file())
             if list_ready and self.layout_ratios().get('list_auto', True):
-                self.sync_bridge_list(ask=False)            # 比對資料輸出後自動同步橋梁總表（原為意見寫入後）
+                ok = self.sync_bridge_list(ask=False, warn_on_error=self.isVisible())
+                if not ok:
+                    sync_failed = True
+                    err = getattr(self, '_last_list_sync_error', '') or '同步失敗'
+                    t_desc = self._current_list_target_desc() if hasattr(self, '_current_list_target_desc') else '總表'
+                    self.export_status.setText(
+                        f'⚠ Excel 已輸出，但寫入{t_desc}失敗：{err}（請確認是否選錯試算表／總表！）'
+                    )
+                    self.export_status.setStyleSheet('color:#b91c1c; font-weight:bold;')
 
         auto_open = getattr(self, 'export_auto_open', None)
         if auto_open is not None and auto_open.isChecked() and self.isVisible():
             self.open_results()
             theme.show_toast(
                 self,
-                '✓ 已以模糊比對輸出 Excel（未自動同步總表）並開啟資料夾' if is_skip_fix else '✓ 已輸出比對 Excel 並開啟判讀結果資料夾',
-                kind='info' if is_skip_fix else 'success',
+                '⚠ Excel 已輸出，但總表寫入失敗（請確認是否選錯試算表）' if sync_failed else (
+                    '✓ 已以模糊比對輸出 Excel（未自動同步總表）並開啟資料夾' if is_skip_fix else '✓ 已輸出比對 Excel 並開啟判讀結果資料夾'
+                ),
+                kind='warn' if sync_failed else ('info' if is_skip_fix else 'success'),
+                ms=6000 if sync_failed else 3200,
             )
         else:
             theme.show_toast(
                 self,
-                '✓ 已以模糊比對輸出 Excel（未自動同步總表）' if is_skip_fix else '✓ 已輸出比對 Excel',
-                kind='info' if is_skip_fix else 'success',
+                '⚠ Excel 已輸出，但總表寫入失敗（請確認是否選錯試算表）' if sync_failed else (
+                    '✓ 已以模糊比對輸出 Excel（未自動同步總表）' if is_skip_fix else '✓ 已輸出比對 Excel'
+                ),
+                kind='warn' if sync_failed else ('info' if is_skip_fix else 'success'),
+                ms=6000 if sync_failed else 3200,
             )
         return target
 

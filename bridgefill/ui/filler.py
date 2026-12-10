@@ -339,14 +339,16 @@ class SiteFiller(PageFetcher):
             return item.message
         if previous.get('status') == PENDING:
             fail('上次送出結果不明，且網站值與預定值不同；請人工確認，不會自動重送', PENDING)
+        written = previous.get('written') or (previous.get('target') if previous.get('status') == DONE else None)
         changed = compare(live, item.site, present)
-        if changed:
+        if changed and not (written and not compare(live, written, present)):
             fail('網站資料在掃描後有變動（' + '、'.join(NAMES[k] for k in changed) + '），請重新掃描，未送出')
 
+        fields_to_write = compare(live, item.target, present)
         self.page.dialogs.clear()
         self.page.blocked.clear()
         self.page.submitted.clear()
-        self.page.runJavaScript(FILL_JS % json.dumps({k: str(v) for k, v in {k: item.target[k] for k in item.changes}.items()},
+        self.page.runJavaScript(FILL_JS % json.dumps({k: str(item.target[k]) for k in fields_to_write},
                                                      ensure_ascii=False))
         self.pause(300)
         snapshot = parse_defect_form(self.html())

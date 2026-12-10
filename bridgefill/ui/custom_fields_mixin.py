@@ -20,6 +20,13 @@ from ..core.google_sync import GoogleSyncError
 from . import theme
 
 
+HEIGHT_KEY_RAILING = '_height_railing'
+HEIGHT_KEY_SLAB = '_height_slab'
+HEIGHT_KEY_GIRDER = '_height_girder'
+HEIGHT_KEY_RTB = '_height_rtb'
+HEIGHT_RESERVED_KEYS = (HEIGHT_KEY_RAILING, HEIGHT_KEY_SLAB, HEIGHT_KEY_GIRDER, HEIGHT_KEY_RTB)
+
+
 class CustomFieldsMixin:
     def init_custom_schema(self, base_dir):
         self.schema_path = Path(base_dir) / 'custom_sheet_schemas.json'
@@ -53,7 +60,11 @@ class CustomFieldsMixin:
         if cb is None:
             return
         schema = self.active_sheet_schema()
-        has_custom = bool(schema.custom_fields) or bool(getattr(self, 'access_note', None) and self.access_note.text().strip())
+        has_height_custom = any(str((getattr(self, 'custom_field_values', None) or {}).get(k) or '').strip()
+                                for k in (HEIGHT_KEY_SLAB, HEIGHT_KEY_GIRDER, HEIGHT_KEY_RTB))
+        has_custom = bool(schema.custom_fields) or has_height_custom or bool(
+            getattr(self, 'access_note', None) and self.access_note.text().strip()
+        )
         cb.setVisible(has_custom)
 
     def build_custom_box(self):
@@ -92,6 +103,79 @@ class CustomFieldsMixin:
         self.custom_editor_layout.setSpacing(6)
         self.custom_editor_card.hide()
         outer.addWidget(self.custom_editor_card)
+
+        # 淨高與委外尺寸回推檢核區（橋面板厚／大梁高度／欄杆至河床高度＋自動與 ③ 檢測員意見比對導引）
+        self.height_verify_card = QFrame()
+        self.height_verify_card.setObjectName('BasicBar')
+        self.height_verify_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        hv_lay = QVBoxLayout(self.height_verify_card)
+        hv_lay.setContentsMargins(10, 8, 10, 8)
+        hv_lay.setSpacing(6)
+
+        hv_head = QHBoxLayout()
+        hv_head.setSpacing(8)
+        hv_title = QLabel('<b>📏 橋面板厚／大梁高度與委外淨高回推檢核</b>')
+        hv_title.setStyleSheet('color:#00549e; font-size:9pt;')
+        btn_rtb_tpl = QPushButton('多跨輸入範本 (P1, P2…)')
+        btn_rtb_tpl.setToolTip('依本橋跨數自動帶入多跨格式（例：P1=、P2=…）至「欄杆至河床高度(m)」欄位')
+        btn_rtb_tpl.clicked.connect(self._fill_rtb_multispan_template)
+        hv_head.addWidget(hv_title, 1)
+        hv_head.addWidget(btn_rtb_tpl)
+        hv_lay.addLayout(hv_head)
+
+        hv_grid = QGridLayout()
+        hv_grid.setContentsMargins(0, 0, 0, 0)
+        hv_grid.setHorizontalSpacing(8)
+        hv_grid.setVerticalSpacing(4)
+
+        self.height_railing_edit = QLineEdit()
+        self.height_railing_edit.setPlaceholderText('例 1.10')
+        self.height_railing_edit.setFixedWidth(74)
+        self.height_railing_edit.setToolTip('護欄／欄杆高度（單位：公尺 m）；會自動嘗試由本期掃描帶入，可手動微調')
+
+        self.height_slab_edit = QLineEdit()
+        self.height_slab_edit.setPlaceholderText('例 0.20')
+        self.height_slab_edit.setFixedWidth(74)
+        self.height_slab_edit.setToolTip('橋面板厚（單位：公尺 m）；填寫後會一併寫入總表「橋面板厚(m)」欄')
+
+        self.height_girder_edit = QLineEdit()
+        self.height_girder_edit.setPlaceholderText('例 0.90')
+        self.height_girder_edit.setFixedWidth(74)
+        self.height_girder_edit.setToolTip('大梁高度（單位：公尺 m）；委外檢測提供時可直接補填並同步寫入總表「大梁高度(m)」欄')
+
+        self.height_rtb_edit = QLineEdit()
+        self.height_rtb_edit.setPlaceholderText('委外填寫（留空則以 ③ 意見淨高為主）；單跨如 5.80，多跨如 P1=5.80、P2=5.65')
+        self.height_rtb_edit.setToolTip('委外檢測提供之「欄杆至河床高度(m)」：填寫且四項齊全時自動回推梁下淨高並檢核 ③ 檢測員意見；同步總表時將於本期梁下淨高自動導入反推公式')
+
+        for ed in (self.height_railing_edit, self.height_slab_edit, self.height_girder_edit, self.height_rtb_edit):
+            ed.textEdited.connect(self._on_height_input_edited)
+
+        hv_grid.addWidget(QLabel('護欄高度(m)'), 0, 0)
+        hv_grid.addWidget(self.height_railing_edit, 0, 1)
+        hv_grid.addWidget(QLabel('橋面板厚(m)'), 0, 2)
+        hv_grid.addWidget(self.height_slab_edit, 0, 3)
+        hv_grid.addWidget(QLabel('大梁高度(m)'), 0, 4)
+        hv_grid.addWidget(self.height_girder_edit, 0, 5)
+        hv_grid.addWidget(QLabel('欄杆至河床高度(m)'), 1, 0)
+        hv_grid.addWidget(self.height_rtb_edit, 1, 1, 1, 5)
+        hv_grid.setColumnStretch(5, 1)
+        hv_lay.addLayout(hv_grid)
+
+        hv_res_row = QHBoxLayout()
+        hv_res_row.setSpacing(8)
+        self.height_verify_label = QLabel('未填欄杆至河床高度：以 ③ 檢測員意見所輸入淨高為主（補填板厚／大梁高度仍會寫入總表）')
+        self.height_verify_label.setWordWrap(True)
+        self.height_verify_label.setStyleSheet('color:#64748b; font-size:8.6pt;')
+        self.height_fix_opinion_btn = QPushButton('✨ 修正 ③ 意見淨高並前往確認')
+        self.height_fix_opinion_btn.setToolTip('將回推計算之正確梁下淨高自動套用到 ③ 檢測員意見，並切換至 ③ 分頁引導確認送出')
+        self.height_fix_opinion_btn.clicked.connect(self.apply_backcalculated_height_to_opinion)
+        theme.primary(self.height_fix_opinion_btn)
+        self.height_fix_opinion_btn.hide()
+        hv_res_row.addWidget(self.height_verify_label, 1)
+        hv_res_row.addWidget(self.height_fix_opinion_btn)
+        hv_lay.addLayout(hv_res_row)
+
+        outer.addWidget(self.height_verify_card)
 
         self.apply_active_schema()
         return box
@@ -429,14 +513,197 @@ class CustomFieldsMixin:
             self.custom_field_values = dict(vals)
             if not info.get('standalone'):
                 self.auto_fill_urgent_custom_fields(force=False)
+                self._sync_height_inputs_from_values()
                 return
+        self._sync_height_inputs_from_values()
         self.refresh_custom_pill_labels()
         if self._active_custom_key in getattr(self, 'custom_pill_buttons', {}) and self.custom_editor_card.isVisible():
             self._open_custom_editor(self._active_custom_key)
         self.refresh_export_custom_option()
 
+    def _prefill_known_bridge_heights(self):
+        """從本期掃描／快取基本資料嘗試自動帶入既有護欄高度、橋面板厚與大梁高度（不覆蓋已存值，零網路等待）。"""
+        railing_val = ''
+        slab_val = ''
+        girder_val = ''
+        current_scan = getattr(self, 'current_scan', None)
+        if isinstance(current_scan, dict):
+            railing_val = bridge_list.railing_height(current_scan)
+        # 若總表快取已有該橋的橋面板厚／大梁高度／護欄高度（如本機 Excel 或已快取之雲端目錄），一併預帶
+        basic = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
+        if isinstance(basic, dict):
+            if not slab_val:
+                slab_val = str(basic.get('橋面板厚(m)') or basic.get('橋面板厚') or '').strip()
+            if not girder_val:
+                girder_val = str(basic.get('大梁高度(m)') or basic.get('大梁高度') or '').strip()
+            if not railing_val:
+                railing_val = str(basic.get('欄杆高度(m)') or basic.get('護欄高度(m)') or '').strip()
+        return railing_val, slab_val, girder_val
+
+    def _sync_height_inputs_from_values(self):
+        """切換橋梁或重載自訂資料時，同步填入 ⑤ 淨高／板厚／大梁／欄杆至河床高度輸入格並更新檢核。"""
+        if not hasattr(self, 'height_rtb_edit'):
+            return
+        vals = getattr(self, 'custom_field_values', None) or {}
+        auto_r, auto_s, auto_g = self._prefill_known_bridge_heights()
+        mapping = (
+            (self.height_railing_edit, str(vals.get(HEIGHT_KEY_RAILING) or auto_r or '').strip()),
+            (self.height_slab_edit, str(vals.get(HEIGHT_KEY_SLAB) or auto_s or '').strip()),
+            (self.height_girder_edit, str(vals.get(HEIGHT_KEY_GIRDER) or auto_g or '').strip()),
+            (self.height_rtb_edit, str(vals.get(HEIGHT_KEY_RTB) or '').strip()),
+        )
+        for ed, txt in mapping:
+            ed.blockSignals(True)
+            ed.setText(txt)
+            ed.blockSignals(False)
+        self.refresh_height_verification()
+
+    def _on_height_input_edited(self, *_):
+        """使用者編輯護欄高度／板厚／大梁高度／欄杆至河床高度：即時存檔並重新回推檢核 ③ 意見淨高。"""
+        if not hasattr(self, 'height_rtb_edit'):
+            return
+        pairs = (
+            (HEIGHT_KEY_RAILING, self.height_railing_edit.text().strip()),
+            (HEIGHT_KEY_SLAB, self.height_slab_edit.text().strip()),
+            (HEIGHT_KEY_GIRDER, self.height_girder_edit.text().strip()),
+            (HEIGHT_KEY_RTB, self.height_rtb_edit.text().strip()),
+        )
+        for k, v in pairs:
+            if v:
+                self.custom_field_values[k] = v
+            else:
+                self.custom_field_values.pop(k, None)
+        self.save_custom_for_access()
+        self.refresh_height_verification()
+        self.refresh_export_custom_option()
+
+    def _fill_rtb_multispan_template(self):
+        """依本橋跨數自動帶入多跨欄杆至河床高度輸入範本（例：3 跨 → P1=、P2=；單跨 → H=）。"""
+        if not hasattr(self, 'height_rtb_edit'):
+            return
+        from ..core.opinion import number as _op_num
+        header = getattr(self, 'current_header', None) or {}
+        spans = _op_num(header.get('總橋孔數'))
+        if spans <= 0:
+            basic = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
+            spans = _op_num((basic or {}).get('總橋孔數') or (basic or {}).get('跨數'))
+        if spans > 1:
+            tpl = '、'.join(f'P{i}=' for i in range(1, spans))
+        else:
+            tpl = 'H='
+        self.height_rtb_edit.setText(tpl)
+        self.height_rtb_edit.setFocus()
+        self._on_height_input_edited()
+
+    def _current_opinion_text_for_height_check(self):
+        """取得目前 ③ 檢測員意見最新文字（優先畫面編輯框，其次 height_line，其次網站現有意見）。"""
+        if hasattr(self, 'opinion_edit') and getattr(self, 'opinion_items', None):
+            txt = self.opinion_edit.toPlainText().strip()
+            if txt:
+                return txt
+        hl = str(getattr(self, 'height_line', '') or '').strip()
+        if hl:
+            return hl
+        header = getattr(self, 'current_header', None) or {}
+        return str(header.get('檢測員意見') or '').strip()
+
+    def current_height_check(self):
+        """依目前 ⑤ 欄位與 ③ 檢測員意見執行淨高回推與一致性檢核。"""
+        from ..core.list_fields import verify_height_against_opinion
+        if hasattr(self, 'height_rtb_edit'):
+            rtb = self.height_rtb_edit.text().strip()
+            railing = self.height_railing_edit.text().strip()
+            slab = self.height_slab_edit.text().strip()
+            girder = self.height_girder_edit.text().strip()
+        else:
+            vals = getattr(self, 'custom_field_values', None) or {}
+            rtb = str(vals.get(HEIGHT_KEY_RTB) or '').strip()
+            railing = str(vals.get(HEIGHT_KEY_RAILING) or '').strip()
+            slab = str(vals.get(HEIGHT_KEY_SLAB) or '').strip()
+            girder = str(vals.get(HEIGHT_KEY_GIRDER) or '').strip()
+        pairs = getattr(self, 'pairs', None) or []
+        has_girder = any(p.current is not None and p.current.component == '主梁' for p in pairs) if pairs else True
+        op_txt = self._current_opinion_text_for_height_check()
+        return verify_height_against_opinion(rtb, railing, slab, girder, op_txt, has_girder=has_girder)
+
+    def refresh_height_verification(self):
+        """更新 ⑤ 頁淨高回推檢核狀態列與「修正 ③ 意見淨高並前往確認」按鈕。"""
+        if not hasattr(self, 'height_verify_label'):
+            return
+        res = self.current_height_check()
+        st = res['status']
+        self.height_verify_label.setText(res['message'])
+        if st == 'no_rtb':
+            self.height_verify_label.setStyleSheet('color:#64748b; font-size:8.6pt;')
+        elif st == 'match':
+            self.height_verify_label.setStyleSheet('color:#1b5e20; font-weight:bold; font-size:8.6pt;')
+        elif st in ('incomplete', 'invalid'):
+            self.height_verify_label.setStyleSheet('color:#b45309; font-weight:bold; font-size:8.6pt;')
+        else:  # mismatch
+            self.height_verify_label.setStyleSheet('color:#b91c1c; font-weight:bold; font-size:8.8pt;')
+        if hasattr(self, 'height_fix_opinion_btn'):
+            self.height_fix_opinion_btn.setVisible(st == 'mismatch' and bool(res.get('expected_opinion_line')))
+
+    def apply_backcalculated_height_to_opinion(self):
+        """將由 ⑤ 欄杆至河床高度回推的梁下淨高自動套用到 ③ 檢測員意見並導引使用者確認送出。"""
+        res = self.current_height_check()
+        new_line = res.get('expected_opinion_line') or ''
+        if not new_line:
+            return False
+        if not getattr(self, 'pairs', None):
+            QMessageBox.information(self, '修正檢測員意見淨高', '尚未開啟掃描橋梁，無法套用到 ③ 檢測員意見。')
+            return False
+        if not getattr(self, 'opinion_items', None) and hasattr(self, 'load_opinion'):
+            self.load_opinion()
+        # 保留既有標題（梁下淨高 vs 橋下淨高）
+        old_line = str(getattr(self, 'height_line', '') or '').strip()
+        if old_line.startswith('橋下淨高') and new_line.startswith('梁下淨高'):
+            new_line = '橋下淨高' + new_line[4:]
+        elif old_line.startswith('梁下淨高') and new_line.startswith('橋下淨高'):
+            new_line = '梁下淨高' + new_line[4:]
+        self.height_line = new_line
+        if hasattr(self, 'recompose'):
+            self.recompose(panel=True)
+        if hasattr(self, 'tabs') and hasattr(self, 'opinion_tab'):
+            self.tabs.setCurrentWidget(self.opinion_tab)
+        if hasattr(self, 'opinion_status'):
+            self.opinion_status._skip_retheme = True
+            self.opinion_status.setText(f'⚠ 已依 ⑤ 欄杆至河床高度自動修正淨高為「{new_line}」，請核對下方意見無誤後按「寫入網站」！')
+            self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
+        self.refresh_height_verification()
+        self.log(f'委外淨高回推修正 ③ 意見淨高：{new_line}')
+        theme.show_toast(self, f'✓ 已自動修正 ③ 意見淨高（{new_line}），請於 ③ 核對後按「寫入網站」', kind='info', ms=5200)
+        return True
+
+    def guard_height_mismatch_before_write(self, action_label='輸出 Excel'):
+        """輸出 Excel 或寫入總表前檢核：若 ⑤ 欄杆至河床高度回推淨高與 ③ 意見不一致，彈出導引視窗。回傳 True 才繼續。"""
+        if not self.isVisible():
+            return True
+        res = self.current_height_check()
+        if res['status'] != 'mismatch':
+            return True
+        detail = '\n'.join(f'・{d}' for d in res['diffs'][:8])
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(f'{action_label}前 — 淨高回推檢核不一致')
+        box.setText(
+            f'偵測到「⑤ 欄杆至河床高度」回推之淨高與「③ 檢測員意見」不一致：\n\n'
+            f'{detail}\n\n'
+            f'建議修正為：{res["expected_opinion_line"]}\n\n'
+            '是否立即自動修正 ③ 檢測員意見並前往確認？'
+        )
+        btn_fix = box.addButton('✨ 修正 ③ 意見淨高並前往確認（推薦）', QMessageBox.ButtonRole.AcceptRole)
+        btn_skip = box.addButton(f'略過，直接{action_label}', QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_fix:
+            self.apply_backcalculated_height_to_opinion()
+            return False
+        return clicked is btn_skip
+
     def export_custom_values_map(self, for_export_bridge=False):
-        """回傳 {總表表頭: 填寫值} 供同步總表（本機 Excel／Google 試算表）使用。"""
+        """回傳 {總表表頭: 填寫值} 供同步總表（本機 Excel／Google 試算表）使用（含板厚、大梁高度、委外欄杆至河床高度）。"""
         schema = self.active_sheet_schema()
         if for_export_bridge and getattr(self, 'access_bridge', None) and self.access_bridge.get('standalone'):
             vals = load_custom_values(self.review_dir, self.review.bridge, self.review.current_date)
@@ -451,6 +718,27 @@ class CustomFieldsMixin:
             val = str(vals.get(key) or '').strip()
             if head and val:
                 out[head] = val
+        # 補填之橋面板厚、大梁高度與委外欄杆至河床高度同步寫入總表對應標準欄
+        slab = str(vals.get(HEIGHT_KEY_SLAB) or '').strip()
+        girder = str(vals.get(HEIGHT_KEY_GIRDER) or '').strip()
+        rtb_raw = str(vals.get(HEIGHT_KEY_RTB) or '').strip()
+        if slab:
+            out['橋面板厚(m)'] = slab
+        if girder:
+            out['大梁高度(m)'] = girder
+        if rtb_raw:
+            from ..core.list_fields import parse_height_map
+            parsed = parse_height_map(rtb_raw)
+            if parsed:
+                if len(parsed) == 1 and parsed[0][0] == 'H':
+                    out['欄杆至河床高度(m)'] = f'{parsed[0][1]:.2f}'
+                else:
+                    out['欄杆至河床高度(m)'] = '\n'.join(
+                        f'P{int(k[1:]):02d}={v:.2f}' if k.startswith('P') and k[1:].isdigit() else f'{k}={v:.2f}'
+                        for k, v in parsed
+                    )
+            else:
+                out['欄杆至河床高度(m)'] = rtb_raw
         return out
 
     def export_custom_sheet_rows(self):
@@ -482,6 +770,8 @@ class CustomFieldsMixin:
                 report = client.sync_photos_only(inv, name)
             except GoogleSyncError as error:
                 self.log(f'基本照片同步 Google 試算表失敗：{error}')
+                t_desc = self._current_list_target_desc() if hasattr(self, '_current_list_target_desc') else 'Google 試算表'
+                theme.show_toast(self, f'⚠ {t_desc}同步基本照片失敗（{name}）：{error}', kind='warn', ms=6000)
                 return False
             self.log('基本照片同步 Google 試算表：' + '；'.join(report))
             theme.show_toast(self, f'✓ 已同步總表「六張基本照片拍攝 → 是」（{name}）', kind='info')
@@ -493,6 +783,7 @@ class CustomFieldsMixin:
             changed, summary = bridge_list.write_photos_only(list_file, inv, '', name, backup_dir=self.review_dir.parent / 'backup')
         except bridge_list.ListError as error:
             self.log(f'基本照片同步 Excel 總表失敗：{error}')
+            theme.show_toast(self, f'⚠ 總表（{list_file.name}）同步基本照片失敗（{name}）：{error}', kind='warn', ms=6000)
             return False
         self.log(f'基本照片同步 Excel 總表：{summary}')
         if changed:

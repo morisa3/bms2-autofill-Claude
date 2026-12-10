@@ -25,7 +25,9 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from .config import COMPONENTS
 from .data import component_name, repair_components
-from .rules_v2 import V3_EXTRA_UNIT_COL, V3_UNIT_COLUMNS, parse_unit_prices, synthesize_note, words
+from .rules_v2 import (
+    V3_EXTRA_UNIT_COL, V3_UNIT_COLUMNS, normalize_rule_id, parse_unit_prices, synthesize_note, words,
+)
 
 TEMPLATE_SHEET = '新增規則清單'
 EXPAND_SHEET = '既有規則擴建'
@@ -95,7 +97,7 @@ def build_cloud_rule_row(rule_id, sheet_title, rule, source_label='自動偵測�
     row['新增日期'] = datetime.now().strftime('%Y-%m-%d %H:%M')
     row['來源'] = source_label
     row['目標工作表'] = str(sheet_title or '').strip()
-    row['劣化ID'] = str(rule_id or '').strip()
+    row['劣化ID'] = normalize_rule_id(rule_id)
     row['適用構件'] = str(rule.get('component') or rule.get('適用構件') or '').strip()
     row['劣化類型'] = str(rule.get('劣化類型') or '').strip()
     row['劣化樣態'] = str(rule.get('劣化樣態') or '').strip()
@@ -136,7 +138,7 @@ def build_cloud_expansion_row(sim, rule, origin='', existing_keywords=''):
     site_summary = f'{site_method}（{site_unit} {site_price}）'.strip() if site_method else ''
     reasons = '、'.join(sim.get('reasons') or ())
     score = sim.get('score', 0)
-    rid = str(sim.get('rule_id') or '').strip()
+    rid = normalize_rule_id(sim.get('rule_id'))
     existing_method = str(sim.get('method') or '').strip()
     units_txt = str(sim.get('units_text') or '').strip()
     existing_method_full = f'{existing_method}（{units_txt}）' if units_txt else existing_method
@@ -186,7 +188,7 @@ def cloud_rows_to_rules(rows):
 
         raw_det = str(raw.get('劣化類型') or '').strip()
         dets = [d.strip() for d in re.split(r'[|｜\n]+', raw_det) if d.strip()] or ['']
-        base_id = str(raw.get('劣化ID') or f'C-{idx:03d}').strip()
+        base_id = normalize_rule_id(raw.get('劣化ID') or f'C-{idx:03d}')
         fields = dict(raw)
         if not fields.get('任一關鍵字'):
             fields['任一關鍵字'] = pattern
@@ -534,6 +536,12 @@ def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_
             if r0_cnt == 1 and r1_cnt >= 2:
                 header_row = 2
 
+        header_vals = rows[header_row - 1] if 0 < header_row <= len(rows) and isinstance(rows[header_row - 1], (list, tuple)) else ()
+        id_col_idx = next(
+            (ci for ci, hv in enumerate(header_vals, 1) if str(hv or '').strip() in ('劣化ID', '既有劣化ID')),
+            None,
+        )
+
         max_col = 0
         col_samples = {}
         for r_idx, row_vals in enumerate(rows, 1):
@@ -543,7 +551,11 @@ def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_
             max_col = max(max_col, len(row_vals))
             for c_idx, val in enumerate(row_vals, 1):
                 clean_v = None if val in (None, '') else val
+                if id_col_idx and c_idx == id_col_idx and r_idx > header_row and clean_v is not None:
+                    clean_v = normalize_rule_id(clean_v)
                 cell = ws.cell(r_idx, c_idx, clean_v)
+                if id_col_idx and c_idx == id_col_idx:
+                    cell.number_format = '@'
                 cell.font = head_font if r_idx == header_row else data_font
                 cell.border = border
                 cell.alignment = align_center if (r_idx == header_row or isinstance(clean_v, (int, float))) else align_left

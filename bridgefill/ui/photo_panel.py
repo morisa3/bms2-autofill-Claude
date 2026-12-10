@@ -2,7 +2,7 @@
 import html as html_mod
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QDrag, QImageReader, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
@@ -13,6 +13,7 @@ from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices
 
 SLOT_MIME = 'application/x-bridgefill-slot'
 THUMB = (220, 150)
+PREVIEW_MAX = (1200, 900)
 
 
 def thumbnail(path, size=THUMB):
@@ -31,7 +32,7 @@ def dropped_paths(mime):
 
 
 class PhotoBox(QLabel):
-    """一格的照片區：接受檔案拖入；有照片時可拖到另一格交換。"""
+    """一格的照片區：接受檔案拖入；有照片時可拖到另一格交換，並隨格框大小自動等比填滿。"""
     files = Signal(list)
     swap = Signal(int)
     clicked = Signal()
@@ -42,10 +43,41 @@ class PhotoBox(QLabel):
         self.setAcceptDrops(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(110, 90)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setWordWrap(True)
         self.has_photo = False
+        self._source_pixmap = None
         self.press = None
         self.highlight(False)
+
+    def sizeHint(self):
+        return QSize(THUMB[0], THUMB[1])
+
+    def set_photo_pixmap(self, pixmap):
+        self._source_pixmap = pixmap if (pixmap is not None and not pixmap.isNull()) else None
+        self._update_scaled_pixmap()
+
+    def clear_photo(self):
+        self._source_pixmap = None
+        self.clear()
+
+    def _update_scaled_pixmap(self):
+        if self._source_pixmap is None or self._source_pixmap.isNull():
+            return
+        rect = self.contentsRect()
+        avail_w = max(rect.width() - 4, THUMB[0] if rect.width() < 40 else 40)
+        avail_h = max(rect.height() - 4, THUMB[1] if rect.height() < 40 else 40)
+        scaled = self._source_pixmap.scaled(
+            avail_w, avail_h,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        super().setPixmap(scaled)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._source_pixmap is not None:
+            self._update_scaled_pixmap()
 
     def highlight(self, on):
         t = theme.tokens()
@@ -173,9 +205,9 @@ class SlotWidget(QFrame):
             self.title.setText(slot.title)
             self.title.setToolTip('')
         self.box.has_photo = bool(slot.path)
-        picture = thumbnail(slot.path) if slot.path else None
+        picture = thumbnail(slot.path, size=PREVIEW_MAX) if slot.path else None
         if picture is not None:
-            self.box.setPixmap(picture)
+            self.box.set_photo_pixmap(picture)
             if getattr(slot, 'is_remote_preview', False):
                 self.box.setToolTip(
                     f'網站照片簿回讀預覽（暫存檔，修正標題後自動清除）\n'
@@ -185,7 +217,7 @@ class SlotWidget(QFrame):
             else:
                 self.box.setToolTip(f'{slot.path}\n拖到其他格子可交換；點一下可換照片')
         else:
-            self.box.clear()
+            self.box.clear_photo()
             self.box.setText(('讀不到照片：' + Path(slot.path).name) if slot.path else '把照片拖到這裡\n（或點一下選擇）')
             self.box.setToolTip('可從檔案總管拖入；一次拖多張會依序放進空的格子')
         self.box.highlight(False)
