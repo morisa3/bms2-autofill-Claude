@@ -15,7 +15,7 @@ from ..core.basic_info import changes as basic_changes, defaults as basic_defaul
 from ..core.fill import DONE, FillLog, fill_log_path
 from ..core.inspection import supervisors
 from ..core.opinion import (
-    OpinionItem, STYLE_DETAILED, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
+    OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
     heights, numbering_ok, unresolved, upgrade_saved,
 )
 from . import theme
@@ -234,7 +234,7 @@ class OpinionMixin:
         return saved
 
     def opinion_style(self):
-        return self.opinion_style_combo.currentData() or STYLE_DETAILED
+        return self.opinion_style_combo.currentData() or STYLE_COMPACT
 
     def opinion_style_changed(self, _index=0):
         style = self.opinion_style()
@@ -551,6 +551,8 @@ class OpinionMixin:
         self.opinion_loading = False
         self.opinion_state()
         self.save_opinion()
+        if hasattr(self, 'refresh_height_verification'):
+            self.refresh_height_verification()
 
     def opinion_state(self):
         left = unresolved(self.opinion_edit.toPlainText())
@@ -585,6 +587,8 @@ class OpinionMixin:
             QTimer.singleShot(0, self.renumber_opinion)      # 刪掉條目：取消勾選並重新編號（雙向同步）
         self.opinion_state()
         self.save_opinion()
+        if hasattr(self, 'refresh_height_verification'):
+            self.refresh_height_verification()
 
     def renumber_opinion(self):
         """意見框重新編號（保留每一條的修改），游標停在原本那一行。"""

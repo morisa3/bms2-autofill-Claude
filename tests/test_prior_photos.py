@@ -90,6 +90,46 @@ class PhotoPagesTests(unittest.TestCase):
             self.assertIn('缺失照片', alone.sections[0].header.paragraphs[0].text)
             self.assertIsNone(export_prior_photo_docx(plan, Path(td) / 'none.docx', {4}, files))   # 沒有 U=4：不產生檔
 
+    def test_v694_photos_fill_each_box_and_respect_portrait_aspect(self):
+        """v6.9.004.0：照片依各格實寬等比最大化填滿格框（不再鎖死 4.2cm），直拍照片維持比例且不撐破單頁。"""
+        from PIL import Image
+        from bridgefill.core.prior_sheet_docx import _PHOTO_MAX_H_CM, _fit_photo_size_cm
+
+        # 橫拍 4:3 照片應填滿格寬 95% 以上
+        w1, h1 = _fit_photo_size_cm(1600, 1200, 5.83)
+        w2, h2 = _fit_photo_size_cm(1600, 1200, 6.32)
+        w3, h3 = _fit_photo_size_cm(1600, 1200, 4.92)
+        self.assertGreater(w1, 5.5)
+        self.assertGreater(w2, 6.0)
+        self.assertGreater(w3, 4.6)
+        self.assertAlmostEqual(w1 / h1, 1600 / 1200, places=1)
+
+        # 直拍 9:16 照片受最大高度保護且維持原比例
+        wp, hp = _fit_photo_size_cm(900, 1600, 6.32)
+        self.assertAlmostEqual(hp, _PHOTO_MAX_H_CM, places=1)
+        self.assertLess(wp, 3.5)
+
+        # 實際產出 Word：同一筆缺失放 3 張橫拍照片，3 張實際寬度各對應 3 格實寬（皆顯著大於舊版 4.2cm）
+        with tempfile.TemporaryDirectory() as td:
+            files = {}
+            for name in ('p1.jpg', 'p2.jpg', 'p3.jpg'):
+                p = Path(td) / name
+                Image.new('RGB', (1600, 1200), (100, 120, 140)).save(p)
+                files[name] = p
+            keys = {'inspect_id': '9', 'component_form': 'x', 'component_id': '1'}
+            scan = {'header': {'橋梁名稱': '填滿測試橋', '檢測日期': '2025-05-01', '總橋孔數': '1'}, 'rows': [
+                _row('主梁', {'位置': 'S001', '編號': '1G1'}, '2 1 2 2', keys,
+                     [_defect('2 1 2 2', '剝落', 'S1 剝落', '10', ['p1.jpg', 'p2.jpg', 'p3.jpg'])]),
+            ]}
+            plan = build_prior_plan(scan, mode='flat')
+            out = export_prior_photo_docx(plan, Path(td) / 'fill.docx', {2}, files)
+            doc = Document(str(out))
+            self.assertEqual(len(doc.inline_shapes), 3)
+            widths_cm = [round(s.width.cm, 2) for s in doc.inline_shapes]
+            self.assertGreater(widths_cm[0], 5.5)
+            self.assertGreater(widths_cm[1], 6.0)
+            self.assertGreater(widths_cm[2], 4.6)
+
 
 if __name__ == '__main__':
     unittest.main()

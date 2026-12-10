@@ -578,14 +578,14 @@ class BridgeListMixin:
                 s_prog = int(s.get('done_program') if s.get('done_program') is not None else max(s_done - s_man, 0))
                 s_path = int(s.get('with_path', 0))
                 if s_man > 0 or s_ex > 0:
-                    extra = f'程式 {s_prog}＋同事 {s_man}' + (f'，免檢 {s_ex}' if s_ex else '') + f'，下橋路徑 {s_path}'
+                    extra = f'程式 {s_prog}＋手動填寫 {s_man}' + (f'，免檢 {s_ex}' if s_ex else '') + f'，下橋路徑 {s_path}'
                     tip_lines.append(f"{s['sheet']}：已完成 {s_done}／{s_act} 座（{extra}）")
                 else:
                     tip_lines.append(f"{s['sheet']}：已完成 {s_done}／{s_tot} 座（已填下橋路徑 {s_path} 座）")
             tip = '\n'.join(tip_lines)
             if tip and hasattr(self, 'list_status'):
                 self.list_status.setToolTip(tip)
-            detail = f'；程式 {done_program}＋同事手填 {done_manual}' if done_manual > 0 else ''
+            detail = f'；程式 {done_program}＋手動填寫 {done_manual}' if done_manual > 0 else ''
             ex_part = f'｜免檢／異動 {exempt} 座' if exempt > 0 else ''
             return (f'☁ 檢測進度：已完成 {done}／{denom} 座（{pct:.1f}%{detail}）{ex_part}｜已填下橋路徑 {wpath} 座'
                     + (f'（更新於 {ts}）' if ts else ''))
@@ -674,7 +674,7 @@ class BridgeListMixin:
             done_manual = int(saved.get('done_manual', 0))
             pct = (done / denom * 100.0) if denom else 0.0
             insp_pct = (insp / denom * 100.0) if denom else 0.0
-            manual_note = f'（含同事手填 {done_manual} 座）' if done_manual > 0 else ''
+            manual_note = f'（含手動填寫 {done_manual} 座）' if done_manual > 0 else ''
             theme.show_toast(
                 self,
                 f'☁ 外業檢測 {insp}/{denom}（{insp_pct:.1f}%）｜系統填寫 {done}/{denom}（{pct:.1f}%）{manual_note}',
@@ -1608,14 +1608,42 @@ class BridgeListMixin:
             self.log(f'⚠ {warn}')
         return [f'⚠ {warn}'] if warn else []
 
-    def sync_bridge_list(self, ask=True):
+    def _current_list_target_desc(self):
+        """目前選定的總表目標說明（用於錯誤警告明確指出現在指向哪張試算表／Excel）。"""
+        if self.list_is_google():
+            active = (self.google_active() if hasattr(self, 'google_active') else '') or 'Google 試算表'
+            return f'Google 試算表「{active}」'
+        path = self.list_path()
+        return f'本機 Excel 總表「{path.name}」' if path is not None else '本機 Excel 總表'
+
+    def _format_list_sync_error(self, error, bridge_name='', inv_id=''):
+        """組裝總表寫入失敗的明確提醒：指出目前指向的目標總表；若找不到該橋，醒目提示是否忘了切換試算表。"""
+        err_text = str(error or '').strip()
+        target_desc = self._current_list_target_desc()
+        bridge_desc = f'{bridge_name or "—"}（二代系統ID：{inv_id or "—"}）'
+        lines = [
+            f'目前寫入目標：{target_desc}',
+            f'目前作業橋梁：{bridge_desc}',
+            f'失敗原因：{err_text}',
+        ]
+        if '找不到這座橋' in err_text or '找不到' in err_text:
+            lines.append('')
+            lines.append('⚠ 可能是目前還停留在其他案子的試算表／總表而忘了切換！')
+            lines.append('請先至「工作進度溫度計」切換回正確的 Google 試算表或本機總表後，再重新按「輸出 Excel」或「輸出到總表」。')
+        return '\n'.join(lines)
+
+    def sync_bridge_list(self, ask=True, warn_on_error=None):
         """把目前開啟的橋同步到清單（本期已建立；支援本機 Excel 與 Google 試算表）。"""
+        if warn_on_error is None:
+            warn_on_error = ask
+        self._last_list_sync_error = ''
         is_cloud = self.list_is_google()
         client = self.google_client() if is_cloud else None
         path = None if is_cloud else self.list_ready(ask)
         if is_cloud and client is None:
-            if ask:
-                QMessageBox.information(self, 'Google 試算表', '尚未設定 Google Apps Script 網址與金鑰，請先按「設定雲端連線…」。')
+            self._last_list_sync_error = '尚未設定 Google 試算表連線'
+            if ask or warn_on_error:
+                QMessageBox.information(self, 'Google 試算表', '尚未設定 Google Apps Script 網址與金鑰，請先按「同步設定」。')
             return False
         if (not is_cloud and path is None) or not self.pairs:
             return False
@@ -1680,17 +1708,17 @@ class BridgeListMixin:
             if changed:                                  # 基本資料有變動（例：護欄重建、橋長修正）：提醒人工確認
                 report.insert(1, f'⚠ 基本資料有 {len(changed)} 欄與網站不同（已標橘底、加附註，未覆寫）：請確認後手動修改總表')
             pending = self.session_pending()
-            if is_cloud:
-                report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名顯示為黃色' if not pending else
-                              '橋名尚未標記系統填寫完成（①②③ 都完成才會填入完成日期）：' + '；'.join(pending))
-            else:
-                report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名改為綠色' if not pending else
-                              '橋名尚未改綠色（①②③ 都完成才會）：' + '；'.join(pending))
+            report.insert(1, '①②③ 都已完成：填入「系統填寫完成」日期，橋名改為綠色' if not pending else
+                          '橋名尚未改綠色（①②③ 都完成才會）：' + '；'.join(pending))
         except (FetchError, PermissionError, ValueError, bridge_list.ListError, Stopped) as error:
             prog.finish()
-            self.log(f'橋梁總表同步失敗：{error}')
-            if ask:
-                QMessageBox.warning(self, '橋梁總表', str(error))
+            self._last_list_sync_error = str(error)
+            self.log(f'橋梁總表同步失敗（{self._current_list_target_desc()}）：{error}')
+            if warn_on_error and not isinstance(error, Stopped):
+                QMessageBox.warning(
+                    self, '橋梁總表寫入失敗（請檢查目標總表）',
+                    self._format_list_sync_error(error, name, self.inventory),
+                )
             return False
         finally:
             prog.finish()

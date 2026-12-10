@@ -543,8 +543,8 @@ class WindowLayoutMixin:
         row_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         row = theme.FlowLayout(row_host, hspacing=6, vspacing=4)   # 自動換行：窄螢幕不撐寬工作區（並排網站時網站區才夠寬）
         self.opinion_style_combo = QComboBox()
-        self.opinion_style_combo.addItem('詳細版（含位置）', STYLE_DETAILED)
         self.opinion_style_combo.addItem('精簡版（跨構件合併、E≧3獨立判斷）', STYLE_COMPACT)
+        self.opinion_style_combo.addItem('詳細版（含位置）', STYLE_DETAILED)
         self.opinion_style_combo.setToolTip('詳細版：列出各構件位置（S1、S3主梁…）；\n'
                                             '精簡版：U=2 且 E<3 不列位置、跨構件合併同樣態；E≧3 獨立出來人工判斷是否維修（伸縮縫漏水不計入）')
         self.opinion_style_combo.activated.connect(self.opinion_style_changed)

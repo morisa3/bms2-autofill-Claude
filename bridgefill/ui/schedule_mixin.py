@@ -275,7 +275,7 @@ class ScheduleMixin:
         search.setClearButtonEnabled(True)
         only_undone = QCheckBox('只顯示尚未完成')
         only_undone.setChecked(not single)  # 排程預設只看未完成；單選照片／下橋路徑預設看全部橋梁
-        only_undone.setToolTip('自動隱藏程式已完成、同事已手動填寫（橋名綠底／本期淨高／新增劣化）與已拆除／已改建／重複建檔／移交／已損毀或刪除線等免檢橋梁')
+        only_undone.setToolTip('自動隱藏程式已完成、手動填寫完成（橋名綠底／本期淨高／新增劣化）與已拆除／已改建／重複建檔／移交／已損毀或刪除線等免檢橋梁')
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
         filter_row.addWidget(QLabel('鄉鎮工作表'))
@@ -423,10 +423,10 @@ class ScheduleMixin:
                     status_it.setForeground(QColor('#9ca3af'))
                     status_it.setToolTip(f'免檢／異動橋梁（{ex_label}）')
                 elif fill_status(entry) == FILL_MANUAL:
-                    status_it = QTableWidgetItem('✓ 同事已填')
+                    status_it = QTableWidgetItem('✓ 手動填寫')
                     status_it.setForeground(QColor('#0f766e'))
                     reason = entry.get('done_reason') or '已有本期資料'
-                    status_it.setToolTip(f'同事手動填寫完成（判定依據：{reason}）')
+                    status_it.setToolTip(f'手動填寫完成（系統填寫完成未填日期；判定依據：{reason}）')
                 elif fill_status(entry) == FILL_DONE:
                     status_it = QTableWidgetItem('✓ 已完成')
                     status_it.setForeground(QColor('#1b5e20'))

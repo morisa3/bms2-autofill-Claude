@@ -268,7 +268,7 @@ def saved_sessions(scan_dir, review_dir):
         township_folder = path.parent.parent.name if path.parent.name == NOW_DATA_FOLDER else header.get('總表鄉鎮', '')
         found.append({
             'bridge': bridge, 'date': date, 'path': path, 'pending': pending, 'edits': edits,
-            'county': meta.get('county') or '', 'township': township_folder, 'book': session_book(path, temp_root, header),
+            'county': meta.get('county', ''), 'township': township_folder, 'book': session_book(path, temp_root, header),
             'completed': completed, 'output_path': sib_out if completed else None,
             'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
         })
@@ -276,10 +276,12 @@ def saved_sessions(scan_dir, review_dir):
 
 
 def session_files(item, scan_dir, review_dir, sessions=()):
-    """一筆歷史紀錄的檔案：本期掃描、核對／審查、填寫進度、核對完成檔；前期掃描只在同橋沒有其他紀錄時刪除 temp 內暫存。"""
+    """一筆歷史紀錄的檔案：本期掃描、核對／審查、填寫進度、自訂項目、核對完成檔；前期掃描與無日期自訂項目只在同橋沒有其他紀錄時刪除。"""
+    from .custom_schema import custom_values_path
     bridge, date = item['bridge'], item['date']
     safe = lambda text: ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in text)  # noqa: E731
     scan_dir = Path(scan_dir)
+    review_dir = Path(review_dir)
     cur_path = Path(item['path'])
     legacy_review = review_path(review_dir, bridge, date)
     sib_check = sibling_check_for_current(cur_path, bridge, date)
@@ -290,16 +292,18 @@ def session_files(item, scan_dir, review_dir, sessions=()):
         scan_dir / safe(f'{date}-{bridge}-基本資料.json'),
         legacy_review,
         legacy_review.with_name(legacy_review.name.replace('-審查.json', '-填寫.json')),
-        legacy_review.with_name(safe(f'{date}-{bridge}-自訂項目.json')),     # ⑤ 其他自訂項目（6.6 起自動帶入 U≧3）
+        custom_values_path(review_dir, bridge, date),
     ]
     if sib_check is not None:
         files.append(sib_check)
         files.append(sib_check.with_name(sib_check.name.replace('-核對.json', '-填寫.json')))
+        files.append(sib_check.with_name(sib_check.name.replace('-核對.json', '-自訂項目.json')))
     if sib_out is not None:
         files.append(sib_out)
 
     others = [s for s in sessions if s['bridge'] == bridge and Path(s['path']) != cur_path]
     if not others:
+        files.append(custom_values_path(review_dir, bridge, ''))
         files += sorted(scan_dir.glob(f'*-{safe(bridge)}-前期.json'))
     return [f for f in dict.fromkeys(files) if f.exists()]
 
@@ -354,12 +358,15 @@ def sessions_before_date(sessions, cutoff_date):
 
 def clear_sessions(items, scan_dir, review_dir):
     """刪除選取的歷史紀錄；回傳刪除的檔案。"""
+    from .scan_index import get_scan_index
     sessions = saved_sessions(scan_dir, review_dir)
     chosen = {Path(i['path']) for i in items}
     remaining = [s for s in sessions if Path(s['path']) not in chosen]
+    idx = get_scan_index((temp_root_of(scan_dir), scan_dir, review_dir))
     removed = []
     for item in items:
         for path in session_files(item, scan_dir, review_dir, remaining):
             path.unlink(missing_ok=True)
+            idx.drop_file(path)
             removed.append(path)
     return removed

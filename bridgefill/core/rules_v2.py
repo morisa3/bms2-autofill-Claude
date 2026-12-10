@@ -32,13 +32,6 @@ COMMON_SHEET = '通用規則'
 DET_MAP_SHEET = '構件劣化類型對照'
 
 
-
-def canonical_rule_id(value) -> str:
-    """劣化ID 標準寫法：去掉第一段的前導零（01-01、05-01/平方公尺 → 1-01、5-01/平方公尺；G-01、14-36 不變）。
-    雲端規則表同步後 ID 可能混用 01-01 與 1-01，統一後同一條規則不會被當成兩條。"""
-    return re.sub(r'^0+(\d)', r'\1', str(value or '').strip())
-
-
 def words(value):
     return [w.strip() for w in str(value or '').split('、') if w.strip()]
 
@@ -213,6 +206,16 @@ def _expand_deteriorations(raw_det, targets, det_map):
     return [(d, list(targets)) for d in dets]
 
 
+def normalize_rule_id(value):
+    """統一劣化ID格式：去掉第一段純數字的前導零（例：'01-01' → '1-01'、'04-06/處' → '4-06/處'）；
+    非純數字開頭（G-01、C-001）與兩位數以上（14-36）維持不變。"""
+    text = str(value or '').strip()
+    return re.sub(r'^0+(\d+-)', r'\1', text)
+
+
+canonical_rule_id = normalize_rule_id
+
+
 def _rule_override_key(rule, component):
     return (component, rule['pattern'], rule['unit'], rule['deterioration'], rule['note'])
 
@@ -248,9 +251,11 @@ def read_rules(path):
                 targets = _resolve_targets(fields.get('適用構件'), sheet_targets, is_common)
                 if not targets:
                     continue
-                base_id = canonical_rule_id(fields['劣化ID'])     # 01-01 與 1-01 視為同一條（雲端同步後格式可能混用）
+                base_id = normalize_rule_id(fields['劣化ID'])
                 det_groups = _expand_deteriorations(fields.get('劣化類型'), targets, det_map)
                 structured = {k: v for k, v in fields.items() if v not in (None, '')}
+                if base_id:
+                    structured['劣化ID'] = base_id
 
                 for deterioration, comps in det_groups:
                     note = synthesize_note(fields, deterioration)

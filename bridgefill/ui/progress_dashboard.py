@@ -940,14 +940,20 @@ class ProgressDashboardWidget(QWidget):
         color_grid.setHorizontalSpacing(10)
         color_grid.setVerticalSpacing(7)
         for r_i, (badge_txt, bg_c, fg_c, bd_c, extra_css, desc_txt) in enumerate((
-            ('橋名 黃底', '#fff2cc', '#8a5a00', '#e6c25a', '',
-             'Google 試算表：已完成或已填下橋路徑（條件式格式）；本機 Excel：已填寫下橋路徑'),
-            ('橋名 綠底', '#d4edda', '#1b5e20', '#81c784', '',
-             '本機 Excel：① 核對、② 回填、③ 填寫意見皆已完成並填入「系統填寫完成」日期（優先於黃底）'),
+            ('橋名 飽滿綠', '#93c47d', '#14532d', '#6aa84f', '',
+             '三大類全數完整：① 下橋路徑 ＋ ② 新增劣化（無新增寫「本期無新增劣化」，U=1/2/≧3 皆同）與本期淨高（陸橋免填） ＋ ③ 自訂項目（橋名牌＋限重牌）'),
+            ('橋名 淺薄荷綠', '#d9ead3', '#1b5e20', '#93c47d', '',
+             '主體已完成：① 下橋路徑 ＋ ② 新增劣化與本期淨高皆已填齊，僅缺次要自訂項目（橋名牌或限重牌）'),
+            ('橋名 淺藍', '#cfe2f3', '#0b5394', '#6fa8dc', '',
+             '內業已完成：② 新增劣化與本期淨高皆已填齊，僅缺 ① 下橋路徑'),
+            ('橋名 亮黃', '#ffff00', '#7f6000', '#d6b656', '',
+             '外業已完成：① 下橋路徑已填寫，尚缺 ② 新增劣化或跨水橋本期淨高'),
+            ('橋名 淺灰', '#efefef', '#475569', '#cbd5e1', '',
+             '僅填次要自訂項目（橋名牌／限重牌），① 下橋路徑與 ② 劣化／淨高均未開始'),
             ('儲存格 橘底', '#f8cbad', '#9a3412', '#f4a261', '',
              '總表原值與網站基本資料不同（系統保留原值並加上附註提醒，不直接覆寫，請人工核對）'),
             ('異動／免檢列', '#f4cccc', '#7f1d1d', '#e5989b', 'text-decoration:line-through;',
-             '「其他檢測特殊情形／橋名／序號」含已拆除、已改建／原橋改建、重複建檔、已移交／待移交／移交、已損毀、解除管養、免檢，或橋梁名稱套用刪除線 → 自動計入免檢／異動並自應檢分母扣除（輸出 Excel 檔同步保留刪除線與底色）'),
+             '「其他檢測特殊情形／橋名／序號」含已拆除、已改建／原橋改建、重複建檔、已移交／待移交／移交、已損毀、解除管養、免檢，或橋梁名稱套用刪除線 → 保留原底色且自動自應檢分母扣除（輸出 Excel 檔同步保留刪除線與底色）'),
         )):
             badge = QLabel(badge_txt)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1802,7 +1808,7 @@ class ProgressDashboardWidget(QWidget):
 
             for r_i, item in enumerate(filtered):
                 serial_txt = str(item.get('serial') or (r_i + 1))
-                src_txt = '程式' if item.get('done_kind') == 'program' else '同事'
+                src_txt = '程式' if item.get('done_kind') == 'program' else '手動填寫'
                 tip = str(item.get('tooltip') or '')
                 if item.get('non_water'):
                     h_note = '非跨水免檢'
@@ -1950,7 +1956,7 @@ class ProgressDashboardWidget(QWidget):
         self.kpi_fill_title.setText('系統填寫完成（總表登錄）')
         self.kpi_fill_big.setText(f'{fill_pct:.1f}%')
         self.kpi_fill_thermo.set_pct(fill_pct, f'系統填寫：{metrics.filled_bridges} / {denom} 座（{fill_pct:.1f}%）')
-        sub_split = f'程式 {metrics.filled_program}＋同事 {metrics.filled_manual}' if metrics.filled_manual else f'程式 {metrics.filled_program}'
+        sub_split = f'程式 {metrics.filled_program}＋手動填寫 {metrics.filled_manual}' if metrics.filled_manual else f'程式 {metrics.filled_program}'
         self.kpi_fill_sub.setText(f'已完成 {metrics.filled_bridges} / {denom} 座（{sub_split}）')
         self.kpi_fill_foot.setText(f'下橋路徑 {metrics.with_path} 座｜免檢／異動 {metrics.exempt} 座')
 
@@ -2060,7 +2066,7 @@ class ProgressDashboardWidget(QWidget):
                 l_fill = QHBoxLayout(w_fill)
                 l_fill.setContentsMargins(6, 2, 4, 2)
                 bar_fill = ThermometerBarWidget(sp_fill, hero=False, show_pct=True, parent=w_fill)
-                bar_fill.setToolTip(f'{s.get("sheet")} 系統填寫：{s_fill}/{s_denom} 座（程式 {s_prog}＋同事 {s_man}，{sp_fill:.1f}%）')
+                bar_fill.setToolTip(f'{s.get("sheet")} 系統填寫：{s_fill}/{s_denom} 座（程式 {s_prog}＋手動填寫 {s_man}，{sp_fill:.1f}%）')
                 l_fill.addWidget(bar_fill)
                 l_fill.addStretch()
                 self.town_table.setCellWidget(r_i, 3, w_fill)
@@ -2149,7 +2155,7 @@ class ProgressDashboardWidget(QWidget):
             cum_fill_pct,
             f'截至 {mlabel} 底累計填寫：{cum_fill_total}/{denom} 座（{cum_fill_pct:.1f}%）',
         )
-        split_txt = f'程式 {m_prog}＋同事 {m_man}' if m_man else f'程式 {m_prog}'
+        split_txt = f'程式 {m_prog}＋手動填寫 {m_man}' if m_man else f'程式 {m_prog}'
         self.kpi_fill_sub.setText(f'單月 {m_fill} 座（{split_txt}｜{m_fsp} 孔）')
         self.kpi_fill_foot.setText(f'截至 {mlabel} 底累計填寫 {cum_fill_total}/{denom} 座（{cum_fill_pct:.1f}%）')
 

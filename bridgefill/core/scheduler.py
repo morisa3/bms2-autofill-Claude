@@ -190,7 +190,7 @@ def _clean_date_val(value):
     return ''
 
 
-FILL_DONE, FILL_MANUAL, FILL_FIELD_PENDING, FILL_NOT_INSPECTED = '已完成', '同事已填', '已外業待填', '未完成檢測'
+FILL_DONE, FILL_MANUAL, FILL_FIELD_PENDING, FILL_NOT_INSPECTED = '已完成', '手動填寫', '已外業待填', '未完成檢測'
 
 
 def fill_status(entry):

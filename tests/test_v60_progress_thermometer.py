@@ -681,7 +681,7 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         from bridgefill.ui.progress_dashboard import ProgressDashboardWidget
         from PySide6.QtWidgets import QWidget
 
-        # 1) 本期無新增 U=2 劣化時寫入「本期無新增劣化」，U≧3 維持原樣不鎖定
+        # 1) 本期無新增劣化時，U=1、U=2、U≧3 皆寫入「本期無新增劣化」
         src = list_fields.Sources(
             inventory_id='27101',
             header={'橋梁名稱': '莿桐一號橋', '檢測日期': '2026-12-07'},
@@ -690,8 +690,9 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
             current_entries=[],
         )
         _, vals, _ = list_fields.build(src)
+        self.assertEqual(vals['new1'], list_fields.NO_NEW_DEFECT_TEXT)
         self.assertEqual(vals['new2'], list_fields.NO_NEW_DEFECT_TEXT)
-        self.assertEqual(vals['new3'], '無')
+        self.assertEqual(vals['new3'], list_fields.NO_NEW_DEFECT_TEXT)
 
         # 2) 非跨水橋判讀（陸橋橋名／道路跨越物體免檢淨高，水系橋需檢淨高）
         self.assertTrue(progress_tracker.is_non_water_bridge('莿桐陸橋', ''))

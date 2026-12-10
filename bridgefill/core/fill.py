@@ -283,12 +283,25 @@ def build_plan(pairs, review, rules, log=None):
     if log is not None:
         for item in items:
             entry = log.get(item.key)
-            if entry.get('status') == DONE and entry.get('target') == item.target:
+            written = entry.get('written') or (entry.get('target') if entry.get('status') == DONE else None)
+            if entry.get('status') == DONE and written and not compare(written, item.target):
                 item.status, item.message = DONE, f"已於 {entry.get('at', '')} 填寫並核對"
             elif entry.get('status') == PENDING:
                 item.status, item.message = PENDING, '上次送出結果不明，填寫時會先重新開啟核對，不會重送'
-            elif entry.get('status') == FAILED and item.status == READY:
-                item.message = f"上次失敗：{entry.get('message', '')}"
+            else:
+                # 已曾成功寫入過網站、事後使用者再次修改目標值（包含改回掃描原值）：
+                # 以「上次實際寫入網站的值」作為比較基準，確保重送時不會被誤判為他人異動，且變更欄位完整寫回。
+                if written and item.status in (READY, SAME, KEPT):
+                    item.site = dict(written)
+                    if compare(written, item.target):
+                        if item.status in (SAME, KEPT):
+                            item.status = READY
+                            item.reason = '修改已送出項目（與上次寫入網站的值不同）'
+                    else:
+                        item.status = DONE
+                        item.message = f"已於 {entry.get('at', '')} 填寫並核對"
+                if entry.get('status') == FAILED and item.status == READY:
+                    item.message = f"上次失敗：{entry.get('message', '')}"
     return items
 
 
@@ -309,6 +322,8 @@ class FillLog:
         entry.update(status=status, message=message, at=datetime.now().isoformat(timespec='seconds'))
         if target is not None:
             entry['target'] = dict(target)
+            if status == DONE:
+                entry['written'] = dict(target)
         self.entries[key] = entry
         self.save()
         return entry

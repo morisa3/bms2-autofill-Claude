@@ -238,11 +238,6 @@ function handleImportFullRules(req) {
           while (arr.length < colCount) arr.push('');
           return arr.map(v => (v == null ? '' : v));
         });
-        const range = sheet.getRange(1, 1, rowCount, colCount);
-        range.setValues(normRows);
-        range.setFontFamily('Microsoft JhengHei').setFontSize(10).setVerticalAlignment('middle').setWrap(true);
-        range.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
-
         // 判斷標題列（第 1 列僅單格說明、第 2 列多格表頭 → 標題列為第 2 列）
         let headerRow = 1;
         if (rowCount >= 2) {
@@ -250,6 +245,18 @@ function handleImportFullRules(req) {
           const r1 = normRows[1].filter(v => v !== '' && v != null).length;
           if (r0 === 1 && r1 >= 2) headerRow = 2;
         }
+        // 將「劣化ID」欄鎖定為純文字格式（@），避免 Google 試算表把 1-01 / 4-10 誤轉成日期
+        const hdrCells = normRows[headerRow - 1] || [];
+        for (let ci = 0; ci < colCount; ci++) {
+          const hTxt = String(hdrCells[ci] || '').trim();
+          if (hTxt === '劣化ID' || hTxt === '既有劣化ID') {
+            sheet.getRange(1, ci + 1, rowCount, 1).setNumberFormat('@');
+          }
+        }
+        const range = sheet.getRange(1, 1, rowCount, colCount);
+        range.setValues(normRows);
+        range.setFontFamily('Microsoft JhengHei').setFontSize(10).setVerticalAlignment('middle').setWrap(true);
+        range.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
         sheet.getRange(headerRow, 1, 1, colCount).setFontWeight('bold').setHorizontalAlignment('center');
 
         // 還原儲存格底色（深色底自動搭配白字確保可讀）

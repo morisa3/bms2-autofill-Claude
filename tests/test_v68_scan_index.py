@@ -209,6 +209,127 @@ class V68ScanIndexTest(unittest.TestCase):
 
             self.assertFalse(_DummyBatch().prompt_unorganized_store(force=True))
 
+    def test_v682_clear_sessions_deletes_custom_values_files(self):
+        """v6.8.002.0 修正 1：清除歷史紀錄一併刪除該期（及最後一期時的無日期）自訂項目存檔。"""
+        from bridgefill.core.custom_schema import custom_values_path, save_custom_values
+        from bridgefill.core.review import clear_sessions
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            temp_root = root / 'temp'
+            scan_dir = temp_root / 'scan'
+            review_dir = root / 'review'
+            now_dir = temp_root / '雲林縣政府' / '115年總表' / '13.莿桐' / 'now-brigdedata'
+            now_dir.mkdir(parents=True)
+
+            for dt in ('2026-11-01', '2026-12-01'):
+                (now_dir / f'{dt}-仁愛橋-本期.json').write_text(json.dumps({
+                    'header': {'橋梁名稱': '仁愛橋', '檢測日期': dt, '管理機關': '雲林縣政府'},
+                    'rows': [],
+                }, ensure_ascii=False), encoding='utf-8')
+                save_custom_values(review_dir, '仁愛橋', dt, {'備註': dt})
+            save_custom_values(review_dir, '仁愛橋', '', {'備註': '無日期'})
+
+            c_old = custom_values_path(review_dir, '仁愛橋', '2026-11-01')
+            c_new = custom_values_path(review_dir, '仁愛橋', '2026-12-01')
+            c_nodate = custom_values_path(review_dir, '仁愛橋', '')
+            self.assertTrue(c_old.is_file() and c_new.is_file() and c_nodate.is_file())
+
+            # 僅刪舊期：刪除舊期自訂項目，保留新期與無日期自訂項目
+            sessions = saved_sessions(scan_dir, review_dir)
+            old_item = [s for s in sessions if s['date'] == '2026-11-01']
+            clear_sessions(old_item, scan_dir, review_dir)
+            self.assertFalse(c_old.exists())
+            self.assertTrue(c_new.is_file())
+            self.assertTrue(c_nodate.is_file())
+
+            # 刪除最後一期：連同無日期自訂項目一併清除
+            rest = saved_sessions(scan_dir, review_dir)
+            clear_sessions(rest, scan_dir, review_dir)
+            self.assertFalse(c_new.exists())
+            self.assertFalse(c_nodate.exists())
+
+    def test_v682_rule_id_normalizes_leading_zero_across_read_add_and_append(self):
+        """v6.8.002.0 修正 2：劣化ID 讀取／新增／補關鍵字統一去掉第一段前導零，不影響 G-01 與 14-36。"""
+        import re
+        from openpyxl import Workbook
+        from bridgefill.core.editing import rules_file
+        from bridgefill.core.rule_add import append_rule_keyword, next_id
+        from bridgefill.core.rules_v2 import normalize_rule_id, read_rules
+
+        self.assertEqual(normalize_rule_id('01-01'), '1-01')
+        self.assertEqual(normalize_rule_id('04-06/處'), '4-06/處')
+        self.assertEqual(normalize_rule_id('1-01'), '1-01')
+        self.assertEqual(normalize_rule_id('14-36'), '14-36')
+        self.assertEqual(normalize_rule_id('G-01'), 'G-01')
+        self.assertEqual(normalize_rule_id('C-001'), 'C-001')
+
+        # 讀取現行正式 v3 規則表，不應再殘留 04-01 等第一段補零寫法
+        real_rules = read_rules(rules_file())
+        self.assertTrue(real_rules)
+        self.assertFalse(any(re.match(r'^0\d+-', str(r.get('rule_id') or '')) for r in real_rules))
+
+        # next_id 與 append_rule_keyword 皆統一不補零且可跨 04-01 / 4-01 定位
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'rules.xlsx'
+            wb = Workbook()
+            ws = wb.active
+            ws.title = '河道'
+            ws.append(['劣化類型', '劣化樣態', '維修工法', '處單價', '處理方式', '任一關鍵字', '說明', '劣化ID'])
+            ws.append(['河道淤積', '河道植生', '清除植生', 500, '自動', '植生', '', '04-01'])
+            ws.append(['河道淤積', '河道垃圾', '清除雜物', 800, '自動', '垃圾', '', '04-02'])
+            self.assertEqual(next_id(ws, 8), '4-03')
+            wb.save(p)
+
+            rid, ws_name, updated_kw, changed, _ = append_rule_keyword(p, '4-01', '草本植生', backup_dir=Path(td) / 'bk')
+            self.assertTrue(changed)
+            self.assertEqual(rid, '4-01')
+            self.assertEqual(ws_name, '河道')
+            self.assertIn('草本植生', updated_kw)
+
+    def test_v682_history_county_display_and_index_v2_auto_rebuild(self):
+        """v6.8.002.0 修正 3：歷史紀錄縣市顯示為「雲林縣」／空白（非雲林縣政府／未分縣市），舊版 v1 索引自動重建。"""
+        from bridgefill.core.scan_index import INDEX_VERSION
+
+        self.assertGreaterEqual(INDEX_VERSION, 2)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            temp_root = root / 'temp'
+            scan_dir = temp_root / 'scan'
+            review_dir = root / 'review'
+            now_dir = temp_root / '雲林縣政府' / '115年總表' / '13.莿桐' / 'now-brigdedata'
+            now_dir.mkdir(parents=True)
+
+            (now_dir / '2026-12-01-雲林橋-本期.json').write_text(json.dumps({
+                'header': {'橋梁名稱': '雲林橋', '檢測日期': '2026-12-01', '管理機關': '雲林縣政府'},
+                'rows': [],
+            }, ensure_ascii=False), encoding='utf-8')
+            (now_dir / '2026-12-02-台北橋-本期.json').write_text(json.dumps({
+                'header': {'橋梁名稱': '台北橋', '檢測日期': '2026-12-02', '所在地': '台北市大安區'},
+                'rows': [],
+            }, ensure_ascii=False), encoding='utf-8')
+            (now_dir / '2026-12-03-無縣市橋-本期.json').write_text(json.dumps({
+                'header': {'橋梁名稱': '無縣市橋', '檢測日期': '2026-12-03'},
+                'rows': [],
+            }, ensure_ascii=False), encoding='utf-8')
+
+            sessions = {s['bridge']: s for s in saved_sessions(scan_dir, review_dir)}
+            self.assertEqual(sessions['雲林橋']['county'], '雲林縣')
+            self.assertEqual(sessions['台北橋']['county'], '臺北市')
+            self.assertEqual(sessions['無縣市橋']['county'], '')
+
+            # 舊版 v1 索引檔應自動被忽略並重建為新版
+            cache_file = root / 'old_index.json'
+            f_path = now_dir / '2026-12-01-雲林橋-本期.json'
+            st = f_path.stat()
+            cache_file.write_text(json.dumps({
+                'version': 1,
+                'files': {'stale': {'kind': 'current', 'county': '雲林縣政府', 'mtime_ns': st.st_mtime_ns, 'size': st.st_size}},
+            }, ensure_ascii=False), encoding='utf-8')
+            idx = ScanIndex(cache_path=cache_file)
+            meta = idx.get_file_meta(f_path)
+            self.assertEqual(meta['county'], '雲林縣')
+
 
 if __name__ == '__main__':
     unittest.main()

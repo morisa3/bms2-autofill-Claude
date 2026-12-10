@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.6.1 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.10.0 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
@@ -11,15 +11,19 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.6.1';
+const SCRIPT_VERSION = '6.10.0';
 
 
 const SECRET_TOKEN = 'yunlin-bridge-115';
 const GUIDE_SHEET = '說明';
 const GENERATED_TAG = '填報助手產生';
-const COLOR_CHECK = '#f8cbad';    // 與系統資料不同：橘底
-const COLOR_PATH = '#ffff00';     // 已填下橋路徑（尚未完成系統填寫）：橋名黃底
-const COLOR_DONE = '#b7e1cd';     // 系統填寫完成：橋名綠底（優先於黃底）
+const NO_NEW_DEFECT_TEXT = '本期無新增劣化';
+const COLOR_CHECK = '#f8cbad';        // 與系統資料不同：橘底
+const COLOR_DONE = '#93c47d';         // 三大類皆完整（下橋路徑＋劣化＆淨高＋橋名牌＆限重牌）：飽滿綠
+const COLOR_MAIN_DONE = '#d9ead3';    // 主體完成（下橋路徑＋劣化＆淨高），僅缺橋名牌／限重牌：淺薄荷綠
+const COLOR_CORE_ONLY = '#cfe2f3';    // 內業完成（劣化＆淨高），僅缺下橋路徑：淺藍
+const COLOR_PATH = '#ffff00';         // 僅填下橋路徑（缺劣化或跨水橋淨高）：亮黃
+const COLOR_CUSTOM_ONLY = '#efefef';  // 僅填橋名牌／限重牌（主體未開始）：淺灰
 
 function doPost(e) {
   try {
@@ -131,23 +135,41 @@ function findExemptReason(specialNote, name, serial, nameStrike) {
   return '';
 }
 
-function findSpecialCol(heads) {
-  const exact = heads[normKey('其他檢測特殊情形\nex:水深無法檢測..')];
+function findColByKeyword(heads, exactLabel, keyword) {
+  const exact = heads[normKey(exactLabel)];
   if (exact) return exact;
   for (const k in heads) {
-    if (k.indexOf('特殊情形') >= 0) return heads[k];
+    if (k.indexOf(keyword) >= 0) return heads[k];
   }
   return 0;
+}
+
+function findSpecialCol(heads) {
+  return findColByKeyword(heads, '其他檢測特殊情形\nex:水深無法檢測..', '特殊情形');
+}
+
+function isNonWaterBridge(name, crossover) {
+  const bname = String(name || '');
+  if (/陸橋|高架橋|立交橋|人行天橋|車行地下道/.test(bname)) return true;
+  const cross = String(crossover || '').trim();
+  if (cross && /道路|公路|省道|縣道|鄉道|街道|鐵路|鐵道|高鐵|台鐵|臺鐵|快速道路|國道/.test(cross)
+      && !/溪|河|溝|圳|排水|海|湖|池|水|港|潭|渠/.test(cross)) {
+    return true;
+  }
+  return false;
 }
 
 function statusColumns(heads) {
   return {
     doneCol: heads[normKey('系統填寫完成')] || 0,
     pathCol: heads[normKey('下橋路徑(ABCD)')] || 0,
+    crossCol: heads[normKey('跨越物體')] || 0,
     heightCol: heads[normKey('本期梁下/橋下淨高(m)')] || 0,
     new1Col: heads[normKey('新增劣化(U=1)')] || 0,
     new2Col: heads[normKey('新增劣化(U=2)')] || 0,
     new3Col: heads[normKey('新增劣化(U≧3)')] || 0,
+    plateCol: findColByKeyword(heads, '橋名牌損壞、遺失\n或內容錯誤', '橋名牌'),
+    weightCol: findColByKeyword(heads, '是否有限重牌', '限重牌'),
     specialCol: findSpecialCol(heads),
   };
 }
@@ -402,6 +424,75 @@ function findBridgeRow(ss, invId, code, name, onlySheet) {
   return null;
 }
 
+function colToLetter(col) {
+  let n = Number(col) || 0;
+  let s = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+const MAX_FORMULA_SPANS = 8;
+
+function isHeightPlaceholderText(val) {
+  const s = String(val == null ? '' : val).normalize('NFKC').trim();
+  return !s || /[=_：:]\s*[_＿]+\s*m?/i.test(s) || /【.*】/.test(s);
+}
+
+function heightColumns(heads) {
+  return {
+    nowCol: heads[normKey('本期梁下/橋下淨高(m)')] || heads[normKey('梁下淨高(m)')] || 0,
+    priCol: heads[normKey('前期梁下/橋下淨高(m)')] || 0,
+    rtbCol: heads[normKey('欄杆至河床高度(m)')] || 0,
+    rCol: heads[normKey('欄杆高度(m)')] || 0,
+    sCol: heads[normKey('橋面板厚(m)')] || 0,
+    gCol: heads[normKey('大梁高度(m)')] || 0,
+  };
+}
+
+/** 正向公式（自檢）：欄杆至河床高度(m) ＝ 梁下淨高 ＋（欄杆高度＋橋面板厚＋大梁高度）；相容 Excel 與 Google 試算表。 */
+function buildRailingToBedFormula(row, hCols) {
+  const nowRef = hCols.nowCol ? `${colToLetter(hCols.nowCol)}${row}` : '';
+  const priRef = hCols.priCol ? `${colToLetter(hCols.priCol)}${row}` : '';
+  const s = (nowRef && priRef) ? `IF(${nowRef}="",${priRef},${nowRef})` : (nowRef || priRef);
+  if (!s || !hCols.rCol || !hCols.sCol || !hCols.gCol) return '';
+  const u = `${colToLetter(hCols.rCol)}${row}`;
+  const v = `${colToLetter(hCols.sCol)}${row}`;
+  const w = `${colToLetter(hCols.gCol)}${row}`;
+  const extra = `(${u}+${v}+${w})`;
+  const text = `SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(${s},"：","="),":","="),"m","")`;
+  const pieces = [];
+  for (let k = 1; k <= MAX_FORMULA_SPANS; k++) {
+    const line = `TRIM(MID(SUBSTITUTE(${text},CHAR(10),REPT(" ",99)),${(k - 1) * 99 + 1},99))`;
+    const lead = k === 1 ? '' : 'CHAR(10)&';
+    const val = `TEXT(ROUND(VALUE(MID(${line},FIND("=",${line})+1,20))+${extra},2),"0.00")`;
+    pieces.push(`IF(${line}="","",${lead}IFERROR(LEFT(${line},FIND("=",${line}))&${val},${line}))`);
+  }
+  return `=IF(OR(${s}="",COUNT(${u},${v},${w})<3),"",IFERROR(ROUND(${s}+${extra},2),${pieces.join('&')}))`;
+}
+
+/** 反向公式（委外檢測）：本期梁下淨高(m) ＝ 欄杆至河床高度(m) －（欄杆高度＋橋面板厚＋大梁高度）；相容 Excel 與 Google 試算表。 */
+function buildHeightFromRailingFormula(row, hCols) {
+  if (!hCols.rtbCol || !hCols.rCol || !hCols.sCol || !hCols.gCol) return '';
+  const s = `${colToLetter(hCols.rtbCol)}${row}`;
+  const u = `${colToLetter(hCols.rCol)}${row}`;
+  const v = `${colToLetter(hCols.sCol)}${row}`;
+  const w = `${colToLetter(hCols.gCol)}${row}`;
+  const extra = `(${u}+${v}+${w})`;
+  const text = `SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(${s},"：","="),":","="),"m","")`;
+  const pieces = [];
+  for (let k = 1; k <= MAX_FORMULA_SPANS; k++) {
+    const line = `TRIM(MID(SUBSTITUTE(${text},CHAR(10),REPT(" ",99)),${(k - 1) * 99 + 1},99))`;
+    const lead = k === 1 ? '' : 'CHAR(10)&';
+    const val = `TEXT(ROUND(VALUE(MID(${line},FIND("=",${line})+1,20))-${extra},2),"0.00")`;
+    pieces.push(`IF(${line}="","",${lead}IFERROR(LEFT(${line},FIND("=",${line}))&${val},${line}))`);
+  }
+  return `=IF(OR(${s}="",COUNT(${u},${v},${w})<3),"",IFERROR(ROUND(${s}-${extra},2),${pieces.join('&')}))`;
+}
+
 function computeRailingToBed(heightVal, railing, slab, girder) {
   if (!heightVal || railing === '' || slab === '' || girder === '') return '';
   const r = Number(railing), s = Number(slab), g = Number(girder);
@@ -414,6 +505,101 @@ function computeRailingToBed(heightVal, railing, slab, girder) {
   }
   const m = text.match(/\bH\s*[=:]\s*(\d+(?:\.\d+)?)/i) || text.match(/^(\d+(?:\.\d+)?)\s*m?$/i);
   if (m) return Number((Number(m[1]) + extra).toFixed(2));
+  return '';
+}
+
+function computeHeightFromRailing(rtbVal, railing, slab, girder) {
+  if (!rtbVal || railing === '' || slab === '' || girder === '') return '';
+  const r = Number(railing), s = Number(slab), g = Number(girder);
+  if (isNaN(r) || isNaN(s) || isNaN(g)) return '';
+  const extra = r + s + g;
+  const text = String(rtbVal).normalize('NFKC').trim();
+  const piers = [...text.matchAll(/\bP\s*0*(\d+)\s*[=:]\s*(\d+(?:\.\d+)?)/gi)];
+  if (piers.length > 0) {
+    return piers.map(m => 'P' + String(Number(m[1])).padStart(2, '0') + '=' + (Number(m[2]) - extra).toFixed(2)).join('\n');
+  }
+  const m = text.match(/\bH\s*[=:]\s*(\d+(?:\.\d+)?)/i) || text.match(/^(\d+(?:\.\d+)?)\s*m?$/i);
+  if (m) return Number((Number(m[1]) - extra).toFixed(2));
+  return '';
+}
+
+/**
+ * 雙向高度公式自動判讀（防循環參照）：
+ * - 委外檢測（欄杆至河床高度為實填值，且本期梁下淨高為空或原本就是公式，或 preferOutsourced=true）→ 本期梁下淨高寫入反推公式（>8 墩直接算）
+ * - 自檢（本期梁下淨高為實填值，且欄杆至河床高度為空或原本就是公式）→ 欄杆至河床高度寫入正向公式（>8 墩直接算）
+ * - 兩者皆空（例：僅有前期淨高或新列）→ 欄杆至河床高度寫入正向公式（自動參照本期或前期淨高）
+ * - 兩者皆為人工實填值 → 均保留不覆蓋
+ * 回傳 'forward' | 'reverse' | ''。
+ */
+function applyHeightFormulaToRow(row, hCols, lastCol, displayVals, formulas, writeVals, preferOutsourced) {
+  if (!hCols.rtbCol || !hCols.nowCol || !hCols.rCol || !hCols.sCol || !hCols.gCol) return '';
+  if (Math.max(hCols.rtbCol, hCols.nowCol, hCols.rCol, hCols.sCol, hCols.gCol) > lastCol) return '';
+
+  const nowIdx = hCols.nowCol - 1;
+  const rtbIdx = hCols.rtbCol - 1;
+  const nowF = String(formulas[nowIdx] || '').trim();
+  const rtbF = String(formulas[rtbIdx] || '').trim();
+  const nowV = String(displayVals[nowIdx] || '').trim();
+  const rtbV = String(displayVals[rtbIdx] || '').trim();
+  const priV = (hCols.priCol && hCols.priCol <= lastCol) ? String(displayVals[hCols.priCol - 1] || '').trim() : '';
+  const rV = String(displayVals[hCols.rCol - 1] || '').trim();
+  const sV = String(displayVals[hCols.sCol - 1] || '').trim();
+  const gV = String(displayVals[hCols.gCol - 1] || '').trim();
+
+  const nowIsLiteral = !nowF && nowV !== '' && !isHeightPlaceholderText(nowV);
+  const rtbIsLiteral = !rtbF && rtbV !== '' && !isHeightPlaceholderText(rtbV);
+
+  if (rtbIsLiteral && (preferOutsourced || !nowIsLiteral)) {
+    // 委外檢測：欄杆至河床高度有實值 → 反推寫入「本期梁下淨高(m)」公式
+    const piers = [...rtbV.normalize('NFKC').matchAll(/\bP\s*0*(\d+)\s*[=:]/gi)];
+    let targetVal = '';
+    if (piers.length > MAX_FORMULA_SPANS) {
+      targetVal = computeHeightFromRailing(rtbV, rV, sV, gV);
+    } else {
+      targetVal = buildHeightFromRailingFormula(row, hCols);
+    }
+    if (targetVal !== '' && String(writeVals[nowIdx] || '') !== String(targetVal)) {
+      writeVals[nowIdx] = targetVal;
+      formulas[nowIdx] = String(targetVal).startsWith('=') ? targetVal : '';
+      return 'reverse';
+    }
+    return '';
+  }
+
+  if (nowIsLiteral && !rtbIsLiteral) {
+    // 自檢：本期梁下淨高有實值 → 正向寫入「欄杆至河床高度(m)」公式
+    const piers = [...nowV.normalize('NFKC').matchAll(/\bP\s*0*(\d+)\s*[=:]/gi)];
+    let targetVal = '';
+    if (piers.length > MAX_FORMULA_SPANS) {
+      targetVal = computeRailingToBed(nowV, rV, sV, gV);
+    } else {
+      targetVal = buildRailingToBedFormula(row, hCols);
+    }
+    if (targetVal !== '' && String(writeVals[rtbIdx] || '') !== String(targetVal)) {
+      writeVals[rtbIdx] = targetVal;
+      formulas[rtbIdx] = String(targetVal).startsWith('=') ? targetVal : '';
+      return 'forward';
+    }
+    return '';
+  }
+
+  if (!nowIsLiteral && !rtbIsLiteral) {
+    // 兩者皆未填實值：確保欄杆至河床高度具備正向公式（可吃前期淨高；避免兩邊互指循環）
+    if (nowF) return '';
+    const activePri = !isHeightPlaceholderText(priV) ? priV : '';
+    const piers = [...activePri.normalize('NFKC').matchAll(/\bP\s*0*(\d+)\s*[=:]/gi)];
+    let targetVal = '';
+    if (piers.length > MAX_FORMULA_SPANS) {
+      targetVal = computeRailingToBed(activePri, rV, sV, gV);
+    } else {
+      targetVal = buildRailingToBedFormula(row, hCols);
+    }
+    if (targetVal !== '' && String(writeVals[rtbIdx] || '') !== String(targetVal)) {
+      writeVals[rtbIdx] = targetVal;
+      formulas[rtbIdx] = String(targetVal).startsWith('=') ? targetVal : '';
+      return 'forward';
+    }
+  }
   return '';
 }
 
@@ -568,43 +754,31 @@ function handleSyncBridge(req) {
       }
     }
 
-    // 3. 多跨超過 8 墩或非公式時自動更新「欄杆至河床高度(m)」
-    const rtbCol = heads[normKey('欄杆至河床高度(m)')];
-    if (rtbCol && rtbCol <= lastCol) {
-      const formula = formulas[rtbCol - 1];
-      const hNowCol = heads[colKeys['height_now']];
-      const hPriCol = heads[colKeys['height_prior']];
-      const rCol = heads[colKeys['railing']];
-      const sCol = heads[normKey('橋面板厚(m)')];
-      const gCol = heads[normKey('大梁高度(m)')];
-      if (rCol && sCol && gCol && (hNowCol || hPriCol)) {
-        const hNow = (hNowCol && hNowCol <= lastCol) ? String(displayVals[hNowCol - 1] || '').trim() : '';
-        const hPri = (hPriCol && hPriCol <= lastCol) ? String(displayVals[hPriCol - 1] || '').trim() : '';
-        const activeH = hNow || hPri;
-        const piers = [...String(activeH).matchAll(/\bP\s*0*(\d+)\s*[=:]/gi)];
-        if (piers.length > 8 || (!formula && String(displayVals[rtbCol - 1] || '').trim() === '')) {
-          const calc = computeRailingToBed(
-            activeH,
-            String(displayVals[rCol - 1] || '').trim(),
-            String(displayVals[sCol - 1] || '').trim(),
-            String(displayVals[gCol - 1] || '').trim()
-          );
-          if (calc !== '') setVal(rtbCol, calc);
-        }
-      }
+    // 3. 雙向高度公式自動導入（自檢填本期淨高 → 欄杆至河床高度正向公式；委外填欄杆至河床高度 → 本期淨高反推公式）
+    const hCols = heightColumns(heads);
+    const preferOutsourced = Object.keys(req.values || {}).some(k => {
+      const ck = colKeys[k] || '';
+      return ck === normKey('欄杆至河床高度(m)') && String(req.values[k] || '').trim() !== '';
+    });
+    const fDir = applyHeightFormulaToRow(row, hCols, lastCol, displayVals, formulas, writeVals, preferOutsourced);
+    if (fDir) {
+      dirtyVal = true;
+      report.push(fDir === 'reverse'
+        ? '本期梁下淨高(m)：已依委外「欄杆至河床高度(m)」導入反推公式'
+        : '欄杆至河床高度(m)：已依梁下淨高導入計算公式');
     }
 
-    // 4. 橋梁名稱兩階段自動上色：系統填寫完成有日期 → 綠底（優先）；否則下橋路徑有填 → 黃底
+    // 4. 橋梁名稱兩階段自動上色（與 onEdit / syncAllBridgeColors 規則完全一致）：
+    //    系統填寫完成有日期（程式處理）或本期劣化／淨高有填（手動填寫）→ 綠底（優先）；否則下橋路徑有填 → 黃底；異動／免檢保留原底色
     const nameCol = heads[normKey('橋梁名稱')];
     if (nameCol && nameCol <= lastCol) {
-      const doneCol = heads[normKey('系統填寫完成')];
-      const pathCol = heads[normKey('下橋路徑(ABCD)')];
-      const hasDone = (doneCol && doneCol <= lastCol) ? String(displayVals[doneCol - 1] || '').trim() !== '' : false;
-      const hasPath = (pathCol && pathCol <= lastCol) ? String(displayVals[pathCol - 1] || '').trim() !== '' : false;
-      if (hasDone) {
-        setBg(nameCol, COLOR_DONE);
-      } else if (hasPath) {
-        setBg(nameCol, COLOR_PATH);
+      const serialCol = heads[normKey('序號')] || 0;
+      const serial = serialCol && serialCol <= lastCol ? String(displayVals[serialCol - 1] || '').trim() : '';
+      const nameVal = String(displayVals[nameCol - 1] || '').trim();
+      const nameStrike = sheet.getRange(row, nameCol).getFontLine() === 'line-through';
+      const colorRes = computeBridgeNameColor(displayVals, serial, nameVal, statusColumns(heads), nameStrike);
+      if (!colorRes.skip && colorRes.color) {
+        setBg(nameCol, colorRes.color);
       }
     }
 
@@ -798,14 +972,443 @@ function handleExportAll() {
     }
     const range = sheet.getRange(2, 1, lastRow - 1, lastCol);
     const fontLines = range.getFontLines();
-    out.push({
-      name: sheet.getName(),
-      headers: headers,
-      rows: range.getDisplayValues(),
-      fills: range.getBackgrounds(),
-      notes: range.getNotes(),
-      strikes: fontLines.map(row => row.map(fl => fl === 'line-through' ? 1 : 0)),
-    });
+    const sheetFormulas = range.getFormulas();
+    const heads = sheetHeadersMap(sheet);
+    const hCols = heightColumns(heads);
+    const heightModes = {};
+    if (hCols.nowCol && hCols.rtbCol && hCols.nowCol <= lastCol && hCols.rtbCol <= lastCol) {
+      const disp = range.getDisplayValues();
+      for (let i = 0; i < sheetFormulas.length; i++) {
+        const nowF = String(sheetFormulas[i][hCols.nowCol - 1] || '').trim();
+        const rtbF = String(sheetFormulas[i][hCols.rtbCol - 1] || '').trim();
+        const rtbV = String(disp[i][hCols.rtbCol - 1] || '').trim();
+        if (nowF && !rtbF && rtbV) {
+          heightModes[String(i)] = 'rtb';   // 委外檢測：欄杆至河床高度為實值、本期淨高為反推公式
+        }
+      }
+      out.push({
+        name: sheet.getName(),
+        headers: headers,
+        rows: disp,
+        fills: range.getBackgrounds(),
+        notes: range.getNotes(),
+        strikes: fontLines.map(row => row.map(fl => fl === 'line-through' ? 1 : 0)),
+        height_modes: heightModes,
+      });
+    } else {
+      out.push({
+        name: sheet.getName(),
+        headers: headers,
+        rows: range.getDisplayValues(),
+        fills: range.getBackgrounds(),
+        notes: range.getNotes(),
+        strikes: fontLines.map(row => row.map(fl => fl === 'line-through' ? 1 : 0)),
+        height_modes: heightModes,
+      });
+    }
   }
   return { ok: true, title: ss.getName(), sheets: out };
+}
+
+/**
+ * v6.10.0：開啟試算表時建立「填報助手」選單，提供一鍵溯及既往修正既有總表。
+ */
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('填報助手')
+      .addItem('🚀 一鍵修正既有總表（補無新增劣化＋公式＋重算6色）', 'upgradeExistingSheets')
+      .addSeparator()
+      .addItem('一鍵重算全部橋名底色（6色規則＋清除舊條件式格式）', 'syncAllBridgeColors')
+      .addItem('一鍵補齊淨高／欄杆至河床高度公式（自檢＋委外）', 'syncAllHeightFormulas')
+      .addItem('一鍵補齊已完成列之「本期無新增劣化」(U=1/2/≧3)', 'backfillNoNewDefects')
+      .addToUi();
+  } catch (err) {
+    // 非互動式環境略過
+  }
+}
+
+function isManagedBridgeColor(hex) {
+  const cur = String(hex || '').toLowerCase();
+  const managed = [
+    COLOR_DONE, COLOR_MAIN_DONE, COLOR_CORE_ONLY, COLOR_PATH, COLOR_CUSTOM_ONLY, '#b7e1cd',
+  ].map(c => c.toLowerCase());
+  return managed.indexOf(cur) >= 0 || isGreenHex(cur);
+}
+
+/**
+ * 依三大類完整度判斷橋名目標底色（精簡合併版 6 色規則；絕不修改任何儲存格文字，
+ * 完整保留「系統填寫完成有日期＝程式處理、未填＝手動填寫」識別）：
+ * ① 下橋路徑：下橋路徑(ABCD) 有填
+ * ② 新增劣化＋橋下淨高：U=1/2/≧3 任一欄有實質內容（含「本期無新增劣化」），且非跨水橋免填淨高／跨水橋已填本期淨高
+ * ③ 自訂項目（次要）：橋名牌＋限重牌皆有填
+ * 顏色對應：
+ * - ①+②+③ 全齊 → 飽滿綠 (#93c47d)
+ * - ①+② 完成、缺 ③ → 淺薄荷綠 (#d9ead3)
+ * - ② 完成、缺 ① → 淺藍 (#cfe2f3)
+ * - 僅 ① 完成、缺 ② → 亮黃 (#ffff00)
+ * - 僅 ③ 完成（①② 皆缺）→ 淺灰 (#efefef)
+ * - 皆未填 → 無底色（白）
+ * - 異動／免檢（刪除線或關鍵字）→ 略過保留原底色
+ */
+function computeBridgeNameColor(r, serial, name, cols, nameStrike) {
+  const specialVal = cols.specialCol ? String(r[cols.specialCol - 1] || '').trim() : '';
+  if (findExemptReason(specialVal, name, serial, !!nameStrike)) {
+    return { skip: true, kind: 'exempt', color: null };
+  }
+  const hasPath = cols.pathCol ? String(r[cols.pathCol - 1] || '').trim() !== '' : false;
+  const hasNew = [cols.new1Col, cols.new2Col, cols.new3Col].some(c => c && hasMeaningfulValue(r[c - 1]));
+  const crossover = cols.crossCol ? String(r[cols.crossCol - 1] || '').trim() : '';
+  const nonWater = isNonWaterBridge(name, crossover);
+  const heightRaw = cols.heightCol ? String(r[cols.heightCol - 1] || '').trim() : '';
+  const hasHeight = nonWater || (!isHeightPlaceholderText(heightRaw) && hasMeaningfulValue(heightRaw));
+  const hasCore = hasNew && hasHeight;
+
+  let hasCustom = false;
+  const hasPlateCol = !!(cols.plateCol && cols.plateCol > 0);
+  const hasWeightCol = !!(cols.weightCol && cols.weightCol > 0);
+  if (hasPlateCol || hasWeightCol) {
+    const plateOk = !hasPlateCol || String(r[cols.plateCol - 1] || '').trim() !== '';
+    const weightOk = !hasWeightCol || String(r[cols.weightCol - 1] || '').trim() !== '';
+    hasCustom = plateOk && weightOk;
+  }
+
+  if (hasPath && hasCore && hasCustom) {
+    return { skip: false, kind: 'full', color: COLOR_DONE };
+  }
+  if (hasPath && hasCore) {
+    return { skip: false, kind: 'main', color: COLOR_MAIN_DONE };
+  }
+  if (!hasPath && hasCore) {
+    return { skip: false, kind: 'core_only', color: COLOR_CORE_ONLY };
+  }
+  if (hasPath) {
+    return { skip: false, kind: 'path', color: COLOR_PATH };
+  }
+  if (hasCustom) {
+    return { skip: false, kind: 'custom_only', color: COLOR_CUSTOM_ONLY };
+  }
+  return { skip: false, kind: 'empty', color: null };
+}
+
+/**
+ * v6.10.0：手動編輯試算表時的簡易觸發器（不需額外設定）。
+ * - 編輯高度／板厚／大梁／護欄高度 → 依位置即時導入正向或反向高度公式
+ * - 編輯路徑／劣化／淨高／橋名牌／限重牌／系統填寫完成 → 即時套用 6 色完整度橋名底色
+ */
+function onEdit(e) {
+  try {
+    if (!e || !e.range) return;
+    const sheet = e.range.getSheet();
+    if (!sheet || sheet.getName() === GUIDE_SHEET) return;
+    const startRow = Math.max(e.range.getRow(), 2);
+    const endRow = e.range.getLastRow();
+    if (endRow < 2) return;
+    const heads = sheetHeadersMap(sheet);
+    const nameCol = heads[normKey('橋梁名稱')] || 0;
+    const serialCol = heads[normKey('序號')] || 0;
+    const cols = statusColumns(heads);
+    const hCols = heightColumns(heads);
+    if (!nameCol) return;
+
+    const colorWatch = [
+      cols.doneCol, cols.pathCol, cols.heightCol, cols.new1Col, cols.new2Col, cols.new3Col,
+      cols.plateCol, cols.weightCol,
+    ].filter(c => c > 0);
+    const heightWatch = [hCols.nowCol, hCols.rtbCol, hCols.rCol, hCols.sCol, hCols.gCol].filter(c => c > 0);
+    const startCol = e.range.getColumn();
+    const endCol = e.range.getLastColumn();
+    const touchedColor = colorWatch.some(c => c >= startCol && c <= endCol);
+    const touchedHeight = heightWatch.some(c => c >= startCol && c <= endCol);
+    if (!touchedColor && !touchedHeight) return;
+
+    const lastCol = Math.max(sheet.getLastColumn(), 1);
+    const numRows = endRow - startRow + 1;
+    const blockRange = sheet.getRange(startRow, 1, numRows, lastCol);
+    const vals = blockRange.getDisplayValues();
+
+    // 1) 手動填寫高度或尺寸時：依填寫位置自動於另一欄導入對應公式（自檢正向 / 委外反向）
+    if (touchedHeight && hCols.nowCol && hCols.rtbCol && hCols.rCol && hCols.sCol && hCols.gCol) {
+      const fMatrix = blockRange.getFormulas();
+      const rawMatrix = blockRange.getValues();
+      const touchedRtb = hCols.rtbCol >= startCol && hCols.rtbCol <= endCol;
+      for (let i = 0; i < numRows; i++) {
+        const rNum = startRow + i;
+        const writeRow = rawMatrix[i].map((v, idx) => (fMatrix[i][idx] ? fMatrix[i][idx] : v));
+        const dir = applyHeightFormulaToRow(rNum, hCols, lastCol, vals[i], fMatrix[i], writeRow, touchedRtb);
+        if (dir === 'reverse') {
+          sheet.getRange(rNum, hCols.nowCol).setValue(writeRow[hCols.nowCol - 1]);
+        } else if (dir === 'forward') {
+          sheet.getRange(rNum, hCols.rtbCol).setValue(writeRow[hCols.rtbCol - 1]);
+        }
+      }
+    }
+
+    // 2) 橋名 6 色完整度即時上色（若同時剛補上高度公式，重讀最新顯示值）
+    if (touchedColor || touchedHeight) {
+      const latestVals = touchedHeight ? blockRange.getDisplayValues() : vals;
+      const nameRange = sheet.getRange(startRow, nameCol, numRows, 1);
+      const bgs = nameRange.getBackgrounds();
+      const lines = nameRange.getFontLines();
+      let changed = false;
+      for (let i = 0; i < numRows; i++) {
+        const r = latestVals[i];
+        const name = String(r[nameCol - 1] || '').trim();
+        if (!name) continue;
+        const serial = serialCol ? String(r[serialCol - 1] || '').trim() : '';
+        const res = computeBridgeNameColor(r, serial, name, cols, lines[i][0] === 'line-through');
+        if (res.skip) continue;
+        const cur = String(bgs[i][0] || '').toLowerCase();
+        const target = (res.color || '#ffffff').toLowerCase();
+        if (res.color === null && !isManagedBridgeColor(cur)) {
+          continue;   // 非本程式管理底色時保留原本人工特殊底色
+        }
+        if (cur !== target) {
+          bgs[i][0] = res.color;
+          changed = true;
+        }
+      }
+      if (changed) nameRange.setBackgrounds(bgs);
+    }
+  } catch (err) {
+    // 手動編輯觸發器靜默保護，不中斷使用者輸入
+  }
+}
+
+/**
+ * v6.10.0：一鍵將「已完成填報」之既有列中，空白或「無」的 新增劣化(U=1 / U=2 / U≧3) 補寫為「本期無新增劣化」。
+ * 未開始／僅填路徑列及異動免檢列一律略過不改。
+ */
+function backfillNoNewDefects(silent) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheetsTouched = 0, rowsUpdated = 0, cellsUpdated = 0;
+  for (const sheet of ss.getSheets()) {
+    if (sheet.getName() === GUIDE_SHEET) continue;
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    const heads = sheetHeadersMap(sheet);
+    const nameCol = heads[normKey('橋梁名稱')] || 0;
+    const idCol = heads[normKey('二代系統ID')] || 0;
+    const serialCol = heads[normKey('序號')] || 0;
+    const cols = statusColumns(heads);
+    const newCols = [cols.new1Col, cols.new2Col, cols.new3Col].filter(c => c > 0 && c <= lastCol);
+    if (!nameCol || !newCols.length) continue;
+
+    const numRows = lastRow - 1;
+    const vals = sheet.getRange(2, 1, numRows, lastCol).getDisplayValues();
+    const nameBgs = sheet.getRange(2, nameCol, numRows, 1).getBackgrounds();
+    const nameLines = sheet.getRange(2, nameCol, numRows, 1).getFontLines();
+    const colBuffers = {};
+    const colDirty = {};
+    for (const c of newCols) {
+      colBuffers[c] = sheet.getRange(2, c, numRows, 1).getValues();
+      colDirty[c] = false;
+    }
+    let sheetDirty = false;
+    for (let i = 0; i < numRows; i++) {
+      const r = vals[i];
+      const id = idCol ? String(r[idCol - 1] || '').trim() : '';
+      const name = String(r[nameCol - 1] || '').trim();
+      if (!id && !name) continue;
+      const serial = serialCol ? String(r[serialCol - 1] || '').trim() : '';
+      const st = classifyRowStatus(r, nameBgs[i][0], name, serial, cols, nameLines[i][0] === 'line-through');
+      if (st.exempt || !st.done) continue;
+      let rowHit = false;
+      for (const c of newCols) {
+        const cur = String(r[c - 1] || '').trim();
+        if (cur === '' || cur === '無') {
+          colBuffers[c][i][0] = NO_NEW_DEFECT_TEXT;
+          colDirty[c] = true;
+          sheetDirty = true;
+          rowHit = true;
+          cellsUpdated++;
+        }
+      }
+      if (rowHit) rowsUpdated++;
+    }
+    if (sheetDirty) {
+      for (const c of newCols) {
+        if (colDirty[c]) sheet.getRange(2, c, numRows, 1).setValues(colBuffers[c]);
+      }
+      sheetsTouched++;
+    }
+  }
+  const msg = `已完成列「本期無新增劣化」補寫完成！\n・更新工作表：${sheetsTouched} 張\n・更新橋梁列：${rowsUpdated} 座（共補寫 ${cellsUpdated} 格）`;
+  if (!silent) {
+    try {
+      SpreadsheetApp.getUi().alert('填報助手 — 補寫「本期無新增劣化」', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+    } catch (err) {
+      Logger.log(msg);
+    }
+  }
+  return msg;
+}
+
+/**
+ * v6.10.0：一鍵溯及既往重算全部工作表的 6 色橋名底色，並自動移除橋名欄衝突的舊黃底條件式格式（如 =$K2<>""）。
+ */
+function syncAllBridgeColors(silent) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheetsTouched = 0, fullCnt = 0, mainCnt = 0, coreOnlyCnt = 0, pathCnt = 0, customOnlyCnt = 0, exemptCnt = 0, changedCells = 0;
+  let cfRemovedSheets = 0, cfRemovedRules = 0;
+  for (const sheet of ss.getSheets()) {
+    if (sheet.getName() === GUIDE_SHEET) continue;
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    const heads = sheetHeadersMap(sheet);
+    const nameCol = heads[normKey('橋梁名稱')] || 0;
+    const idCol = heads[normKey('二代系統ID')] || 0;
+    const serialCol = heads[normKey('序號')] || 0;
+    if (!nameCol) continue;
+
+    // 自動移除橋名欄衝突的舊條件式格式（例如 =$K2<>"" → 黃底，避免覆蓋新 6 色底色）
+    const cfRules = sheet.getConditionalFormatRules() || [];
+    const keptRules = cfRules.filter(rule => !rule.getRanges().some(rg => rg.getColumn() <= nameCol && rg.getLastColumn() >= nameCol));
+    if (keptRules.length < cfRules.length) {
+      sheet.setConditionalFormatRules(keptRules);
+      cfRemovedSheets++;
+      cfRemovedRules += (cfRules.length - keptRules.length);
+    }
+
+    const cols = statusColumns(heads);
+    const numRows = lastRow - 1;
+    const vals = sheet.getRange(2, 1, numRows, lastCol).getDisplayValues();
+    const nameRange = sheet.getRange(2, nameCol, numRows, 1);
+    const bgs = nameRange.getBackgrounds();
+    const lines = nameRange.getFontLines();
+    let dirty = false;
+
+    for (let i = 0; i < numRows; i++) {
+      const r = vals[i];
+      const id = idCol ? String(r[idCol - 1] || '').trim() : '';
+      const name = String(r[nameCol - 1] || '').trim();
+      if (!id && !name) continue;
+      const serial = serialCol ? String(r[serialCol - 1] || '').trim() : '';
+      const res = computeBridgeNameColor(r, serial, name, cols, lines[i][0] === 'line-through');
+      if (res.skip) { exemptCnt++; continue; }
+      if (res.kind === 'full') fullCnt++;
+      else if (res.kind === 'main') mainCnt++;
+      else if (res.kind === 'core_only') coreOnlyCnt++;
+      else if (res.kind === 'path') pathCnt++;
+      else if (res.kind === 'custom_only') customOnlyCnt++;
+      const cur = String(bgs[i][0] || '').toLowerCase();
+      const target = (res.color || '#ffffff').toLowerCase();
+      if (res.color === null && !isManagedBridgeColor(cur)) {
+        continue;
+      }
+      if (cur !== target) {
+        bgs[i][0] = res.color;
+        dirty = true;
+        changedCells++;
+      }
+    }
+    if (dirty) {
+      nameRange.setBackgrounds(bgs);
+      sheetsTouched++;
+    }
+  }
+
+  let msg = `橋名 6 色底色重算完成！\n` +
+    `・更新工作表：${sheetsTouched} 張（變更 ${changedCells} 格）\n` +
+    `・飽滿綠（①路徑＋②劣化淨高＋③橋名牌限重牌全齊）：${fullCnt} 座\n` +
+    `・淺薄荷綠（①②主體完成，缺橋名牌／限重牌）：${mainCnt} 座\n` +
+    `・淺藍（②劣化淨高完成，缺下橋路徑）：${coreOnlyCnt} 座\n` +
+    `・亮黃（僅①下橋路徑，缺劣化或跨水橋淨高）：${pathCnt} 座\n` +
+    `・淺灰（僅填次要自訂項目）：${customOnlyCnt} 座\n` +
+    `・略過異動／免檢列：${exemptCnt} 座`;
+  if (cfRemovedRules > 0) {
+    msg += `\n・已自動移除 ${cfRemovedSheets} 張工作表共 ${cfRemovedRules} 條舊橋名條件式格式`;
+  }
+  if (!silent) {
+    try {
+      SpreadsheetApp.getUi().alert('填報助手 — 橋名底色重算結果', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+    } catch (err) {
+      Logger.log(msg);
+    }
+  }
+  return msg;
+}
+
+/**
+ * v6.10.0：一鍵補齊全部工作表的「欄杆至河床高度(m)」與「本期梁下淨高(m)」雙向公式：
+ * - 自檢（本期梁下淨高為實填值）→ 欄杆至河床高度導入正向公式（＋欄杆＋板厚＋大梁）
+ * - 委外檢測（欄杆至河床高度為實填值）→ 本期梁下淨高導入反向公式（－欄杆－板厚－大梁）
+ * - 兩者皆空（例：僅有前期淨高）→ 欄杆至河床高度導入正向公式
+ * - 兩者皆為人工實填值 → 保留不動，不覆蓋
+ */
+function syncAllHeightFormulas(silent) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheetsTouched = 0, forwardCnt = 0, reverseCnt = 0;
+  for (const sheet of ss.getSheets()) {
+    if (sheet.getName() === GUIDE_SHEET) continue;
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    const heads = sheetHeadersMap(sheet);
+    const hCols = heightColumns(heads);
+    const nameCol = heads[normKey('橋梁名稱')] || 0;
+    const idCol = heads[normKey('二代系統ID')] || 0;
+    if (!hCols.nowCol || !hCols.rtbCol || !hCols.rCol || !hCols.sCol || !hCols.gCol) continue;
+
+    const numRows = lastRow - 1;
+    const blockRange = sheet.getRange(2, 1, numRows, lastCol);
+    const displayVals = blockRange.getDisplayValues();
+    const formulas = blockRange.getFormulas();
+    const rawVals = blockRange.getValues();
+    const nowWrite = rawVals.map((r, i) => [formulas[i][hCols.nowCol - 1] || r[hCols.nowCol - 1]]);
+    const rtbWrite = rawVals.map((r, i) => [formulas[i][hCols.rtbCol - 1] || r[hCols.rtbCol - 1]]);
+    let nowDirty = false, rtbDirty = false;
+
+    for (let i = 0; i < numRows; i++) {
+      const id = idCol ? String(displayVals[i][idCol - 1] || '').trim() : '';
+      const name = nameCol ? String(displayVals[i][nameCol - 1] || '').trim() : '';
+      if (!id && !name) continue;
+      const writeRow = rawVals[i].map((v, idx) => (formulas[i][idx] ? formulas[i][idx] : v));
+      const dir = applyHeightFormulaToRow(i + 2, hCols, lastCol, displayVals[i], formulas[i], writeRow, false);
+      if (dir === 'forward') {
+        rtbWrite[i][0] = writeRow[hCols.rtbCol - 1];
+        rtbDirty = true;
+        forwardCnt++;
+      } else if (dir === 'reverse') {
+        nowWrite[i][0] = writeRow[hCols.nowCol - 1];
+        nowDirty = true;
+        reverseCnt++;
+      }
+    }
+    if (nowDirty) sheet.getRange(2, hCols.nowCol, numRows, 1).setValues(nowWrite);
+    if (rtbDirty) sheet.getRange(2, hCols.rtbCol, numRows, 1).setValues(rtbWrite);
+    if (nowDirty || rtbDirty) sheetsTouched++;
+  }
+
+  const msg = `高度公式補齊完成！\n` +
+    `・更新工作表：${sheetsTouched} 張\n` +
+    `・自檢正向公式（淨高 ➜ 欄杆至河床高度）：${forwardCnt} 筆\n` +
+    `・委外反向公式（欄杆至河床高度 ➜ 本期梁下淨高）：${reverseCnt} 筆`;
+  if (!silent) {
+    try {
+      SpreadsheetApp.getUi().alert('填報助手 — 高度公式補齊結果', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+    } catch (err) {
+      Logger.log(msg);
+    }
+  }
+  return msg;
+}
+
+/**
+ * v6.10.0：既有總表一鍵完整升級（依序執行：補齊「本期無新增劣化」→ 補齊雙向高度公式 → 重算 6 色橋名底色並清舊條件式格式）。
+ */
+function upgradeExistingSheets() {
+  const m1 = backfillNoNewDefects(true);
+  const m2 = syncAllHeightFormulas(true);
+  SpreadsheetApp.flush();   // 確保新公式計算完成後再依最新淨高值重算顏色
+  const m3 = syncAllBridgeColors(true);
+  const fullMsg = `=== 1. 補寫本期無新增劣化 ===\n${m1}\n\n=== 2. 補齊雙向高度公式 ===\n${m2}\n\n=== 3. 重算 6 色橋名底色 ===\n${m3}`;
+  try {
+    SpreadsheetApp.getUi().alert('填報助手 — 既有總表一鍵升級完成', fullMsg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (err) {
+    Logger.log(fullMsg);
+  }
+  return fullMsg;
 }

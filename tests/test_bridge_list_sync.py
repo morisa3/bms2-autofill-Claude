@@ -162,7 +162,7 @@ class WriteTests(unittest.TestCase):
             self.assertEqual(cell('橋長').fill.fgColor.rgb, bl.CHECK_FILL)
             self.assertEqual(cell('前期觀測劣化\n(U=2)').value, '1.A1橋台混凝土剝落(113年)')
             self.assertEqual(cell('115年新增劣化\n (U≧3)').value, '1.A1河道護岸掏空(115年)')
-            self.assertEqual(cell('115年新增劣化\n (U=1)').value, '無')
+            self.assertEqual(cell('115年新增劣化\n (U=1)').value, '本期無新增劣化')
             self.assertEqual(cell('本期梁下/橋下\n淨高(m)(115年)').value, 'P1=3.5\nP2=3.3')     # 有變化才填
             self.assertEqual(cell('本期梁下/橋下\n淨高(m)(115年)').alignment.horizontal, 'center')  # 淨高置中、不靠左
             self.assertEqual(cell('應維修構件\n (ch5.2)').value, '河道')

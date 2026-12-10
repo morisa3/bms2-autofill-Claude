@@ -1864,7 +1864,7 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_close_while_busy_stops_first(self):
-        """6.9.004：掃描／讀取途中按關閉：先要求停止、不關閉（避免釋放頁面後外層迴圈又存取而閃退）。"""
+        """掃描／讀取途中按關閉：先要求停止、不關閉（避免釋放頁面後外層迴圈又存取而閃退）。"""
         shown = []
         original = screen.QMessageBox.information
         self.addCleanup(lambda: setattr(screen.QMessageBox, 'information', original))

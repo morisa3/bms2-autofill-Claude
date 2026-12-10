@@ -436,20 +436,42 @@ def _shade(cell, fill: str):
     tc_pr.append(shd)
 
 
-def _photo_stream(path: Path, max_px: int = 1000):
-    """照片縮到長邊 max_px、JPEG 品質 80 再放進 Word（現場用夠清楚，檔案小很多）；讀不到 PIL 時直接用原檔。"""
+_PHOTO_PAD_DXA = 30          # 照片格內距 30 dxa（約 0.053cm），讓照片盡量佔滿整個格框又不緊貼框線
+_PHOTO_PAD_CM = 0.14         # 左右內距＋框線預留（cm）
+_PHOTO_MAX_H_CM = 5.6        # 單格照片最大高度（cm），防直拍照片過長撐破單頁
+
+
+def _fit_photo_size_cm(px_w: int, px_h: int, box_w_cm: float,
+                       max_h_cm: float = _PHOTO_MAX_H_CM, pad_cm: float = _PHOTO_PAD_CM) -> tuple[float, float]:
+    """依照片原始寬高比計算填滿格框之最大尺寸 (width_cm, height_cm)，不裁切、不變形。"""
+    avail_w = max(float(box_w_cm) - pad_cm, 2.0)
+    avail_h = max(float(max_h_cm), 2.0)
+    if not px_w or not px_h or px_w <= 0 or px_h <= 0:
+        return round(avail_w, 2), 0.0
+    scale = min(avail_w / px_w, avail_h / px_h)
+    return round(px_w * scale, 2), round(px_h * scale, 2)
+
+
+def _photo_stream(path: Path, max_px: int = 1200):
+    """照片依 EXIF 轉正、縮到長邊 max_px、JPEG 品質 82 並回傳 (stream_or_path, px_w, px_h)；讀不到 PIL 時以 python-docx 讀原圖尺寸。"""
     try:
         from io import BytesIO
-        from PIL import Image
+        from PIL import Image, ImageOps
         with Image.open(path) as img:
-            img = img.convert('RGB')
+            img = ImageOps.exif_transpose(img).convert('RGB')
             img.thumbnail((max_px, max_px))
+            w, h = img.size
             buf = BytesIO()
-            img.save(buf, 'JPEG', quality=80)
+            img.save(buf, 'JPEG', quality=82)
             buf.seek(0)
-            return buf
+            return buf, w, h
     except Exception:
-        return str(path)
+        try:
+            from docx.image.image import Image as DocxImage
+            dimg = DocxImage.from_file(str(path))
+            return str(path), int(dimg.px_width), int(dimg.px_height)
+        except Exception:
+            return str(path), 0, 0
 
 
 def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_files: dict, include_mark: bool,
@@ -511,7 +533,7 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
         span(r3, 9, 9, e.unit)
         span(r3, 10, 10, e.price)
         span(r3, 11, 11, e.remark, align=WD_ALIGN_PARAGRAPH.LEFT)
-        # 照片列：每列 3 格（第 2～8、9～11、12 欄合併，寬約 5.9／6.4／4.9cm），一格一張（寬 4.2cm），超過 3 張往下加列
+        # 照片列：每列 3 格（第 2～8、9～11、12 欄合併，寬約 5.83／6.32／4.92cm），依各格實寬等比最大化填滿格框
         groups = ((1, 7), (8, 10), (11, 11))
         for pr in range(photo_rows):
             row = table.rows[4 + pr]
@@ -520,9 +542,16 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
             _shade(label, grey)
             for gi, (a, b2) in enumerate(groups):
                 cell = row.cells[a] if a == b2 else row.cells[a].merge(row.cells[b2])
+                box_w = sum(widths[a:b2 + 1])
+                cell.width = Cm(box_w)
+                _set_cell_margins(cell, top=_PHOTO_PAD_DXA, bottom=_PHOTO_PAD_DXA,
+                                  left=_PHOTO_PAD_DXA, right=_PHOTO_PAD_DXA)
                 idx = pr * 3 + gi
                 para = cell.paragraphs[0]
                 para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                para.paragraph_format.space_before = Pt(0)
+                para.paragraph_format.space_after = Pt(0)
+                para.paragraph_format.line_spacing = 1.0
                 if not files and pr == 0 and gi == 0:
                     _write_cell(cell, '（網站沒有照片或照片讀取失敗）', size_pt=8.5)
                     continue
@@ -530,7 +559,12 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
                     continue
                 cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                 try:
-                    para.add_run().add_picture(_photo_stream(files[idx]), width=Cm(4.2))
+                    stream, px_w, px_h = _photo_stream(files[idx])
+                    draw_w, draw_h = _fit_photo_size_cm(px_w, px_h, box_w)
+                    if draw_h > 0:
+                        para.add_run().add_picture(stream, width=Cm(draw_w), height=Cm(draw_h))
+                    else:
+                        para.add_run().add_picture(stream, width=Cm(draw_w))
                     placed += 1
                 except Exception:
                     _write_cell(cell, '（照片無法開啟）', size_pt=8)

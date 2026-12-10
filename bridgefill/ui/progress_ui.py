@@ -9,9 +9,10 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 
-from PySide6.QtCore import QCoreApplication, QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout,
 )
@@ -101,13 +102,18 @@ class BusyProgressDialog(QDialog):
             except Exception:
                 pass
 
+    def _pump(self):
+        flags = (QEventLoop.ProcessEventsFlag.AllEvents if self._on_cancel is not None
+                 else QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        QCoreApplication.processEvents(flags)
+
     def start(self):
         self._started = time.monotonic()
         self._tick_elapsed()
         self._timer.start()
         self.show()
         self.raise_()
-        QCoreApplication.processEvents()
+        self._pump()
         return self
 
     def set_step(self, message: str, current: int | None = None, total: int | None = None, detail: str | None = None):
@@ -120,12 +126,12 @@ class BusyProgressDialog(QDialog):
         if detail is not None:
             self.detail_label.setText(str(detail))
         self._tick_elapsed()
-        QCoreApplication.processEvents()
+        self._pump()
 
     def set_detail(self, detail: str):
         self.detail_label.setText(str(detail or ''))
         self._tick_elapsed()
-        QCoreApplication.processEvents()
+        self._pump()
 
     def finish(self):
         self._allow_close = True
@@ -138,7 +144,7 @@ class BusyProgressDialog(QDialog):
             self.deleteLater()
         except RuntimeError:
             pass
-        QCoreApplication.processEvents()
+        QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
 
     def closeEvent(self, event):
         if self._allow_close:
@@ -161,18 +167,53 @@ class BusyProgressDialog(QDialog):
 
 
 def run_with_progress(parent, title: str, message: str, fn, *args, detail: str = '', **kwargs):
-    """在背景執行緒執行阻塞任務並顯示彈窗式即時進度條；無 Qt App（純單元測試）時直接執行。"""
+    """在背景執行緒執行阻塞任務並顯示彈窗式即時進度條；無 Qt App（純單元測試）時直接執行。
+
+    改以 threading.Event + 主執行緒可停止 QTimer，避免背景執行緒跨執行緒 emit 已釋放 QObject 造成閃退。"""
     if QCoreApplication.instance() is None:
         return fn(*args, **kwargs)
 
-    from .ui_constants import wait_thread
-
     dialog = BusyProgressDialog(parent, title, message, total=0, detail=detail)
     dialog.start()
+
+    done = threading.Event()
+    box: dict = {}
+
+    def worker():
+        try:
+            box['value'] = fn(*args, **kwargs)
+        except BaseException as err:
+            box['error'] = err
+        finally:
+            done.set()
+
     try:
-        return wait_thread(fn, *args, **kwargs)     # 背景執行緒不碰 Qt 物件（見 wait_thread）
+        threading.Thread(target=worker, daemon=True).start()
+        if not done.is_set():
+            loop = QEventLoop()
+            poll = QTimer()
+            poll.setInterval(15)
+
+            def check():
+                if done.is_set():
+                    poll.stop()
+                    if loop.isRunning():
+                        loop.quit()
+
+            poll.timeout.connect(check)
+            poll.start()
+            try:
+                if not done.is_set():
+                    loop.exec()
+            finally:
+                poll.stop()
+                poll.deleteLater()
     finally:
         dialog.finish()
+
+    if 'error' in box:
+        raise box['error']
+    return box.get('value')
 
 
 class InlineProgressBanner(QFrame):

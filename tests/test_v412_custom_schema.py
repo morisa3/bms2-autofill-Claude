@@ -74,7 +74,8 @@ class CustomSchemaAndV412FixesTest(unittest.TestCase):
         gs_src = (Path(__file__).resolve().parent.parent / 'templates' / 'scripts' / 'Code.gs').read_text(encoding='utf-8')
         self.assertNotIn('COLOR_SERIAL', gs_src)
         self.assertIn("const COLOR_PATH = '#ffff00'", gs_src)
-        self.assertIn("const COLOR_DONE = '#b7e1cd'", gs_src)
+        self.assertIn("const COLOR_DONE = '#93c47d'", gs_src)
+        self.assertIn("const COLOR_MAIN_DONE = '#d9ead3'", gs_src)
         self.assertIn("if (name === 'photos' && cur === '是') continue;", gs_src)
 
 
