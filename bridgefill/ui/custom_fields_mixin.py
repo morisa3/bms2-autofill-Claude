@@ -18,6 +18,7 @@ from ..core.custom_schema import (
 )
 from ..core.google_sync import GoogleSyncError
 from . import theme
+from .ui_constants import run_bg
 
 
 HEIGHT_KEY_RAILING = '_height_railing'
@@ -123,10 +124,6 @@ class CustomFieldsMixin:
         hv_head.addWidget(btn_rtb_tpl)
         hv_lay.addLayout(hv_head)
 
-        hv_grid = QGridLayout()
-        hv_grid.setContentsMargins(0, 0, 0, 0)
-        hv_grid.setHorizontalSpacing(8)
-        hv_grid.setVerticalSpacing(4)
 
         self.height_railing_edit = QLineEdit()
         self.height_railing_edit.setPlaceholderText('例 1.10')
@@ -150,16 +147,26 @@ class CustomFieldsMixin:
         for ed in (self.height_railing_edit, self.height_slab_edit, self.height_girder_edit, self.height_rtb_edit):
             ed.textEdited.connect(self._on_height_input_edited)
 
-        hv_grid.addWidget(QLabel('護欄高度(m)'), 0, 0)
-        hv_grid.addWidget(self.height_railing_edit, 0, 1)
-        hv_grid.addWidget(QLabel('橋面板厚(m)'), 0, 2)
-        hv_grid.addWidget(self.height_slab_edit, 0, 3)
-        hv_grid.addWidget(QLabel('大梁高度(m)'), 0, 4)
-        hv_grid.addWidget(self.height_girder_edit, 0, 5)
-        hv_grid.addWidget(QLabel('欄杆至河床高度(m)'), 1, 0)
-        hv_grid.addWidget(self.height_rtb_edit, 1, 1, 1, 5)
-        hv_grid.setColumnStretch(5, 1)
-        hv_lay.addLayout(hv_grid)
+        # 第一列：護欄高度／橋面板厚／大梁高度（標籤緊貼輸入格，三組之間留間隔，右側顯示主梁型式防呆提示）
+        hv_row1 = QHBoxLayout()
+        hv_row1.setSpacing(4)
+        for n, (text, ed) in enumerate((('護欄高度(m)', self.height_railing_edit), ('橋面板厚(m)', self.height_slab_edit),
+                                        ('大梁高度(m)', self.height_girder_edit))):
+            if n:
+                hv_row1.addSpacing(14)
+            hv_row1.addWidget(QLabel(text))
+            hv_row1.addWidget(ed)
+        self.height_girder_type_label = QLabel('')
+        self.height_girder_type_label.setStyleSheet('color:#64748b; font-size:8.6pt;')
+        hv_row1.addSpacing(14)
+        hv_row1.addWidget(self.height_girder_type_label, 1)
+        hv_lay.addLayout(hv_row1)
+        # 第二列：欄杆至河床高度（較長，獨立一列）
+        hv_row2 = QHBoxLayout()
+        hv_row2.setSpacing(4)
+        hv_row2.addWidget(QLabel('欄杆至河床高度(m)'))
+        hv_row2.addWidget(self.height_rtb_edit, 1)
+        hv_lay.addLayout(hv_row2)
 
         hv_res_row = QHBoxLayout()
         hv_res_row.setSpacing(8)
@@ -522,14 +529,19 @@ class CustomFieldsMixin:
         self.refresh_export_custom_option()
 
     def _prefill_known_bridge_heights(self):
-        """從本期掃描／快取基本資料嘗試自動帶入既有護欄高度、橋面板厚與大梁高度（不覆蓋已存值，零網路等待）。"""
+        """自動帶入既有護欄高度、橋面板厚與大梁高度（不覆蓋使用者已填的值）：
+        先回讀總表這座橋已填的值，沒有再用本期掃描／網站讀到的基本資料（橋面板厚），都沒有才留空給使用者填。"""
         railing_val = ''
         slab_val = ''
         girder_val = ''
         current_scan = getattr(self, 'current_scan', None)
         if isinstance(current_scan, dict):
             railing_val = bridge_list.railing_height(current_scan)
-        # 若總表快取已有該橋的橋面板厚／大梁高度／護欄高度（如本機 Excel 或已快取之雲端目錄），一併預帶
+        # 先回讀總表這座橋已有的橋面板厚／大梁高度／欄杆高度（本機 Excel 或 Google 試算表），沒有再用網站讀到的基本資料
+        listed = self.list_heights_for_bridge()
+        slab_val = listed.get('slab', '')
+        girder_val = listed.get('girder', '')
+        railing_val = railing_val or listed.get('railing', '')
         basic = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
         if isinstance(basic, dict):
             if not slab_val:
@@ -539,6 +551,54 @@ class CustomFieldsMixin:
             if not railing_val:
                 railing_val = str(basic.get('欄杆高度(m)') or basic.get('護欄高度(m)') or '').strip()
         return railing_val, slab_val, girder_val
+
+    def list_heights_for_bridge(self):
+        """這座橋在目前同步的總表裡已填的橋面板厚／大梁高度／欄杆高度（依二代系統ID，其次橋名）；讀不到回傳空 dict。
+        本機 Excel 依檔案修改時間快取；Google 試算表沿用一次匯出、快取 10 分鐘（切換橋梁不重複連線）。"""
+        from datetime import datetime as _dt
+        from ..core.list_fields import heights_index
+        header = getattr(self, 'current_header', None) or {}
+        ident = str(getattr(self, 'inventory', '') or '').strip()
+        name = re.sub(r'\s+', '', str(header.get('橋梁名稱') or ''))
+        if not ident and not name:
+            return {}
+        try:
+            cloud = self.list_is_google() if hasattr(self, 'list_is_google') else False
+            if cloud:
+                client = self.google_client()
+                if client is None:
+                    return {}
+                cache_key = ('google', client.url)
+            else:
+                path = self.list_path() if hasattr(self, 'list_path') else None
+                if not path or not path.is_file():
+                    return {}
+                cache_key = ('excel', str(path), path.stat().st_mtime)
+            cached = getattr(self, '_heights_index_cache', None)
+            fresh = cached and cached[0] == cache_key and (cache_key[0] == 'excel' or (_dt.now() - cached[1]).total_seconds() < 600)
+            if not fresh:
+                if cloud:
+                    exported = run_bg(client.export_all) or {}
+                    sheets = [(sh.get('headers') or [], sh.get('rows') or []) for sh in exported.get('sheets') or []]
+                else:
+                    from openpyxl import load_workbook
+                    book = load_workbook(path, read_only=True, data_only=True)
+                    try:
+                        sheets = []
+                        for ws in book.worksheets:
+                            rows = list(ws.iter_rows(values_only=True))
+                            if rows:
+                                sheets.append((list(rows[0]), [list(r) for r in rows[1:]]))
+                    finally:
+                        book.close()
+                cached = (cache_key, _dt.now(), heights_index(sheets))
+                self._heights_index_cache = cached
+        except Exception as error:                         # 讀不到總表不影響填寫，只是不預帶
+            if hasattr(self, 'log'):
+                self.log(f'⑤ 淨高回推：讀取總表板厚／大梁高度失敗（{error}），請手動填寫')
+            return {}
+        index = cached[2]
+        return dict(index.get(('id', ident)) or index.get(('name', name)) or {})
 
     def _sync_height_inputs_from_values(self):
         """切換橋梁或重載自訂資料時，同步填入 ⑤ 淨高／板厚／大梁／欄杆至河床高度輸入格並更新檢核。"""
@@ -556,7 +616,44 @@ class CustomFieldsMixin:
             ed.blockSignals(True)
             ed.setText(txt)
             ed.blockSignals(False)
+        self.apply_girder_guard()
         self.refresh_height_verification()
+
+    def main_girder_type(self):
+        """本橋主梁型式（網站基本資料；6.9 起基本資料 json 的 cad／site_fields 才有）；讀不到回傳空白。"""
+        try:
+            basic = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
+        except Exception:                                  # 讀不到基本資料不影響填寫
+            basic = {}
+        basic = basic or {}
+        return str((basic.get('cad') or {}).get('主梁型式') or (basic.get('site_fields') or {}).get('主梁型式')
+                   or basic.get('主梁型式') or '').strip()
+
+    def apply_girder_guard(self):
+        """實心版梁／一般梁橋防呆：實心版梁鎖住大梁高度（版即梁，計算不重複扣）；一般梁橋大梁高度為必填（缺則檢核顯示尚缺）。"""
+        from ..core.list_fields import girder_kind
+        if not hasattr(self, 'height_girder_edit'):
+            return ''
+        kind_text = self.main_girder_type()
+        kind = girder_kind(kind_text)
+        self._girder_kind = kind
+        ed, label = self.height_girder_edit, getattr(self, 'height_girder_type_label', None)
+        ed.setEnabled(kind != 'slab')
+        ed.setPlaceholderText('實心版免填' if kind == 'slab' else '例 0.90')
+        if label is not None:
+            if kind == 'slab':
+                note = f'主梁型式：{kind_text}（版即梁，大梁高度免填，淨高回推只扣護欄高度＋橋面板厚）'
+                if ed.text().strip():
+                    note += '；已填的大梁高度不列入計算、不寫入總表'
+            elif kind == 'girder':
+                note = f'主梁型式：{kind_text}（梁式橋，大梁高度必填）'
+            elif kind == 'mixed':
+                note = f'主梁型式：{kind_text}（含實心版與梁式構件：大梁高度請依量測淨高那一跨的型式填寫）'
+            else:
+                note = '主梁型式：未讀到（重新比對基本資料後顯示；未判斷前不鎖定）'
+            label.setText(note)
+            label.setStyleSheet('color:%s; font-size:8.6pt;' % ('#b45309' if kind in ('slab', 'mixed') else '#64748b'))
+        return kind
 
     def _on_height_input_edited(self, *_):
         """使用者編輯護欄高度／板厚／大梁高度／欄杆至河床高度：即時存檔並重新回推檢核 ③ 意見淨高。"""
@@ -623,8 +720,12 @@ class CustomFieldsMixin:
             girder = str(vals.get(HEIGHT_KEY_GIRDER) or '').strip()
         pairs = getattr(self, 'pairs', None) or []
         has_girder = any(p.current is not None and p.current.component == '主梁' for p in pairs) if pairs else True
+        kind = getattr(self, '_girder_kind', '')
+        if kind == 'slab':
+            has_girder = False                               # 實心版梁：淨高寫「橋下淨高」、不扣大梁高度
         op_txt = self._current_opinion_text_for_height_check()
-        return verify_height_against_opinion(rtb, railing, slab, girder, op_txt, has_girder=has_girder)
+        return verify_height_against_opinion(rtb, railing, slab, girder, op_txt, has_girder=has_girder,
+                                             girder_required=kind != 'slab')
 
     def refresh_height_verification(self):
         """更新 ⑤ 頁淨高回推檢核狀態列與「修正 ③ 意見淨高並前往確認」按鈕。"""
@@ -724,7 +825,7 @@ class CustomFieldsMixin:
         rtb_raw = str(vals.get(HEIGHT_KEY_RTB) or '').strip()
         if slab:
             out['橋面板厚(m)'] = slab
-        if girder:
+        if girder and getattr(self, '_girder_kind', '') != 'slab':     # 實心版梁沒有大梁：不寫大梁高度
             out['大梁高度(m)'] = girder
         if rtb_raw:
             from ..core.list_fields import parse_height_map
