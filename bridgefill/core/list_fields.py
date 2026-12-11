@@ -92,15 +92,29 @@ def u_bucket(u):
     return 1 if u <= 1 else 2 if u == 2 else 3
 
 
+def u_upgrade_note(prior_u, current_u):
+    """前後期配對的同一筆缺失，本期 U 升到更高一欄（U=1→2、U=2→≧3）時的括號說明，例：「(U=2->U=3)」；沒升欄回傳空白。"""
+    try:
+        before, after = int(prior_u or 0), int(current_u or 0)
+    except (TypeError, ValueError):
+        return ''
+    if before <= 0 or after <= 0 or u_bucket(after) <= u_bucket(before):
+        return ''
+    return f'(U={before}->U={after})'
+
+
 def defect_lines(items):
-    """[(Entry, 年度)] → {1: 'U=1 文字', 2: ..., 3: ...}；檢測員意見的寫法去掉建議：同 U 分欄、同樣態合併、
-    位置縮寫（S1~S3），擴建橋自動保留左側／右側前綴避免與主結構重名混淆，每條標年份（合併的取最早年份）。沒有的欄位為「無」。"""
+    """[(Entry, 年度)] 或 [(Entry, 年度, 附註)] → {1: 'U=1 文字', 2: ..., 3: ...}；檢測員意見的寫法去掉建議：同 U 分欄、同樣態合併、
+    位置縮寫（S1~S3），擴建橋自動保留左側／右側前綴避免與主結構重名混淆，每條標年份（合併的取最早年份）。沒有的欄位為「無」。
+    附註（例：U 升級「(U=2->U=3)」）接在年份後面，有附註的不與其他同樣態合併。"""
     groups = {1: {}, 2: {}, 3: {}}
-    for entry, year in items:
+    for item in items:
+        entry, year = item[0], item[1]
+        note = item[2] if len(item) > 2 else ''
         pattern = pattern_of(entry)
         codes = locations(entry)
         exp = expansion_prefix(entry.context)
-        group = groups[u_bucket(entry.u)].setdefault(pattern, {'parts': {}, 'years': set()})
+        group = groups[u_bucket(entry.u)].setdefault((pattern, note), {'parts': {}, 'years': set()})
         name = display_name(entry.component, pattern, codes, entry.context)
         part = group['parts'].setdefault((exp, name), [])
         part += [c for c in codes if c not in part]
@@ -109,12 +123,12 @@ def defect_lines(items):
     result = {}
     for bucket, found in groups.items():
         lines = []
-        for pattern, group in found.items():
+        for (pattern, note), group in found.items():
             subject = '、'.join(
                 f'{exp}{compress(codes)}{name}' for (exp, name), codes in group['parts'].items() if codes or name
             )
             year = f"({min(group['years'])}年)" if group['years'] else ''
-            lines.append(f'{subject}{pattern}{year}')
+            lines.append(f'{subject}{pattern}{year}{note}')
         result[bucket] = numbered(lines)
     return result
 
