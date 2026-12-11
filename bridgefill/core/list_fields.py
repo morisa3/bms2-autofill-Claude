@@ -370,7 +370,57 @@ def compute_height_from_railing(railing_to_bed, railing, slab, girder):
     }
 
 
-def verify_height_against_opinion(railing_to_bed, railing, slab, girder, opinion_text, *, has_girder=True, tolerance=Decimal('0.02')):
+HEIGHT_COLUMNS = {'slab': '橋面板厚(m)', 'girder': '大梁高度(m)', 'railing': '欄杆高度(m)'}
+
+
+def heights_index(sheets):
+    """總表各列的橋面板厚／大梁高度／欄杆高度索引（⑤ 淨高回推先回讀總表已有的值）。
+    sheets：[(表頭清單, 列資料清單)]（本機 Excel 與 Google 試算表 export_all 共用）。
+    回傳 {('id', 二代系統ID) 或 ('name', 橋名): {'slab': .., 'girder': .., 'railing': ..}}，只收有值的欄。"""
+    found = {}
+    for headers, rows in sheets or ():
+        heads = {key(h): i for i, h in enumerate(headers or []) if h}
+        cols = {k: heads.get(key(v)) for k, v in HEIGHT_COLUMNS.items()}
+        if not any(c is not None for c in cols.values()):
+            continue
+        id_col, name_col = heads.get(key(COLUMNS['id'])), heads.get(key(COLUMNS['name']))
+        for row in rows or ():
+            def cell(i):
+                return '' if i is None or i >= len(row) or row[i] is None else str(row[i]).strip()
+            values = {k: cell(c) for k, c in cols.items() if cell(c)}
+            if not values:
+                continue
+            ident, name = cell(id_col), cell(name_col)
+            if ident.endswith('.0') and ident[:-2].isdigit():
+                ident = ident[:-2]
+            if ident:
+                found.setdefault(('id', ident), values)
+            if name:
+                found.setdefault(('name', re.sub(r'\s+', '', name)), values)
+    return found
+
+
+_SLAB_WORDS = ('實心版', '實心板')
+
+
+def girder_kind(main_girder_type) -> str:
+    """依網站基本資料「主梁型式」判斷：'slab'＝實心版（板）梁（版即梁，沒有另外的大梁）；'girder'＝一般梁橋
+    （T型梁、I型梁、箱型梁、鋼梁…）；'mixed'＝兩種都有（例：「T型梁，實心板梁」）；讀不到或看不出來回傳 ''。"""
+    text = re.sub(r'\s+', '', str(main_girder_type or ''))
+    if not text or text in ('暫無資料', '不詳', '無'):
+        return ''
+    has_slab = any(w in text for w in _SLAB_WORDS)
+    rest = text
+    for w in ('實心版梁', '實心板梁', '實心版', '實心板'):
+        rest = rest.replace(w, '')
+    has_girder = '梁' in rest
+    if has_slab and has_girder:
+        return 'mixed'
+    return 'slab' if has_slab else 'girder' if has_girder else ''
+
+
+def verify_height_against_opinion(railing_to_bed, railing, slab, girder, opinion_text, *, has_girder=True,
+                                  tolerance=Decimal('0.02'), girder_required=True):
     """檢核「欄杆至河床高度(m)」回推之梁下淨高與「③ 檢測員意見」中的淨高是否一致。
 
     回傳 dict：
@@ -391,6 +441,8 @@ def verify_height_against_opinion(railing_to_bed, railing, slab, girder, opinion
             'diffs': [],
             'message': '未填欄杆至河床高度：以 ③ 檢測員意見所輸入淨高為主',
         }
+    if not girder_required:                       # 實心版梁：版即梁，大梁高度不計（填了也不重複扣）
+        girder = '0'
     missing = []
     for label, val in (('護欄高度', railing), ('橋面板厚', slab), ('大梁高度', girder)):
         if _parse_decimal_m(val) is None:
