@@ -31,7 +31,7 @@ from .list_fields import (
     take_problems, DONE_HEAD, CHECK_FILL, DONE_FILL, key, COLUMNS, TICKS, roc_year, described, member_lines,
     defect_lines, position_code, repair_text, reappeared, PIER_HEIGHT, HEIGHT_FORMAT, format_height, heights_value,
     height_placeholder, is_height_placeholder, same_value, compute_railing_to_bed, heights_differ, railing_height,
-    corrected, prior_items, railing_low, NEW_BRIDGE_TEXT, Sources, build,
+    corrected, prior_items, railing_low, NEW_BRIDGE_TEXT, Sources, build, u_upgrade_note, entry_of,
 )
 from .list_layout import (
     LINE_HEIGHT, MAX_WIDTH, MIN_WIDTH, cell_lines, fit_columns, STANDARD_LAYOUT, standard_width,

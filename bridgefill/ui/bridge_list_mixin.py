@@ -1668,6 +1668,11 @@ class BridgeListMixin:
                 entry = entries.get(pair.key) if pair.current is not None else None
                 if pair.prior is None and entry is not None:
                     new_items.append((entry, now_year))
+                elif pair.prior is not None and entry is not None:
+                    # 同一筆缺失本期 U 升欄（U=2→U=3 等）：也寫入本期新增劣化的對應欄，括號註明升級
+                    note = bridge_list.u_upgrade_note(bridge_list.entry_of(pair.prior).u, entry.u)
+                    if note:
+                        new_items.append((entry, now_year, note))
                 elif pair.current is None and pair.prior is not None and (pair.kind == KIND_REPAIRED or pair.prior.repaired):
                     line = bridge_list.member_lines([bridge_list.corrected(pair.prior, self.rules)])[0]
                     repaired_now.append((now_year, f'{line}（{now_year}年{repaired_note(pair.prior)}）'))

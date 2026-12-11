@@ -326,6 +326,9 @@ def sources_from_completed(payload: dict, *, current_only: bool = True):
             )
             if not p_info.get('repaired'):
                 prior_items.append((p_entry, prior_year))
+            note = bl.u_upgrade_note(u, current_entries[-1].u if current_entries else 0)
+            if note:                                  # 同一筆缺失本期 U 升欄：也寫入本期新增劣化，括號註明升級
+                new_items.append((current_entries[-1], now_year, note))
         elif p_info and not c_info:
             kind = str(row.get('final_kind') or row.get('auto_kind') or '')
             if kind == KIND_REPAIRED or p_info.get('repaired'):
