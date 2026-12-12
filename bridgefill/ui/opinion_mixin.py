@@ -5,7 +5,7 @@ from dataclasses import asdict
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QColor, QTextCursor
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
     QWidget,
 )
@@ -15,8 +15,8 @@ from ..core.basic_info import changes as basic_changes, defaults as basic_defaul
 from ..core.fill import DONE, FillLog, fill_log_path
 from ..core.inspection import supervisors
 from ..core.opinion import (
-    OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
-    heights, numbering_ok, unresolved, upgrade_saved,
+    HEIGHT_BLANK, OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
+    heights, numbering_ok, unresolved, upgrade_height, upgrade_saved,
 )
 from . import theme
 from .filler import FillError, SiteFiller
@@ -50,6 +50,19 @@ class _NoWheelComboFilter(QObject):
             if not obj.view().isVisible():
                 event.ignore()
                 return True
+        return super().eventFilter(obj, event)
+
+
+class _ChoiceLeaveFilter(QObject):
+    """離開【…】待填欄位時，再檢查是否已全部填完而可以收合（打字途中不收合）。"""
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self._owner = owner
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.FocusOut:
+            QTimer.singleShot(0, self._owner._collapse_after_leaving)
         return super().eventFilter(obj, event)
 
 
@@ -290,8 +303,7 @@ class OpinionMixin:
         if saved.get('items'):
             items, values = upgrade_saved([dict(i) for i in saved['items']], saved.get('values', {}))
             self.opinion_items = [OpinionItem(**item) for item in items]
-            self.height_line = saved.get('height', '')
-            self.opinion_values = values
+            self.height_line, self.opinion_values = upgrade_height(saved.get('height', ''), values)
         else:
             if not self.fill_items:
                 self.build_fill_plan()
@@ -372,6 +384,9 @@ class OpinionMixin:
     def _display_choice_label(placeholder: str) -> str:
         if placeholder in _SHORT_PLACEHOLDER_LABELS:
             return _SHORT_PLACEHOLDER_LABELS[placeholder]
+        height = HEIGHT_BLANK.match(placeholder)
+        if height:
+            return f'{height[1]} 淨高（m）'
         lbl = choice_label(placeholder)
         if len(lbl) > 14:
             return lbl[:13] + '…'
@@ -385,6 +400,8 @@ class OpinionMixin:
             scroll.viewport().installEventFilter(self._choice_vp_filter)
         if not getattr(self, '_combo_wheel_filter', None):
             self._combo_wheel_filter = _NoWheelComboFilter(self)
+        if not getattr(self, '_choice_leave_filter', None):
+            self._choice_leave_filter = _ChoiceLeaveFilter(self)
 
         while self.choice_form.count():
             item = self.choice_form.takeAt(0)
@@ -475,6 +492,7 @@ class OpinionMixin:
             self.opinion_edit.toPlainText() if getattr(self, 'opinion_edit', None) else ''
         )
         left = unresolved(source_text)
+        editing = self._editing_choice()
         if total == 0:
             card.setVisible(False)
             return
@@ -500,13 +518,32 @@ class OpinionMixin:
                 scroll.setVisible(toggle.isChecked())
         else:
             if head is not None:
-                head.setText('✓ 【…】待選與待填已全部完成（已自動收合，可點右側展開修改）')
+                head.setText('✓ 【…】待選與待填已全部完成（' +
+                             ('離開此區後自動收合）' if editing else '已自動收合，可點右側展開修改）'))
                 head.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold; border:none;")
             card.setStyleSheet(
                 f"QFrame#ChoiceCard {{ background:{t['next_bg']}; border:1px solid {t['next_bd']}; border-radius:8px; }}"
             )
-            if toggle is not None and toggle.isChecked():
+            if toggle is not None and toggle.isChecked() and not editing:
                 toggle.setChecked(False)
+
+    def _editing_choice(self):
+        """正在【…】待填區輸入：此時收合會讓焦點跳到別的輸入框（例：橋名），後續按鍵全部打錯地方。"""
+        scroll = getattr(self, 'choice_scroll', None)
+        focus = scroll.window().focusWidget() if scroll is not None else None   # 切到其他視窗、展開下拉時仍保留
+        return focus is not None and scroll.isAncestorOf(focus)
+
+    def _collapse_after_leaving(self):
+        try:
+            if self._editing_choice():
+                return
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                # 正在點別的按鈕：等放開再收合，避免版面上移讓這一下點空
+                QTimer.singleShot(50, self._collapse_after_leaving)
+                return
+            self._update_choice_card()
+        except RuntimeError:                               # 視窗已關閉、元件已釋放
+            return
 
     def member_places(self, placeholder):
         """位置待選（【橋台AO／橋墩PO】、【橋墩PO】）的建議清單：橋台A1、A2，橋墩P1～Pn（依總橋孔數與本期缺失位置）；
@@ -531,7 +568,9 @@ class OpinionMixin:
         label.setMaximumWidth(168 if cols == 1 else 132)
         self.choice_form.addWidget(label, row, col)
         self.choice_form.addWidget(widget, row, col + 1)
-        self.opinion_inputs[placeholder] = input_widget if input_widget is not None else widget
+        field = input_widget if input_widget is not None else widget
+        field.installEventFilter(self._choice_leave_filter)
+        self.opinion_inputs[placeholder] = field
 
     def set_opinion_value(self, placeholder, value):
         value = value.strip()

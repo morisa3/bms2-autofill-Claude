@@ -187,7 +187,11 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         elif widget is self.opinion_tab:
             self.build_opinion()
         elif widget is self.photo_panel:
-            self.check_photo_book()
+            # 先讓 ④ 畫面畫出來，再讀照片簿（讀網站要 1～3 秒，切頁不再卡住）
+            if hasattr(self, 'schedule_photo_book_check'):
+                self.schedule_photo_book_check()
+            else:
+                self.check_photo_book()
         elif widget is getattr(self, 'export_tab', None):
             if hasattr(self, 'auto_fill_urgent_custom_fields'):
                 self.auto_fill_urgent_custom_fields(force=False)

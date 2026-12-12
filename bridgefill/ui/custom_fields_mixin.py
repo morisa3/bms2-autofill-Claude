@@ -863,29 +863,46 @@ class CustomFieldsMixin:
         name = str((bridge or {}).get('name') or '').strip()
         if not (inv or name):
             return False
+        # 同一工作階段同一座橋已同步成「是」：不再呼叫；同步進行中（背景執行）也不重入
+        synced = self.__dict__.setdefault('_photo_flag_synced', set())
+        if (inv, name) in synced or getattr(self, '_photo_flag_syncing', False):
+            return False
+        self._photo_flag_syncing = True
+        try:
+            done = self._sync_photo_flag(inv, name)
+        finally:
+            self._photo_flag_syncing = False
+        if done is not None:
+            synced.add((inv, name))
+        return bool(done)
+
+    def _sync_photo_flag(self, inv, name):
+        """寫入總表（Google Apps Script 或本機 Excel）改在背景執行緒，畫面不凍結；
+        回傳 True／False＝已同步（有無變更），None＝失敗或無法同步（下次可再試）。"""
         if self.list_is_google():
             client = self.google_client()
             if client is None:
-                return False
+                return None
             try:
-                report = client.sync_photos_only(inv, name)
+                report = run_bg(client.sync_photos_only, inv, name)
             except GoogleSyncError as error:
                 self.log(f'基本照片同步 Google 試算表失敗：{error}')
                 t_desc = self._current_list_target_desc() if hasattr(self, '_current_list_target_desc') else 'Google 試算表'
                 theme.show_toast(self, f'⚠ {t_desc}同步基本照片失敗（{name}）：{error}', kind='warn', ms=6000)
-                return False
+                return None
             self.log('基本照片同步 Google 試算表：' + '；'.join(report))
             theme.show_toast(self, f'✓ 已同步總表「六張基本照片拍攝 → 是」（{name}）', kind='info')
             return True
         list_file = self.list_path()
         if list_file is None or not list_file.is_file():
-            return False
+            return None
         try:
-            changed, summary = bridge_list.write_photos_only(list_file, inv, '', name, backup_dir=self.review_dir.parent / 'backup')
+            changed, summary = run_bg(bridge_list.write_photos_only, list_file, inv, '', name,
+                                      backup_dir=self.review_dir.parent / 'backup')
         except bridge_list.ListError as error:
             self.log(f'基本照片同步 Excel 總表失敗：{error}')
             theme.show_toast(self, f'⚠ 總表（{list_file.name}）同步基本照片失敗（{name}）：{error}', kind='warn', ms=6000)
-            return False
+            return None
         self.log(f'基本照片同步 Excel 總表：{summary}')
         if changed:
             theme.show_toast(self, f'✓ 已同步總表「六張基本照片拍攝 → 是」（{name}）', kind='info')
