@@ -54,7 +54,9 @@ FOUNDATION_TAIL = ('，觀察主河道流心偏向【橋墩PO】，研判【可�
                    '建議【列入颱洪期間應注意橋梁／一年內維修並於維修前列入颱洪期間應注意橋梁／辦理詳細檢測／定期觀測河床變化】。')
 CHOICE = re.compile(r'【([^】]*／[^】]*)】')
 BLANK = re.compile(r'【[^】／]*】')
-UNIT_BLANK = re.compile(r'^【[＿_]+([A-Za-z%％°℃㎜㎝㎞公尺公分毫米]+)】$')
+UNIT_BLANK = re.compile(r'^【(?:(?:H|P\d+)?[＿_]+(?P<unit>[A-Za-z%％°℃㎜㎝㎞公尺公分毫米]+)|(?P<m>m))】$')
+HEIGHT_BLANK = re.compile(r'^【(H|P\d+)＿m】$')          # 各孔淨高待填：【H＿m】、【P1＿m】（每孔各自一格）
+OLD_HEIGHT_BLANK = re.compile(r'(?<![A-Za-z])(H|P\d+)(\s*[=＝:：]\s*)【m】')     # 6.10.003.0 以前的草稿
 STYLE_DETAILED, STYLE_COMPACT = 'detailed', 'compact'
 HIGH_E_OPTIONS = '持續追蹤／三年內派工修復／一年內派工修復'
 
@@ -427,7 +429,7 @@ def heights(header, prior_header, has_girder, spans=None):
     count = spans or number(header.get('總橋孔數'))
     keys = ['H'] if count == 1 else [f'P{i}' for i in range(1, count)] if count > 1 else sorted(values)
     title = '梁下淨高' if has_girder else '橋下淨高'
-    return f"{title}：" + '、'.join(f'{k}={values[k]}m' if k in values else f'{k}=【m】' for k in keys)
+    return f"{title}：" + '、'.join(f'{k}={values[k]}m' if k in values else f'{k}=【{k}＿m】' for k in keys)
 
 
 def height_text(opinion):
@@ -479,10 +481,23 @@ def upgrade_saved(items, values):
     return [dict(item) for item in items], {upgrade_text(k): v for k, v in (values or {}).items()}
 
 
+def upgrade_height(line, values):
+    """舊草稿的淨高待填【m】（各孔共用一格）改成各孔各自的【P1＿m】；只有一孔時沿用已填的值，多孔須各自重填。"""
+    values, keys = dict(values or {}), []
+
+    def own_blank(m):
+        keys.append(m[1])
+        return f'{m[1]}{m[2]}【{m[1]}＿m】'
+    line = OLD_HEIGHT_BLANK.sub(own_blank, line or '')
+    if len(keys) == 1 and values.get('【m】'):
+        values.setdefault(f'【{keys[0]}＿m】', values['【m】'])
+    return line, values
+
+
 def blank_unit(placeholder):
     """擷取待填佔位符中的固有單位（例：【＿m】→ 'm'；無固有單位回傳 ''）。"""
     m = UNIT_BLANK.match(str(placeholder or '').strip())
-    return m.group(1) if m else ''
+    return (m['unit'] or m['m']) if m else ''
 
 
 def format_blank_value(placeholder, value):

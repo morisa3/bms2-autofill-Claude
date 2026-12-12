@@ -132,7 +132,7 @@ class OpinionTests(unittest.TestCase):
     def test_heights_keep_current_then_prior(self):
         line = heights({'檢測員意見': 'P1=3.35', '總橋孔數': '3'}, {'檢測員意見': '橋下淨高：P1=3.85m、P2=5.15m'}, True)
         self.assertEqual(line, '梁下淨高：P1=3.35m、P2=5.15m')
-        self.assertEqual(heights({'總橋孔數': '1'}, {}, False), '橋下淨高：H=【m】')
+        self.assertEqual(heights({'總橋孔數': '1'}, {}, False), '橋下淨高：H=【H＿m】')
 
     def test_locations(self):
         pair = make('主梁', '1G1-0,13,26 混凝土剝落。(1處)')
@@ -314,3 +314,19 @@ class UnitBlankAndSteppedChoiceTests(unittest.TestCase):
         host.fill_choice_panel()
         self.assertEqual(host._choice_cols, 2)
         host.deleteLater()
+
+
+class HeightBlankTests(unittest.TestCase):
+    """6.10.004：各孔淨高各自一格、保留單位；舊草稿的【m】升級。"""
+
+    def test_each_span_has_its_own_blank_with_unit(self):
+        line = heights({'總橋孔數': '4', '檢測員意見': 'P2=4.2'}, {}, True)
+        self.assertEqual(blanks(line), ['【P1＿m】', '【P3＿m】'])
+        self.assertEqual(apply_choices(line, {'【P1＿m】': '3.5', '【P3＿m】': '5'}), '梁下淨高：P1=3.5m、P2=4.2m、P3=5m')
+
+    def test_upgrade_old_draft(self):
+        from bridgefill.core.opinion import upgrade_height
+        line, values = upgrade_height('橋下淨高：H=【m】', {'【m】': '3.5'})
+        self.assertEqual(apply_choices(line, values), '橋下淨高：H=3.5m')
+        line, values = upgrade_height('梁下淨高：P1=【m】、P2=【m】', {'【m】': '3.5'})
+        self.assertEqual(blanks(apply_choices(line, values)), ['【P1＿m】', '【P2＿m】'])

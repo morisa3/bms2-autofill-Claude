@@ -1,11 +1,13 @@
 """② 橋梁照片：六格照片（跨水橋／陸橋），拖曳放入、格子間拖曳交換、自動產生可選拍照日期。"""
 import html as html_mod
+import os
+from collections import OrderedDict
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QDrag, QImageReader, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+                               QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import theme
 from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices, exif_date, is_image, iso, latest_dates,
@@ -16,15 +18,66 @@ THUMB = (220, 150)
 PREVIEW_MAX = (1200, 900)
 
 
-def thumbnail(path, size=THUMB):
-    """縮圖（依 EXIF 方向轉正）；讀不到回傳 None。"""
+_THUMB_CACHE = OrderedDict()      # (路徑, 修改時間, 檔案大小, 尺寸) → QPixmap；檔案沒變就不再解碼
+_EXIF_CACHE = OrderedDict()       # (路徑, 修改時間, 檔案大小) → 拍攝日期
+_CACHE_MAX = 48
+
+
+def _file_key(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return str(path), st.st_mtime_ns, st.st_size
+
+
+def _remember(cache, key, value):
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > _CACHE_MAX:
+        cache.popitem(last=False)
+    return value
+
+
+def _decode(path, size):
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)
+    full = reader.size()
+    if full.isValid():
+        # 解碼時直接縮小（JPEG 只解需要的解析度），不先解出 4～8MB 原圖；
+        # 以較長邊為正方形框縮放，EXIF 轉正（直式照片）後也不會比目標小
+        side = max(size)
+        if full.width() > side or full.height() > side:
+            reader.setScaledSize(full.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio))
     image = reader.read()
     if image.isNull():
         return None
     return QPixmap.fromImage(image).scaled(*size, Qt.AspectRatioMode.KeepAspectRatio,
                                            Qt.TransformationMode.SmoothTransformation)
+
+
+def thumbnail(path, size=THUMB):
+    """縮圖（依 EXIF 方向轉正）；讀不到回傳 None。同一檔案（修改時間、大小相同）沿用快取。"""
+    key = _file_key(path)
+    if key is None:
+        return None
+    key = key + (tuple(size),)
+    if key in _THUMB_CACHE:
+        _THUMB_CACHE.move_to_end(key)
+        return _THUMB_CACHE[key]
+    picture = _decode(path, size)
+    return picture if picture is None else _remember(_THUMB_CACHE, key, picture)
+
+
+def photo_date(path):
+    """照片拍攝日期（EXIF）；同一檔案沿用快取，不重複讀檔。"""
+    key = _file_key(path)
+    if key is None:
+        return ''
+    if key in _EXIF_CACHE:
+        _EXIF_CACHE.move_to_end(key)
+        return _EXIF_CACHE[key]
+    return _remember(_EXIF_CACHE, key, exif_date(path))
 
 
 def dropped_paths(mime):
@@ -222,7 +275,7 @@ class SlotWidget(QFrame):
             self.box.setToolTip('可從檔案總管拖入；一次拖多張會依序放進空的格子')
         self.box.highlight(False)
         self.date.clear()
-        own = [exif_date(slot.path)] if slot.path and not getattr(slot, 'is_remote_preview', False) else []
+        own = [photo_date(slot.path)] if slot.path and not getattr(slot, 'is_remote_preview', False) else []
         self.date.addItems(date_choices(self.panel.inspection_date, own + choices))
         self.date.setCurrentText(slot.date)
         self.date.setEnabled(bool(slot.path) and not getattr(slot, 'is_remote_preview', False))
@@ -266,6 +319,7 @@ class PhotoPanel(QWidget):
     pull = Signal()                   # 從網站照片簿回讀本年度照片預覽（修正標題後自動清除暫存）
     rename = Signal()                 # 修正照片標題（照片簿本年度標題手動或自動修正）
     edit_titles = Signal()            # 各縣市政府自訂六張基本照片標題設定
+    reload_book = Signal()            # 重新讀取網站照片簿（不使用快取）
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -305,6 +359,17 @@ class PhotoPanel(QWidget):
         self.bridge_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.book_label = QLabel('')
         self.book_label.setWordWrap(True)
+        self.book_reload_button = QPushButton('↻ 重新讀取照片簿')
+        self.book_reload_button.setToolTip('照片簿讀過一次後 5 分鐘內切回本頁直接沿用；按此立即重新讀取網站照片簿')
+        self.book_reload_button.clicked.connect(self.reload_book.emit)
+        self.book_reload_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.book_reload_button.setEnabled(False)
+        self._book_busy_state = None
+        self.read_progress = QProgressBar()             # 讀取照片簿／回讀照片的進度（平時隱藏）
+        self.read_progress.setTextVisible(True)
+        self.read_progress.setFixedHeight(18)
+        self.read_progress.hide()
+        self._progress_label, self._progress_count = '', False
         self.book_dates = {}            # 照片簿各標題最新拍照日期（選擇橋梁或切到本頁時讀取）
         pick = QPushButton('選擇橋梁…')
         pick.setToolTip('不需掃描：輸入橋名或二代系統ID，程式只查詢並讀取基本資料就能上傳照片')
@@ -365,7 +430,11 @@ class PhotoPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(explain)
         layout.addLayout(which)
-        layout.addWidget(self.book_label)
+        book_row = QHBoxLayout()
+        book_row.addWidget(self.book_label, 1)
+        book_row.addWidget(self.book_reload_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(book_row)
+        layout.addWidget(self.read_progress)
         layout.addLayout(top)
         layout.addLayout(actions)
         layout.addLayout(grid, 1)
@@ -404,9 +473,59 @@ class PhotoPanel(QWidget):
         self.book_label.setText('')
         self.pull_button.setText('回讀本期照片')
         self.pull_button.setEnabled(False)
+        self.book_reload_button.setEnabled(False)
+        self._book_busy_state = None
 
-    def set_book(self, photos, year, error=''):
-        """網站照片簿：顯示最新照片的拍照日期與各標題最新日期；本年度已有的標「網站已有」並取消勾選。"""
+    def progress_start(self, text, total=0):
+        """顯示讀取進度條：total＞0 依張數；total＝0 先跑動畫，收到網頁載入百分比後改顯示百分比。"""
+        self._progress_label, self._progress_count = text, total > 0
+        bar = self.read_progress
+        bar.setRange(0, total)
+        bar.setValue(0)
+        bar.setFormat(f'{text} %v／%m' if total else text)
+        bar.show()
+
+    def progress_set(self, value, text=None):
+        bar = self.read_progress
+        if bar.isHidden():
+            return
+        if text:
+            self._progress_label = text
+        if self._progress_count:
+            bar.setFormat(f'{self._progress_label} %v／%m')
+        else:                                            # 網頁載入百分比
+            if bar.maximum() != 100:
+                bar.setRange(0, 100)
+            bar.setFormat(f'{self._progress_label} %p%')
+        bar.setValue(max(0, min(int(value), bar.maximum())))
+
+    def progress_done(self):
+        self.read_progress.hide()
+
+    def book_loading(self, on):
+        """讀取照片簿期間：顯示「讀取中…」並暫停上傳、回讀、修正標題（讀完依結果恢復）。"""
+        buttons = (self.upload_button, self.pull_button, self.rename_button, self.book_reload_button)
+        if on:
+            if self._book_busy_state is None:
+                self._book_busy_state = [b.isEnabled() for b in buttons]
+            for b in buttons:
+                b.setEnabled(False)
+            self.book_label.setText('照片簿讀取中…')
+            self.book_label.setStyleSheet(f"color:{theme.adapt_fg('#7a4d00')};")
+            if self.read_progress.isHidden():
+                self.progress_start('讀取網站照片簿')
+        else:
+            self.progress_done()
+            if self._book_busy_state is not None:
+                for b, was in zip(buttons, self._book_busy_state):
+                    b.setEnabled(was)
+                self._book_busy_state = None
+
+    def set_book(self, photos, year, error='', read_at=''):
+        """網站照片簿：顯示最新照片的拍照日期與各標題最新日期；本年度已有的標「網站已有」並取消勾選。
+        read_at：讀取時間（HH:MM），顯示於說明後方。"""
+        self.book_loading(False)
+        self.book_reload_button.setEnabled(True)
         if error:
             self.book_dates = {}
             self.book_label.setText(f'照片簿：讀取失敗（{error}）')
@@ -431,6 +550,8 @@ class PhotoPanel(QWidget):
             mine = [f'{t} {self.book_dates[t]}' for t in (s.title for s in self.plan.slots) if t in self.book_dates]
             if mine:
                 text += '；各張最新：' + '、'.join(mine)
+        if read_at:
+            text += f'（{read_at} 讀取）'
         self.book_label.setText(text)
         self.book_label.setStyleSheet('color:#2e7d32;' if newest.startswith(str(year)) else 'color:#7a4d00;')
         self.refresh()
@@ -522,7 +643,7 @@ class PhotoPanel(QWidget):
         self.changed.emit()
 
     def refresh(self, message=''):
-        photo_dates = [exif_date(s.path) for s in self.plan.slots if s.path]
+        photo_dates = [photo_date(s.path) for s in self.plan.slots if s.path]
         for widget, slot in zip(self.slots, self.plan.slots):
             widget.show_slot(slot, photo_dates)
         current = self.all_date.currentText()

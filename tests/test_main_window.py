@@ -1177,6 +1177,37 @@ class MainWindowTests(unittest.TestCase):
         finally:
             screen.QInputDialog.getText = original
 
+    def test_photo_tab_reads_book_once_and_reloads_on_demand(self):
+        """6.10.005：切到 ④ 不同步讀照片簿；5 分鐘內重新掃描同一座橋再切回本頁沿用快取，按「重新讀取」才再讀。"""
+        original = screen.QInputDialog.getText
+        screen.QInputDialog.getText = staticmethod(lambda *a, **k: ('測試橋', True))
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+                window = self.open_window(folder)
+                calls, real_get = [], window.fetcher.get
+
+                def get(url, *args, **kwargs):                              # 模擬網站沒有照片簿頁：回空照片簿並計次
+                    if 'inventory_photo/list' in url:
+                        calls.append(url)
+                        return '<html><body><table></table></body></html>'
+                    return real_get(url, *args, **kwargs)
+                window.fetcher.get = get
+                window.photo_choose_bridge()
+                self.assertEqual(len(calls), 1)
+                book = lambda: calls[1:]
+                window.set_photo_bridge({k: v for k, v in window.photo_bridge.items() if k != 'book_checked'})   # 重新掃描同一座橋：新 dict、book_checked 遺失
+                window.tabs.setCurrentWidget(window.send_tab)
+                window.tabs.setCurrentWidget(window.photo_panel)
+                self.wait(300)
+                self.assertEqual(book(), [])                                 # 沿用快取，不重讀網站
+                self.assertIn('讀取）', window.photo_panel.book_label.text())
+                window.photo_panel.book_reload_button.click()
+                self.wait(300)
+                self.assertEqual(len(book()), 1)
+                self.close(window)
+        finally:
+            screen.QInputDialog.getText = original
+
     def test_similar_names_ask_which_bridge(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
@@ -1619,6 +1650,34 @@ class MainWindowTests(unittest.TestCase):
             window.fill_log.mark(window.fill_items[0].key, '已完成', window.fill_items[0].target)
             window.fill_history()
             self.assertTrue(any('已填寫 1' in a.text() for a in history_actions(window.history_menu)))
+            self.close(window)
+
+    def test_typing_height_keeps_panel_open_until_leaving(self):
+        """6.10.004：打字途中不收合（否則後續按鍵會打進橋名框），離開待填區才收合。"""
+        from PySide6.QtTest import QTest
+        from bridgefill.core.opinion import OpinionItem
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.scan_and_match()
+            window.tabs.setCurrentWidget(window.opinion_tab)
+            name = window.bridge_name.text()
+            for text, placeholder, keys in (('第一條。', '【H＿m】', '3.5'), ('流心偏向【橋台AO／橋墩PO】。', '【橋台AO／橋墩PO】', 'P1')):
+                window.opinion_items = [OpinionItem(text, 'standard', True)]
+                window.opinion_values = {}
+                window.height_line = '梁下淨高：H=【H＿m】' if placeholder == '【H＿m】' else ''
+                window.fill_opinion_list()
+                window.recompose()
+                window.opinion_inputs[placeholder].setFocus()
+                self.wait(100)
+                for key in keys:
+                    QTest.keyClicks(window.focusWidget(), key)
+                    self.wait(50)
+                self.assertEqual(window.opinion_values[placeholder], keys)
+                self.assertEqual(window.bridge_name.text(), name)
+                self.assertTrue(window.choice_toggle_btn.isChecked())
+                window.opinion_edit.setFocus()
+                self.wait(200)
+                self.assertFalse(window.choice_toggle_btn.isChecked())
             self.close(window)
 
     def test_opinion_tab(self):

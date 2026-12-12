@@ -1,10 +1,12 @@
 """④ 上傳基本照片與 ⑤ 比對資料輸出／下橋路徑 Mixin。"""
 import json
 import shutil
+import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
@@ -700,7 +702,7 @@ class PhotoExportMixin:
         basic = self.basic_values_saved()
         return [('檢測員意見中的淨高', height_text(self.current_header.get('檢測員意見', '')),
                  height_text(self.prior_header.get('檢測員意見', '')), '網站上本期／前期意見的淨高'),
-                ('程式產生的淨高（意見草稿）', drafted, '', '本期有新值保留，沒有則沿用前期；【m】為待填'),
+                ('程式產生的淨高（意見草稿）', drafted, '', '本期有新值保留，沒有則沿用前期；【P1＿m】等為待填'),
                 ('基本資料：橋下淨高', basic.get('height_below', ''), '', '橋梁基本資料（掃描時讀取）'),
                 ('基本資料：橋上淨空', basic.get('height_above', ''), '', '橋梁基本資料（掃描時讀取）')]
 
@@ -819,8 +821,10 @@ class PhotoExportMixin:
         mismatched = []
         failed = []
         self.set_busy(True)
+        panel.progress_start('回讀本期照片', total=len(targets))
         try:
             for number, (idx, photo) in enumerate(targets, 1):
+                panel.progress_set(number - 1, f"回讀本期照片（{photo.get('title', '')}）")
                 img_url = photo['image_url']
                 ext = Path(urlparse(img_url).path).suffix.lower()
                 if ext not in ('.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp'):
@@ -855,7 +859,9 @@ class PhotoExportMixin:
                 loaded += 1
                 if title_key(slot.remote_title) != title_key(slot.title):
                     mismatched.append(f"{slot.title}（{slot.remote_title}）")
+                panel.progress_set(number)
         finally:
+            panel.progress_done()
             self.set_busy(False)
 
         if loaded == 0:
@@ -927,21 +933,75 @@ class PhotoExportMixin:
             township=entry.get('sheet', ''),
         )
 
+    PHOTO_BOOK_TTL = 300          # 照片簿快取有效秒數（上傳、修正標題、手動重讀一律強制更新）
+
+    def schedule_photo_book_check(self):
+        """切到 ④：先顯示「讀取中…」並讓畫面畫完，再於下一拍讀照片簿。"""
+        bridge = self.photo_bridge or {}
+        if not bridge.get('inventory') or self.busy or bridge.get('book_checked'):
+            return
+        if self._cached_photo_book(bridge.get('inventory')) is not None:
+            self.check_photo_book()                       # 有快取：不讀網站，直接套用
+            return
+        if getattr(self, '_photo_book_pending', False):
+            return
+        self._photo_book_pending = True
+        self.photo_panel.book_loading(True)
+
+        def run():
+            self._photo_book_pending = False
+            try:
+                if (self.photo_bridge or {}).get('inventory') != bridge.get('inventory'):
+                    self.photo_panel.book_loading(False)      # 等待期間換了橋：交給新橋自己的流程
+                    return
+                self.check_photo_book()
+            finally:
+                self.photo_panel.book_loading(False)
+        QTimer.singleShot(30, run)
+
+    def _cached_photo_book(self, inventory):
+        entry = (getattr(self, '_photo_book_cache', None) or {}).get(inventory)
+        if entry and time.monotonic() - entry['at'] < self.PHOTO_BOOK_TTL:
+            return entry
+        return None
+
     def check_photo_book(self, force=False):
         """讀網站照片簿（唯讀）：顯示最新照片日期，本年度已有同標題照片的格子標「網站已有」。
-        同一座橋只在選擇橋梁或第一次切到本頁時讀一次（force 重讀）。"""
+        同一座橋只在選擇橋梁或第一次切到本頁時讀一次；5 分鐘內再切回本頁（含重新掃描同一座橋）沿用快取，force 一律重讀。"""
         bridge = self.photo_bridge or {}
         inventory = bridge.get('inventory') or ''
         if not inventory or self.busy or (not force and bridge.get('book_checked')):
             return
         year = (bridge.get('date') or '')[:4] or self.this_year()
-        try:
-            photos = parse_photo_list(self.fetcher.get(photo_list_url(inventory)))
-        except (FetchError, PermissionError, ValueError) as error:
-            self.photo_panel.set_book([], year, str(error))
-            return
+        cached = None if force else self._cached_photo_book(inventory)
+        if cached is not None:
+            photos, read_at = list(cached['photos']), cached['read_at']
+        else:
+            self.photo_panel.book_loading(True)
+            page = getattr(self.fetcher, 'page', None)
+            progress = getattr(page, 'loadProgress', None)
+            if progress is not None:
+                progress.connect(self.photo_panel.progress_set)       # 隱藏頁的實際載入百分比
+            try:
+                photos = parse_photo_list(self.fetcher.get(photo_list_url(inventory)))
+            except (FetchError, PermissionError, ValueError) as error:
+                self.photo_panel.set_book([], year, str(error))
+                return
+            finally:
+                if progress is not None:
+                    try:
+                        progress.disconnect(self.photo_panel.progress_set)
+                    except (RuntimeError, TypeError):
+                        pass
+                self.photo_panel.book_loading(False)
+            read_at = datetime.now().strftime('%H:%M')
+            if not hasattr(self, '_photo_book_cache'):
+                self._photo_book_cache = {}
+            self._photo_book_cache[inventory] = {'at': time.monotonic(), 'photos': list(photos), 'read_at': read_at}
+        if (self.photo_bridge or {}).get('inventory') != inventory:
+            return                                            # 讀取期間換了橋：結果不套到新橋
         bridge['book_checked'] = True
-        marked = self.photo_panel.set_book(photos, year)
+        marked = self.photo_panel.set_book(photos, year, read_at=read_at)
         if marked:
             self.save_photo_plan()
             self.log(f"照片簿已有 {year} 年的照片，不再上傳：{'、'.join(marked)}")
