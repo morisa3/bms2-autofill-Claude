@@ -21,8 +21,8 @@ from .ui_constants import VERSION, history_text
 
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
-        """頂部三段滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計），共用同一個主視窗不另開新視窗。"""
-        idx = max(0, min(2, int(mode_index)))
+        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝自行拍攝照片），共用同一個主視窗不另開新視窗。"""
+        idx = max(0, min(3, int(mode_index)))
         if hasattr(self, 'mode_switch') and self.mode_switch.current_index() != idx:
             self.mode_switch.set_index(idx, animate=True, emit=False)
         if not hasattr(self, 'mode_stack'):
@@ -41,6 +41,11 @@ class DialogsMixin:
             self.mode_stack.setCurrentWidget(self.progress_dashboard)
             if hasattr(self, 'refresh_list_status'):
                 self.refresh_list_status()
+        elif idx == 3 and hasattr(self, 'own_photo_page'):
+            if hasattr(self, 'summary'):
+                self.summary.hide()
+            self.mode_stack.setCurrentWidget(self.own_photo_page)
+            self.show_own_photos()
         else:
             if hasattr(self, 'summary'):
                 self.summary.show()

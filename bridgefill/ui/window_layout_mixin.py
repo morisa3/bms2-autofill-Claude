@@ -235,7 +235,7 @@ class WindowLayoutMixin:
         logout_btn.setToolTip('登出 BMS2 網站並回到登入頁（不刪除任何本機資料；作業進行中不會登出）')
         logout_btn.clicked.connect(self.logout_site)
         self.buttons['logout'] = logout_btn
-        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計'), parent=self)
+        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計', '自行拍攝照片'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         bar.addWidget(self.mode_switch)
         bar.addWidget(more)
@@ -921,5 +921,6 @@ class WindowLayoutMixin:
         self.side_compare_view = SideCompareWidget(self, embedded=True)
         self.mode_stack.addWidget(self.side_compare_view)
         self.mode_stack.addWidget(self.progress_dashboard)
+        self.mode_stack.addWidget(self.build_own_photo_page())
         layout.addWidget(self.mode_stack, 1)
         self.setCentralWidget(root)
