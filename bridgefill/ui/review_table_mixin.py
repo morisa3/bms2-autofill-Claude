@@ -707,8 +707,6 @@ class ReviewTableMixin:
             choice = self.card.photo_choice(pair)
             if choice:
                 self.show_photos(choice)
-        elif not self.card.auto_current and hasattr(self, 'clear_inline_photos'):
-            self.clear_inline_photos(pair)               # 網站隱藏時詳細下方的照片：換到別筆就清掉上一筆
         if select and pair in self.visible:
             self.table.blockSignals(True)
             self.table.setCurrentCell(self.visible.index(pair), 0)

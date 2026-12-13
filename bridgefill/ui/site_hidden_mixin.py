@@ -2,7 +2,6 @@
 
 - 左側「▶ 顯示網站」窄邊；清單與詳細左右並排。
 - 狀態膠囊與「確認全部」移到步驟列右側（只在 ① 顯示）；照片／重新掃描／篩選工具列移到清單上方標題列。
-- 詳細下方直接顯示缺失照片縮圖（上排本期、下排前期，點照片放大；唯讀抓圖，只在按開照片或勾「自動開啟」時載入）。
 網站顯示時全部放回方案 A 的位置。
 """
 from __future__ import annotations
@@ -32,7 +31,6 @@ class SiteHiddenLayoutMixin:
         self.check_parts.setSizes([int(total * (0.46 if hidden else 0.38)), int(total * (0.54 if hidden else 0.62))])
         self._move_chips(hidden)
         self._move_check_toolbar(hidden)
-        self._show_photo_dock(hidden)
         self.update_list_title()
 
     # ── 狀態膠囊：方案 A 在篩選卡片，方案 B 在步驟列右側 ──
@@ -87,27 +85,3 @@ class SiteHiddenLayoutMixin:
         label = getattr(self, 'list_title', None)
         if label is not None:
             label.setText(f"<b>缺失清單</b>　<span style='color:#64748b;'>{self.table.rowCount()} 筆</span>")
-
-    # ── 詳細下方的照片面板 ──
-    def _show_photo_dock(self, on):
-        if on and self.inline_photos is None:
-            from .photo_strip import PhotoStrip
-            self.inline_photos = PhotoStrip(self, self.profile, self.photo_dock)
-            self.photo_dock_box.addWidget(self.inline_photos, 1)
-        self.photo_dock.setVisible(on)
-        if on:
-            total = sum(self.detail_split.sizes()) or 800
-            self.detail_split.setSizes([int(total * 0.55), int(total * 0.45)])
-
-    def show_inline_photos(self, which, *, prior_url='', current_url='', title='', photos_only=None):
-        self._show_photo_dock(True)
-        self._inline_photo_pair = self.pairs[self.index] if 0 <= self.index < len(self.pairs) else None
-        self.inline_photos.show_photo(which, prior_url=prior_url, current_url=current_url, title=title,
-                                      photos_only=photos_only)
-
-    def clear_inline_photos(self, pair=None):
-        """換到別筆且沒勾「自動開啟」：清掉上一筆的照片，避免看錯（同一筆重新顯示時保留）。"""
-        pane = getattr(self, 'inline_photos', None)
-        if pane is not None and pane.has_photos() and pair is not getattr(self, '_inline_photo_pair', None):
-            pane.clear()
-            self._inline_photo_pair = None

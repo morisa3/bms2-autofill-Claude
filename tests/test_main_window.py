@@ -1343,17 +1343,8 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn(pair.key, window.review.kept)
             window.open_card(window.visible.index(pair)) if pair in window.visible else window.show_card()
 
-            # 7.2 方案 B：網站隱藏時照片直接顯示在詳細下方，不把網站叫回來
+            # 照片：網站隱藏時開照片會叫回網站；本期開第二級編輯頁（可刪照片）（7.3.001 取消詳細下方照片區）
             window.show_site(False)
-            opened = []
-            window.show_inline_photos = lambda which, **kw: opened.append((which, kw))
-            window.show_photos('current')
-            self.assertFalse(window.view.isVisible())
-            self.assertEqual(opened[0][0], 'current')
-            self.assertIn('/inspect/damage/edit_damage/der_id,', opened[0][1]['current_url'])
-            del window.show_inline_photos
-            # 照片：網站顯示時，本期開第二級編輯頁（可刪照片）
-            window.show_site(True)
             window.show_photos('current')
             self.assertTrue(window.view.isVisible())
             self.wait(1500)
@@ -1603,9 +1594,8 @@ class MainWindowTests(unittest.TestCase):
             self.assertIs(window.confirm_all_button.parent(), corner)
             self.assertTrue(window.filter_card.isHidden())
             self.assertIs(window.check_toolbar.parent(), window.defect_list_head)
-            self.assertTrue(window.defect_list_head.isVisibleTo(window) and window.photo_dock.isVisibleTo(window))
-            from bridgefill.ui.photo_strip import PhotoStrip
-            self.assertIsInstance(window.inline_photos, PhotoStrip)          # 直接抽出照片（上本期、下前期）
+            self.assertTrue(window.defect_list_head.isVisibleTo(window))
+            self.assertFalse(hasattr(window, 'photo_dock'))                  # 7.3.001 取消詳細下方照片區
             self.assertIn('缺失清單', window.list_title.text())
             window.tabs.setCurrentIndex(1)
             self.assertTrue(corner.isHidden())                      # 膠囊只在 ① 顯示
@@ -1615,7 +1605,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(window.site_rail.isVisibleTo(window))
             self.assertIs(window.check_toolbar.parent(), window.filter_card)   # 方案 A：放回篩選卡片
             self.assertIs(window.status_buttons['全部'].parentWidget().parentWidget(), window.filter_card)
-            self.assertFalse(window.photo_dock.isVisibleTo(window) or window.defect_list_head.isVisibleTo(window))
+            self.assertFalse(window.defect_list_head.isVisibleTo(window))
             # 紀錄預設收成一行，標題列顯示最新一筆；展開後只顯示「紀錄」
             self.assertFalse(window.log_toggle.isChecked())
             window.log('測試訊息')
