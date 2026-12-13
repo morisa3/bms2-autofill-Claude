@@ -255,6 +255,7 @@ class ReviewCard(QWidget):
             (editor.currentTextChanged if isinstance(editor, QComboBox) else editor.textChanged).connect(self.mark)
 
         self.kind = QComboBox()
+        self.kind.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)   # 依最長選項定寬，不截字
         self.note = ''                       # 判定說明（舊審查檔的說明照舊保留；介面不再提供輸入）
         self.status = QLabel('')
         accept = QPushButton('確認並下一筆')

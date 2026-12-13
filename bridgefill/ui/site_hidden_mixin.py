@@ -2,7 +2,7 @@
 
 - 左側「▶ 顯示網站」窄邊；清單與詳細左右並排。
 - 狀態膠囊與「確認全部」移到步驟列右側（只在 ① 顯示）；照片／重新掃描／篩選工具列移到清單上方標題列。
-- 詳細下方顯示缺失照片面板（與浮動小窗同一套，共用已登入的網站工作階段；只在按開照片或勾「自動開啟」時載入）。
+- 詳細下方直接顯示缺失照片縮圖（上排本期、下排前期，點照片放大；唯讀抓圖，只在按開照片或勾「自動開啟」時載入）。
 網站顯示時全部放回方案 A 的位置。
 """
 from __future__ import annotations
@@ -91,8 +91,8 @@ class SiteHiddenLayoutMixin:
     # ── 詳細下方的照片面板 ──
     def _show_photo_dock(self, on):
         if on and self.inline_photos is None:
-            from .photo_popup import PhotoPane
-            self.inline_photos = PhotoPane(self, self.profile, self.photo_dock, inline=True)
+            from .photo_strip import PhotoStrip
+            self.inline_photos = PhotoStrip(self, self.profile, self.photo_dock)
             self.photo_dock_box.addWidget(self.inline_photos, 1)
         self.photo_dock.setVisible(on)
         if on:
