@@ -1,9 +1,12 @@
 """6.10.005：切到 ④ 基本照片上傳不卡頓——縮圖解碼降採樣與快取、照片簿延後讀取與 5 分鐘快取、總表同步只做一次。"""
+import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 def _app():

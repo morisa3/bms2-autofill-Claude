@@ -11,6 +11,8 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
+from bridgefill.ui.photo_strip import PhotoGrabber, PhotoStrip   # 先載入 QtWebEngine 再建立 QApplication
+
 
 def png(color):
     image = QImage(64, 48, QImage.Format.Format_RGB32)
@@ -74,7 +76,6 @@ class PhotoStripTests(unittest.TestCase):
         self.assertTrue(check())
 
     def test_current_on_top_prior_below_thumbs_and_lightbox(self):
-        from bridgefill.ui.photo_strip import PhotoGrabber, PhotoStrip
         Handler.hits.clear()
         strip = PhotoStrip(None, None, grabber=PhotoGrabber(None))
         strip.resize(800, 600)
@@ -101,9 +102,11 @@ class PhotoStripTests(unittest.TestCase):
         strip.clear()
         self.assertFalse(strip.has_photos())
         self.assertTrue(strip.current_row.isHidden())
+        box.deleteLater()
+        strip.deleteLater()
+        self.app.processEvents()
 
     def test_missing_side_and_rejects_non_read_only(self):
-        from bridgefill.ui.photo_strip import PhotoGrabber, PhotoStrip
         grabber = PhotoGrabber(None)
         strip = PhotoStrip(None, None, grabber=grabber)
         strip.show_photo('current', current_url=self.base + 'der_id,2/inspect_id,9/', title='x')
@@ -112,6 +115,9 @@ class PhotoStripTests(unittest.TestCase):
         grabber.photo_urls('http://127.0.0.1/bms3/inspect/damage/delete_damage/1/', lambda u, e: got.append(e))
         grabber.image('http://127.0.0.1/bms3/inspect/damage_photo/delete/1/', lambda d, e: got.append(e))
         self.assertTrue(all(got) and len(got) == 2)
+        self.wait(lambda: bool(strip.current_row.urls))            # 等背景連線結束再收掉
+        strip.deleteLater()
+        self.app.processEvents()
 
 
 if __name__ == '__main__':
