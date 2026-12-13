@@ -7,10 +7,10 @@
     python tools/bump_version.py --check               # 只檢查，不寫檔；有不一致就列出並回傳 1
 
 同步的檔案：
-- bridgefill/version.py               VERSION = '6.x.yyy.0'
+- bridgefill/version.py               VERSION = 'x.y.zzz.0'
 - packaging/version_info.txt          filevers／prodvers 元組、FileVersion／ProductVersion、OriginalFilename
 - templates/docs/操作說明*.md          「適用版本：6.x.yyy.0 起」
-- README.md                           標題「（v6.x）」與「版本紀錄（目前 `v6.x.yyy.0`）」
+- README.md                           標題「（vX.y）」與「版本紀錄（目前 `vX.y.zzz.0`）」
 - templates/docs/版本紀錄.md           最上面一列的版本（只在改版且給了 --note 時新增；不會改既有列）
 """
 import argparse
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION_RE = re.compile(r'^6\.\d+\.\d{3}\.0$')
+VERSION_RE = re.compile(r'^\d+\.\d+\.\d{3}\.0$')   # 7.0 起主版號不限 6
 
 
 def _read(path):
