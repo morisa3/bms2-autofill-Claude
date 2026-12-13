@@ -694,6 +694,8 @@ class DialogsMixin:
             self.dock_sites()
         self.remember_setting('split_screens', bool(on))
         self.refresh_screens()
+        if hasattr(self, 'apply_site_hidden_layout'):
+            self.apply_site_hidden_layout()
 
     def dock_sites(self):
         """網站收回主視窗左側。"""

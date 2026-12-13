@@ -573,6 +573,19 @@ QFrame#BasicBar {{ background: {t['basic_bg']}; border: 1px solid {t['border']};
 QFrame#ChoiceCard {{ background: {t['choice_bg']}; border: 1.5px solid {t['choice_bd']}; border-radius: 8px; }}
 QFrame#ExportCard {{ background: {t['export_bg']}; border: 1.5px solid {t['export_bd']}; border-radius: 8px; }}
 QFrame#ToolbarGroup {{ background: {t['toolbar_bg']}; border: 1px solid {t['border']}; border-radius: 7px; }}
+QFrame#TopBar {{ background: {t['surface']}; border: none; border-bottom: 1px solid {t['border']}; }}
+QLabel#AppTitle {{ color: {t['accent_fg']}; font-weight: bold; font-size: 11pt; }}
+QFrame#InfoStrip {{ background: {t['accent_soft']}; border: none; border-bottom: 1px solid {t['border']}; }}
+QFrame#ToolbarCard {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 8px; }}
+QTabWidget#StepTabs::pane {{ border: none; background: transparent; }}
+QTabWidget#StepTabs > QTabBar::tab {{
+    background: transparent; color: {t['tab_fg']}; border: 1px solid transparent; border-radius: 14px;
+    padding: 5px 14px; margin: 2px 4px 6px 0; font-size: 9.8pt;
+}}
+QTabWidget#StepTabs > QTabBar::tab:selected {{
+    background: {t['accent_soft']}; color: {t['accent_fg']}; border: 1px solid {t['accent']}; font-weight: bold;
+}}
+QTabWidget#StepTabs > QTabBar::tab:hover:!selected {{ background: {t['surface_hover']}; border-color: {t['border']}; }}
 """
 
 

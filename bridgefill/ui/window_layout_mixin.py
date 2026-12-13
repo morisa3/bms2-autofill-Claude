@@ -24,55 +24,12 @@ from .browser import SHORTCUTS
 from .photo_panel import PhotoPanel
 from .progress_ui import InlineProgressBanner
 from .side_compare_dialog import ModeSliderSwitch, SideCompareWidget
+from .layout_widgets import SiteRail, _SteppedChoiceScrollArea  # noqa: F401（test_opinion 由此匯入）
 from .review_card import ReviewCard
 from .ui_constants import (
     ADVICE, FILL_BUTTONS, FILL_COLUMNS, FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES,
     STEPS, TABLE_COLUMNS, VERSION,
 )
-
-
-class _SteppedChoiceScrollArea(QScrollArea):
-    """【…】待填區專屬有段式捲動容器：每滾動一格精準對齊一列，並依總列數自動貼合整列高度避免半列截斷。"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._row_step = 34
-        self._total_rows = 0
-        self._max_visible = 4
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-    def configure_stepped_rows(self, *, row_step: int = 34, total_rows: int = 0, max_visible: int = 4):
-        self._row_step = max(24, int(row_step))
-        self._total_rows = max(0, int(total_rows))
-        self._max_visible = max(1, int(max_visible))
-        vis = max(1, min(self._total_rows, self._max_visible)) if self._total_rows else 1
-        # 與 choice_box（row_count * row_step + 2）精準對齊，確保最底列完整顯示且不露出下一列半截
-        exact_h = vis * self._row_step + 2
-        self.setFixedHeight(exact_h)
-        sb = self.verticalScrollBar()
-        sb.setSingleStep(self._row_step)
-        sb.setPageStep(self._row_step * vis)
-        if self._total_rows <= self._max_visible:
-            sb.setValue(0)
-
-    def wheelEvent(self, event):
-        sb = self.verticalScrollBar()
-        if sb is None or sb.maximum() <= 0:
-            super().wheelEvent(event)
-            return
-        dy = event.angleDelta().y()
-        if dy == 0:
-            super().wheelEvent(event)
-            return
-        steps = -1 if dy > 0 else 1
-        cur_row = round(sb.value() / self._row_step)
-        max_row = max(0, (sb.maximum() + self._row_step - 1) // self._row_step)
-        target_row = max(0, min(max_row, cur_row + steps))
-        sb.setValue(min(sb.maximum(), target_row * self._row_step))
-        event.accept()
 
 
 class WindowLayoutMixin:
@@ -81,8 +38,10 @@ class WindowLayoutMixin:
         # 上方：橋名 → 開始；網站選單（含精簡網頁）；常用捷徑與 ？操作速查
         bar = QHBoxLayout()
         self.bridge_name = QLineEdit()
-        self.bridge_name.setPlaceholderText('橋名（例：範例一號橋）或二代系統ID（同名橋用 ID），按 Enter 或「開始掃描」')
+        self.bridge_name.setPlaceholderText('🔍 橋名或二代系統ID（同名橋用 ID），按 Enter 開始掃描')
+        self.bridge_name.setToolTip('輸入橋名（例：範例一號橋）或二代系統ID，按 Enter 或「▶ 開始掃描」')
         self.bridge_name.setMinimumWidth(220)
+        self.bridge_name.setMaximumWidth(340)
         self.bridge_name.returnPressed.connect(lambda: self.run_by_name())
         self.start_button = QPushButton('▶ 開始掃描')
         self.start_button.clicked.connect(lambda: self.run_by_name())
@@ -97,7 +56,10 @@ class WindowLayoutMixin:
         schedule_btn = QPushButton('總表／排程掃描')
         schedule_btn.setToolTip('從橋梁總表勾選多座橋立即依序掃描（模式 A），或設定監看時段自動輪詢（模式 B）')
         schedule_btn.clicked.connect(self.schedule_dialog)
-        bar.addWidget(QLabel('橋名'))
+        self.app_title = QLabel('🌉 公路橋梁填報助手')
+        self.app_title.setObjectName('AppTitle')
+        bar.addWidget(self.app_title)
+        bar.addSpacing(6)
         bar.addWidget(self.bridge_name)
         bar.addWidget(self.start_button)
         bar.addWidget(schedule_btn)
@@ -123,15 +85,13 @@ class WindowLayoutMixin:
         site.setMenu(self.site_menu)
         site.setToolTip('選擇要顯示的網站：本期、前期、並排，或切換精簡／完整網頁')
         hide = QPushButton('隱藏網站')
+        hide.setObjectName('SiteToggle')
         hide.setToolTip('隱藏／顯示網站（顯示時恢復左邊選的本期、前期或兩者並排）')
         hide.clicked.connect(self.toggle_site)
         screens_btn = QPushButton('網站移至副螢幕')
         screens_btn.setCheckable(True)
         screens_btn.setToolTip('將左側網站彈出移至另一個螢幕獨立顯示，主視窗專注工作區（再次點擊收回主視窗）')
         screens_btn.toggled.connect(lambda on: self.split_screens(on))
-        bar.addWidget(site)
-        bar.addWidget(hide)
-        bar.addWidget(screens_btn)
         self.buttons['site_mode'], self.buttons['site'], self.buttons['lite'] = site, hide, lite
         self.buttons['screens'] = screens_btn
         self.lite = True
@@ -140,9 +100,8 @@ class WindowLayoutMixin:
         stop_btn.clicked.connect(self.stop)
         stop_btn.setEnabled(False)
         stop_btn.setVisible(False)
-        bar.addWidget(stop_btn)
         self.buttons['stop'] = stop_btn
-        bar.addStretch()
+        self._top_right = (site, hide, screens_btn, stop_btn)
 
         # 其他功能：進階查詢直接置頂，系統設定與年度建檔分組，除錯工具收入「開發人員選項」
         self.more = QMenu(self)
@@ -237,7 +196,12 @@ class WindowLayoutMixin:
         self.buttons['logout'] = logout_btn
         self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計', '自行拍攝照片'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
+        # 方案 A：左（搜尋與掃描）｜中（模式滑軌）｜右（網站顯示與其他）
+        bar.addStretch(1)
         bar.addWidget(self.mode_switch)
+        bar.addStretch(1)
+        for widget in self._top_right:
+            bar.addWidget(widget)
         bar.addWidget(more)
         bar.addWidget(logout_btn)
         bar.addWidget(help_btn)
@@ -303,10 +267,6 @@ class WindowLayoutMixin:
         toolbar_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         toolbar = theme.FlowLayout(toolbar_widget, hspacing=6, vspacing=4)
         self.toolbar_left = toolbar
-        self.side_toggle = QPushButton('工作區放右側')
-        self.side_toggle.setCheckable(True)
-        self.side_toggle.setToolTip('1080p 等矮螢幕：清單與工作區左右並排，捲動清單時不必縮小工作區（設定會記住）')
-        self.side_toggle.toggled.connect(self.set_work_side)
         self.confirm_all_button = QPushButton('確認全部')     # 確認「程式建議(待確認)」中未確認的高信心判定
         self.confirm_all_button.setToolTip('「程式建議(待確認)」中程式高信心判定、尚未確認的項目：看過沒問題後一次全部確認')
         self.confirm_all_button.clicked.connect(lambda: self.confirm_all())
@@ -325,9 +285,7 @@ class WindowLayoutMixin:
             pg_lay.addWidget(self.card.photo_checks[key])
         pg_lay.addWidget(self.card.photo_buttons['main'])
         toolbar.addWidget(photo_group)
-        toolbar.addWidget(self.confirm_all_button)
         toolbar.addWidget(self.buttons['skip_fix'])
-        toolbar.addWidget(self.side_toggle)
         for key, text, tip, slot in (
                 ('fill_rescan', '重新掃描本期', '重新讀取網站本期缺失（前期沿用上次掃描），更新清單', lambda: self.rescan_current()),
                 ('fill_plan', '重新整理', '依最新的審查與修改重新計算', lambda: self.build_fill_plan())):
@@ -415,8 +373,18 @@ class WindowLayoutMixin:
         cw_box.setContentsMargins(0, 0, 0, 0)
         cw_box.setSpacing(5)
         cw_box.addWidget(self.next_step_banner)
-        cw_box.addWidget(cards_widget)
-        cw_box.addWidget(toolbar_widget)
+        self.filter_card = QFrame()                      # 方案 A：狀態膠囊＋確認全部＋工具列收成一張卡片
+        self.filter_card.setObjectName('ToolbarCard')
+        fc_box = QVBoxLayout(self.filter_card)
+        fc_box.setContentsMargins(10, 7, 10, 7)
+        fc_box.setSpacing(6)
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(8)
+        chips_row.addWidget(cards_widget, 1)
+        chips_row.addWidget(self.confirm_all_button, 0, Qt.AlignmentFlag.AlignTop)
+        fc_box.addLayout(chips_row)
+        fc_box.addWidget(toolbar_widget)
+        cw_box.addWidget(self.filter_card)
         cw_box.addWidget(check_parts, 1)
 
         self.check_stack = QStackedWidget()
@@ -799,6 +767,8 @@ class WindowLayoutMixin:
         self.output = QPlainTextEdit(readOnly=True)
         self.output.setFont(QFont('Consolas', 9))
         self.tabs = QTabWidget()
+        self.tabs.setObjectName('StepTabs')               # 方案 A：①～⑤ 以步驟列（圓角膠囊）呈現
+        self.tabs.setDocumentMode(True)
         self.progress_dashboard = self.build_list_tab()
         self.list_tab = self.progress_dashboard
         for widget, text in zip((self.check_page, fill, self.opinion_tab, self.photo_panel, export_scroll), STEPS):
@@ -820,16 +790,15 @@ class WindowLayoutMixin:
         log_layout.addWidget(self.output)
         # 常駐目前作業橋梁資訊條（於 ①②③④⑤⑥ 全分頁上方一目了然顯示正在檢核／填寫的橋梁）
         self.current_bridge_bar = QFrame()
-        self.current_bridge_bar.setStyleSheet(
-            'QFrame{background:#e8f1fb; border:1px solid #bfdbfe; border-radius:5px;}'
-        )
+        self.current_bridge_bar.setStyleSheet('QFrame{background:transparent; border:none;}')
         cb_lay = QHBoxLayout(self.current_bridge_bar)
-        cb_lay.setContentsMargins(10, 4, 10, 4)
+        cb_lay.setContentsMargins(0, 0, 0, 0)
         self.current_bridge_label = QLabel('尚未開啟橋梁')
         self.current_bridge_label.setStyleSheet('color:#0f2c4c; font-weight:bold; font-size:9.3pt; border:none;')
-        self.current_bridge_label.setWordWrap(True)
+        self.current_bridge_label.setWordWrap(False)       # 資訊列：橋名一行顯示，不被摘要擠成多行
         cb_lay.addWidget(self.current_bridge_label, 1)
         self.current_bridge_bar.hide()
+        self.current_bridge_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
 
         tabs_host = QWidget()
         th_lay = QVBoxLayout(tabs_host)
@@ -837,11 +806,20 @@ class WindowLayoutMixin:
         th_lay.setSpacing(4)
         self.task_banner = InlineProgressBanner(tabs_host)
         th_lay.addWidget(self.task_banner)
-        th_lay.addWidget(self.current_bridge_bar)
         th_lay.addWidget(self.tabs, 1)
 
+        work_row = QWidget()                               # 方案 B：網站隱藏時左側出現窄邊，點一下展開網站
+        wr_lay = QHBoxLayout(work_row)
+        wr_lay.setContentsMargins(0, 0, 0, 0)
+        wr_lay.setSpacing(6)
+        self.site_rail = SiteRail()
+        self.site_rail.clicked.connect(self.toggle_site)
+        self.site_rail.hide()
+        self._site_hidden_layout = False
+        wr_lay.addWidget(self.site_rail)
+        wr_lay.addWidget(tabs_host, 1)
         self.work = QSplitter(Qt.Orientation.Vertical)     # 右側工作區：上步驟、下紀錄（可拖拉高度）
-        self.work.addWidget(tabs_host)
+        self.work.addWidget(work_row)
         self.work.addWidget(log_box)
         self.work.setSizes([820, 100])
 
@@ -855,7 +833,7 @@ class WindowLayoutMixin:
             'background:#fef3c7; color:#92400e; font-weight:bold; font-size:9pt; '
             'padding:4px 8px; border-bottom:1px solid #f59e0b;'
         )
-        ps_lay.addWidget(self.prior_site_banner)
+        ps_lay.addWidget(self._site_banner_row(self.prior_site_banner))
         ps_lay.addWidget(self.prior_view, 1)
         self.prior_site_box.hide()
 
@@ -868,7 +846,7 @@ class WindowLayoutMixin:
             'background:#e0f2fe; color:#075985; font-weight:bold; font-size:9pt; '
             'padding:4px 8px; border-bottom:1px solid #38bdf8;'
         )
-        cs_lay.addWidget(self.current_site_banner)
+        cs_lay.addWidget(self._site_banner_row(self.current_site_banner))
         cs_lay.addWidget(self.view, 1)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -893,6 +871,22 @@ class WindowLayoutMixin:
             QTimer.singleShot(0, lambda: self.buttons['screens'].setChecked(True))   # 上次使用副螢幕：啟動後沿用
         self.splitter.splitterMoved.connect(self.remember_layout)
 
+    def _site_banner_row(self, banner):
+        """網站期別標題條右側加「◀ 收合」（隱藏網站，工作區改全寬）。"""
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(banner, 1)
+        btn = QToolButton()
+        btn.setText('◀ 收合')
+        btn.setToolTip('隱藏網站，工作區改為全寬（清單與詳細左右並排）；點左側窄邊即可展開')
+        btn.clicked.connect(self.toggle_site)
+        btn.setObjectName('SiteCollapse')
+        lay.addWidget(btn)
+        self.site_collapse_buttons = getattr(self, 'site_collapse_buttons', []) + [btn]
+        return row
+
     def _build_root(self, bar):
         """查到橋梁後的確認列，組合主視窗版面。"""
         # 查到橋梁後先開基本資料，請使用者確認是這座橋再掃描
@@ -913,14 +907,33 @@ class WindowLayoutMixin:
         self.confirm_bar.hide()
         root = QWidget()
         layout = QVBoxLayout(root)
-        layout.addLayout(bar)
-        layout.addWidget(self.confirm_bar)
-        layout.addWidget(self.summary)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        top = QFrame()                                    # 方案 A：白底頂部工具列
+        top.setObjectName('TopBar')
+        bar.setContentsMargins(12, 6, 12, 6)
+        top.setLayout(bar)
+        self.top_bar = top
+        layout.addWidget(top)
+        self.info_strip = QFrame()                        # 資訊列：📌 本橋（ID／期別）＋審查摘要
+        self.info_strip.setObjectName('InfoStrip')
+        info = QHBoxLayout(self.info_strip)
+        info.setContentsMargins(12, 3, 12, 3)
+        info.setSpacing(12)
+        info.addWidget(self.current_bridge_bar)
+        info.addWidget(self.summary, 1)
+        layout.addWidget(self.info_strip)
+        body = QWidget()
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(8, 6, 8, 4)
+        body_lay.setSpacing(6)
+        body_lay.addWidget(self.confirm_bar)
         self.mode_stack = QStackedWidget()
         self.mode_stack.addWidget(self.splitter)
         self.side_compare_view = SideCompareWidget(self, embedded=True)
         self.mode_stack.addWidget(self.side_compare_view)
         self.mode_stack.addWidget(self.progress_dashboard)
         self.mode_stack.addWidget(self.build_own_photo_page())
-        layout.addWidget(self.mode_stack, 1)
+        body_lay.addWidget(self.mode_stack, 1)
+        layout.addWidget(body, 1)
         self.setCentralWidget(root)

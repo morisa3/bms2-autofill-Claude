@@ -1343,8 +1343,17 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn(pair.key, window.review.kept)
             window.open_card(window.visible.index(pair)) if pair in window.visible else window.show_card()
 
-            # 照片：本期開第二級編輯頁（可刪照片），網站隱藏時自動顯示
+            # 7.2 方案 B：網站隱藏時開照片改用浮動小窗，不把網站叫回來
             window.show_site(False)
+            opened = []
+            window.open_photo_popup = lambda which, **kw: opened.append((which, kw))
+            window.show_photos('current')
+            self.assertFalse(window.view.isVisible())
+            self.assertEqual(opened[0][0], 'current')
+            self.assertIn('/inspect/damage/edit_damage/der_id,', opened[0][1]['current_url'])
+            del window.open_photo_popup
+            # 照片：網站顯示時，本期開第二級編輯頁（可刪照片）
+            window.show_site(True)
             window.show_photos('current')
             self.assertTrue(window.view.isVisible())
             self.wait(1500)
@@ -1582,9 +1591,15 @@ class MainWindowTests(unittest.TestCase):
             for button in (window.confirm_all_button, window.buttons['send_all'], window.photo_panel.upload_button):
                 self.assertEqual(button.property('role'), 'send')                 # 4.6：寫入網站類為綠色
             self.assertIn('QPushButton[primary="true"]', screen.QApplication.instance().styleSheet())
-            # 工作區可改放右側（1080p），設定會記住
-            window.side_toggle.setChecked(True)
+            # 7.2：取消「工作區放右側」；網站隱藏時清單與詳細自動左右並排，顯示網站時恢復上下（方案 A＋B）
+            self.assertFalse(hasattr(window, 'side_toggle'))
+            self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Vertical)
+            window.toggle_site()
             self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Horizontal)
+            self.assertTrue(window.site_rail.isVisibleTo(window))
+            window.toggle_site()
+            self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Vertical)
+            self.assertFalse(window.site_rail.isVisibleTo(window))
             # 紀錄預設收成一行，標題列顯示最新一筆；展開後只顯示「紀錄」
             self.assertFalse(window.log_toggle.isChecked())
             window.log('測試訊息')
@@ -1595,7 +1610,7 @@ class MainWindowTests(unittest.TestCase):
             window.log_toggle.setChecked(False)
             self.assertFalse(window.output.isVisible())
             saved = json.loads(window.layout_file.read_text(encoding='utf-8'))
-            self.assertEqual((saved['work_side'], saved['log_hidden']), (True, True))
+            self.assertTrue(saved['log_hidden'])
 
             # 橋梁照片：基本資料「否」→ 陸橋六格；拖入照片、交換、存檔後重開仍在
             panel = window.photo_panel
