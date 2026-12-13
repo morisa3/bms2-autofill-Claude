@@ -650,7 +650,7 @@ class DialogsMixin:
         btn.setChecked(checked)
         btn.setText('收回網站視窗' if checked else '網站移至副螢幕')
         btn.setEnabled(enabled)
-        btn.setVisible(enabled)                       # 只有一個螢幕時不顯示，工具列更精簡
+        btn.setVisible(True)        # 一律顯示（單螢幕時反灰並說明）：隱藏會讓人以為功能不見（7.0 修正）
         btn.setToolTip(tip)
         btn.blockSignals(False)
 

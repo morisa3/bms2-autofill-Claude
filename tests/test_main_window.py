@@ -1990,6 +1990,18 @@ class MainWindowTests(unittest.TestCase):
             window.set_busy(False)
             self.close(window)
 
+    def test_screens_button_always_visible(self):
+        """7.0：「網站移至副螢幕」按鈕一律顯示（單螢幕時反灰），不再整顆消失；接上／拔掉螢幕時即時更新。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.refresh_screens()
+            btn = window.buttons['screens']
+            self.assertFalse(btn.isHidden())
+            if len(screen.QGuiApplication.screens()) < 2:
+                self.assertFalse(btn.isEnabled())
+                self.assertIn('只偵測到一個螢幕', btn.toolTip())
+            self.close(window)
+
     def test_steps_and_other_functions_menu(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

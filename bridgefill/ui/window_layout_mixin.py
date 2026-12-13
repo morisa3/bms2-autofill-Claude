@@ -885,6 +885,10 @@ class WindowLayoutMixin:
         self.migrate_tokens()
         self.load_list_settings()
         self.refresh_screens()
+        app = QGuiApplication.instance()
+        if app is not None:                       # 啟動後才接上／拔掉螢幕（筆電接擴充座）也即時更新副螢幕按鈕
+            app.screenAdded.connect(lambda *_: self.refresh_screens())
+            app.screenRemoved.connect(lambda *_: self.refresh_screens())
         if self.layout_ratios().get('split_screens') and len(QGuiApplication.screens()) > 1:
             QTimer.singleShot(0, lambda: self.buttons['screens'].setChecked(True))   # 上次使用副螢幕：啟動後沿用
         self.splitter.splitterMoved.connect(self.remember_layout)
