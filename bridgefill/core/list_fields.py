@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from .errors import RULE_ERRORS
 from .opinion import Entry, compress, display_name, expansion_prefix, locations, number, pattern_of
 
 DONE_HEAD = '系統填寫完成'
@@ -578,7 +579,7 @@ def corrected(defect, rules=()):
         else:
             fields['remark'] = joined_pattern(fields.get('remark', ''), component, rules)
         fields = tidy_locations(fields, component, context)
-    except Exception as error:  # 規則判斷失敗：用原本的敘述，記下來在同步報告提示
+    except RULE_ERRORS as error:  # 規則判斷失敗：用原本的敘述，記下來在同步報告提示
         CORRECTION_PROBLEMS.append(f'{component} {entry.fields.get("remark", "")}：{error}')
         return entry
     return Entry(entry.key, component, dict(entry.fields, **{k: fields[k] for k in ('remark', 'd_location')}),

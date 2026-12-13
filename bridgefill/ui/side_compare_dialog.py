@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QTextBrowser, QVBoxLayout, QWidget,
 )
 
+from ..core.errors import FILE_ERRORS
 from ..core.local_files import REPORTS_DIR
 from ..core.matching import match_scans
 from ..core.review import Review, saved_sessions
@@ -382,7 +383,7 @@ class SideCompareWidget(QWidget):
             pairs = match_scans(prior_scan, current_scan).pairs
             model = build_side_compare(prior_scan, current_scan, pairs=pairs, review=review_obj)
             self.set_model(model, source_mode='file')
-        except Exception as err:
+        except FILE_ERRORS as err:
             QMessageBox.warning(self, '載入失敗', f'無法讀取該橋梁比對資料：{err}')
 
     def export_html(self):

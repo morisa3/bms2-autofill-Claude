@@ -5,6 +5,7 @@
 import re
 from pathlib import Path
 
+from .errors import FILE_ERRORS
 from .data import component_repairs
 from .local_files import REFERENCE_DIR
 from .matching import LOCATION_CODE, clean_pattern, pattern_similarity
@@ -54,7 +55,7 @@ def load_rules_checked(path=None):
         rules = read_rules(path)
     except PermissionError:
         return [], f'規則表正在 Excel 中開啟，無法讀取：{Path(path).name}（請關閉後按「重新讀取」）'
-    except Exception as error:  # 規則表格式錯誤不影響核對
+    except FILE_ERRORS as error:  # 規則表格式錯誤不影響核對
         return [], f'規則表格式無法讀取：{error}'
     if not rules:
         return [], f'規則表中沒有讀到任何規則（工作表需有「劣化樣態、維修工法、單價、處理方式、劣化ID」欄）：{Path(path).name}'

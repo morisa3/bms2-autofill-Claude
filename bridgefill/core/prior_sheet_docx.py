@@ -18,6 +18,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+from .errors import IMAGE_ERRORS
 from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header, photo_entries
 
 
@@ -465,12 +466,12 @@ def _photo_stream(path: Path, max_px: int = 1200):
             img.save(buf, 'JPEG', quality=82)
             buf.seek(0)
             return buf, w, h
-    except Exception:
+    except IMAGE_ERRORS:
         try:
             from docx.image.image import Image as DocxImage
             dimg = DocxImage.from_file(str(path))
             return str(path), int(dimg.px_width), int(dimg.px_height)
-        except Exception:
+        except IMAGE_ERRORS:
             return str(path), 0, 0
 
 
@@ -566,7 +567,7 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
                     else:
                         para.add_run().add_picture(stream, width=Cm(draw_w))
                     placed += 1
-                except Exception:
+                except IMAGE_ERRORS:
                     _write_cell(cell, '（照片無法開啟）', size_pt=8)
         for r in table.rows:
             _set_row_cant_split(r)

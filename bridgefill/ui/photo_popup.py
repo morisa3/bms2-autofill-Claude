@@ -196,7 +196,7 @@ class PhotoPopupDialog(QDialog):
             if view is not None:
                 try:
                     view.release()
-                except Exception:
+                except RuntimeError:
                     pass
         self._prior_view = None
         self._current_view = None

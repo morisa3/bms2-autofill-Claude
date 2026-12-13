@@ -1585,6 +1585,13 @@ class MainWindowTests(unittest.TestCase):
             # 工作區可改放右側（1080p），設定會記住
             window.side_toggle.setChecked(True)
             self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Horizontal)
+            # 紀錄預設收成一行，標題列顯示最新一筆；展開後只顯示「紀錄」
+            self.assertFalse(window.log_toggle.isChecked())
+            window.log('測試訊息')
+            self.assertTrue(window.log_toggle.text().startswith('紀錄：'))
+            self.assertIn('測試訊息', window.log_toggle.toolTip())
+            window.log_toggle.setChecked(True)
+            self.assertEqual(window.log_toggle.text(), '紀錄')
             window.log_toggle.setChecked(False)
             self.assertFalse(window.output.isVisible())
             saved = json.loads(window.layout_file.read_text(encoding='utf-8'))
@@ -1903,8 +1910,12 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn('view_damage/der_id,55/', opened[0])
             self.assertEqual(downloads, ['https://bms2.iot.gov.tw/bms3/upload/a_real_0_take.jpg'])
             self.assertEqual(list(files), downloads)
-            # 照片放在前期檔旁「[檢測日期]橋名-劣化照片\{der_id}\」（workspace 內，不放 user_data）
-            self.assertEqual(files[downloads[0]], Path(folder) / '[2025-05-01]測試橋-劣化照片' / '55' / 'a_real_0_take.jpg')
+            # 照片放在照片暫存 workspace\picture（與 scan 同層、同樣依縣市／總表／鄉鎮分類），不放在前期檔旁
+            from bridgefill.core.picture_cache import picture_root
+            got = files[downloads[0]]
+            self.assertTrue(got.is_relative_to(picture_root(window.store_dir)), got)
+            self.assertEqual(got.parts[-3:], ('[2025-05-01]測試橋-劣化照片', '55', 'a_real_0_take.jpg'))
+            self.assertFalse((Path(folder) / '[2025-05-01]測試橋-劣化照片').exists())
             saved = json.loads(path.read_text(encoding='utf-8'))
             self.assertEqual(saved['rows'][0]['defects'][0]['photos'], downloads)   # 寫回前期檔
             plan2 = build_prior_plan(saved, mode='flat')
@@ -1920,6 +1931,46 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(len(downloads), 1)
             self.assertFalse(old.exists())
             self.assertEqual(files3[downloads[0]].read_bytes(), b'old')
+            # 舊版放在前期檔旁（scan 內）的照片：也搬到照片暫存，不重抓
+            files3[downloads[0]].unlink()
+            old = Path(folder) / '[2025-05-01]測試橋-劣化照片' / '55' / 'a_real_0_take.jpg'
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_bytes(b'scan-old')
+            files4, _ = window.collect_prior_photos([{'scan': saved, 'path': path, 'has_file': True}], [plan2], {2})
+            self.assertEqual(len(downloads), 1)
+            self.assertFalse(old.exists())
+            self.assertEqual(files4[downloads[0]].read_bytes(), b'scan-old')
+            self.close(window)
+
+    def test_auto_clean_pictures(self):
+        """啟動自動清理：scan 內舊照片搬到 picture，超過保留天數（預設 3 天）的照片刪除；設 0 天不清。"""
+        import os, time
+        from bridgefill.core.picture_cache import SETTING_KEY
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            root = window.picture_dir()
+            self.assertEqual(root, Path(window.store_dir).parent / 'picture')
+            self.assertEqual(window.picture_keep_days(), 3)
+            old = root / '雲林縣政府' / 'x' / 'old.jpg'
+            fresh = root / '雲林縣政府' / 'x' / 'fresh.jpg'
+            for f, age in ((old, 5), (fresh, 1)):
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(b'jpg')
+                t = time.time() - age * 86400
+                os.utime(f, (t, t))
+            legacy = Path(window.store_dir) / '雲林縣政府' / '總表' / '13.莿桐' / 'pre-brigdedata' / '[2025-01-01]橋-劣化照片' / '1' / 'a.jpg'
+            legacy.parent.mkdir(parents=True, exist_ok=True)
+            legacy.write_bytes(b'jpg')
+            window.remember_setting(SETTING_KEY, 0)
+            window.auto_clean_pictures()
+            self.assertTrue(old.exists())                                  # 0 天：不自動清除
+            self.assertFalse(legacy.exists())                              # 但舊照片仍搬到 picture
+            self.assertTrue((root / '雲林縣政府' / '總表' / '13.莿桐' / '[2025-01-01]橋-劣化照片' / '1' / 'a.jpg').is_file())
+            window.remember_setting(SETTING_KEY, 3)
+            window.auto_clean_pictures()
+            self.assertFalse(old.exists())
+            self.assertTrue(fresh.exists())
+            self.assertIn('pictures', window.menu_actions)
             self.close(window)
 
     def test_close_while_busy_stops_first(self):
@@ -1945,7 +1996,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
                                                          'prior_doc_flat', 'prior_doc_span',
-                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'login', 'logout',
+                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'login', 'logout',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',
                                                          'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})

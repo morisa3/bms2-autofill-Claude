@@ -17,6 +17,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
+from .errors import FILE_ERRORS
 from .data import compact, component_name
 
 _path = None
@@ -165,7 +166,7 @@ def read_config(path):
     cfg = {}
     try:
         wb = load_workbook(path, read_only=True, data_only=True)
-    except Exception:
+    except FILE_ERRORS:
         return cfg
 
     try:

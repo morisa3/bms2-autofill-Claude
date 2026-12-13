@@ -19,6 +19,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
+from .errors import FILE_ERRORS, PARSE_ERRORS
 from .bridge_list import DONE_HEAD, INSPECT_DATE_HEAD, key as header_key
 
 DEMOLISHED_RE = re.compile(r'已拆除|拆除|已廢除|廢棄|停用')
@@ -181,7 +182,7 @@ def _clean_date_val(value):
     if hasattr(value, 'strftime'):
         try:
             return value.strftime('%Y-%m-%d')
-        except Exception:
+        except PARSE_ERRORS:
             pass
     s = str(value).strip()[:10]
     m = re.fullmatch(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})', s)
@@ -314,7 +315,7 @@ def load_list_bridges(local_path=None, google_client=None):
                                 status_by_id[(sname, bid)] = st
                             if bn:
                                 status_by_name[(sname, bn)] = st
-            except Exception:
+            except FILE_ERRORS:
                 pass
 
         for b in items:

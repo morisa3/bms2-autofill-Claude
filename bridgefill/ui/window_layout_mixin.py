@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from ..core.errors import FILE_ERRORS
 from ..core import list_template
 from ..core.bridge_photos import load_custom
 from ..core.editing import RULES_NAME, load_rules_checked, rules_file
@@ -138,6 +139,7 @@ class WindowLayoutMixin:
         stop_btn = QPushButton('■ 停止')
         stop_btn.clicked.connect(self.stop)
         stop_btn.setEnabled(False)
+        stop_btn.setVisible(False)
         bar.addWidget(stop_btn)
         self.buttons['stop'] = stop_btn
         bar.addStretch()
@@ -165,6 +167,7 @@ class WindowLayoutMixin:
         settings_menu.addSeparator()
         self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
         self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
+        self.menu_actions['pictures'] = settings_menu.addAction('照片暫存管理（前期缺失照片）…', self.picture_cache_dialog)
         settings_menu.addSeparator()
         self.menu_actions['keys_folder'] = settings_menu.addAction('開啟金鑰資料夾（user_data\\keys）', self.open_keys_folder)
         self.menu_actions['keys_reload'] = settings_menu.addAction(
@@ -432,7 +435,7 @@ class WindowLayoutMixin:
             if rules_path is None and self.rules_path and self.rules_path.name == RULES_NAME and old.exists():
                 try:
                     self.migrated_rules += migrate_auto_rules(old, self.rules_path)
-                except Exception as error:  # 規則表開啟中等：不影響啟動，畫面建好後在紀錄提示
+                except FILE_ERRORS as error:  # 規則表開啟中等：不影響啟動，畫面建好後在紀錄提示
                     self.migrate_problems.append(f'{name}：{error}')
         self.supervisor_path = Path(supervisor_path) if supervisor_path else RULES_DIR / 'supervisors.json'
         self.rules, self.rules_error = load_rules_checked(self.rules_path)
@@ -635,17 +638,17 @@ class WindowLayoutMixin:
         editor_box.addWidget(self.choice_card)
         heading = QLabel('意見全文預覽（可直接修改）')
         heading.setStyleSheet('font-weight:bold;')
-        advice = QGridLayout()                       # 2×2，避免工作區被撐寬
-        advice.setContentsMargins(0, 0, 0, 0)
-        advice.addWidget(heading, 0, 0)
-        advice.addWidget(QLabel('快捷改寫建議：'), 1, 0, Qt.AlignmentFlag.AlignRight)
-        for number, text in enumerate(ADVICE):
+        editor_box.addWidget(heading)                # 標題獨立一列，不和按鈕搶寬度（避免截字）
+        advice_host = QWidget()                      # 自動換行：窄螢幕時按鈕排到下一行，不截字也不撐寬工作區
+        advice_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        advice = theme.FlowLayout(advice_host, hspacing=6, vspacing=4)
+        advice.addWidget(QLabel('快捷改寫建議：'))
+        for text in ADVICE:
             button = QPushButton(text.replace('建議', ''))
             button.setToolTip(f'游標所在那一條改成「{text}」（沒有建議時補上）；游標不在編號條目上時插入在游標處')
             button.clicked.connect(lambda _=False, t=text: self.insert_advice(t))
-            advice.addWidget(button, number // 2, number % 2 + 1)
-        advice.setColumnStretch(3, 1)
-        editor_box.addLayout(advice)
+            advice.addWidget(button)
+        editor_box.addWidget(advice_host)
         editor_box.addWidget(self.opinion_edit, 1)
         references = QTabWidget()                    # 參考資料收成分頁，畫面只留一個主要編輯框
         references.addTab(self.site_opinion, '網站目前的意見')
@@ -778,8 +781,8 @@ class WindowLayoutMixin:
         ec_row.addWidget(self.buttons['list_sync'])
         ec_row.addWidget(self.buttons['results'])
         ec_row.addWidget(self.export_auto_open)
-        from .photo_export_mixin import _AutoHideLabel
-        self.export_status = _AutoHideLabel('')
+        from .widgets import AutoHideLabel
+        self.export_status = AutoHideLabel('')
         self.export_status.setWordWrap(True)
         self.export_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         ec_lay.addLayout(ec_row)

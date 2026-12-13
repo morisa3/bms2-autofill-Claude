@@ -3,7 +3,8 @@
 五大分區架構（純英文路徑，兼顧跨工具編碼安全與免安裝分享整潔）：
 - 程式碼區（僅原始碼版）：bridgefill/、tests/、packaging/、tools/（打包後收進 _internal/）
 - templates/（套用文件）：rules/（規則表與設定）、sheets/（橋梁總表）、scripts/（Apps Script）、docs/（操作說明）
-- workspace/（建立資料）：scan/{縣市}/{表中鄉鎮市}/pre-brigdedata|pre-brigdeFEdata、temp/{縣市}/{表中鄉鎮市}/now-*
+- workspace/（建立資料）：scan/{縣市}/{表中鄉鎮市}/pre-brigdedata|pre-brigdeFEdata、temp/{縣市}/{表中鄉鎮市}/now-*、
+  picture/{縣市}/{總表}/{表中鄉鎮市}/（前期缺失照片暫存，預設 3 天未使用自動清除）
 - output/（輸出資料）：reports/（⑤ 比對結果）、prior_sheets/（前期資料表）、exported_lists/（匯出總表）
 - user_data/（使用者資料）：layout.json、browser-profile/、review/、backup/、log/（分享給同事時整包排除）
 """
@@ -28,6 +29,7 @@ WORKSPACE_DIR = APP_DIR / 'workspace'
 SCAN_STORE_DIR = WORKSPACE_DIR / 'scan'
 TEMP_DIR = WORKSPACE_DIR / 'temp'
 TEMP_SCAN_DIR = TEMP_DIR / 'scan'
+PICTURE_DIR = WORKSPACE_DIR / 'picture'     # 前期缺失照片暫存（可隨時清除）
 
 # 3. 輸出資料（現場列印與交付成品）
 OUTPUT_ROOT_DIR = APP_DIR / 'output'
@@ -159,7 +161,7 @@ def ensure_directories(base_dir: str | Path | None = None):
     root = Path(base_dir) if base_dir is not None else APP_DIR
     for rel in (
         'templates/rules', 'templates/sheets', 'templates/scripts', 'templates/docs',
-        'workspace/scan', 'workspace/temp',
+        'workspace/scan', 'workspace/temp', 'workspace/picture',
         'output/reports', 'output/prior_sheets', 'output/exported_lists',
         'user_data/keys', 'user_data/schedule', 'user_data/browser-profile', 'user_data/review', 'user_data/backup', 'user_data/log',
     ):

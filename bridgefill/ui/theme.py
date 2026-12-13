@@ -363,6 +363,8 @@ def retheme_tree(root: QWidget | None):
     for w in widgets:
         if getattr(w, '_skip_retheme', False):
             continue
+        if isinstance(w, QLabel):
+            _retheme_label_text(w, dark)
         cur = w.styleSheet()
         saved = w.property('_theme_light_qss')
         if saved is None:
@@ -378,6 +380,25 @@ def retheme_tree(root: QWidget | None):
         else:
             if saved != cur:
                 w.setStyleSheet(saved)
+
+
+def _retheme_label_text(label, dark):
+    """QLabel 富文字內寫死的 color／background（例：<b style="color:#0f3a66">）也依主題轉換，夜間不再深字配深底。"""
+    text = label.text()
+    if '#' not in text or 'color' not in text:
+        return
+    light = label.property('_theme_light_text')
+    if light is None or (text != light and text != label.property('_theme_dark_text')):
+        light = text                                   # 第一次或程式改過文字：以目前文字為日間原稿
+        label.setProperty('_theme_light_text', light)
+    if dark:
+        adapted = _RE_BG.sub(lambda m: m.group(1) + (adapt_bg(m.group(2)) or m.group(2)), light)
+        adapted = _RE_FG.sub(lambda m: m.group(1) + (adapt_fg(m.group(2)) or m.group(2)), adapted)
+    else:
+        adapted = light
+    label.setProperty('_theme_dark_text', adapted)
+    if adapted != text:
+        label.setText(adapted)
 
 
 class _DialogThemeFilter(QObject):
@@ -689,11 +710,28 @@ def _repolish(button):
     button.update()
 
 
+_TRANSLATOR = None
+
+
+def install_translations(app):
+    """載入 Qt 內建繁體中文翻譯：標準按鈕（Close／OK／Cancel／Yes／No）與檔案對話框改顯示中文；找不到翻譯檔時照舊。"""
+    global _TRANSLATOR
+    if app is None or _TRANSLATOR is not None:
+        return
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    translator = QTranslator(app)
+    if translator.load(QLocale(QLocale.Language.Chinese, QLocale.Country.Taiwan), 'qtbase', '_',
+                       QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
+        _TRANSLATOR = translator
+
+
 def apply(app, mode='light'):
     """套用日間／夜間主題到整個程式（含 Fusion 樣式、完整 QPalette 與 QSS，隔絕系統深色模式干擾）。"""
     global _CURRENT_MODE, _DIALOG_FILTER
     _CURRENT_MODE = normalize_mode(mode)
     if app is not None:
+        install_translations(app)
         app.setStyle('Fusion')
         app.setPalette(build_palette(_CURRENT_MODE))
         app.setStyleSheet(build_stylesheet(_CURRENT_MODE))

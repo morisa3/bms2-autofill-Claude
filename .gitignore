@@ -39,3 +39,6 @@ fixtures/private/
 
 # PyInstaller 本機打包產生的 spec（封裝流程每次自動產生）
 公路橋梁填報助手-v*.spec
+
+# Claude Code 本機設定與第三方 skill（非專案程式）
+.claude/

@@ -7,8 +7,9 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QDrag, QImageReader, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
+from .widgets import AutoHideLabel
 from . import theme
 from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices, exif_date, is_image, iso, latest_dates,
                                   mark_uploaded, rename_plan, title_key, year_photos)
@@ -330,6 +331,19 @@ class PhotoPanel(QWidget):
                          '格子之間拖曳可交換；拍照日期自動帶照片拍攝日期，沒有則用本期檢測日期。'
                          '上傳到網站「照片簿」，已有同標題的照片不會重複上傳，程式不刪除照片。')
         explain.setWordWrap(True)
+        explain.hide()                  # 完整說明預設收起，畫面只留一行重點
+        self.explain = explain
+        self.explain_short = QLabel('先選橋梁，再把照片拖到格子（可一次拖多張）；同標題照片不會重複上傳。'
+                                    '<a href="#more">完整說明</a>')
+        self.explain_short.setWordWrap(True)
+        self.explain_short.setTextFormat(Qt.TextFormat.RichText)
+        self.explain_short.setToolTip(explain.text())
+
+        def toggle_explain(_link=''):
+            explain.setVisible(not explain.isVisible())
+            self.explain_short.setText(self.explain_short.text().replace(
+                *(('完整說明', '收起說明') if explain.isVisible() else ('收起說明', '完整說明'))))
+        self.explain_short.linkActivated.connect(toggle_explain)
         self.kind = QComboBox()
         self.kind.addItems(list(VERSIONS))
         self.kind.setToolTip('預設：管理機關的縣市政府有自訂標題 → 自訂版本；雲林縣政府 → 雲林縣（陸橋用雲林縣陸橋）；'
@@ -357,7 +371,7 @@ class PhotoPanel(QWidget):
         self.bridge_label.setWordWrap(True)
         self.bridge_label.setMinimumWidth(100)
         self.bridge_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.book_label = QLabel('')
+        self.book_label = AutoHideLabel('')        # 沒有照片簿訊息時不佔版面
         self.book_label.setWordWrap(True)
         self.book_reload_button = QPushButton('↻ 重新讀取照片簿')
         self.book_reload_button.setToolTip('照片簿讀過一次後 5 分鐘內切回本頁直接沿用；按此立即重新讀取網站照片簿')
@@ -407,38 +421,58 @@ class PhotoPanel(QWidget):
         dg = QHBoxLayout(date_group)
         dg.setContentsMargins(0, 0, 0, 0)
         dg.setSpacing(6)
-        dg.addWidget(QLabel('日期'))
+        dg.addWidget(QLabel('拍攝日期'))
         dg.addWidget(self.all_date)
         dg.addWidget(apply)
+        dg.addStretch(1)
+        # 底部操作列：選取與上傳等動作固定在照片格下方，主要按鈕「上傳選取的照片」放最右邊
         actions = theme.FlowLayout(hspacing=6, vspacing=6)
-        actions.addWidget(date_group)
-        actions.addWidget(self.pull_button)
-        actions.addWidget(self.rename_button)
         actions.addWidget(pick_all)
         actions.addWidget(pick_none)
-        actions.addWidget(self.upload_button)
+        actions.addWidget(self.pull_button)
+        actions.addWidget(self.rename_button)
         actions.addWidget(self.sync_list_check)
+        actions.addWidget(self.upload_button)
         self.summary = QLabel('')
         self.summary.setWordWrap(True)
-        grid = QGridLayout()
+        slot_host = QWidget()               # 六格放進可捲動區：視窗不夠高時捲動，不再把日期列擠到拖放框上
+        grid = QGridLayout(slot_host)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(6)
         self.slots = []
         for index in range(6):
             widget = SlotWidget(index, self)
             grid.addWidget(widget, index // 3, index % 3)
             self.slots.append(widget)
+        self.slot_scroll = QScrollArea()
+        self.slot_scroll.setWidgetResizable(True)
+        self.slot_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.slot_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.slot_scroll.setWidget(slot_host)
+        which.addWidget(self.book_reload_button)      # 重新讀取放在選橋同一列，不再獨佔一列
+        self.setup_card = QFrame()                    # 上方設定卡：選橋、類型與標題、拍攝日期
+        self.setup_card.setObjectName('BasicBar')
+        card = QVBoxLayout(self.setup_card)
+        card.setContentsMargins(8, 6, 8, 6)
+        card.setSpacing(5)
+        card.addLayout(which)
+        card.addWidget(self.book_label)
+        card.addWidget(self.read_progress)
+        card.addLayout(top)
+        card.addWidget(date_group)
+        self.action_bar = QFrame()                    # 底部操作列
+        self.action_bar.setObjectName('ToolbarGroup')
+        bar = QVBoxLayout(self.action_bar)
+        bar.setContentsMargins(8, 5, 8, 6)
+        bar.setSpacing(4)
+        bar.addWidget(self.summary)
+        bar.addLayout(actions)
         layout = QVBoxLayout(self)
+        layout.addWidget(self.explain_short)
         layout.addWidget(explain)
-        layout.addLayout(which)
-        book_row = QHBoxLayout()
-        book_row.addWidget(self.book_label, 1)
-        book_row.addWidget(self.book_reload_button, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(book_row)
-        layout.addWidget(self.read_progress)
-        layout.addLayout(top)
-        layout.addLayout(actions)
-        layout.addLayout(grid, 1)
-        layout.addWidget(self.summary)
+        layout.addWidget(self.setup_card)
+        layout.addWidget(self.slot_scroll, 1)
+        layout.addWidget(self.action_bar)
         self.setAcceptDrops(True)
         self.refresh()
 
