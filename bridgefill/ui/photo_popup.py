@@ -18,32 +18,23 @@ from .review_card import FitView
 from .ui_constants import open_photos
 
 
-class PhotoPopupDialog(QDialog):
-    """獨立彈出式缺失照片檢視小窗（非強制鎖定，可自由拖動縮放與切換前後期）。"""
+class PhotoPane(QWidget):
+    """缺失照片檢視面板（前期／本期／並排、只看照片）：浮動小窗與「隱藏網站」時的詳細區共用。"""
 
-    def __init__(self, main_window, profile):
-        super().__init__(main_window)
+    def __init__(self, main_window, profile, parent=None, *, inline=False):
+        super().__init__(parent)
         self.main_window = main_window
         self.profile = profile
+        self.inline = inline
         self._prior_url = ''
         self._current_url = ''
         self._mode = 'current'
         self._prior_view = None
         self._current_view = None
 
-        self.setWindowFlag(Qt.WindowType.WindowMinimizeButtonHint, True)
-        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
-        self.setWindowTitle('缺失照片預覽')
-
-        screen = QGuiApplication.primaryScreen()
-        if screen is not None:
-            avail = screen.availableGeometry()
-            self.resize(min(1040, max(780, int(avail.width() * 0.62))), min(760, max(560, int(avail.height() * 0.72))))
-        else:
-            self.resize(960, 680)
-
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
+        margin = 0 if inline else 8
+        root.setContentsMargins(margin, margin, margin, margin)
         root.setSpacing(6)
 
         bar = QFrame()
@@ -107,6 +98,11 @@ class PhotoPopupDialog(QDialog):
 
         self.splitter.addWidget(self.prior_box)
         self.splitter.addWidget(self.current_box)
+        self.hint = QLabel('點「開啟缺失照片」或勾選「自動開啟」，照片會直接顯示在這裡（網站隱藏時）')
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setStyleSheet('color:#64748b; padding:18px;')
+        self.hint.setVisible(inline)
+        root.addWidget(self.hint)
         root.addWidget(self.splitter, 1)
 
     def _ensure_view(self, side: str) -> FitView:
@@ -133,7 +129,6 @@ class PhotoPopupDialog(QDialog):
         self._current_url = str(current_url or '').strip()
         if title:
             self.title_label.setText(title)
-            self.setWindowTitle(f'缺失照片預覽 — {title}')
         if photos_only is not None:
             self.only_photos_cb.blockSignals(True)
             self.only_photos_cb.setChecked(bool(photos_only))
@@ -150,10 +145,19 @@ class PhotoPopupDialog(QDialog):
         self.btn_prior.setEnabled(bool(self._prior_url))
         self.btn_current.setEnabled(bool(self._current_url))
         self.btn_both.setEnabled(bool(self._prior_url and self._current_url))
+        self.hint.hide()
         self._switch_mode(mode)
-        self.show()
-        self.raise_()
-        self.activateWindow()
+
+    def has_photos(self) -> bool:
+        return bool(self._prior_url or self._current_url)
+
+    def clear(self):
+        """換到沒有照片網址的缺失：清空並顯示提示（不載入任何網頁）。"""
+        self._prior_url = self._current_url = ''
+        self.title_label.setText('缺失照片')
+        self.prior_box.hide()
+        self.current_box.hide()
+        self.hint.setVisible(self.inline)
 
     def _switch_mode(self, mode: str):
         self._mode = mode
@@ -200,3 +204,35 @@ class PhotoPopupDialog(QDialog):
                     pass
         self._prior_view = None
         self._current_view = None
+
+
+class PhotoPopupDialog(QDialog):
+    """獨立彈出式缺失照片檢視小窗（非強制鎖定，可自由拖動縮放與切換前後期）。"""
+
+    def __init__(self, main_window, profile):
+        super().__init__(main_window)
+        self.main_window = main_window
+        self.setWindowFlag(Qt.WindowType.WindowMinimizeButtonHint, True)
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.setWindowTitle('缺失照片預覽')
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(1040, max(780, int(avail.width() * 0.62))), min(760, max(560, int(avail.height() * 0.72))))
+        else:
+            self.resize(960, 680)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.pane = PhotoPane(main_window, profile, self)
+        lay.addWidget(self.pane)
+
+    def show_photo(self, mode='current', *, prior_url='', current_url='', title='', photos_only=None):
+        self.pane.show_photo(mode, prior_url=prior_url, current_url=current_url, title=title, photos_only=photos_only)
+        if title:
+            self.setWindowTitle(f'缺失照片預覽 — {title}')
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def release_views(self):
+        self.pane.release_views()

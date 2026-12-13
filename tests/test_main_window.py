@@ -1343,15 +1343,15 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn(pair.key, window.review.kept)
             window.open_card(window.visible.index(pair)) if pair in window.visible else window.show_card()
 
-            # 7.2 方案 B：網站隱藏時開照片改用浮動小窗，不把網站叫回來
+            # 7.2 方案 B：網站隱藏時照片直接顯示在詳細下方，不把網站叫回來
             window.show_site(False)
             opened = []
-            window.open_photo_popup = lambda which, **kw: opened.append((which, kw))
+            window.show_inline_photos = lambda which, **kw: opened.append((which, kw))
             window.show_photos('current')
             self.assertFalse(window.view.isVisible())
             self.assertEqual(opened[0][0], 'current')
             self.assertIn('/inspect/damage/edit_damage/der_id,', opened[0][1]['current_url'])
-            del window.open_photo_popup
+            del window.show_inline_photos
             # 照片：網站顯示時，本期開第二級編輯頁（可刪照片）
             window.show_site(True)
             window.show_photos('current')
@@ -1597,9 +1597,23 @@ class MainWindowTests(unittest.TestCase):
             window.toggle_site()
             self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Horizontal)
             self.assertTrue(window.site_rail.isVisibleTo(window))
+            # 方案 B 排版：狀態膠囊與確認全部在步驟列右側、工具列在清單標題列、詳細下方有照片區
+            corner = window.tabs.cornerWidget(screen.Qt.Corner.TopRightCorner)
+            self.assertIs(window.status_buttons['全部'].parent(), corner)
+            self.assertIs(window.confirm_all_button.parent(), corner)
+            self.assertTrue(window.filter_card.isHidden())
+            self.assertIs(window.check_toolbar.parent(), window.defect_list_head)
+            self.assertTrue(window.defect_list_head.isVisibleTo(window) and window.photo_dock.isVisibleTo(window))
+            self.assertIn('缺失清單', window.list_title.text())
+            window.tabs.setCurrentIndex(1)
+            self.assertTrue(corner.isHidden())                      # 膠囊只在 ① 顯示
+            window.tabs.setCurrentIndex(0)
             window.toggle_site()
             self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Vertical)
             self.assertFalse(window.site_rail.isVisibleTo(window))
+            self.assertIs(window.check_toolbar.parent(), window.filter_card)   # 方案 A：放回篩選卡片
+            self.assertIs(window.status_buttons['全部'].parentWidget().parentWidget(), window.filter_card)
+            self.assertFalse(window.photo_dock.isVisibleTo(window) or window.defect_list_head.isVisibleTo(window))
             # 紀錄預設收成一行，標題列顯示最新一筆；展開後只顯示「紀錄」
             self.assertFalse(window.log_toggle.isChecked())
             window.log('測試訊息')

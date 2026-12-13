@@ -470,6 +470,8 @@ class ReviewTableMixin:
             self.check_stack.setCurrentIndex(1 if (self.pairs or good_rows) else 0)
         self.refresh_send_button()
         self.update_step_badges(counts)
+        if hasattr(self, 'update_list_title'):
+            self.update_list_title()
 
     def _shortcut_accept_next(self):
         if self.tabs.currentWidget() is self.check_page and self.pairs and not self.busy and 0 <= self.index < len(self.pairs):
@@ -705,6 +707,8 @@ class ReviewTableMixin:
             choice = self.card.photo_choice(pair)
             if choice:
                 self.show_photos(choice)
+        elif not self.card.auto_current and hasattr(self, 'clear_inline_photos'):
+            self.clear_inline_photos(pair)               # 網站隱藏時詳細下方的照片：換到別筆就清掉上一筆
         if select and pair in self.visible:
             self.table.blockSignals(True)
             self.table.setCurrentCell(self.visible.index(pair), 0)
