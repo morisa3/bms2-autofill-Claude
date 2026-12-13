@@ -157,7 +157,6 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.set_sites(prior=False, current=True)
         saved = self.layout_ratios()
         self.apply_theme_mode(saved.get('theme_mode', 'light'), save=False)
-        self.side_toggle.setChecked(bool(saved.get('work_side')))
         if 'export_auto_open' in saved:
             self.export_auto_open.setChecked(bool(saved.get('export_auto_open')))
         saved_style = saved.get('opinion_style') or STYLE_COMPACT
@@ -289,7 +288,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if pdate or cdate:
             parts.append(f'前期 {pdate or "—"} → 本期 {cdate or "—"}')
         if hasattr(self, 'current_bridge_label'):
-            self.current_bridge_label.setText('📌 目前作業橋梁：' + ' ｜ '.join(parts))
+            self.current_bridge_label.setText('📌 ' + ' ｜ '.join(parts))
             self.current_bridge_bar.show()
         if hasattr(self, 'opinion_target_label'):
             date_txt = f'（{cdate}）' if cdate else ''
@@ -337,22 +336,24 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         # 1) 全視窗靜態局部 QSS 自動轉譯（保留原日間樣式以便切回）
         theme.retheme_tree(self)
         # 2) 動態橫幅與標籤改用明確語意色票
-        if hasattr(self, 'summary'):
+        if hasattr(self, 'summary'):                  # 方案 A：本橋資訊與摘要同在一條資訊列（底色由 #InfoStrip 提供）
             self.summary._skip_retheme = True
-            self.summary.setStyleSheet(
-                f"background:{t['anchor_bg']}; color:{t['text']}; border:1px solid {t['border']};"
-                f" padding:6px; border-radius:6px;"
-            )
+            self.summary.setStyleSheet(f"background:transparent; color:{t['text_muted']}; border:none; padding:3px 0;")
         if hasattr(self, 'current_bridge_bar'):
             self.current_bridge_bar._skip_retheme = True
-            self.current_bridge_bar.setStyleSheet(
-                f"QFrame{{background:{t['anchor_bg']}; border:1px solid {t['anchor_bd']}; border-radius:5px;}}"
-            )
+            self.current_bridge_bar.setStyleSheet('QFrame{background:transparent; border:none;}')
         if hasattr(self, 'current_bridge_label'):
             self.current_bridge_label._skip_retheme = True
             self.current_bridge_label.setStyleSheet(
-                f"color:{t['accent_fg']}; font-weight:bold; font-size:9.3pt; border:none;"
+                f"color:{t['accent_fg']}; font-weight:bold; font-size:10pt; border:none;"
             )
+        for btn in getattr(self, 'site_collapse_buttons', []):
+            btn._skip_retheme = True
+            btn.setStyleSheet(f"QToolButton{{background:{'#1e293b' if actual == 'dark' else '#f1f5f9'}; border:none;"
+                              f" border-bottom:1px solid {t['border']}; border-radius:0; padding:2px 10px; font-size:9pt;}}"
+                              f"QToolButton:hover{{background:{t['surface_hover']};}}")
+        if hasattr(self, 'site_rail'):
+            self.site_rail.update()
         if hasattr(self, 'confirm_bar'):
             self.confirm_bar._skip_retheme = True
             self.confirm_bar.setStyleSheet(
@@ -464,6 +465,25 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.splitter.setSizes([sites, total - sites])
             if mode == 'both':
                 self.sites.setSizes([1, 1])
+        self.apply_site_hidden_layout()
+
+    def site_hidden(self):
+        """網站在主視窗內被隱藏（移到副螢幕不算）。"""
+        return self.site_window is None and self.site_mode() == 'none'
+
+    def apply_site_hidden_layout(self):
+        """方案 B：網站隱藏時左側顯示窄邊、① 清單與詳細自動改左右並排；網站顯示時恢復上下排列。
+        （7.2 起取消「工作區放右側／放下方」手動切換，改由網站顯示與否自動決定。）"""
+        if not hasattr(self, 'site_rail'):
+            return
+        hidden = self.site_hidden()
+        self.site_rail.setVisible(hidden)
+        if hidden == getattr(self, '_site_hidden_layout', False):
+            return
+        self._site_hidden_layout = hidden
+        self.check_parts.setOrientation(Qt.Orientation.Horizontal if hidden else Qt.Orientation.Vertical)
+        total = sum(self.check_parts.sizes()) or 800
+        self.check_parts.setSizes([int(total * (0.46 if hidden else 0.38)), int(total * (0.54 if hidden else 0.62))])
 
     def layout_ratios(self):
         """設定（layout.json）；Google 金鑰從 Windows 認證管理員補回。"""
@@ -565,21 +585,12 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         ratios[key] = value
         self.write_settings(ratios)
 
-    def set_work_side(self, side):
-        """① 的清單與工作區：上下（預設）或左右並排。"""
-        self.check_parts.setOrientation(Qt.Orientation.Horizontal if side else Qt.Orientation.Vertical)
-        total = sum(self.check_parts.sizes()) or 800
-        self.check_parts.setSizes([int(total * (0.45 if side else 0.38)), int(total * (0.55 if side else 0.62))])
-        self.side_toggle.setText('工作區放下方' if side else '工作區放右側')
-        self.fit_toolbar()
-        self.remember_setting('work_side', bool(side))
-
-    TOOLBAR_SHORT = {'開啟缺失照片': '開照片', '回到缺失主頁面': '回主頁面', '工作區放右側': '放右側',
-                     '工作區放下方': '放下方', '重新掃描本期': '重掃本期', '重新整理': '重整', '進階篩選': '篩選'}
+    TOOLBAR_SHORT = {'開啟缺失照片': '開照片', '回到缺失主頁面': '回主頁面', '重新掃描本期': '重掃本期',
+                     '重新整理': '重整', '進階篩選': '篩選'}
 
     def toolbar_widgets(self):
         return ([self.card.photo_buttons[k] for k in ('open', 'main')] +
-                [self.confirm_all_button, self.side_toggle, self.buttons['fill_rescan'], self.buttons['fill_plan'],
+                [self.confirm_all_button, self.buttons['fill_rescan'], self.buttons['fill_plan'],
                  self.filter_label])
 
     def fit_toolbar(self):
@@ -706,6 +717,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             targets.append((side, defect, url))
         photos_only = bool(self.card.photo_checks.get('photos_only') and self.card.photo_checks['photos_only'].isChecked())
         use_popup = bool(self.card.photo_checks.get('popup') and self.card.photo_checks['popup'].isChecked())
+        use_popup = use_popup or self.site_hidden()       # 方案 B：網站隱藏時照片直接開浮動小窗，不把網站叫回來
         if use_popup:
             p_url = pair.prior.damage_url(edit=False) if pair.prior else ''
             c_url = pair.current.damage_url(edit=not compare) if pair.current else ''

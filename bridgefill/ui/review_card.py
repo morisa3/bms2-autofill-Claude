@@ -271,7 +271,7 @@ class ReviewCard(QWidget):
         self.pending_only = QCheckBox('只在待處理之間移動')
         self.pending_only.setToolTip('只在還要處理的項目之間移動：篩選「可送出」時為未確認的可送出，篩選「待處理」時為待處理')
         self.pending_only.setChecked(True)
-        # 判定與移動改用 FlowLayout 自動換行，避免「工作區放右側」較窄時將「確認並下一筆／上一筆／改配對」截字
+        # 判定與移動改用 FlowLayout 自動換行，避免清單與詳細左右並排、工作區較窄時將「確認並下一筆／上一筆／改配對」截字
         decision_box = QWidget()
         decision_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         actions = theme.FlowLayout(decision_box, hspacing=6, vspacing=4)
