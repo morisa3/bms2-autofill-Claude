@@ -10,6 +10,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
+from .errors import FILE_ERRORS
 from .data import component_name
 from .editing import split_remark
 
@@ -45,7 +46,7 @@ def read_tables(path):
     tables = {'patterns': [], 'locations': []}
     try:
         workbook = load_workbook(path, read_only=True, data_only=True)
-    except Exception:
+    except FILE_ERRORS:
         return tables
     try:
         if '樣態同義詞' in workbook.sheetnames:

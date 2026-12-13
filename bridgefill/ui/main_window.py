@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem,
 )
 
+from ..core.errors import brief_trace
 from ..core.editing import RULES_NAME, describe, rules_file
 from ..core.key_loader import load_keys_from_folder
 from ..core.local_files import KEYS_DIR, ensure_directories, migrate_legacy_layout
@@ -85,6 +86,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         for view, side in ((self.view, 'current'), (self.prior_view, 'prior')):   # 網站以 window.close() 關閉第二級頁
             view.page().windowCloseRequested.connect(lambda side=side: self.site_closed_window(side))
         self.fetcher = PageFetcher(self.profile, self, delay_ms=delay_ms, rewrite=rewrite)
+        for view in (self.view, self.prior_view):           # 左右網站開頁也走同一個 rewrite（測試不會連到正式站）
+            view.rewrite = self.fetcher.rewrite
 
         # 版面（window_layout_mixin）：上方工具列 → ①②③⑤ 分頁 → 右側工作區 → 主視窗組合
         bar = self._build_top_bar(supervisor_path)
@@ -160,8 +163,9 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         style_idx = self.opinion_style_combo.findData(saved_style)
         if style_idx >= 0:
             self.opinion_style_combo.setCurrentIndex(style_idx)
-        if saved.get('log_hidden'):
+        if saved.get('log_hidden', True):            # 預設收成一行（顯示最新一筆），點開看完整紀錄
             self.log_toggle.setChecked(False)
+            self._update_log_title()
         self.view.open(url)
         for item in migrated_layout:
             self.log(f'資料夾自動升級遷移：{item}')
@@ -172,6 +176,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         from PySide6.QtCore import QTimer
         if self.scan_dir == SCAN_DIR:
             QTimer.singleShot(800, self.prompt_unorganized_store)
+        QTimer.singleShot(1500, self, self.auto_clean_pictures)    # 照片暫存：搬舊照片、清除超過保留天數的照片
         if self.rules_cloud_client() is not None and self.rules_cloud_config().get('auto', True):
             QTimer.singleShot(1200, lambda: self.refresh_cloud_rules_bg(force=False))
         if self.rules:
@@ -199,6 +204,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
     def log(self, message):
         line = f'{datetime.now():%H:%M:%S} {message}'
         self.output.appendPlainText(line)
+        self._last_log = line
+        self._update_log_title()
         dash = getattr(self, 'progress_dashboard', None)
         if dash is not None and hasattr(dash, 'append_log'):
             dash.append_log(line)
@@ -227,6 +234,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.refresh_send_buttons()          # 送出選取／此構件：依選取與構件決定能不能按
         self.start_button.setEnabled(not busy)
         self.buttons['stop'].setEnabled(busy)
+        self.buttons['stop'].setVisible(busy)            # 停止只在執行中出現，平時不佔工具列
 
     def stop(self):
         self.stop_requested = True
@@ -382,44 +390,21 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.fill_opinion_list()
             if hasattr(self, '_update_choice_card'):
                 self._update_choice_card()
-        if hasattr(self, 'update_basic_summary'):
+        # 各區依新主題重畫：單一區塊失敗不影響其他區塊，但寫進紀錄（不再默默吞掉，方便追查）
+        refreshers = [getattr(self, 'update_basic_summary', None),
+                      getattr(getattr(self, 'photo_panel', None), 'refresh', None),   # 照片格拖放框底色、狀態字色
+                      getattr(getattr(self, 'side_compare_view', None), 'render_view', None),
+                      getattr(getattr(self, 'progress_dashboard', None), 'apply_theme', None),
+                      getattr(getattr(self, 'mode_switch', None), 'update', None),
+                      *(getattr(getattr(self, n, None), 'apply_theme', None) for n in ('task_banner', 'cloud_stats_banner')),
+                      getattr(self, 'refresh_list_status', None)]
+        for refresh in refreshers:
+            if refresh is None:
+                continue
             try:
-                self.update_basic_summary()
-            except Exception:
-                pass
-        if hasattr(self, 'photo_panel') and hasattr(self.photo_panel, 'slots'):
-            for slot_w in self.photo_panel.slots:
-                try:
-                    slot_w.refresh()
-                except Exception:
-                    pass
-        if getattr(self, 'side_compare_view', None) is not None:
-            try:
-                self.side_compare_view.render_view()
-            except Exception:
-                pass
-        if getattr(self, 'progress_dashboard', None) is not None:
-            try:
-                self.progress_dashboard.apply_theme()
-            except Exception:
-                pass
-        if getattr(self, 'mode_switch', None) is not None:
-            try:
-                self.mode_switch.update()
-            except Exception:
-                pass
-        for banner_name in ('task_banner', 'cloud_stats_banner'):
-            banner = getattr(self, banner_name, None)
-            if banner is not None and hasattr(banner, 'apply_theme'):
-                try:
-                    banner.apply_theme()
-                except Exception:
-                    pass
-        if hasattr(self, 'refresh_list_status'):
-            try:
-                self.refresh_list_status()
-            except Exception:
-                pass
+                refresh()
+            except (RuntimeError, AttributeError, TypeError, ValueError, LookupError) as error:
+                self.log(f'切換外觀：部分畫面重畫失敗 {brief_trace(error)}')
         if save and hasattr(self, 'remember_setting'):
             self.remember_setting('theme_mode', actual)
         return actual
@@ -609,8 +594,23 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.fit_toolbar()
         return super().eventFilter(obj, event)
 
+    def _update_log_title(self):
+        """紀錄收合時，標題列顯示最新一筆（過長截斷，完整內容在滑鼠提示）；展開時只顯示「紀錄」。"""
+        toggle = getattr(self, 'log_toggle', None)
+        if toggle is None:
+            return
+        last = getattr(self, '_last_log', '')
+        if toggle.isChecked() or not last:
+            toggle.setText('紀錄')
+            toggle.setToolTip('收合／展開紀錄（收合後清單與工作區更高）')
+            return
+        width = max(200, (self.work.width() if hasattr(self, 'work') else 600) - 60)
+        toggle.setText('紀錄：' + toggle.fontMetrics().elidedText(last, Qt.TextElideMode.ElideRight, width))
+        toggle.setToolTip(f'最新紀錄：{last}\n點一下展開完整紀錄')
+
     def set_log_visible(self, on):
         self.output.setVisible(on)
+        self._update_log_title()
         self.log_toggle.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
         total = sum(self.work.sizes()) or 900
         bar = self.log_toggle.sizeHint().height() + 2
@@ -796,7 +796,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             try:
                 self._photo_popup.release_views()
                 self._photo_popup.close()
-            except Exception:
+            except RuntimeError:                      # 照片小窗已被 Qt 釋放
                 pass
             self._photo_popup = None
         self.stop_requested = True
@@ -824,7 +824,7 @@ def main(argv=None):
         from ..core.crash_guard import install_crash_handlers, install_qt_crash_handler
         install_crash_handlers()
         install_qt_crash_handler()
-    except Exception:
+    except (ImportError, OSError, RuntimeError, AttributeError):   # 崩潰紀錄裝不上不影響啟動
         pass
     args = parse_args(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication(sys.argv[:1])

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import government
 from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import match_scans
@@ -64,7 +65,7 @@ class ScanPipelineMixin:
         try:
             from ..core.scan_index import get_scan_index
             get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None), getattr(self, 'temp_dir', None))).record_file(path)
-        except Exception:
+        except FILE_ERRORS:
             pass
         return path
 
@@ -180,7 +181,7 @@ class ScanPipelineMixin:
             if not cached or cached[0] != key or (datetime.now() - cached[1]).total_seconds() > 600:
                 catalog = load_list_bridges(local_path=path, google_client=client)
                 self._sheet_catalog = cached = (key, datetime.now(), catalog.get('bridges') or [])
-        except Exception as error:                         # 總表讀不到不影響掃描，只是改用網站的所在鄉區
+        except FILE_ERRORS as error:                         # 總表讀不到不影響掃描，只是改用網站的所在鄉區
             self.log(f'總表讀不到，鄉鎮資料夾改用網站的所在鄉區：{error}')
             return ''
         rows = cached[2]
@@ -407,7 +408,7 @@ class ScanPipelineMixin:
             try:
                 from ..core.scan_index import get_scan_index
                 get_scan_index((store_dir, getattr(self, 'scan_dir', None))).drop_file(path)
-            except Exception:
+            except FILE_ERRORS:
                 pass
             logger(f'⚠ 偵測到不完整前期檔 {path.name}（{reason}），已備份移至 {dest.name} 並將自動重新掃描')
         except OSError as error:
@@ -503,7 +504,7 @@ class ScanPipelineMixin:
             try:
                 from ..core.scan_index import get_scan_index
                 get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None))).record_file(folder / label)
-            except Exception:
+            except FILE_ERRORS:
                 pass
         except OSError as error:
             self.log(f'基本資料存檔失敗：{error}')

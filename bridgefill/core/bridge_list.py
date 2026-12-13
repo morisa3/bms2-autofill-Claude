@@ -26,6 +26,7 @@ from pathlib import Path
 # 欄位整理與版面拆在 list_fields／list_layout；這裡匯出原本的名稱，其他模組照舊用 bridge_list.X
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 
+from .errors import FILE_ERRORS, PARSE_ERRORS
 from .list_fields import (
     uninspected_lines, with_uninspected,
     take_problems, DONE_HEAD, CHECK_FILL, DONE_FILL, key, COLUMNS, TICKS, roc_year, described, member_lines,
@@ -177,7 +178,7 @@ def _iso_date_str(val):
     if hasattr(val, 'strftime'):
         try:
             return val.strftime('%Y-%m-%d')
-        except Exception:
+        except PARSE_ERRORS:
             pass
     s = str(val).strip()[:10]
     m = re.fullmatch(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})', s)
@@ -267,7 +268,7 @@ def open_book(path):
         raise ListError(f'找不到總表檔：{path}')
     try:
         return load_workbook(path, rich_text=True)   # 保留儲存格內部分文字格式（例：漏檢紅色粗體）
-    except Exception as error:     # 損毀或不是 xlsx
+    except FILE_ERRORS as error:     # 損毀或不是 xlsx
         raise ListError(f'無法開啟總表檔：{error}') from error
 
 
@@ -594,7 +595,7 @@ def read_report(path):
     from .matching import Defect
     try:
         book = load_workbook(path, read_only=True, data_only=True)
-    except Exception:
+    except FILE_ERRORS:
         return None
     try:
         sheet = book['前後期比對'] if '前後期比對' in book.sheetnames else book.worksheets[0]

@@ -38,7 +38,7 @@ def install_crash_handlers(base_dir=None):
         if _CRASH_LOG_HANDLE is None or _CRASH_LOG_HANDLE.closed:
             _CRASH_LOG_HANDLE = open(crash_path, 'a', encoding='utf-8', buffering=1)
         faulthandler.enable(file=_CRASH_LOG_HANDLE, all_threads=True)
-    except Exception:
+    except (OSError, ValueError, RuntimeError, AttributeError):
         pass
 
     def thread_hook(args):
@@ -61,7 +61,7 @@ def install_qt_crash_handler(base_dir=None):
     global _PREV_QT_HANDLER
     try:
         from PySide6.QtCore import QtMsgType, qInstallMessageHandler
-    except Exception:
+    except ImportError:
         return
 
     def qt_handler(mode, context, message):
@@ -71,7 +71,7 @@ def install_qt_crash_handler(base_dir=None):
         if _PREV_QT_HANDLER is not None:
             try:
                 _PREV_QT_HANDLER(mode, context, message)
-            except Exception:
+            except Exception:      # 刻意保留：Qt 訊息回呼內不可丟出例外，否則整個程式中止
                 pass
 
     _PREV_QT_HANDLER = qInstallMessageHandler(qt_handler)

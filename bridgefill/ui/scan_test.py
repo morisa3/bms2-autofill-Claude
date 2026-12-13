@@ -41,6 +41,7 @@ class ScanTestWindow(QMainWindow):
         self.profile = make_profile(profile_dir, self)
         self.view = SiteView(self.profile, self)
         self.fetcher = PageFetcher(self.profile, self, delay_ms=delay_ms, rewrite=rewrite)
+        self.view.rewrite = self.fetcher.rewrite
 
         self.banner = QLabel('按「定期檢測查詢」搜尋橋梁，在查詢結果按「修改」開到「檢測缺失主頁面」，再按「掃描目前檢測」。'
                              '網站最上層選單也可以點一下展開。掃描只讀取資料，不會修改網站。')

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .errors import RULE_ERRORS
 from .data import History, eligible
 from .prior_merge import merge_with_prior
 from .review import KIND_PRIOR_WRONG, site_value
@@ -192,7 +193,7 @@ def rule_units(rules, fields, component):
     try:
         found = repair_candidates(type_repairs(rules, clean(fields.get('deterioration'))), fields, component,
                                   filter_unit=False)
-    except Exception:  # 規則格式異常時不補範本
+    except RULE_ERRORS:  # 規則格式異常時不補範本
         return []
     return list(dict.fromkeys(clean(r.get('unit')) for r in found))
 
@@ -226,7 +227,7 @@ def plan_item(pair, review, rules):
     if rules:
         try:
             decision = proposal_for(pair, rules, review.decision(pair).kind == KIND_PRIOR_WRONG)
-        except Exception as error:   # 規則判斷失敗只影響這一筆
+        except RULE_ERRORS as error:   # 規則判斷失敗只影響這一筆
             problem = f'程式建議失敗：{error}'
     else:
         problem = '沒有讀到 Excel 規則表，只能填寫人工修改'

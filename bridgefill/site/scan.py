@@ -6,6 +6,7 @@ fetcher 只能開啟 is_read_only_url() 允許的網址，送出、刪除、更�
 import re
 from dataclasses import asdict, dataclass, field
 
+from ..core.errors import READ_ERRORS
 from .pages import (DEFECT, GOOD, UNABLE, check_count, parse_damage_photos, parse_basic_data, parse_defect_form, parse_defect_list,
                     parse_defect_view, parse_girders, parse_history, parse_inspection, parse_slabs, parse_spans,
                     previous_inspection, url_params)
@@ -125,7 +126,7 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
             defects = parse_defect_list(fetch(row.detail_url))
         except Stopped:
             raise
-        except Exception as error:  # 單列讀取失敗不中斷整次掃描；但登入逾時必須立刻中止，避免產出半殘檔
+        except READ_ERRORS as error:  # 單列讀取失敗不中斷整次掃描；但登入逾時必須立刻中止，避免產出半殘檔
             if getattr(error, 'abort_scan', False) or type(error).__name__ == 'SessionExpiredError':
                 raise
             fail(f'第一級讀取失敗：{error}')
@@ -151,7 +152,7 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
                     record['photos'] = parse_damage_photos(page_html, url)   # 照片網址（同一頁已讀，不另開網頁）
                 except Stopped:
                     raise
-                except Exception as error:
+                except READ_ERRORS as error:
                     if getattr(error, 'abort_scan', False) or type(error).__name__ == 'SessionExpiredError':
                         raise
                     fail(f'第二級讀取失敗（ID {summary.method_id}）：{error}')
@@ -293,13 +294,13 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
         problems += basic.problems
     except Stopped:
         raise
-    except Exception as error:
+    except READ_ERRORS as error:
         problems.append(f'基本資料頁讀取失敗：{error}')
     try:
         structure_ids = extended_ids(fetch(urls['extended']))
     except Stopped:
         raise
-    except Exception as error:
+    except READ_ERRORS as error:
         structure_ids = []
         problems.append(f'構件／擴建列表讀取失敗：{error}')
     for ext in structure_ids:
@@ -308,7 +309,7 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
             spans = parse_spans(call(member, f'baisc/span/list/extended_id,{ext}/member_action,/', '橋孔編號'))
         except Stopped:
             raise
-        except Exception as error:
+        except READ_ERRORS as error:
             problems.append(f'橋孔資料表讀取失敗（結構 {ext}）：{error}')
             continue
         span_rows = []
@@ -320,7 +321,7 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
                     girders = parse_girders(call(member, action[1], '主梁編號'))
                 except Stopped:
                     raise
-                except Exception as error:
+                except READ_ERRORS as error:
                     problems.append(f'主梁明細讀取失敗（{span.code}）：{error}')
             span_rows.append({'code': span.code, 'length': str(span.length or ''),
                               'net_width': str(span.net_width or ''),
@@ -347,7 +348,7 @@ def deck_thickness(inventory_id, fetch, call):
         structure_ids = extended_ids(fetch(basic_urls(inventory_id)['extended']))
     except Stopped:
         raise
-    except Exception as error:
+    except READ_ERRORS as error:
         return {'value': '', 'spans': {}, 'problems': [f'構件／擴建列表讀取失敗：{error}'], 'structures': []}
     for ext in structure_ids:
         member = f'https://bms2.iot.gov.tw/bms3/basic/member/list/extended_id,{ext}/'
@@ -355,7 +356,7 @@ def deck_thickness(inventory_id, fetch, call):
             rows = parse_spans(call(member, f'baisc/span/list/extended_id,{ext}/member_action,/', '橋孔編號'))
         except Stopped:
             raise
-        except Exception as error:
+        except READ_ERRORS as error:
             problems.append(f'橋孔資料表讀取失敗（結構 {ext}）：{error}')
             continue
         structures.append({'extended_id': ext, 'spans': [
@@ -369,7 +370,7 @@ def deck_thickness(inventory_id, fetch, call):
                 slabs = parse_slabs(call(member, action[1], '橋面板編號'))
             except Stopped:
                 raise
-            except Exception as error:
+            except READ_ERRORS as error:
                 problems.append(f'橋面板明細讀取失敗（{span.code}）：{error}')
                 continue
             if slabs:

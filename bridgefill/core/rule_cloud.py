@@ -23,6 +23,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from .errors import FILE_ERRORS, PARSE_ERRORS
 from .config import COMPONENTS
 from .data import component_name, repair_components
 from .rules_v2 import (
@@ -458,7 +459,7 @@ def _read_existing_col_widths(path):
         return widths
     try:
         wb = load_workbook(p, read_only=False, data_only=True)
-    except Exception:
+    except FILE_ERRORS:
         return widths
     try:
         for ws in wb.worksheets:
@@ -577,7 +578,7 @@ def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_
             try:
                 if ref and ':' in str(ref):
                     ws.merge_cells(str(ref))
-            except Exception:
+            except PARSE_ERRORS:
                 pass
         fr = int(sh.get('freeze_rows') or 0)
         fc = int(sh.get('freeze_cols') or 0)
@@ -618,7 +619,7 @@ def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_
             os.replace(tmp_path, target_path)
         except PermissionError as err:
             raise PermissionError(f'{target_path.name} 目前正在 Excel 中開啟，請先關閉 Excel 後再同步') from err
-    except Exception:
+    except BaseException:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:

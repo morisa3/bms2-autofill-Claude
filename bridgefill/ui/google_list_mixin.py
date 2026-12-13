@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..core.errors import FILE_ERRORS
 from ..core import bridge_list
 from ..core.google_sync import GoogleSheetClient, GoogleSyncError, read_profiles, script_version_warning, write_profiles
 from ..core.local_files import APP_DIR, EXPORTED_LISTS_DIR, KEYS_DIR, USER_DATA_DIR
@@ -29,7 +30,7 @@ class GoogleListMixin:
                 return self.google_active() if self.google_client() is not None else ''
             path = self.list_path()
             return path.stem if path else ''
-        except Exception:                                   # 設定讀不到不影響存檔，只是不分總表
+        except FILE_ERRORS:                                   # 設定讀不到不影響存檔，只是不分總表
             return ''
 
     def google_profiles(self):
@@ -215,17 +216,18 @@ class GoogleListMixin:
         names_row.addWidget(keys_btn)
         form.addLayout(names_row, 0, 2)
         form.addWidget(QLabel('網頁應用程式網址'), 1, 0)
-        form.addWidget(url_box, 1, 1)
+        form.addWidget(url_box, 1, 1, 1, 2)             # 網址很長：佔滿整列，不被截斷
         form.addWidget(QLabel('連線金鑰 Token'), 2, 0)
         form.addWidget(token_box, 2, 1)
         form.addWidget(test_btn, 2, 2)
         form.addWidget(QLabel('試算表網址（檢核）'), 3, 0)
         form.addWidget(sheet_url_box, 3, 1, 1, 2)
+        form.setColumnStretch(1, 1)
         layout = QVBoxLayout(dialog)
         layout.addLayout(form)
         layout.addWidget(status)
         layout.addWidget(buttons)
-        dialog.resize(640, 240)
+        dialog.resize(820, 260)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             name = name_box.currentText().strip() or 'Google 試算表'
             if url_box.text().strip():

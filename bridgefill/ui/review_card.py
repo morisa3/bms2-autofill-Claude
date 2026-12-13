@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from ..core.errors import RULE_ERRORS
 from ..core.conditions import aliases
 from ..core.editing import EDIT_FIELDS, best_rule, ranked_rules, replace_pattern, split_remark
 from ..core.fill import (
@@ -483,7 +484,7 @@ class ReviewCard(QWidget):
         if self.rules:
             try:
                 decision = automatic_plan({k: values.get(k, '') for k in TEXT_FIELDS}, component, [], self.rules, context)
-            except Exception:      # 規則判斷失敗：保留導入的值
+            except RULE_ERRORS:      # 規則判斷失敗：保留導入的值
                 decision = None
             if decision is not None and not decision.review:
                 values.update({k: str(v or '').strip() for k, v in decision.fields.items() if k in TEXT_FIELDS})
@@ -727,7 +728,7 @@ class ReviewCard(QWidget):
             return
         try:
             decision = proposal_for(self.pair, self.rules, self.kind.currentText() == KIND_PRIOR_WRONG) if self.rules else None
-        except Exception as error:
+        except RULE_ERRORS as error:
             decision, reason = None, f'程式建議失敗：{error}'
         else:
             reason = decision.reason if decision else '沒有讀到 Excel 規則表'

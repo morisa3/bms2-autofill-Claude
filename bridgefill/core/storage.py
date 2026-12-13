@@ -210,7 +210,7 @@ def atomic_write_text(path: str | Path, text: str, encoding: str = 'utf-8') -> P
     try:
         tmp.write_text(text, encoding=encoding)
         os.replace(tmp, out)
-    except Exception:
+    except BaseException:
         try:
             if tmp.exists():
                 tmp.unlink()

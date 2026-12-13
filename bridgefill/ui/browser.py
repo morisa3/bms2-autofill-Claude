@@ -252,9 +252,10 @@ class SiteView(QWebEngineView):
         interceptor = getattr(profile, 'lite_interceptor', None)
         if interceptor is not None:
             self.loadFinished.connect(lambda _ok: interceptor.mark_loaded(self.url()))
+        self.rewrite = lambda url: url      # 測試用：把正式網址導向本機模擬網站（與 PageFetcher.rewrite 相同）
 
     def open(self, url):
-        self.setUrl(QUrl.fromUserInput(str(url)))
+        self.setUrl(QUrl.fromUserInput(self.rewrite(str(url))))
 
     def leave_to(self, url):
         """確實離開目前頁面並開啟 url：先停止載入、清掉網站的「離開此頁？」(beforeunload) 與關閉視窗攔截，
@@ -262,7 +263,7 @@ class SiteView(QWebEngineView):
         self.stop()
         self.page().runJavaScript('try { window.onbeforeunload = null; window.onunload = null; } catch (e) {}',
                                   QWebEngineScript.ScriptWorldId.MainWorld)
-        target = QUrl.fromUserInput(str(url))
+        target = QUrl.fromUserInput(self.rewrite(str(url)))
         if self.url() == target:
             self.reload()
         else:

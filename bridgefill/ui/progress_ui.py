@@ -99,7 +99,7 @@ class BusyProgressDialog(QDialog):
         if callable(self._on_cancel):
             try:
                 self._on_cancel()
-            except Exception:
+            except (RuntimeError, AttributeError):
                 pass
 
     def _pump(self):
@@ -280,7 +280,7 @@ class InlineProgressBanner(QFrame):
         if callable(self._on_cancel):
             try:
                 self._on_cancel()
-            except Exception:
+            except (RuntimeError, AttributeError):
                 pass
 
     def start(self, message: str, *, total: int = 0, current: int = 0, on_cancel=None):

@@ -153,6 +153,13 @@ class DialogsMixin:
             ('黃底', '#ffff00', '#7f6000', '#d6b656', '總表橋名：外業已填下橋路徑、尚缺劣化或跨水橋淨高；表格中代表待人工確認。'),
             ('淺灰／橘底', '#f8cbad', '#9a3412', '#f4a261', '總表橋名淺灰＝僅填次要自訂項目；橘底＝異常／基本資料與網站不同（保留原值加附註）／精簡版 E≧3。'),
         )
+        def even_width(pills):
+            """同一組色塊取最長文字的寬度（不截字、對齊整齊）。"""
+            width = max(p.sizeHint().width() for p in pills) + 4
+            for p in pills:
+                p.setFixedWidth(width)
+
+        color_pills = []
         for tag, bg, fg, bd, desc in color_specs:
             row_w = QFrame()
             row_w.setStyleSheet('QFrame { background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; }')
@@ -161,7 +168,7 @@ class DialogsMixin:
             rl.setSpacing(10)
             pill = QLabel(tag)
             pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            pill.setFixedWidth(72)
+            color_pills.append(pill)
             pill.setStyleSheet(
                 f'background:{bg}; color:{fg}; border:1px solid {bd}; border-radius:10px; padding:3px 6px; font-weight:bold;'
             )
@@ -171,6 +178,7 @@ class DialogsMixin:
             rl.addWidget(pill)
             rl.addWidget(dl, 1)
             tc_lay.addWidget(row_w)
+        even_width(color_pills)
 
         tc_lay.addSpacing(4)
         tc_lay.addWidget(QLabel('<b>二、按鈕三級色系一眼辨識風險</b>'))
@@ -179,6 +187,7 @@ class DialogsMixin:
             ('綠色寫入鈕', '#1b7a3d', '#ffffff', '實際寫入網站或總表的動作（整批送出、寫入意見、上傳照片、單獨寫入總表、寫入新規則）。'),
             ('紅框警示鈕', '#ffffff', '#b91c1c', '停止目前作業、清除資料等需特別留意的操作。'),
         )
+        button_pills = []
         for tag, bg, fg, desc in btn_specs:
             row_w = QFrame()
             row_w.setStyleSheet('QFrame { background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; }')
@@ -188,7 +197,7 @@ class DialogsMixin:
             border_c = '#dc2626' if bg == '#ffffff' else bg
             pill = QLabel(tag)
             pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            pill.setFixedWidth(90)
+            button_pills.append(pill)
             pill.setStyleSheet(
                 f'background:{bg}; color:{fg}; border:1.5px solid {border_c}; border-radius:6px; padding:3px 6px; font-weight:bold;'
             )
@@ -198,6 +207,7 @@ class DialogsMixin:
             rl.addWidget(pill)
             rl.addWidget(dl, 1)
             tc_lay.addWidget(row_w)
+        even_width(button_pills)
         tc_lay.addStretch()
         tabs.addTab(tab_color, '🎨 顏色與按鈕速查')
 
@@ -640,6 +650,7 @@ class DialogsMixin:
         btn.setChecked(checked)
         btn.setText('收回網站視窗' if checked else '網站移至副螢幕')
         btn.setEnabled(enabled)
+        btn.setVisible(enabled)                       # 只有一個螢幕時不顯示，工具列更精簡
         btn.setToolTip(tip)
         btn.blockSignals(False)
 
