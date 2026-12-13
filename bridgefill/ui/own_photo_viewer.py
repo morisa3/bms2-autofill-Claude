@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import own_photos
+from ..core.errors import FILE_ERRORS
 from . import theme
 
 THUMB = 148
@@ -41,7 +42,7 @@ class _ListWorker(QRunnable):
         try:
             files = [str(p) for p in own_photos.list_images(self.folder)]
             subs = 0 if files else len(own_photos.subfolders(self.folder))
-        except Exception:                                  # noqa: BLE001 背景執行緒不能讓例外漏出
+        except FILE_ERRORS:                                # 背景執行緒不能讓例外漏出
             files, subs = [], 0
         self.signals.listed.emit(self.gen, str(self.folder), files, subs)
 
@@ -65,7 +66,7 @@ class _ThumbWorker(QRunnable):
     def run(self):
         try:
             image, _err = _read(self.path, THUMB)
-        except Exception:                                  # noqa: BLE001
+        except FILE_ERRORS:
             image = QImage()
         self.signals.thumb.emit(self.gen, self.path, image)
 
@@ -78,7 +79,7 @@ class _PreviewWorker(QRunnable):
     def run(self):
         try:
             image, err = _read(self.path, 6000)
-        except Exception as error:                         # noqa: BLE001
+        except FILE_ERRORS as error:
             image, err = QImage(), str(error)
         self.signals.preview.emit(self.gen, self.path, image, err)
 
