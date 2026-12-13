@@ -194,7 +194,7 @@ class WindowLayoutMixin:
         logout_btn.setToolTip('登出 BMS2 網站並回到登入頁（不刪除任何本機資料；作業進行中不會登出）')
         logout_btn.clicked.connect(self.logout_site)
         self.buttons['logout'] = logout_btn
-        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計', '自行拍攝照片'), parent=self)
+        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計', '拍攝照片檢核'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         # 方案 A：左（搜尋與掃描）｜中（模式滑軌）｜右（網站顯示與其他）
         bar.addStretch(1)

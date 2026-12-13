@@ -1,4 +1,4 @@
-"""主視窗：頂部滑軌第 4 段「自行拍攝照片」（委外掃描檔檢視）＋分離到副螢幕。"""
+"""主視窗：頂部滑軌第 4 段「拍攝照片檢核」（委外掃描檔檢視）＋分離到副螢幕。"""
 from __future__ import annotations
 
 from PySide6.QtGui import QGuiApplication
@@ -16,15 +16,17 @@ class OwnPhotosMixin:
         self.own_photo_viewer = OwnPhotoViewer(self)
         self.own_photo_page = OwnPhotoPage(self.own_photo_viewer, self)
         self.own_photo_window = None
-        self.own_photo_viewer.set_roots(own_photos.load_roots(self.layout_ratios()))
+        settings = self.layout_ratios()
+        self.own_photo_viewer.set_roots(own_photos.load_roots(settings), periods=own_photos.load_periods(settings))
         self.own_photo_viewer.roots_changed.connect(self._save_own_photo_roots)
         self.own_photo_viewer.detach_toggled.connect(self.detach_own_photos)
         self.own_photo_page.reattach_btn.clicked.connect(lambda: self.detach_own_photos(False))
         self.own_photo_page.show_btn.clicked.connect(self._raise_own_photo_window)
         return self.own_photo_page
 
-    def _save_own_photo_roots(self, roots):
+    def _save_own_photo_roots(self, roots, periods=None):
         self.remember_setting(own_photos.SETTINGS_KEY, own_photos.clean_roots(roots))
+        self.remember_setting(own_photos.PERIODS_KEY, own_photos.clean_periods(periods, roots))
 
     def own_photo_bridge(self):
         header = getattr(self, 'current_header', None) or {}
@@ -46,7 +48,7 @@ class OwnPhotosMixin:
         self.own_photo_viewer.auto_locate()
 
     def open_own_photos(self):
-        """⑤ 淨高回推卡片／並排檢核的「📂 本橋自行拍攝照片」：切到照片頁並定位本橋資料夾。"""
+        """⑤ 淨高回推卡片／並排檢核的「📂 本橋拍攝照片檢核」：切到照片頁並定位本橋資料夾。"""
         self.set_workspace_mode(OWN_PHOTO_MODE)
         self.sync_own_photo_bridge()
         if self.own_photo_viewer.roots():
@@ -60,7 +62,7 @@ class OwnPhotosMixin:
         if on and self.own_photo_window is None:
             here = self.screen() or QGuiApplication.primaryScreen()
             screen = next((s for s in QGuiApplication.screens() if s is not here), None)
-            window = DetachedPhotoWindow(f'📷 自行拍攝照片 — 公路橋梁填報助手 {VERSION}')
+            window = DetachedPhotoWindow(f'📷 拍攝照片檢核 — 公路橋梁填報助手 {VERSION}')
             window.reattach_requested.connect(lambda: self.detach_own_photos(False))
             window.content_layout.addWidget(viewer)
             self.own_photo_page.setCurrentWidget(self.own_photo_page.placeholder)
@@ -69,11 +71,11 @@ class OwnPhotosMixin:
             if screen is not None:
                 window.setGeometry(screen.availableGeometry())
                 window.showMaximized()
-                self.log(f'自行拍攝照片已分離到另一個螢幕（{screen.name()}）')
+                self.log(f'拍攝照片檢核已分離到另一個螢幕（{screen.name()}）')
             else:                                      # 單螢幕：仍可分離成獨立視窗，方便與網站並排
                 window.resize(1200, 800)
                 window.show()
-                self.log('自行拍攝照片已分離成獨立視窗（只偵測到一個螢幕）')
+                self.log('拍攝照片檢核已分離成獨立視窗（只偵測到一個螢幕）')
             viewer.show()
         elif not on and self.own_photo_window is not None:
             window, self.own_photo_window = self.own_photo_window, None
@@ -84,8 +86,8 @@ class OwnPhotosMixin:
             viewer.set_detached_state(False)
             window.close()
             window.deleteLater()
-            self.log('自行拍攝照片已收回主視窗')
-            theme.show_toast(self, '✓ 自行拍攝照片已收回主視窗', kind='info')
+            self.log('拍攝照片檢核已收回主視窗')
+            theme.show_toast(self, '✓ 拍攝照片檢核已收回主視窗', kind='info')
         else:
             viewer.set_detached_state(self.own_photo_window is not None)
 

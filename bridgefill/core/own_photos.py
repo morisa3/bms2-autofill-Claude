@@ -1,4 +1,4 @@
-"""自行拍攝照片（委外掃描檔）資料夾：多個捷徑根資料夾、依橋名／編號／二代系統ID 定位本橋資料夾、列舉圖片（不依賴 Qt）。
+"""拍攝照片檢核（委外掃描檔）資料夾：多個捷徑根資料夾、依橋名／編號／二代系統ID 定位本橋資料夾、列舉圖片（不依賴 Qt）。
 
 只讀取：列目錄、解析 .lnk 捷徑目標；不建立、改名、移動或刪除任何檔案。
 """
@@ -14,6 +14,8 @@ from .lnk import LnkError, parse_lnk
 
 IMAGE_EXT = ('.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp', '.tif', '.tiff')
 SETTINGS_KEY = 'own_photo_roots'
+PERIODS_KEY = 'own_photo_root_periods'   # {根資料夾: '本期'／'前期'}；沒有記錄＝不分期
+PERIODS = ('本期', '前期')
 MAX_DEPTH = 2                      # 自根資料夾往下找本橋資料夾的層數（根 → 鄉鎮／分組 → 橋梁）
 MAX_ENTRIES = 4000                 # 單一資料夾最多讀取的項目數（避免誤設到整顆磁碟時卡住）
 
@@ -47,6 +49,22 @@ def store_roots(settings: dict, roots) -> dict:
     out = dict(settings or {})
     out[SETTINGS_KEY] = clean_roots(roots)
     return out
+
+
+def clean_periods(periods, roots=None) -> dict:
+    """只留「本期／前期」且（給 roots 時）仍在根資料夾清單內的標記。"""
+    keep = set(clean_roots(roots)) if roots is not None else None
+    return {str(k).strip().strip('"'): v for k, v in dict(periods or {}).items()
+            if v in PERIODS and (keep is None or str(k).strip().strip('"') in keep)}
+
+
+def load_periods(settings: dict) -> dict:
+    return clean_periods((settings or {}).get(PERIODS_KEY) or {})
+
+
+def period_rank(period: str) -> int:
+    """本期在前、前期其次、不分期最後。"""
+    return PERIODS.index(period) if period in PERIODS else len(PERIODS)
 
 
 def is_image(path) -> bool:
@@ -131,6 +149,7 @@ class Match:
     entry: Entry
     trail: str                     # 根資料夾以下的顯示路徑（例：北港 › 14. 18-065 椬梧橋）
     score: int
+    period: str = ''               # 根資料夾標記的期別（本期／前期／''＝不分）
 
 
 def _score(name: str, keys: dict) -> int:
@@ -151,8 +170,10 @@ def _score(name: str, keys: dict) -> int:
     return score
 
 
-def find_bridge_folders(roots, *, name='', code='', inventory='', depth=MAX_DEPTH) -> list[Match]:
-    """在所有根資料夾往下 depth 層內，找名稱含本橋橋名／橋梁編號／二代系統ID 的資料夾或捷徑（分數高者在前）。"""
+def find_bridge_folders(roots, *, name='', code='', inventory='', depth=MAX_DEPTH, periods=None) -> list[Match]:
+    """在所有根資料夾往下 depth 層內，找名稱含本橋橋名／橋梁編號／二代系統ID 的資料夾或捷徑。
+    排序：本期根資料夾 → 前期 → 不分期；同期別內分數高者在前。"""
+    periods = clean_periods(periods)
     keys = {'name': norm(name), 'code': norm(code), 'inventory': norm(inventory)}
     if not any(keys.values()):
         return []
@@ -173,10 +194,10 @@ def find_bridge_folders(roots, *, name='', code='', inventory='', depth=MAX_DEPT
                         key = os.path.normcase(str(entry.path))
                         if key not in seen:
                             seen.add(key)
-                            found.append(Match(root, entry, label, s))
+                            found.append(Match(root, entry, label, s, periods.get(root, '')))
                         continue                      # 已找到本橋資料夾就不再往下（底下是本橋的分類子資料夾）
                     if not entry.via_link:            # 捷徑只作為終點，不沿著捷徑往下展開（避免繞到別處）
                         nxt.append((entry.path, label))
             frontier = nxt
-    found.sort(key=lambda m: (-m.score, natural_key(m.trail)))
+    found.sort(key=lambda m: (period_rank(m.period), -m.score, natural_key(m.trail)))
     return found

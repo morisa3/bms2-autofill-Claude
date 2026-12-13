@@ -1,4 +1,4 @@
-"""7.1：自行拍攝照片（委外掃描檔）——捷徑解析、多根資料夾定位本橋、檢視器與分離到副螢幕。"""
+"""7.1：拍攝照片檢核（委外掃描檔）——捷徑解析、多根資料夾定位本橋、檢視器與分離到副螢幕。"""
 import os
 import struct
 import time
@@ -131,7 +131,7 @@ class ViewerTests(unittest.TestCase):
             root1, root2 = self.make_tree(d)
             v = OwnPhotoViewer()
             saved = []
-            v.roots_changed.connect(saved.append)
+            v.roots_changed.connect(lambda roots, periods: saved.append(roots))
             v.set_roots([str(root1), str(root2)], emit=True)
             self.assertEqual(saved[-1], [str(root1), str(root2)])
             self.assertEqual(v.tree.topLevelItemCount(), 2)
@@ -157,6 +157,49 @@ class ViewerTests(unittest.TestCase):
             # 檔案未被修改
             self.assertEqual(sorted(p.name for p in (root1 / '斗南鎮' / '3. 12-001 測試橋').iterdir()),
                              ['P1.png', 'P10.png', 'P2.png', '說明.txt'])
+            v.shutdown()
+            v.deleteLater()
+
+    def test_prior_and_current_roots_pinned_together(self):
+        """7.3.002：捷徑資料夾標記本期／前期，定位本橋時兩期都釘在最上方（本期在前，預設開本期）。"""
+        from bridgefill.ui.own_photo_viewer import OwnPhotoViewer, RootsDialog
+        with TemporaryDirectory() as d:
+            d = Path(d)
+            prior, current = d / '113年委外', d / '115年委外'
+            png(prior / '斗南鎮' / '12-001 測試橋' / 'old.png')
+            for i in (1, 2):
+                png(current / '斗南鎮' / '27185 12-001 測試橋' / f'new{i}.png')     # 本期分數較高也不影響期別順序
+            periods = {str(prior): '前期', str(current): '本期'}
+            found = own_photos.find_bridge_folders([str(prior), str(current)], name='測試橋', code='12-001',
+                                                   inventory='27185', periods=periods)
+            self.assertEqual([m.period for m in found], ['本期', '前期'])
+            found = own_photos.find_bridge_folders([str(current), str(prior)], name='測試橋',
+                                                   periods={str(prior): '本期', str(current): '前期'})
+            self.assertEqual([m.root for m in found], [str(prior), str(current)])
+            v = OwnPhotoViewer()
+            saved = []
+            v.roots_changed.connect(lambda roots, marks: saved.append(marks))
+            v.set_roots([str(prior), str(current)], periods=periods, emit=True)
+            self.assertEqual(saved[-1], periods)
+            self.assertIn('【前期】', v.tree.topLevelItem(0).text(0))
+            v.set_bridge('測試橋', '12-001', '')
+            match = v.locate_bridge(interactive=False)
+            self.assertEqual(match.period, '本期')
+            self.assertEqual(v.tree.topLevelItemCount(), 4)            # 2 個釘選 + 2 個根資料夾
+            self.assertTrue(v.tree.topLevelItem(0).text(0).startswith('📌 本期：'))
+            self.assertTrue(v.tree.topLevelItem(1).text(0).startswith('📌 前期：'))
+            self.assertTrue(self.pump(lambda: v.thumbs.count() == 2))  # 預設開本期
+            v.tree.setCurrentItem(v.tree.topLevelItem(1))             # 點一下切到前期
+            self.assertTrue(self.pump(lambda: v.thumbs.count() == 1 and v.thumbs.item(0).text() == 'old.png'))
+            # 設定視窗：標記與取消標記
+            dlg = RootsDialog(v.roots(), None, v.periods())
+            self.assertEqual(dlg.roots(), [str(prior), str(current)])
+            self.assertEqual(dlg.periods(), periods)
+            dlg.listing.setCurrentRow(0)
+            dlg._mark('')
+            self.assertEqual(dlg.periods(), {str(current): '本期'})
+            self.assertTrue(dlg.listing.item(0).text().startswith('【不分期】'))
+            dlg.deleteLater()
             v.shutdown()
             v.deleteLater()
 
