@@ -38,8 +38,8 @@ class WindowLayoutMixin:
         # 上方：橋名 → 開始；網站選單（含精簡網頁）；常用捷徑與 ？操作速查
         bar = QHBoxLayout()
         self.bridge_name = QLineEdit()
-        self.bridge_name.setPlaceholderText('🔍 橋名或二代系統ID（同名橋用 ID），按 Enter 開始掃描')
-        self.bridge_name.setToolTip('輸入橋名（例：產業一號橋）或二代系統ID，按 Enter 或「▶ 開始掃描」')
+        self.bridge_name.setPlaceholderText('🔍 橋名或二代系統ID，Enter 掃描')
+        self.bridge_name.setToolTip('輸入橋名（例：產業一號橋）或二代系統ID（同名橋請用 ID 區分），按 Enter 或「▶ 開始掃描」')
         self.bridge_name.setMinimumWidth(220)
         self.bridge_name.setMaximumWidth(340)
         self.bridge_name.returnPressed.connect(lambda: self.run_by_name())
@@ -337,7 +337,7 @@ class WindowLayoutMixin:
         pd_lay = QVBoxLayout(self.photo_dock)
         pd_lay.setContentsMargins(8, 6, 8, 8)
         pd_lay.setSpacing(4)
-        pd_title = QLabel('<b>📷 缺失照片</b>（網站隱藏時直接顯示在這裡）')
+        pd_title = QLabel('<b>📷 缺失照片</b>　上排本期、下排前期，點照片放大')
         pd_lay.addWidget(pd_title)
         self.photo_dock_box = pd_lay
         self.inline_photos = None                       # 第一次隱藏網站時才建立（共用登入工作階段）

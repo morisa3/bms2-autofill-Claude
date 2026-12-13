@@ -1604,6 +1604,8 @@ class MainWindowTests(unittest.TestCase):
             self.assertTrue(window.filter_card.isHidden())
             self.assertIs(window.check_toolbar.parent(), window.defect_list_head)
             self.assertTrue(window.defect_list_head.isVisibleTo(window) and window.photo_dock.isVisibleTo(window))
+            from bridgefill.ui.photo_strip import PhotoStrip
+            self.assertIsInstance(window.inline_photos, PhotoStrip)          # 直接抽出照片（上本期、下前期）
             self.assertIn('缺失清單', window.list_title.text())
             window.tabs.setCurrentIndex(1)
             self.assertTrue(corner.isHidden())                      # 膠囊只在 ① 顯示
