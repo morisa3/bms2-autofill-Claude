@@ -1,6 +1,6 @@
-"""📷 自行拍攝照片檢視器：多個捷徑根資料夾 → 資料夾樹＋縮圖＋大圖預覽（可分離到副螢幕）。
+"""📷 拍攝照片檢核檢視器：多個捷徑根資料夾 → 資料夾樹＋縮圖＋大圖預覽（可分離到副螢幕）。
 
-用途：檢核委外橋梁時，開啟委外廠商的掃描檔／自行拍攝照片，確認淨高與其他資料是否更改。
+用途：檢核委外橋梁時，開啟委外廠商的掃描檔／拍攝照片，確認淨高與其他資料是否更改。
 僅供檢視：不複製、不改名、不刪除、不修改任何檔案；讀取（列目錄、產生縮圖）都在背景執行緒，網路磁碟慢也不卡畫面。
 """
 from __future__ import annotations
@@ -84,24 +84,35 @@ class _PreviewWorker(QRunnable):
         self.signals.preview.emit(self.gen, self.path, image, err)
 
 
-class RootsDialog(QDialog):
-    """管理捷徑根資料夾（可多個）：新增、移除、上下移動。只記錄路徑，不動資料夾內容。"""
+def period_tag(period):
+    return f'【{period}】' if period else '【不分期】'
 
-    def __init__(self, roots, parent=None):
+
+MAX_PINNED = 12                 # 最多釘選幾個本橋資料夾
+
+
+class RootsDialog(QDialog):
+    """管理捷徑根資料夾（可多個）：新增、移除、上下移動、標記本期／前期。只記錄路徑，不動資料夾內容。"""
+
+    def __init__(self, roots, parent=None, periods=None):
         super().__init__(parent)
-        self.setWindowTitle('自行拍攝照片：捷徑資料夾')
+        self.setWindowTitle('拍攝照片檢核：捷徑資料夾')
         self.resize(640, 360)
         lay = QVBoxLayout(self)
-        tip = QLabel('加入存放委外掃描檔／自行拍攝照片的資料夾（可多個，例如各鄉鎮或各委外廠商的捷徑資料夾）。'
+        tip = QLabel('加入存放委外掃描檔／拍攝照片的資料夾（可多個，例如各鄉鎮或各委外廠商的捷徑資料夾）。'
+                     '可把資料夾標為「本期」或「前期」：定位本橋時兩期的本橋資料夾都會釘在左側最上方，點一下切換。'
                      '程式只讀取，不會修改或刪除裡面的檔案。')
         tip.setWordWrap(True)
         lay.addWidget(tip)
         self.listing = QListWidget()
-        self.listing.addItems(own_photos.clean_roots(roots))
+        periods = own_photos.clean_periods(periods, roots)
+        for r in own_photos.clean_roots(roots):
+            self._append(r, periods.get(r, ''))
         lay.addWidget(self.listing, 1)
         row = QHBoxLayout()
         for text, slot in (('＋ 新增資料夾…', self._add), ('移除選取', self._remove), ('上移', lambda: self._move(-1)),
-                           ('下移', lambda: self._move(1))):
+                           ('下移', lambda: self._move(1)), ('設為本期', lambda: self._mark('本期')),
+                           ('設為前期', lambda: self._mark('前期')), ('不分期', lambda: self._mark(''))):
             b = QPushButton(text)
             b.clicked.connect(slot)
             row.addWidget(b)
@@ -112,14 +123,37 @@ class RootsDialog(QDialog):
         box.rejected.connect(self.reject)
         lay.addWidget(box)
 
+    def _append(self, root, period=''):
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, root)
+        self._set_period(item, period)
+        self.listing.addItem(item)
+        return item
+
+    @staticmethod
+    def _set_period(item, period):
+        item.setData(Qt.ItemDataRole.UserRole + 1, period)
+        item.setText(f'{period_tag(period)} {item.data(Qt.ItemDataRole.UserRole)}')
+
+    def _mark(self, period):
+        item = self.listing.currentItem()
+        if item is not None:
+            self._set_period(item, period)
+
     def roots(self) -> list[str]:
-        return own_photos.clean_roots(self.listing.item(i).text() for i in range(self.listing.count()))
+        return own_photos.clean_roots(self.listing.item(i).data(Qt.ItemDataRole.UserRole)
+                                      for i in range(self.listing.count()))
+
+    def periods(self) -> dict:
+        items = (self.listing.item(i) for i in range(self.listing.count()))
+        return own_photos.clean_periods({it.data(Qt.ItemDataRole.UserRole): it.data(Qt.ItemDataRole.UserRole + 1)
+                                         for it in items})
 
     def _add(self):
-        start = self.listing.currentItem().text() if self.listing.currentItem() else ''
+        start = self.listing.currentItem().data(Qt.ItemDataRole.UserRole) if self.listing.currentItem() else ''
         folder = QFileDialog.getExistingDirectory(self, '選擇捷徑資料夾', start)
-        if folder and folder not in self.roots():
-            self.listing.addItem(str(Path(folder)))
+        if folder and str(Path(folder)) not in self.roots():
+            self.listing.setCurrentItem(self._append(str(Path(folder))))
 
     def _remove(self):
         row = self.listing.currentRow()
@@ -205,14 +239,15 @@ class _Preview(QScrollArea):
 
 
 class OwnPhotoViewer(QWidget):
-    """自行拍攝照片瀏覽器本體（可放在主視窗分頁，也可整個搬到副螢幕的獨立視窗）。"""
+    """拍攝照片檢核瀏覽器本體（可放在主視窗分頁，也可整個搬到副螢幕的獨立視窗）。"""
 
-    roots_changed = Signal(list)
+    roots_changed = Signal(list, dict)        # (根資料夾, {根資料夾: 本期／前期})
     detach_toggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._roots: list[str] = []
+        self._periods: dict = {}
         self._bridge = {'name': '', 'code': '', 'inventory': ''}
         self._located_for = None                          # 已自動定位過的橋（同一座橋不重複詢問）
         self._gen = 0
@@ -241,11 +276,11 @@ class OwnPhotoViewer(QWidget):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 6, 10, 6)
         bl.setSpacing(8)
-        self.bridge_label = QLabel('<b>📷 自行拍攝照片</b>（委外掃描檔檢視，僅供檢視不修改檔案）')
+        self.bridge_label = QLabel('<b>📷 拍攝照片檢核</b>（委外掃描檔檢視，僅供檢視不修改檔案）')
         self.bridge_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bl.addWidget(self.bridge_label, 1)
         self.roots_btn = QPushButton('📁 捷徑資料夾（0）…')
-        self.roots_btn.setToolTip('設定存放委外掃描檔／自行拍攝照片的資料夾，可加入多個')
+        self.roots_btn.setToolTip('設定存放委外掃描檔／拍攝照片的資料夾，可加入多個')
         self.roots_btn.clicked.connect(self.edit_roots)
         self.locate_btn = QPushButton('🔎 定位本橋')
         self.locate_btn.setToolTip('依本橋橋名、橋梁編號、二代系統ID，在所有捷徑資料夾內找本橋的資料夾')
@@ -342,38 +377,48 @@ class OwnPhotoViewer(QWidget):
     def roots(self) -> list[str]:
         return list(self._roots)
 
-    def set_roots(self, roots, *, emit=False):
+    def periods(self) -> dict:
+        return dict(self._periods)
+
+    def set_roots(self, roots, *, periods=None, emit=False):
         self._roots = own_photos.clean_roots(roots)
+        self._periods = own_photos.clean_periods(self._periods if periods is None else periods, self._roots)
         self.roots_btn.setText(f'📁 捷徑資料夾（{len(self._roots)}）…')
         self._rebuild_tree()
         if emit:
-            self.roots_changed.emit(self.roots())
+            self.roots_changed.emit(self.roots(), self.periods())
 
     def edit_roots(self):
-        dlg = RootsDialog(self._roots, self)
+        dlg = RootsDialog(self._roots, self, self._periods)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.set_roots(dlg.roots(), emit=True)
+            self.set_roots(dlg.roots(), periods=dlg.periods(), emit=True)
             self._located_for = None
             if self._bridge_known():
                 self.locate_bridge(interactive=False)
 
-    def _rebuild_tree(self, pinned=None):
+    def _rebuild_tree(self, pinned=()):
+        """pinned：本橋資料夾（Match 清單，本期 → 前期 → 不分期），釘在最上方。"""
         self.tree.blockSignals(True)
         self.tree.clear()
-        if pinned is not None:
-            item = self._folder_item(f'📌 本橋：{pinned.trail}', pinned.entry.path)
-            item.setToolTip(0, f'{pinned.root} › {pinned.trail}\n{pinned.entry.path}')
+        for m in pinned or ():
+            item = self._folder_item(f"📌 {m.period or '本橋'}：{m.trail}", m.entry.path)
+            item.setToolTip(0, f'{period_tag(m.period)} {m.root} › {m.trail}\n{m.entry.path}')
+            if m.period == '前期':
+                item.setForeground(0, QBrush(QColor('#b45309')))
+            elif m.period == '本期':
+                item.setForeground(0, QBrush(QColor('#0369a1')))
             self.tree.addTopLevelItem(item)
         for r in self._roots:
             base = own_photos.resolve(r)
-            item = self._folder_item(f'📁 {Path(r).name or r}', base or Path(r), root=True)
+            tag = f'{period_tag(self._periods[r])} ' if r in self._periods else ''
+            item = self._folder_item(f'📁 {tag}{Path(r).name or r}', base or Path(r), root=True)
             item.setToolTip(0, r if base else f'{r}\n（找不到這個資料夾：可能是網路磁碟未連線）')
             if base is None:
                 item.setForeground(0, QBrush(QColor('#94a3b8')))
                 item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicator)
             self.tree.addTopLevelItem(item)
         self.tree.blockSignals(False)
-        if not self._roots and pinned is None:
+        if not self._roots and not pinned:
             self._clear_thumbs()
             self.preview.show_message('尚未設定捷徑資料夾：按右上角「📁 捷徑資料夾…」加入（可多個）')
 
@@ -406,7 +451,7 @@ class OwnPhotoViewer(QWidget):
                         'inventory': str(inventory or '').strip()}
         parts = [p for p in (self._bridge['name'], self._bridge['code'] and f"編號 {self._bridge['code']}",
                              self._bridge['inventory'] and f"ID {self._bridge['inventory']}") if p]
-        self.bridge_label.setText('<b>📷 自行拍攝照片</b>　' + ('本橋：' + '・'.join(parts) if parts else '（尚未開啟橋梁）')
+        self.bridge_label.setText('<b>📷 拍攝照片檢核</b>　' + ('本橋：' + '・'.join(parts) if parts else '（尚未開啟橋梁）')
                                   + '　<span style="color:#64748b;">僅供檢視，不修改檔案</span>')
         self._refresh_buttons()
 
@@ -419,55 +464,30 @@ class OwnPhotoViewer(QWidget):
             self.locate_bridge(interactive=False)
 
     def locate_bridge(self, *, interactive=True):
-        """在所有根資料夾內找本橋資料夾：唯一 → 直接開啟；多個 → 讓使用者選；找不到 → 停在根資料夾並說明。"""
+        """在所有根資料夾內找本橋資料夾：找到的全部釘在左側最上方（本期 → 前期 → 不分期）並開啟第一個；找不到 → 停在根資料夾並說明。"""
         if not self._roots:
             if interactive:
                 self.edit_roots()
             return None
         if not self._bridge_known():
             if interactive:
-                QMessageBox.information(self, '自行拍攝照片', '尚未開啟橋梁：請先掃描或開啟一座橋梁，再按「定位本橋」。')
+                QMessageBox.information(self, '拍攝照片檢核', '尚未開啟橋梁：請先掃描或開啟一座橋梁，再按「定位本橋」。')
             return None
         self._located_for = self.bridge_key()
-        matches = own_photos.find_bridge_folders(self._roots, **self._bridge)
+        matches = own_photos.find_bridge_folders(self._roots, periods=self._periods, **self._bridge)
         if not matches:
             self._rebuild_tree()
             self.preview.show_message(f'在 {len(self._roots)} 個捷徑資料夾內找不到「{self._bridge["name"] or self._bridge["code"]}」的資料夾，'
                                       '請在左側資料夾樹手動選擇。')
             return None
-        top = [m for m in matches if m.score == matches[0].score]
-        chosen = top[0] if len(top) == 1 else self._choose(matches)
-        if chosen is None:
-            self._rebuild_tree()
-            return None
-        self.open_match(chosen)
-        return chosen
+        self.open_match(matches[:MAX_PINNED])
+        return matches[0]
 
-    def _choose(self, matches):
-        dlg = QDialog(self)
-        dlg.setWindowTitle('選擇本橋資料夾')
-        dlg.resize(640, 320)
-        lay = QVBoxLayout(dlg)
-        lay.addWidget(QLabel(f'找到 {len(matches)} 個可能是本橋的資料夾，請選擇：'))
-        listing = QListWidget()
-        for m in matches:
-            it = QListWidgetItem(f'{Path(m.root).name or m.root} › {m.trail}')
-            it.setToolTip(str(m.entry.path))
-            listing.addItem(it)
-        listing.setCurrentRow(0)
-        listing.itemDoubleClicked.connect(lambda _it: dlg.accept())
-        lay.addWidget(listing, 1)
-        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        box.accepted.connect(dlg.accept)
-        box.rejected.connect(dlg.reject)
-        lay.addWidget(box)
-        if dlg.exec() == QDialog.DialogCode.Accepted and listing.currentRow() >= 0:
-            return matches[listing.currentRow()]
-        return None
-
-    def open_match(self, match):
-        self._rebuild_tree(pinned=match)
-        top = self.tree.topLevelItem(0)
+    def open_match(self, matches, index=0):
+        """所有本橋資料夾釘在最上方（本期 → 前期 → 不分期），開啟第 index 個（預設本期）。"""
+        matches = list(matches) if isinstance(matches, (list, tuple)) else [matches]
+        self._rebuild_tree(pinned=matches)
+        top = self.tree.topLevelItem(index)
         self.tree.setCurrentItem(top)
         top.setExpanded(True)
 
@@ -630,7 +650,7 @@ class OwnPhotoPage(QStackedWidget):
         self.placeholder = QWidget()
         pl = QVBoxLayout(self.placeholder)
         pl.addStretch(1)
-        msg = QLabel('📷 自行拍攝照片已分離到副螢幕顯示\n關閉該視窗或按下方按鈕即可收回')
+        msg = QLabel('📷 拍攝照片檢核已分離到副螢幕顯示\n關閉該視窗或按下方按鈕即可收回')
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         msg.setStyleSheet('font-size:11pt; color:#475569;')
         pl.addWidget(msg)

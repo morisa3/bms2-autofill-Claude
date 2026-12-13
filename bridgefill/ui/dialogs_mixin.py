@@ -21,7 +21,7 @@ from .ui_constants import VERSION, history_text
 
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
-        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝自行拍攝照片），共用同一個主視窗不另開新視窗。"""
+        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝拍攝照片檢核），共用同一個主視窗不另開新視窗。"""
         idx = max(0, min(3, int(mode_index)))
         if hasattr(self, 'mode_switch') and self.mode_switch.current_index() != idx:
             self.mode_switch.set_index(idx, animate=True, emit=False)

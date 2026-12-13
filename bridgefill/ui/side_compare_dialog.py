@@ -192,8 +192,8 @@ class SideCompareWidget(QWidget):
             self.back_btn.clicked.connect(self._go_back)
             top_lay.addWidget(self.back_btn)
             if hasattr(main_window, 'open_own_photos'):
-                self.own_photos_btn = QPushButton('📂 本橋自行拍攝照片')
-                self.own_photos_btn.setToolTip('切到「自行拍攝照片」並定位本橋資料夾，對照委外掃描檔（可分離到副螢幕與並排檢核同時看）')
+                self.own_photos_btn = QPushButton('📂 本橋拍攝照片檢核')
+                self.own_photos_btn.setToolTip('切到「拍攝照片檢核」並定位本橋資料夾，對照委外掃描檔（可分離到副螢幕與並排檢核同時看）')
                 self.own_photos_btn.clicked.connect(main_window.open_own_photos)
                 top_lay.addWidget(self.own_photos_btn)
         else:

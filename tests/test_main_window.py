@@ -2024,15 +2024,15 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_own_photos_fourth_segment(self):
-        """7.1：頂部滑軌第 4 段「自行拍攝照片」，可切換並帶入本橋；⑤ 卡片有「本橋自行拍攝照片」按鈕。"""
+        """7.1：頂部滑軌第 4 段「拍攝照片檢核」，可切換並帶入本橋；⑤ 卡片有「本橋拍攝照片檢核」按鈕。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            self.assertEqual(window.mode_switch.labels()[-1], '自行拍攝照片')
+            self.assertEqual(window.mode_switch.labels()[-1], '拍攝照片檢核')
             window.current_header = {'橋梁名稱': '王測試橋', '橋梁編號': '99-001'}
             window.set_workspace_mode(3)
             self.assertIs(window.mode_stack.currentWidget(), window.own_photo_page)
             self.assertIn('王測試橋', window.own_photo_viewer.bridge_label.text())
-            self.assertTrue(any(b.text() == '📂 本橋自行拍攝照片' for b in window.height_verify_card.findChildren(QPushButton)))
+            self.assertTrue(any(b.text() == '📂 本橋拍攝照片檢核' for b in window.height_verify_card.findChildren(QPushButton)))
             window.set_workspace_mode(0)
             self.assertIs(window.mode_stack.currentWidget(), window.splitter)
             self.close(window)
