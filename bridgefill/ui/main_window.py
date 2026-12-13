@@ -700,17 +700,14 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             targets.append((side, defect, url))
         photos_only = bool(self.card.photo_checks.get('photos_only') and self.card.photo_checks['photos_only'].isChecked())
         use_popup = bool(self.card.photo_checks.get('popup') and self.card.photo_checks['popup'].isChecked())
-        inline = self.site_hidden()                       # 方案 B：網站隱藏時照片直接顯示在詳細下方，不把網站叫回來
-        if use_popup or inline:
+        if use_popup:
             p_url = pair.prior.damage_url(edit=False) if pair.prior else ''
             c_url = pair.current.damage_url(edit=not compare) if pair.current else ''
             ref = pair.current or pair.prior
             title = f'{ref.component} {ref.code} {ref.remark.strip()[:24]}'.strip() if ref else ''
-            show = self.show_inline_photos if inline else self.open_photo_popup
-            show(which, prior_url=p_url, current_url=c_url, title=title, photos_only=photos_only)
-            where = '詳細區顯示' if inline else '彈窗開啟'
+            self.open_photo_popup(which, prior_url=p_url, current_url=c_url, title=title, photos_only=photos_only)
             for side, defect, _url in targets:
-                self.log(f"{where}{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")
+                self.log(f"彈窗開啟{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")
             return
         # 一次切換兩側容器版面，再同步派發兩邊頁面載入，減少前後期開啟延遲與畫面跳動；
         # 單期檢視一律只顯示該期單一網站（自動切至前期或本期，避免同時開前後期視窗造成混淆）
@@ -792,8 +789,6 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.site_window.close()
         if hasattr(self, 'close_own_photos'):
             self.close_own_photos()
-        if getattr(self, 'inline_photos', None) is not None:
-            self.inline_photos.release_views()
         if getattr(self, '_photo_popup', None) is not None:
             try:
                 self._photo_popup.release_views()
