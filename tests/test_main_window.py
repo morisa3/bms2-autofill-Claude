@@ -16,7 +16,7 @@ if sys.platform.startswith('linux') and hasattr(os, 'geteuid') and os.geteuid() 
 
 try:
     from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QTimer
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QPushButton
     import bridgefill.ui.main_window as screen
 except ImportError as error:
     raise unittest.SkipTest(f'QtWebEngine 無法載入：{error}')
@@ -2000,6 +2000,20 @@ class MainWindowTests(unittest.TestCase):
             if len(screen.QGuiApplication.screens()) < 2:
                 self.assertFalse(btn.isEnabled())
                 self.assertIn('只偵測到一個螢幕', btn.toolTip())
+            self.close(window)
+
+    def test_own_photos_fourth_segment(self):
+        """7.1：頂部滑軌第 4 段「自行拍攝照片」，可切換並帶入本橋；⑤ 卡片有「本橋自行拍攝照片」按鈕。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            self.assertEqual(window.mode_switch.labels()[-1], '自行拍攝照片')
+            window.current_header = {'橋梁名稱': '王測試橋', '橋梁編號': '99-001'}
+            window.set_workspace_mode(3)
+            self.assertIs(window.mode_stack.currentWidget(), window.own_photo_page)
+            self.assertIn('王測試橋', window.own_photo_viewer.bridge_label.text())
+            self.assertTrue(any(b.text() == '📂 本橋自行拍攝照片' for b in window.height_verify_card.findChildren(QPushButton)))
+            window.set_workspace_mode(0)
+            self.assertIs(window.mode_stack.currentWidget(), window.splitter)
             self.close(window)
 
     def test_steps_and_other_functions_menu(self):

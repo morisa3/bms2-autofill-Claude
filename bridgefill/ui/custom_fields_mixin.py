@@ -115,7 +115,11 @@ class CustomFieldsMixin(CustomSchemaMixin):
         btn_rtb_tpl = QPushButton('多跨輸入範本 (P1, P2…)')
         btn_rtb_tpl.setToolTip('依本橋跨數自動帶入多跨格式（例：P1=、P2=…）至「欄杆至河床高度(m)」欄位')
         btn_rtb_tpl.clicked.connect(self._fill_rtb_multispan_template)
+        btn_own_photos = QPushButton('📂 本橋自行拍攝照片')
+        btn_own_photos.setToolTip('切到「自行拍攝照片」並定位本橋資料夾，對照委外掃描檔確認淨高與其他資料（僅供檢視）')
+        btn_own_photos.clicked.connect(self.open_own_photos)
         hv_head.addWidget(hv_title, 1)
+        hv_head.addWidget(btn_own_photos)
         hv_head.addWidget(btn_rtb_tpl)
         hv_lay.addLayout(hv_head)
 

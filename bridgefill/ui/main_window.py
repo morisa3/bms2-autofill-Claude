@@ -33,6 +33,7 @@ from .google_list_mixin import GoogleListMixin
 from .list_batch_mixin import ListBatchMixin
 from .fetcher import PageFetcher
 from .opinion_mixin import OpinionMixin
+from .own_photos_mixin import OwnPhotosMixin
 from .photo_export_mixin import PhotoExportMixin
 from .prior_sheet_mixin import PriorSheetMixin
 from .review_table_mixin import ReviewTableMixin
@@ -48,7 +49,7 @@ from .ui_constants import (
 )
 
 
-class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMixin, ScheduleMixin, BridgeListMixin, GoogleListMixin, ListBatchMixin, OpinionMixin, PhotoExportMixin, CustomFieldsMixin, PriorSheetMixin, DialogsMixin, RulesMixin, QMainWindow):
+class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMixin, ScheduleMixin, BridgeListMixin, GoogleListMixin, ListBatchMixin, OpinionMixin, PhotoExportMixin, CustomFieldsMixin, PriorSheetMixin, DialogsMixin, RulesMixin, OwnPhotosMixin, QMainWindow):
     def __init__(self, url=LOGIN_URL, profile_dir=PROFILE_DIR, scan_dir=SCAN_DIR, review_dir=REVIEW_DIR,
                  delay_ms=500, rewrite=None, output_dir=OUTPUT_DIR, rules_path=None, supervisor_path=None, store_dir=None):
         super().__init__()
@@ -792,6 +793,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if self.site_window is not None:
             self.site_window.closing = None
             self.site_window.close()
+        if hasattr(self, 'close_own_photos'):
+            self.close_own_photos()
         if getattr(self, '_photo_popup', None) is not None:
             try:
                 self._photo_popup.release_views()
