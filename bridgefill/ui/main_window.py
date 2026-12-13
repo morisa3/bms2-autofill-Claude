@@ -34,6 +34,7 @@ from .list_batch_mixin import ListBatchMixin
 from .fetcher import PageFetcher
 from .opinion_mixin import OpinionMixin
 from .own_photos_mixin import OwnPhotosMixin
+from .site_hidden_mixin import SiteHiddenLayoutMixin
 from .photo_export_mixin import PhotoExportMixin
 from .prior_sheet_mixin import PriorSheetMixin
 from .review_table_mixin import ReviewTableMixin
@@ -49,7 +50,7 @@ from .ui_constants import (
 )
 
 
-class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMixin, ScheduleMixin, BridgeListMixin, GoogleListMixin, ListBatchMixin, OpinionMixin, PhotoExportMixin, CustomFieldsMixin, PriorSheetMixin, DialogsMixin, RulesMixin, OwnPhotosMixin, QMainWindow):
+class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMixin, ScheduleMixin, BridgeListMixin, GoogleListMixin, ListBatchMixin, OpinionMixin, PhotoExportMixin, CustomFieldsMixin, PriorSheetMixin, DialogsMixin, RulesMixin, OwnPhotosMixin, SiteHiddenLayoutMixin, QMainWindow):
     def __init__(self, url=LOGIN_URL, profile_dir=PROFILE_DIR, scan_dir=SCAN_DIR, review_dir=REVIEW_DIR,
                  delay_ms=500, rewrite=None, output_dir=OUTPUT_DIR, rules_path=None, supervisor_path=None, store_dir=None):
         super().__init__()
@@ -467,24 +468,6 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 self.sites.setSizes([1, 1])
         self.apply_site_hidden_layout()
 
-    def site_hidden(self):
-        """網站在主視窗內被隱藏（移到副螢幕不算）。"""
-        return self.site_window is None and self.site_mode() == 'none'
-
-    def apply_site_hidden_layout(self):
-        """方案 B：網站隱藏時左側顯示窄邊、① 清單與詳細自動改左右並排；網站顯示時恢復上下排列。
-        （7.2 起取消「工作區放右側／放下方」手動切換，改由網站顯示與否自動決定。）"""
-        if not hasattr(self, 'site_rail'):
-            return
-        hidden = self.site_hidden()
-        self.site_rail.setVisible(hidden)
-        if hidden == getattr(self, '_site_hidden_layout', False):
-            return
-        self._site_hidden_layout = hidden
-        self.check_parts.setOrientation(Qt.Orientation.Horizontal if hidden else Qt.Orientation.Vertical)
-        total = sum(self.check_parts.sizes()) or 800
-        self.check_parts.setSizes([int(total * (0.46 if hidden else 0.38)), int(total * (0.54 if hidden else 0.62))])
-
     def layout_ratios(self):
         """設定（layout.json）；Google 金鑰從 Windows 認證管理員補回。"""
         try:
@@ -717,15 +700,17 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             targets.append((side, defect, url))
         photos_only = bool(self.card.photo_checks.get('photos_only') and self.card.photo_checks['photos_only'].isChecked())
         use_popup = bool(self.card.photo_checks.get('popup') and self.card.photo_checks['popup'].isChecked())
-        use_popup = use_popup or self.site_hidden()       # 方案 B：網站隱藏時照片直接開浮動小窗，不把網站叫回來
-        if use_popup:
+        inline = self.site_hidden()                       # 方案 B：網站隱藏時照片直接顯示在詳細下方，不把網站叫回來
+        if use_popup or inline:
             p_url = pair.prior.damage_url(edit=False) if pair.prior else ''
             c_url = pair.current.damage_url(edit=not compare) if pair.current else ''
             ref = pair.current or pair.prior
             title = f'{ref.component} {ref.code} {ref.remark.strip()[:24]}'.strip() if ref else ''
-            self.open_photo_popup(which, prior_url=p_url, current_url=c_url, title=title, photos_only=photos_only)
+            show = self.show_inline_photos if inline else self.open_photo_popup
+            show(which, prior_url=p_url, current_url=c_url, title=title, photos_only=photos_only)
+            where = '詳細區顯示' if inline else '彈窗開啟'
             for side, defect, _url in targets:
-                self.log(f"彈窗開啟{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")
+                self.log(f"{where}{'本期' if side == 'current' else '前期'}照片：{defect.component} {defect.remark.strip()}（der_id {defect.der_id}）")
             return
         # 一次切換兩側容器版面，再同步派發兩邊頁面載入，減少前後期開啟延遲與畫面跳動；
         # 單期檢視一律只顯示該期單一網站（自動切至前期或本期，避免同時開前後期視窗造成混淆）
@@ -807,6 +792,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.site_window.close()
         if hasattr(self, 'close_own_photos'):
             self.close_own_photos()
+        if getattr(self, 'inline_photos', None) is not None:
+            self.inline_photos.release_views()
         if getattr(self, '_photo_popup', None) is not None:
             try:
                 self._photo_popup.release_views()

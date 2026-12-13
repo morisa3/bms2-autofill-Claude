@@ -221,6 +221,7 @@ class WindowLayoutMixin:
         cards_widget = QWidget()
         cards_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         cards = theme.FlowLayout(cards_widget, hspacing=5, vspacing=4)
+        self.status_cards_layout = cards
         for key in OVERALL_CARDS:
             button = QPushButton(OVERALL_LABELS.get(key, key))
             button.setCheckable(True)
@@ -314,9 +315,38 @@ class WindowLayoutMixin:
         card_scroll = QScrollArea()
         card_scroll.setWidgetResizable(True)
         card_scroll.setWidget(self.card)
+        # 方案 B（網站隱藏）用：清單上方標題列（工具列搬進來）、詳細下方照片區
+        self.list_panel = QWidget()
+        lp_lay = QVBoxLayout(self.list_panel)
+        lp_lay.setContentsMargins(0, 0, 0, 0)
+        lp_lay.setSpacing(4)
+        self.defect_list_head = QFrame()
+        self.defect_list_head.setObjectName('ToolbarCard')
+        self.defect_list_head_box = QVBoxLayout(self.defect_list_head)
+        self.defect_list_head_box.setContentsMargins(10, 6, 10, 6)
+        self.defect_list_head_box.setSpacing(4)
+        self.list_title = QLabel('<b>缺失清單</b>')
+        self.defect_list_head_box.addWidget(self.list_title)
+        self.defect_list_head.hide()
+        lp_lay.addWidget(self.defect_list_head)
+        lp_lay.addWidget(self.table, 1)
+        self.detail_split = QSplitter(Qt.Orientation.Vertical)
+        self.detail_split.addWidget(card_scroll)
+        self.photo_dock = QFrame()
+        self.photo_dock.setObjectName('ToolbarCard')
+        pd_lay = QVBoxLayout(self.photo_dock)
+        pd_lay.setContentsMargins(8, 6, 8, 8)
+        pd_lay.setSpacing(4)
+        pd_title = QLabel('<b>📷 缺失照片</b>（網站隱藏時直接顯示在這裡）')
+        pd_lay.addWidget(pd_title)
+        self.photo_dock_box = pd_lay
+        self.inline_photos = None                       # 第一次隱藏網站時才建立（共用登入工作階段）
+        self.photo_dock.hide()
+        self.detail_split.addWidget(self.photo_dock)
+        self.detail_split.setChildrenCollapsible(False)
         check_parts = QSplitter(Qt.Orientation.Vertical)
-        check_parts.addWidget(self.table)
-        check_parts.addWidget(card_scroll)
+        check_parts.addWidget(self.list_panel)
+        check_parts.addWidget(self.detail_split)
         check_parts.setChildrenCollapsible(False)
         check_parts.setSizes([290, 560])
         self.check_parts = check_parts
@@ -384,6 +414,7 @@ class WindowLayoutMixin:
         chips_row.addWidget(self.confirm_all_button, 0, Qt.AlignmentFlag.AlignTop)
         fc_box.addLayout(chips_row)
         fc_box.addWidget(toolbar_widget)
+        self.chips_row, self.filter_card_box, self.check_toolbar = chips_row, fc_box, toolbar_widget
         cw_box.addWidget(self.filter_card)
         cw_box.addWidget(check_parts, 1)
 
@@ -774,6 +805,7 @@ class WindowLayoutMixin:
         for widget, text in zip((self.check_page, fill, self.opinion_tab, self.photo_panel, export_scroll), STEPS):
             self.tabs.addTab(widget, text)
         self.tabs.currentChanged.connect(self.tab_changed)
+        self.tabs.currentChanged.connect(self._update_chips_corner)
         log_box = QWidget()
         log_layout = QVBoxLayout(log_box)
         log_layout.setContentsMargins(0, 0, 0, 0)
