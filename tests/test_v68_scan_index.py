@@ -1,5 +1,6 @@
 """v6.8.000.0 測試：增量檔案索引引擎（user_data\\cache\\scan_index.json）、消除 500+ 座前期檔 O(N²) 卡頓與延遲載入。"""
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -8,6 +9,13 @@ from pathlib import Path
 from bridgefill.core.review import Review, saved_sessions
 from bridgefill.core.scan_index import ScanIndex
 from bridgefill.ui.prior_sheet_mixin import PriorSheetMixin
+
+
+def _age_files(root, seconds=10):
+    for path in Path(root).rglob('*'):
+        if path.is_file():
+            st = path.stat()
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - seconds * 1_000_000_000))
 
 
 class V68ScanIndexTest(unittest.TestCase):
@@ -60,6 +68,7 @@ class V68ScanIndexTest(unittest.TestCase):
                         json.dumps(comp_payload, ensure_ascii=False), encoding='utf-8'
                     )
 
+            _age_files(root)                       # 模擬已存在一段時間的檔案（剛寫入 2 秒內的檔案不沿用快取）
             # 1) 冷啟動：單次建立持久化索引並確認清單不預載全文 JSON（scan=None, basic=None）
             idx1 = ScanIndex(cache_path=cache_file)
             entries1 = idx1.discover_priors(store_dir, root / 'temp_scan', temp_dir, None, latest_only=True)
@@ -187,6 +196,23 @@ class V68ScanIndexTest(unittest.TestCase):
             s2 = saved_sessions(scan_dir, review_dir)
             self.assertEqual(s2[0]['filled'], 2)
             self.assertEqual(s2[0]['unsure'], 0)
+
+    def test_same_mtime_and_size_rewrite_is_not_served_from_cache(self):
+        """7.4.001：Windows 時間刻度較粗，連續兩次存檔可能 mtime 相同、大小也相同（待確認→已完成），不可讀到舊快取。"""
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / '2026-12-01-松例橋-填寫.json'
+            dump = lambda status: path.write_text(json.dumps({'entries': {'a': {'status': status}}}, ensure_ascii=False),
+                                                  encoding='utf-8')
+            dump('待確認')
+            mtime = path.stat().st_mtime_ns
+            idx = ScanIndex(cache_path=Path(td) / 'idx.json')
+            self.assertEqual(idx.get_file_meta(path)['unsure'], 1)
+            dump('已完成')
+            os.utime(path, ns=(mtime, mtime))                         # 同一時間刻度：mtime、大小都不變
+            self.assertEqual(idx.get_file_meta(path)['unsure'], 0)    # 剛改過的檔案重讀，不用舊快取
+            _age_files(td)                                            # 檔案穩定後才沿用快取
+            first = idx.get_file_meta(path)
+            self.assertIs(idx.get_file_meta(path), first)
 
     def test_prompt_unorganized_store_runs_in_background_without_name_error(self):
         """v6.8.001.0 回歸測試：list_batch_mixin.prompt_unorganized_store 需正確匯入 run_bg 且可安全執行。"""
