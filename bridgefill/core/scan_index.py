@@ -99,6 +99,16 @@ def _parse_int(val) -> int:
     return int(m.group(1)) if m else 0
 
 
+RACY_NS = 2_000_000_000          # 讀取時檔案修改不到 2 秒：同一時間刻度內可能再被改寫（大小相同時 mtime 也可能相同）
+
+
+def _cached(rec, kind: str, mtime_ns: int, size: int) -> bool:
+    """快取可沿用：修改時間、大小、種類相同，且讀取當下檔案已穩定（修改後超過 2 秒才讀），
+    避免連續兩次快速存檔（例：填寫狀態「待確認」→「已完成」位元組數相同）讀到舊內容。"""
+    return bool(rec) and rec.get('mtime_ns') == mtime_ns and rec.get('size') == size and rec.get('kind') == kind \
+        and rec.get('read_ns', 0) - mtime_ns > RACY_NS
+
+
 def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | None:
     """讀取單份 JSON 並擷取輕量索引摘要；檔案損毀或格式不符時回傳含 error 標記的紀錄避免反覆重讀。"""
     base = {
@@ -107,6 +117,7 @@ def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | 
         'kind': kind,
         'mtime_ns': mtime_ns,
         'size': size,
+        'read_ns': time.time_ns(),
         'ok': False,
     }
     try:
@@ -351,7 +362,7 @@ class ScanIndex:
         with self._lock:
             self._ensure_loaded()
             rec = self._files.get(key)
-            if rec and rec.get('mtime_ns') == st.st_mtime_ns and rec.get('size') == st.st_size and rec.get('kind') == kind:
+            if _cached(rec, kind, st.st_mtime_ns, st.st_size):
                 return rec
             fresh = _extract_summary(p, kind, st.st_mtime_ns, st.st_size)
             if fresh is not None:
@@ -395,7 +406,7 @@ class ScanIndex:
                         continue
                     seen_keys.add(fk)
                     prev = self._files.get(fk)
-                    if prev and prev.get('mtime_ns') == mtime_ns and prev.get('size') == size and prev.get('kind') == kind:
+                    if _cached(prev, kind, mtime_ns, size):
                         hits += 1
                         continue
                     rec = _extract_summary(fp, kind, mtime_ns, size)
