@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_submodules
 
-datas = [('templates/rules/劣化說明與維修單價v3.xlsx', 'templates/rules')]
+datas = [('templates/rules/劣化說明與維修單價v3.xlsx', 'templates/rules'), ('bridgefill/ui/app_icon.png', 'bridgefill/ui')]
 hiddenimports = []
 datas += collect_data_files('docx')
 hiddenimports += collect_submodules('bridgefill')
@@ -42,4 +42,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='packaging/app.ico',
 )

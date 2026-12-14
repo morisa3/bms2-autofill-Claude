@@ -825,6 +825,8 @@ def main(argv=None):
         pass
     args = parse_args(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    from .app_icon import apply_app_icon
+    apply_app_icon(app)
     window = MainWindow()
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）
     names = split_names(args.bridges)
