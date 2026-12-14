@@ -38,8 +38,10 @@ jobs:
           pyinstaller --noconfirm --clean --onedir --noupx --windowed `
             --name "公路橋梁填報助手-v$v" `
             --version-file packaging/version_info.txt `
+            --icon packaging/app.ico `
             --paths . `
             --add-data "templates/rules/劣化說明與維修單價v3.xlsx;templates/rules" `
+            --add-data "bridgefill/ui/app_icon.png;bridgefill/ui" `
             --collect-submodules bridgefill `
             --collect-data docx `
             packaging/entry.py

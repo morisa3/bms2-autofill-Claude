@@ -1,7 +1,7 @@
 """程式圖示產生器（QPainter 向量繪製，不需外部圖檔）。
 
   python packaging/make_icon.py preview <輸出資料夾>     # 三種樣式比較圖
-  python packaging/make_icon.py build <樣式 A|B|C>        # 產生 packaging/app.ico 與 bridgefill/ui/app_icon.png
+  python packaging/make_icon.py build A                  # 產生 packaging/app.ico 與 bridgefill/ui/app_icon.png（目前採用樣式 A）
 """
 from __future__ import annotations
 

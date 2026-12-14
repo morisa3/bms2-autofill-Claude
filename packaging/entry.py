@@ -124,6 +124,10 @@ def self_test():
     from PySide6.QtWidgets import QApplication
     import bridgefill.ui.main_window  # noqa: F401  確認所有模組都已打包
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    from bridgefill.ui.app_icon import apply_app_icon
+    if not apply_app_icon(app):                                 # 程式圖示沒打包進去：建置失敗，免得發佈沒有圖示的版本
+        print('self-test failed: app icon missing', flush=True)
+        return 1
     view = QWebEngineView()
     result = {'ok': False}
 
