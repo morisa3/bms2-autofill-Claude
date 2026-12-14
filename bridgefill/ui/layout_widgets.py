@@ -1,7 +1,9 @@
 """主視窗版面用的小元件：方案 B 網站隱藏窄邊、③ 待填區有段式捲動容器。"""
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QFrame, QScrollArea, QWidget
+from PySide6.QtWidgets import (
+    QFrame, QMenu, QScrollArea, QStyle, QStyledItemDelegate, QToolButton, QWidget, QWidgetAction,
+)
 
 from . import theme
 
@@ -107,3 +109,102 @@ class _SteppedChoiceScrollArea(QScrollArea):
         target_row = max(0, min(max_row, cur_row + steps))
         sb.setValue(min(sb.maximum(), target_row * self._row_step))
         event.accept()
+
+
+def make_photo_options_button(photo_checks, main_button=None, parent=None):
+    """將 5 個照片核取方塊收成一個精簡下拉選單按鈕，按鈕文字即時顯示目前勾選摘要（例：「本期 ▾」「前後期·自動 ▾」）。"""
+    btn = QToolButton(parent)
+    btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    btn.setToolTip('設定開啟缺失照片的期別與顯示方式（本期／前期／自動開啟／只看照片／彈窗顯示）')
+    menu = QMenu(btn)
+    for key in ('current', 'prior', 'auto', 'photos_only', 'popup'):
+        cb = photo_checks[key]
+        cb.setStyleSheet('QCheckBox{padding:4px 10px;}')
+        act = QWidgetAction(menu)
+        act.setDefaultWidget(cb)
+        menu.addAction(act)
+    if main_button is not None:
+        menu.addSeparator()
+        act_main = menu.addAction(main_button.text())
+        act_main.setToolTip(main_button.toolTip())
+        act_main.triggered.connect(main_button.click)
+        menu.aboutToShow.connect(lambda: act_main.setEnabled(main_button.isEnabled()))
+    btn.setMenu(menu)
+
+    def _refresh_label(*_):
+        cur = photo_checks['current'].isChecked()
+        pri = photo_checks['prior'].isChecked()
+        side = '前後期' if (cur and pri) else ('本期' if cur else ('前期' if pri else '未選'))
+        tags = [side]
+        if photo_checks['auto'].isChecked():
+            tags.append('自動')
+        if photo_checks['popup'].isChecked():
+            tags.append('彈窗')
+        elif photo_checks['photos_only'].isChecked():
+            tags.append('僅圖')
+        btn.setText('·'.join(tags))
+
+    for cb in photo_checks.values():
+        cb.toggled.connect(_refresh_label)
+    _refresh_label()
+    return btn
+
+
+class KindBadgeDelegate(QStyledItemDelegate):
+    """① 缺失清單「判定」欄膠囊徽章繪製：保留原始純文字資料，繪製時以圓角徽章提升掃描速度。"""
+
+    def _badge_colors(self, text):
+        if any(k in text for k in ('已維修', '沿用', '無需')):
+            return theme.adapt_bg('#dbeafe'), theme.adapt_fg('#1d4ed8')
+        if any(k in text for k in ('疑似漏建', '確實漏建', '錯誤')):
+            return theme.adapt_bg('#fee2e2'), theme.adapt_fg('#b91c1c')
+        if any(k in text for k in ('新增', '加大', '縮小', '變更', '合併')):
+            return theme.adapt_bg('#fef3c7'), theme.adapt_fg('#92400e')
+        t = theme.tokens()
+        return t['surface_alt'], t['text']
+
+    def sizeHint(self, option, index):
+        sz = super().sizeHint(option, index)
+        model = index.model()
+        hdr = model.headerData(index.column(), Qt.Orientation.Horizontal) if model is not None else ''
+        if hdr == '判定':
+            return QSize(sz.width() + 26, sz.height())
+        return sz
+
+    def paint(self, painter, option, index):
+        model = index.model()
+        hdr = model.headerData(index.column(), Qt.Orientation.Horizontal) if model is not None else ''
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or '').strip()
+        if hdr != '判定' or not text:
+            super().paint(painter, option, index)
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # 先畫背景（選中或原本列底色）
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(option.rect, option.palette.highlight())
+        else:
+            bg = index.data(Qt.ItemDataRole.BackgroundRole)
+            if bg is not None:
+                painter.fillRect(option.rect, bg)
+        pill_bg, pill_fg = self._badge_colors(text)
+        font = QFont(option.font)
+        font.setBold(True)
+        font.setPointSizeF(max(8.0, font.pointSizeF() - 0.5))
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        pad_x, pad_y = 8, 3
+        max_w = max(24, option.rect.width() - 10)
+        elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(16, max_w - pad_x * 2))
+        pill_w = min(max_w, fm.horizontalAdvance(elided) + pad_x * 2)
+        pill_h = min(option.rect.height() - 6, fm.height() + pad_y * 2)
+        x = option.rect.left() + 5
+        y = option.rect.top() + (option.rect.height() - pill_h) / 2.0
+        pill_rect = QRectF(x, y, pill_w, pill_h)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(pill_bg))
+        painter.drawRoundedRect(pill_rect, pill_h / 2.0, pill_h / 2.0)
+        painter.setPen(QColor(pill_fg))
+        painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, elided)
+        painter.restore()
+

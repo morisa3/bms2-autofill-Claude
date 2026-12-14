@@ -34,6 +34,16 @@ OVERALL_LABELS = {
     '全部': '全部',
     GOOD_UNABLE: '良好／無法檢測照片',
 }
+OVERALL_SHORT_LABELS = {
+    TODO: '需人工判讀',
+    SENDABLE: '程式建議',
+    CONFIRMED_SENDABLE: '可送出',
+    SENT: '已送出',
+    SEND_ISSUE: '送出異常',
+    NOTHING: '無需修改',
+    '全部': '全部',
+    GOOD_UNABLE: '良好／無法檢測',
+}
 OVERALL_TIPS = {
     TODO: '程式不確定或有規則缺漏，必須人工檢查修改（理由欄寫明原因）',
     SENDABLE: '程式高信心判定的新增／沿用劣化（尚未人工確認）：請快速檢視照片與內容後按「確認並下一筆」或「確認全部」',

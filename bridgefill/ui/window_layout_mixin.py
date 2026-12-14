@@ -1,5 +1,4 @@
 """主視窗版面建立 Mixin：上方工具列與六個步驟分頁的元件（由 MainWindow.__init__ 依序呼叫）。"""
-import json
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt
@@ -14,7 +13,6 @@ from ..core.errors import FILE_ERRORS
 from ..core import list_template
 from ..core.bridge_photos import load_custom
 from ..core.editing import RULES_NAME, load_rules_checked, rules_file
-from ..core.inspection import supervisors
 from ..core.local_files import APP_DIR, KEYS_DIR, LAYOUT_FILE, RULES_DIR, resolve_existing
 from ..core.opinion import STYLE_COMPACT, STYLE_DETAILED
 from ..core.rule_add import migrate_auto_rules
@@ -24,7 +22,9 @@ from .browser import SHORTCUTS
 from .photo_panel import PhotoPanel
 from .progress_ui import InlineProgressBanner
 from .side_compare_dialog import ModeSliderSwitch, SideCompareWidget
-from .layout_widgets import SiteRail, _SteppedChoiceScrollArea  # noqa: F401（test_opinion 由此匯入）
+from .layout_widgets import (
+    KindBadgeDelegate, SiteRail, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
+)
 from .review_card import ReviewCard
 from .ui_constants import (
     ADVICE, FILL_BUTTONS, FILL_COLUMNS, FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES,
@@ -263,7 +263,8 @@ class WindowLayoutMixin:
         self.filter.setMinimumWidth(60)        # 空間足夠時完整顯示；視窗很窄時才縮（不撐寬工作區）
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerItem)        # 捲動一次一列（分段）
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
-        # 工具列（v4.7 FlowLayout 自動換行，1080p 絕不切字）
+        self.table.setItemDelegateForColumn(4, KindBadgeDelegate(self.table))
+        # 工具列：照片選項收進下拉、次要動作收進「⋯」，方案 A 與方案 B 皆維持清爽單行
         toolbar_widget = QWidget()
         toolbar_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         toolbar = theme.FlowLayout(toolbar_widget, hspacing=6, vspacing=4)
@@ -275,34 +276,53 @@ class WindowLayoutMixin:
         self.buttons['skip_fix'] = self.skip_button('fix')
         self.card = ReviewCard()
         self.auto_photo_check = None                    # 4.0 的「換筆自動開照片」改為照片區的「自動開啟」
-        # 照片控制群組：收成一個圓角膠囊群組，垂直完全置中且絕不在換行時被拆散
+        # 照片控制群組：直接點擊「開啟缺失照片」，期別與顯示選項收進右側下拉選單
         photo_group = QFrame()
         photo_group.setObjectName('ToolbarGroup')
         pg_lay = QHBoxLayout(photo_group)
-        pg_lay.setContentsMargins(4, 2, 4, 2)
-        pg_lay.setSpacing(6)
+        pg_lay.setContentsMargins(2, 1, 2, 1)
+        pg_lay.setSpacing(2)
         pg_lay.addWidget(self.card.photo_buttons['open'])
-        for key in ('current', 'prior', 'auto', 'photos_only', 'popup'):
-            pg_lay.addWidget(self.card.photo_checks[key])
-        pg_lay.addWidget(self.card.photo_buttons['main'])
+        self.photo_options_btn = make_photo_options_button(
+            self.card.photo_checks, self.card.photo_buttons['main'], photo_group
+        )
+        pg_lay.addWidget(self.photo_options_btn)
         toolbar.addWidget(photo_group)
-        toolbar.addWidget(self.buttons['skip_fix'])
         for key, text, tip, slot in (
                 ('fill_rescan', '重新掃描本期', '重新讀取網站本期缺失（前期沿用上次掃描），更新清單', lambda: self.rescan_current()),
                 ('fill_plan', '重新整理', '依最新的審查與修改重新計算', lambda: self.build_fill_plan())):
             button = QPushButton(text)
             button.setToolTip(tip)
             button.clicked.connect(slot)
-            toolbar.addWidget(button)
             self.buttons[key] = button
-        self.filter_label = QLabel('進階篩選')
+        toolbar.addWidget(self.buttons['fill_rescan'])
+        toolbar.addWidget(self.buttons['skip_fix'])
+        self.filter_label = QLabel('篩選')
         filter_group = QWidget()
         fg_lay = QHBoxLayout(filter_group)
         fg_lay.setContentsMargins(2, 0, 0, 0)
-        fg_lay.setSpacing(5)
+        fg_lay.setSpacing(4)
         fg_lay.addWidget(self.filter_label)
         fg_lay.addWidget(self.filter)
         toolbar.addWidget(filter_group)
+        # 次要工具收進「⋯」選單（不佔主工具列寬度）
+        more_check = QToolButton()
+        more_check.setText('⋯')
+        more_check.setToolTip('更多操作（重新整理、回到缺失主頁面）')
+        more_check.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_check_menu = QMenu(more_check)
+        act_plan = more_check_menu.addAction('重新整理')
+        act_plan.setToolTip(self.buttons['fill_plan'].toolTip())
+        act_plan.triggered.connect(self.buttons['fill_plan'].click)
+        act_main = more_check_menu.addAction('回到缺失主頁面')
+        act_main.setToolTip(self.card.photo_buttons['main'].toolTip())
+        act_main.triggered.connect(self.card.photo_buttons['main'].click)
+        more_check_menu.aboutToShow.connect(lambda: (
+            act_plan.setEnabled(self.buttons['fill_plan'].isEnabled()),
+            act_main.setEnabled(self.card.photo_buttons['main'].isEnabled()),
+        ))
+        more_check.setMenu(more_check_menu)
+        toolbar.addWidget(more_check)
         self.card.photo_sides_changed.connect(self.photo_sides_updated)
         self.card.decided.connect(self.decide)
         self.card.moved.connect(self.move)
@@ -315,16 +335,16 @@ class WindowLayoutMixin:
         card_scroll = QScrollArea()
         card_scroll.setWidgetResizable(True)
         card_scroll.setWidget(self.card)
-        # 方案 B（網站隱藏）用：清單上方標題列（工具列搬進來）、詳細下方照片區
+        # 方案 B（網站隱藏）用：清單標題與精簡工具列合併成單一橫列
         self.list_panel = QWidget()
         lp_lay = QVBoxLayout(self.list_panel)
         lp_lay.setContentsMargins(0, 0, 0, 0)
         lp_lay.setSpacing(4)
         self.defect_list_head = QFrame()
         self.defect_list_head.setObjectName('ToolbarCard')
-        self.defect_list_head_box = QVBoxLayout(self.defect_list_head)
-        self.defect_list_head_box.setContentsMargins(10, 6, 10, 6)
-        self.defect_list_head_box.setSpacing(4)
+        self.defect_list_head_box = QHBoxLayout(self.defect_list_head)
+        self.defect_list_head_box.setContentsMargins(10, 5, 8, 5)
+        self.defect_list_head_box.setSpacing(8)
         self.list_title = QLabel('<b>缺失清單</b>')
         self.defect_list_head_box.addWidget(self.list_title)
         self.defect_list_head.hide()
@@ -792,9 +812,6 @@ class WindowLayoutMixin:
             self.tabs.addTab(widget, text)
         self.tabs.currentChanged.connect(self.tab_changed)
         self.tabs.currentChanged.connect(self._update_chips_corner)
-        log_box = QWidget()
-        log_layout = QVBoxLayout(log_box)
-        log_layout.setContentsMargins(0, 0, 0, 0)
         self.log_toggle = QToolButton()
         self.log_toggle.setText('紀錄')
         self.log_toggle.setCheckable(True)
@@ -804,8 +821,6 @@ class WindowLayoutMixin:
         self.log_toggle.setAutoRaise(True)
         self.log_toggle.setToolTip('收合／展開紀錄（收合後清單與工作區更高）')
         self.log_toggle.toggled.connect(self.set_log_visible)
-        log_layout.addWidget(self.log_toggle)
-        log_layout.addWidget(self.output)
         # 常駐目前作業橋梁資訊條（於 ①②③④⑤⑥ 全分頁上方一目了然顯示正在檢核／填寫的橋梁）
         self.current_bridge_bar = QFrame()
         self.current_bridge_bar.setStyleSheet('QFrame{background:transparent; border:none;}')
@@ -836,10 +851,10 @@ class WindowLayoutMixin:
         self._site_hidden_layout = False
         wr_lay.addWidget(self.site_rail)
         wr_lay.addWidget(tabs_host, 1)
-        self.work = QSplitter(Qt.Orientation.Vertical)     # 右側工作區：上步驟、下紀錄（可拖拉高度）
+        self.work = QSplitter(Qt.Orientation.Vertical)     # 右側工作區：上步驟、下紀錄抽屜（收合時完全隱藏不佔高）
         self.work.addWidget(work_row)
-        self.work.addWidget(log_box)
-        self.work.setSizes([820, 100])
+        self.work.addWidget(self.output)
+        self.work.setSizes([820, 120])
 
         # 左右網站各自加上原生期別標題條（換頁不消失，一眼分辨前期／本期與載入狀態）
         self.prior_site_box = QWidget()

@@ -546,7 +546,8 @@ QHeaderView::section {{
 QTableWidget::item:selected, QListWidget::item:selected {{ background: {t['sel_bg']}; color: {t['sel_fg']}; }}
 QScrollArea {{ border: none; background: transparent; }}
 QSplitter::handle {{ background: {t['splitter']}; }}
-QStatusBar {{ background: {t['bg']}; color: {t['text_muted']}; }}
+QStatusBar {{ background: {t['surface']}; color: {t['text_muted']}; border-top: 1px solid {t['border']}; }}
+QStatusBar::item {{ border: none; }}
 QToolButton {{ color: {t['text']}; border: 1px solid transparent; padding: 4px 10px; min-height: 22px; border-radius: 6px; font-size: 9.5pt; }}
 QToolButton:hover {{ background: {t['surface_hover']}; border-color: {t['border']}; }}
 QMenu {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border_strong']}; border-radius: 6px; padding: 4px 0; }}
@@ -572,7 +573,7 @@ QFrame#AnchorCard {{ background: {t['anchor_bg']}; border: 1.5px solid {t['ancho
 QFrame#BasicBar {{ background: {t['basic_bg']}; border: 1px solid {t['border']}; border-radius: 6px; }}
 QFrame#ChoiceCard {{ background: {t['choice_bg']}; border: 1.5px solid {t['choice_bd']}; border-radius: 8px; }}
 QFrame#ExportCard {{ background: {t['export_bg']}; border: 1.5px solid {t['export_bd']}; border-radius: 8px; }}
-QFrame#ToolbarGroup {{ background: {t['toolbar_bg']}; border: 1px solid {t['border']}; border-radius: 7px; }}
+QFrame#ToolbarGroup {{ background: {t['toolbar_bg']}; border: none; border-radius: 6px; }}
 QFrame#TopBar {{ background: {t['surface']}; border: none; border-bottom: 1px solid {t['border']}; }}
 QLabel#AppTitle {{ color: {t['accent_fg']}; font-weight: bold; font-size: 11pt; }}
 QFrame#InfoStrip {{ background: {t['accent_soft']}; border: none; border-bottom: 1px solid {t['border']}; }}

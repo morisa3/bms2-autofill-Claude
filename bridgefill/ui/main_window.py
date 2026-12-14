@@ -117,6 +117,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.load_bar.setTextVisible(True)
         self.zoom_label = QLabel('')
         self.zoom_label.setToolTip('網頁縮放比例：依網站面板寬度自動調整（60%～100%）')
+        self.statusBar().addWidget(self.log_toggle, 1)
         self.statusBar().addPermanentWidget(self.batch_label)
         self.statusBar().addPermanentWidget(self.batch_bar)
         self.statusBar().addPermanentWidget(self.schedule_label)
@@ -281,15 +282,21 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         township = str(header.get('所在鄉區') or header.get('鄉鎮市區') or getattr(self, 'list_sheet', '') or '').strip()
         pdate = str((getattr(self, 'prior_header', None) or {}).get('檢測日期') or '').strip()
         cdate = str(header.get('檢測日期') or '').strip()
+        t = theme.tokens()
         parts = [f'<b>{bname}</b>']
         if inv_id:
-            parts.append(f'ID {inv_id}')
+            id_bg = theme.adapt_bg('#dbeafe')
+            id_fg = theme.adapt_fg('#1e40af')
+            parts.append(
+                f'<span style="background:{id_bg}; color:{id_fg}; padding:1px 6px; border-radius:4px;'
+                f' font-size:8.5pt; font-weight:bold;">ID {inv_id}</span>'
+            )
         if township:
             parts.append(township)
         if pdate or cdate:
-            parts.append(f'前期 {pdate or "—"} → 本期 {cdate or "—"}')
+            parts.append(f'<span style="color:{t["text_muted"]}; font-weight:normal;">前期 {pdate or "—"} → 本期 {cdate or "—"}</span>')
         if hasattr(self, 'current_bridge_label'):
-            self.current_bridge_label.setText('📌 ' + ' ｜ '.join(parts))
+            self.current_bridge_label.setText('📌 ' + '  '.join(parts))
             self.current_bridge_bar.show()
         if hasattr(self, 'opinion_target_label'):
             date_txt = f'（{cdate}）' if cdate else ''
@@ -569,7 +576,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.write_settings(ratios)
 
     TOOLBAR_SHORT = {'開啟缺失照片': '開照片', '回到缺失主頁面': '回主頁面', '重新掃描本期': '重掃本期',
-                     '重新整理': '重整', '進階篩選': '篩選'}
+                     '重新整理': '重整'}
 
     def toolbar_widgets(self):
         return ([self.card.photo_buttons[k] for k in ('open', 'main')] +
@@ -587,10 +594,13 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
     def eventFilter(self, obj, event):
         if obj is getattr(self, 'check_page', None) and event.type() == QEvent.Type.Resize:
             self.fit_toolbar()
+            if hasattr(self, '_update_chips_corner'):
+                self._update_chips_corner()
+            self._update_log_title()
         return super().eventFilter(obj, event)
 
     def _update_log_title(self):
-        """紀錄收合時，標題列顯示最新一筆（過長截斷，完整內容在滑鼠提示）；展開時只顯示「紀錄」。"""
+        """紀錄收合時，狀態列左側顯示最新一筆（過長截斷，完整內容在滑鼠提示）；展開時只顯示「紀錄」。"""
         toggle = getattr(self, 'log_toggle', None)
         if toggle is None:
             return
@@ -599,7 +609,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             toggle.setText('紀錄')
             toggle.setToolTip('收合／展開紀錄（收合後清單與工作區更高）')
             return
-        width = max(200, (self.work.width() if hasattr(self, 'work') else 600) - 60)
+        width = max(220, (self.width() if self.width() > 0 else 1000) - 360)
         toggle.setText('紀錄：' + toggle.fontMetrics().elidedText(last, Qt.TextElideMode.ElideRight, width))
         toggle.setToolTip(f'最新紀錄：{last}\n點一下展開完整紀錄')
 
@@ -608,8 +618,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self._update_log_title()
         self.log_toggle.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
         total = sum(self.work.sizes()) or 900
-        bar = self.log_toggle.sizeHint().height() + 2
-        self.work.setSizes([max(total - 100, 100), 100] if on else [total - bar, bar])   # 收合時空間全給清單與工作區
+        self.work.setSizes([max(total - 130, 100), 130] if on else [total, 0])   # 收合時紀錄區完全隱藏不佔高
         self.remember_setting('log_hidden', not on)
 
     def remember_layout(self, *_):

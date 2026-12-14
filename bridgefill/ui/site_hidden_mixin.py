@@ -9,7 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from .ui_constants import OVERALL_CARDS
+from .ui_constants import NOTHING, OVERALL_CARDS, SEND_ISSUE, SENT
 
 
 class SiteHiddenLayoutMixin:
@@ -33,7 +33,7 @@ class SiteHiddenLayoutMixin:
         self._move_check_toolbar(hidden)
         self.update_list_title()
 
-    # ── 狀態膠囊：方案 A 在篩選卡片，方案 B 在步驟列右側 ──
+    # ── 狀態膠囊：方案 A 在篩選卡片，方案 B 在步驟列右側（視窗太窄時自動退回卡片避免與分頁重疊） ──
     def _move_chips(self, to_tabs):
         buttons = [self.status_buttons[k] for k in OVERALL_CARDS if k in self.status_buttons]
         if to_tabs:
@@ -41,13 +41,13 @@ class SiteHiddenLayoutMixin:
             if line is None:
                 line = QWidget()
                 lay = QHBoxLayout(line)
-                lay.setContentsMargins(0, 0, 4, 4)
-                lay.setSpacing(5)
+                lay.setContentsMargins(0, 0, 2, 4)
+                lay.setSpacing(4)
                 self._chips_corner = line
             lay = line.layout()
             for b in buttons:
                 lay.addWidget(b)
-            lay.addSpacing(6)
+            lay.addSpacing(4)
             lay.addWidget(self.confirm_all_button)
             self.tabs.setCornerWidget(line, Qt.Corner.TopRightCorner)
             self.filter_card.hide()
@@ -69,13 +69,23 @@ class SiteHiddenLayoutMixin:
 
     def _update_chips_corner(self, *_):
         line = getattr(self, '_chips_corner', None)
-        if line is not None:
-            line.setVisible(getattr(self, '_site_hidden_layout', False) and self.tabs.currentWidget() is self.check_page)
+        if line is None:
+            return
+        in_plan_b = getattr(self, '_site_hidden_layout', False) and self.tabs.currentWidget() is self.check_page
+        line.setVisible(in_plan_b)
+        if in_plan_b:
+            narrow = self.tabs.width() > 0 and self.tabs.width() < 1180
+            for key in (SENT, SEND_ISSUE, NOTHING):
+                btn = self.status_buttons.get(key)
+                if btn is not None:
+                    # 窄視窗且該狀態為 0 件（非選中）時暫時隱藏，避免擠壓左側 ①～⑤ 步驟分頁
+                    zero = btn.text().endswith(' 0')
+                    btn.setVisible(not (narrow and zero and not btn.isChecked()))
 
-    # ── 工具列：方案 A 在篩選卡片，方案 B 在清單標題列 ──
+    # ── 工具列：方案 A 在篩選卡片，方案 B 與清單標題同列 ──
     def _move_check_toolbar(self, to_list):
         if to_list:
-            self.defect_list_head_box.addWidget(self.check_toolbar)
+            self.defect_list_head_box.addWidget(self.check_toolbar, 1)
         else:
             self.filter_card_box.addWidget(self.check_toolbar)
         self.check_toolbar.show()
@@ -84,4 +94,4 @@ class SiteHiddenLayoutMixin:
     def update_list_title(self):
         label = getattr(self, 'list_title', None)
         if label is not None:
-            label.setText(f"<b>缺失清單</b>　<span style='color:#64748b;'>{self.table.rowCount()} 筆</span>")
+            label.setText(f"<b>缺失清單</b> <span style='color:#64748b;'>{self.table.rowCount()} 筆</span>")
