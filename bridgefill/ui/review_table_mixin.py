@@ -15,8 +15,9 @@ from . import theme
 from .fetcher import FetchError
 from .filler import OPINION_KEY
 from .ui_constants import (
-    CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, SENDABLE, SEND_ISSUE, SENT, STEPS,
-    TABLE_COLUMNS, TABLE_WIDTHS, TODO, component_label, fit_columns, open_photos, remark_lines, row_detail_url,
+    CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, SENDABLE,
+    SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TABLE_WIDTHS, TODO, component_label, fit_columns, open_photos,
+    remark_lines, row_detail_url,
 )
 
 
@@ -319,17 +320,25 @@ class ReviewTableMixin:
             if status == SENDABLE and not self.confirmed(pair):
                 unconfirmed += 1
         confirmed_send = counts.get(SENDABLE, 0) - unconfirmed
-        parts = [
-            f"{OVERALL_LABELS[TODO]} {counts.get(TODO, 0)}",
-            f"{OVERALL_LABELS[SENDABLE]} {unconfirmed}",
-            f"{OVERALL_LABELS[CONFIRMED_SENDABLE]} {confirmed_send}",
-            f"{OVERALL_LABELS[SENT]} {counts.get(SENT, 0)}",
-            f"{OVERALL_LABELS[SEND_ISSUE]} {counts.get(SEND_ISSUE, 0)}",
-            f"{OVERALL_LABELS[NOTHING]} {counts.get(NOTHING, 0)}",
-        ]
-        self.summary.setText(f'{self.review.bridge}　本期 {self.review.current_date}／前期 {self.review.prior_date}　'
-                             f'共 {len(self.pairs)} 組：' + '、'.join(parts)
-                             + f'；已修改 {sum(1 for p in self.pairs if self.review.edit_of(p))}。審查與修改自動存檔。')
+        all_items = (
+            (TODO, counts.get(TODO, 0)),
+            (SENDABLE, unconfirmed),
+            (CONFIRMED_SENDABLE, confirmed_send),
+            (SENT, counts.get(SENT, 0)),
+            (SEND_ISSUE, counts.get(SEND_ISSUE, 0)),
+            (NOTHING, counts.get(NOTHING, 0)),
+        )
+        edited = sum(1 for p in self.pairs if self.review.edit_of(p))
+        active = [f'{OVERALL_SHORT_LABELS.get(k, OVERALL_LABELS[k])} {n}' for k, n in all_items if n > 0]
+        if edited:
+            active.append(f'已修改 {edited}')
+        detail = f"（{'、'.join(active)}）" if active else ''
+        self.summary.setText(f'｜ 共 {len(self.pairs)} 組{detail} ｜ 審查與修改自動存檔')
+        full_parts = [f'{OVERALL_LABELS[k]} {n}' for k, n in all_items]
+        self.summary.setToolTip(
+            f'{self.review.bridge}　本期 {self.review.current_date}／前期 {self.review.prior_date}\n'
+            f'共 {len(self.pairs)} 組：' + '、'.join(full_parts) + f'；已修改 {edited}。'
+        )
 
     def matches_filter(self, pair):
         chosen = self.filter.currentText()
@@ -376,22 +385,35 @@ class ReviewTableMixin:
             '全部': len(self.pairs),
             GOOD_UNABLE: len(good_rows),
         }
+        t = theme.tokens()
         for key, button in self.status_buttons.items():
             number = pill_counts.get(key, 0)
-            label = OVERALL_LABELS.get(key, key)
+            label = OVERALL_SHORT_LABELS.get(key, OVERALL_LABELS.get(key, key))
+            checked = key == self.overall_filter
             button.setText(f'{label} {number}')
-            button.setChecked(key == self.overall_filter)
-            color = theme.adapt_bg(OVERALL_COLORS.get(key, '#f3f5f8'))
-            border = '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else theme.tokens()['border_strong'])
-            fg = theme.adapt_fg('#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328'))
-            checked_bd = theme.tokens()['accent']
-            checked_fg = theme.tokens()['accent_fg']
+            button.setChecked(checked)
+            muted = (number == 0 and not checked and key != '全部')
+            if muted:
+                color = 'transparent'
+                border = t['border']
+                fg = t['text_muted']
+                weight = 'normal'
+            else:
+                color = theme.adapt_bg(OVERALL_COLORS.get(key, '#f3f5f8'))
+                border = '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else t['border_strong'])
+                fg = theme.adapt_fg('#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328'))
+                weight = 'bold'
+            checked_bd = t['accent']
+            checked_fg = t['accent_fg']
             button._skip_retheme = True
             button.setStyleSheet(
-                f'QPushButton{{background:{color}; border:1px solid {border}; border-radius:13px;'
-                f' padding:3px 10px; font-weight:bold; font-size:9pt; color:{fg};}}'
-                f' QPushButton:checked{{border:2px solid {checked_bd}; color:{checked_fg};}}'
+                f'QPushButton{{background:{color}; border:1px solid {border}; border-radius:12px;'
+                f' padding:2px 8px; font-weight:{weight}; font-size:8.8pt; color:{fg};}}'
+                f' QPushButton:checked{{background:{theme.adapt_bg(OVERALL_COLORS.get(key, "#eff6ff"))};'
+                f' border:2px solid {checked_bd}; font-weight:bold; color:{checked_fg};}}'
             )
+        if hasattr(self, '_update_chips_corner'):
+            self._update_chips_corner()
         self._update_next_step_banner(counts, unconfirmed_send)
 
         self.table.blockSignals(True)

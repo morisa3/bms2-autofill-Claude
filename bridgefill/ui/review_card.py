@@ -155,12 +155,15 @@ class ReviewCard(QWidget):
         heading.addWidget(self.edit_toggle)
 
         grid = QGridLayout()
-        grid.addWidget(QLabel(''), 0, 0)
+        corner_lbl = QLabel('')
+        corner_lbl.setFixedHeight(22)
+        grid.addWidget(corner_lbl, 0, 0)
         self.edit_widgets = []
         self.heads = {}
         for col, text in ((1, '前期'), (2, '本期（網站）')):
             head = QLabel(text)
             head.setStyleSheet('font-weight:bold;')
+            head.setFixedHeight(22)
             grid.addWidget(head, 0, col)
             self.heads[col] = head
         self.cells = {}
@@ -305,7 +308,7 @@ class ReviewCard(QWidget):
         layout.addWidget(self.fill_banner)
         layout.addWidget(decision_box)     # 判定與「確認並下一筆」放最上方：1080p 修改時也不會被捲出畫面
         layout.addLayout(grid)
-        layout.addStretch()
+        layout.addStretch(1)
         if fill_mode:
             decision_box.hide()
             self.edit_toggle.hide()
@@ -321,7 +324,7 @@ class ReviewCard(QWidget):
             self.edit_toggle.setChecked(on)
         for widget in self.edit_widgets:
             widget.setVisible(on)
-        self.reasons.setVisible(not on)         # 修改中「理由」改顯示修改狀態（同一行，不增加高度）
+        self.reasons.setVisible((not on) and bool(self.reasons.text()))   # 無理由時不佔位；修改中改顯示修改狀態
         for stack in self.stacks:              # 本期欄直接換成修改欄位（不另開一欄）
             stack.setCurrentIndex(1 if on else 0)
             for index in range(stack.count()):  # 列高只看顯示中的那一頁（隱藏的網站值折行不撐高修改列）
@@ -337,6 +340,7 @@ class ReviewCard(QWidget):
         self.title.setText(f'✔ {message}')
         self.reasons.setText('')
         self.reasons.setToolTip('')
+        self.reasons.hide()
         self.fill_banner.hide()
         for cell in self.cells.values():
             cell.setText('')
@@ -352,13 +356,24 @@ class ReviewCard(QWidget):
 
     def show_pair(self, pair, decision, position, edits=None, planned=None):
         """planned：這一筆將填寫的值（程式依規則修正的結果＋人工修改）；本期欄直接顯示，不另外用文字說明。"""
+        from html import escape
         self.pair = pair
-        any_side = pair.current or pair.prior
         component = component_label(pair)
-        self.title.setText(f'{component}｜{pair.code or "—"}｜程式判定：{pair.kind}（{pair.confidence}）'
-                           f'　{position}')
-        self.reasons.setText('理由：' + ('；'.join(pair.reasons) if pair.reasons else '—'))
-        self.reasons.setToolTip(self.reasons.text())
+        t = theme.tokens()
+        pill_bg = theme.adapt_bg('#e0f2fe' if pair.confidence == '高' else '#fef3c7')
+        pill_fg = theme.adapt_fg('#0369a1' if pair.confidence == '高' else '#92400e')
+        self.title.setText(
+            f'<b>{escape(component)}</b>'
+            f' <span style="color:{t["text_muted"]};">｜</span> <b>{escape(pair.code or "—")}</b>'
+            f'　<span style="background:{pill_bg}; color:{pill_fg}; padding:1px 7px; border-radius:9px;'
+            f' font-size:8.8pt; font-weight:bold;">程式判定：{escape(pair.kind)}（{escape(pair.confidence)}）</span>'
+            f'　<span style="color:{t["text_muted"]}; font-size:9pt; font-weight:normal;">{escape(position)}</span>'
+        )
+        reason_text = ('理由：' + '；'.join(pair.reasons)) if pair.reasons else ''
+        self.reasons.setText(reason_text)
+        self.reasons.setToolTip(reason_text)
+        self.reasons.setStyleSheet(f"color:{t['text_muted']}; font-size:9pt;")
+        self.reasons.setVisible(bool(reason_text) and not self.edit_toggle.isChecked())
         planned = planned or {}
         self.accept_button.setEnabled(True)
         for label, key in FIELDS:
@@ -371,20 +386,28 @@ class ReviewCard(QWidget):
             prior_cell, current_cell = self.cells[(label, 1)], self.cells[(label, 2)]
             prior_cell._skip_retheme = True
             current_cell._skip_retheme = True
-            t = theme.tokens()
+            prior_empty = pair.prior is None and not before
             prior_cell.setText(before or ('（無）' if pair.prior is None else ''))
-            p_bg = theme.adapt_bg(DIFFERENT) if changed else t['surface']
-            prior_cell.setProperty('_cell_kind', 'diff' if changed else 'plain')
+            p_bg = theme.adapt_bg(DIFFERENT) if changed else (t['surface_alt'] if prior_empty else t['surface'])
+            p_fg = t['text_muted'] if prior_empty else t['text']
+            p_bd = f"1px dashed {t['border']}" if prior_empty else f"1px solid {t['border']}"
+            prior_cell.setProperty('_cell_kind', 'diff' if changed else ('empty' if prior_empty else 'plain'))
             prior_cell.setStyleSheet(
-                f"QLabel{{background:{p_bg}; color:{t['text']}; border:1px solid {t['border']}; border-radius:4px; padding:0 6px;}}"
+                f"QLabel{{background:{p_bg}; color:{p_fg}; border:{p_bd}; border-radius:4px; padding:0 6px;}}"
             )
+            curr_empty = pair.current is None and not after
             current_cell.setText(after or ('（無）' if pair.current is None else ''))
             filled = pair.current is not None and after.replace(' ', '') != site.replace(' ', '')
-            c_bg = theme.adapt_bg(EDITED) if filled else (theme.adapt_bg(DIFFERENT) if changed else t['surface'])
-            c_bd = t['accent'] if filled else t['border']
-            current_cell.setProperty('_cell_kind', 'edited' if filled else ('diff' if changed else 'plain'))
+            c_bg = theme.adapt_bg(EDITED) if filled else (
+                theme.adapt_bg(DIFFERENT) if changed else (t['surface_alt'] if curr_empty else t['surface'])
+            )
+            c_fg = t['text_muted'] if curr_empty else t['text']
+            c_bd = f"1px solid {t['accent']}" if filled else (
+                f"1px dashed {t['border']}" if curr_empty else f"1px solid {t['border']}"
+            )
+            current_cell.setProperty('_cell_kind', 'edited' if filled else ('diff' if changed else ('empty' if curr_empty else 'plain')))
             current_cell.setStyleSheet(
-                f"QLabel{{background:{c_bg}; color:{t['text']}; border:1px solid {c_bd}; border-radius:4px; padding:0 6px;}}"
+                f"QLabel{{background:{c_bg}; color:{c_fg}; border:{c_bd}; border-radius:4px; padding:0 6px;}}"
             )
             if filled:
                 current_cell.setToolTip(f'{after}\n網站現值：{site or "（空白）"}')
@@ -605,13 +628,15 @@ class ReviewCard(QWidget):
                 continue
             cell._skip_retheme = True
             if kind == 'edited':
-                bg, bd = theme.adapt_bg(EDITED), t['accent']
+                bg, fg, bd = theme.adapt_bg(EDITED), t['text'], f"1px solid {t['accent']}"
             elif kind == 'diff':
-                bg, bd = theme.adapt_bg(DIFFERENT), t['border']
+                bg, fg, bd = theme.adapt_bg(DIFFERENT), t['text'], f"1px solid {t['border']}"
+            elif kind == 'empty':
+                bg, fg, bd = t['surface_alt'], t['text_muted'], f"1px dashed {t['border']}"
             else:
-                bg, bd = t['surface'], t['border']
+                bg, fg, bd = t['surface'], t['text'], f"1px solid {t['border']}"
             cell.setStyleSheet(
-                f"QLabel{{background:{bg}; color:{t['text']}; border:1px solid {bd}; border-radius:4px; padding:0 6px;}}"
+                f"QLabel{{background:{bg}; color:{fg}; border:{bd}; border-radius:4px; padding:0 6px;}}"
             )
         if getattr(self, '_last_fill_item', None) is not None and not self.fill_banner.isHidden():
             self.set_fill_status(self._last_fill_item)
