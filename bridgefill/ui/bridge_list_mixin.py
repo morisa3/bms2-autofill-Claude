@@ -610,7 +610,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         if '找不到這座橋' in err_text or '找不到' in err_text:
             lines.append('')
             lines.append('⚠ 可能是目前還停留在其他案子的試算表／總表而忘了切換！')
-            lines.append('請先至「工作進度溫度計」切換回正確的 Google 試算表或本機總表後，再重新按「輸出 Excel」或「輸出到總表」。')
+            lines.append('請先至「工作進度」切換回正確的 Google 試算表或本機總表後，再重新按「輸出 Excel」或「輸出到總表」。')
         return '\n'.join(lines)
 
     def sync_bridge_list(self, ask=True, warn_on_error=None):
