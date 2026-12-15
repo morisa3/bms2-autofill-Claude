@@ -96,10 +96,10 @@ class RootsDialog(QDialog):
 
     def __init__(self, roots, parent=None, periods=None):
         super().__init__(parent)
-        self.setWindowTitle('拍攝照片檢核：捷徑資料夾')
+        self.setWindowTitle('拍攝照片檢核：照片資料夾關聯')
         self.resize(640, 360)
         lay = QVBoxLayout(self)
-        tip = QLabel('加入存放委外掃描檔／拍攝照片的資料夾（可多個，例如各鄉鎮或各委外廠商的捷徑資料夾）。'
+        tip = QLabel('加入存放委外掃描檔／拍攝照片的資料夾（可多個，例如各鄉鎮或各委外廠商的照片資料夾關聯）。'
                      '可把資料夾標為「本期」或「前期」：定位本橋時兩期的本橋資料夾都會釘在左側最上方，點一下切換。'
                      '程式只讀取，不會修改或刪除裡面的檔案。')
         tip.setWordWrap(True)
@@ -151,7 +151,7 @@ class RootsDialog(QDialog):
 
     def _add(self):
         start = self.listing.currentItem().data(Qt.ItemDataRole.UserRole) if self.listing.currentItem() else ''
-        folder = QFileDialog.getExistingDirectory(self, '選擇捷徑資料夾', start)
+        folder = QFileDialog.getExistingDirectory(self, '選擇照片資料夾關聯', start)
         if folder and str(Path(folder)) not in self.roots():
             self.listing.setCurrentItem(self._append(str(Path(folder))))
 
@@ -279,11 +279,11 @@ class OwnPhotoViewer(QWidget):
         self.bridge_label = QLabel('<b>📷 拍攝照片檢核</b>（委外掃描檔檢視，僅供檢視不修改檔案）')
         self.bridge_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bl.addWidget(self.bridge_label, 1)
-        self.roots_btn = QPushButton('📁 捷徑資料夾（0）…')
+        self.roots_btn = QPushButton('📁 照片資料夾關聯（0）…')
         self.roots_btn.setToolTip('設定存放委外掃描檔／拍攝照片的資料夾，可加入多個')
         self.roots_btn.clicked.connect(self.edit_roots)
         self.locate_btn = QPushButton('🔎 定位本橋')
-        self.locate_btn.setToolTip('依本橋橋名、橋梁編號、二代系統ID，在所有捷徑資料夾內找本橋的資料夾')
+        self.locate_btn.setToolTip('依本橋橋名、橋梁編號、二代系統ID，在所有照片資料夾關聯內找本橋的資料夾')
         self.locate_btn.clicked.connect(lambda: self.locate_bridge(interactive=True))
         self.explorer_btn = QPushButton('📂 檔案總管')
         self.explorer_btn.setToolTip('在 Windows 檔案總管開啟目前資料夾')
@@ -383,7 +383,7 @@ class OwnPhotoViewer(QWidget):
     def set_roots(self, roots, *, periods=None, emit=False):
         self._roots = own_photos.clean_roots(roots)
         self._periods = own_photos.clean_periods(self._periods if periods is None else periods, self._roots)
-        self.roots_btn.setText(f'📁 捷徑資料夾（{len(self._roots)}）…')
+        self.roots_btn.setText(f'📁 照片資料夾關聯（{len(self._roots)}）…')
         self._rebuild_tree()
         if emit:
             self.roots_changed.emit(self.roots(), self.periods())
@@ -400,8 +400,13 @@ class OwnPhotoViewer(QWidget):
         """pinned：本橋資料夾（Match 清單，本期 → 前期 → 不分期），釘在最上方。"""
         self.tree.blockSignals(True)
         self.tree.clear()
+        period_counts = {}
         for m in pinned or ():
-            item = self._folder_item(f"📌 {m.period or '本橋'}：{m.trail}", m.entry.path)
+            period_counts[m.period] = period_counts.get(m.period, 0) + 1
+        for m in pinned or ():
+            rname = Path(m.root).name or m.root
+            display = f'{rname} › {m.trail}' if period_counts.get(m.period, 0) > 1 and rname else m.trail
+            item = self._folder_item(f"📌 {m.period or '本橋'}：{display}", m.entry.path)
             item.setToolTip(0, f'{period_tag(m.period)} {m.root} › {m.trail}\n{m.entry.path}')
             if m.period == '前期':
                 item.setForeground(0, QBrush(QColor('#b45309')))
@@ -420,7 +425,7 @@ class OwnPhotoViewer(QWidget):
         self.tree.blockSignals(False)
         if not self._roots and not pinned:
             self._clear_thumbs()
-            self.preview.show_message('尚未設定捷徑資料夾：按右上角「📁 捷徑資料夾…」加入（可多個）')
+            self.preview.show_message('尚未設定照片資料夾關聯：按右上角「📁 照片資料夾關聯…」加入（可多個）')
 
     def _folder_item(self, text, path, root=False) -> QTreeWidgetItem:
         item = QTreeWidgetItem([text])
@@ -477,7 +482,7 @@ class OwnPhotoViewer(QWidget):
         matches = own_photos.find_bridge_folders(self._roots, periods=self._periods, **self._bridge)
         if not matches:
             self._rebuild_tree()
-            self.preview.show_message(f'在 {len(self._roots)} 個捷徑資料夾內找不到「{self._bridge["name"] or self._bridge["code"]}」的資料夾，'
+            self.preview.show_message(f'在 {len(self._roots)} 個照片資料夾關聯內找不到「{self._bridge["name"] or self._bridge["code"]}」的資料夾，'
                                       '請在左側資料夾樹手動選擇。')
             return None
         self.open_match(matches[:MAX_PINNED])

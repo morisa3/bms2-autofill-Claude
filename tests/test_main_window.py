@@ -2024,16 +2024,44 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_own_photos_fourth_segment(self):
-        """7.1：頂部滑軌第 4 段「拍攝照片檢核」，可切換並帶入本橋；⑤ 卡片有「本橋拍攝照片檢核」按鈕。"""
+        """7.5：頂部滑軌第 3 段改名「工作進度」、第 4 段「拍攝照片檢核」；結構尺寸卡移至 ③ 意見並移除原兩顆按鈕，改由欄杆至河床小窗副螢幕開啟拍攝照片。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            self.assertEqual(window.mode_switch.labels()[-1], '拍攝照片檢核')
-            window.current_header = {'橋梁名稱': '王測試橋', '橋梁編號': '99-001'}
+            self.assertEqual(window.mode_switch.labels(), ('填報作業', '並排檢核', '工作進度', '拍攝照片檢核'))
+            # 四字格寬應小於六字格寬（不再四格硬性等寬）
+            bounds = window.mode_switch._segment_bounds(0.0, float(window.mode_switch.width()))
+            self.assertLess(bounds[0][1], bounds[3][1])
+            window.current_header = {'橋梁名稱': '王測試橋', '橋梁編號': '99-001', '總橋孔數': '3'}
             window.set_workspace_mode(3)
             self.assertIs(window.mode_stack.currentWidget(), window.own_photo_page)
             self.assertIn('王測試橋', window.own_photo_viewer.bridge_label.text())
-            self.assertTrue(any(b.text() == '📂 本橋拍攝照片檢核' for b in window.height_verify_card.findChildren(QPushButton)))
+            # 結構尺寸卡已移入 ③ 檢測員意見，不再放原本兩顆按鈕
+            self.assertTrue(window.opinion_tab.isAncestorOf(window.height_verify_card))
+            btn_texts = [b.text() for b in window.height_verify_card.findChildren(QPushButton)]
+            self.assertNotIn('📂 本橋拍攝照片檢核', btn_texts)
+            self.assertNotIn('多跨輸入範本 (P1, P2…)', btn_texts)
+            # 開啟欄杆至河床高度獨立小窗：多跨預設列出 P1、P2；內含拍攝照片按鈕，分離副螢幕後反灰
             window.set_workspace_mode(0)
+            window.tabs.setCurrentWidget(window.opinion_tab)
+            window.height_railing_edit.setText('1.10')
+            window.height_slab_edit.setText('0.20')
+            window.height_girder_edit.setText('0.90')
+            dlg = window.open_rtb_height_dialog()
+            self.assertEqual([t for t, _ in dlg.inputs], ['P1', 'P2'])
+            self.assertTrue(dlg.photo_btn.isEnabled())
+            window.detach_own_photos(True)
+            self.assertFalse(dlg.photo_btn.isEnabled())
+            window.detach_own_photos(False)
+            self.assertTrue(dlg.photo_btn.isEnabled())
+            dlg.inputs[0][1].setText('5.80')
+            dlg.inputs[1][1].setText('5.65')
+            dlg._confirm()
+            self.assertEqual(window.height_rtb_edit.text(), 'P1=5.80、P2=5.65')
+            self.assertTrue(window.height_card_body.isHidden())        # 四項皆有值後自動收合
+            window.set_height_card_collapsed(False)
+            self.assertFalse(window.height_card_body.isHidden())       # 可手動展開
+            window.set_height_card_collapsed(True)
+            self.assertTrue(window.height_card_body.isHidden())        # 可手動收合
             self.assertIs(window.mode_stack.currentWidget(), window.splitter)
             self.close(window)
 

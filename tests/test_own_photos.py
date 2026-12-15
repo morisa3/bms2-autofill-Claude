@@ -268,6 +268,34 @@ class ViewerTests(unittest.TestCase):
             host.close_own_photos()
             host.deleteLater()
 
+    def test_multiple_prior_roots_sorted_descending_and_renamed_label(self):
+        """7.5：按鈕改名「照片資料夾關聯」；多個前期依數字由大到小排序（113年排次序2、111年排次序3）。"""
+        from bridgefill.ui.own_photo_viewer import OwnPhotoViewer, RootsDialog
+        with TemporaryDirectory() as d:
+            d = Path(d)
+            r111 = d / '111年雲林照片'
+            r113 = d / '113年雲林照片'
+            r115 = d / '115年雲林照片'
+            for root in (r111, r113, r115):
+                png(root / '斗南鎮' / '92-001 測試橋' / 'a.png')
+            periods = {str(r111): '前期', str(r113): '前期', str(r115): '本期'}
+            found = own_photos.find_bridge_folders([str(r111), str(r113), str(r115)],
+                                                   name='測試橋', code='92-001', periods=periods)
+            self.assertEqual([Path(m.root).name for m in found], ['115年雲林照片', '113年雲林照片', '111年雲林照片'])
+            v = OwnPhotoViewer()
+            self.assertIn('照片資料夾關聯', v.roots_btn.text())
+            v.set_roots([str(r111), str(r113), str(r115)], periods=periods)
+            self.assertIn('照片資料夾關聯（3）', v.roots_btn.text())
+            v.set_bridge('測試橋', '92-001', '')
+            v.locate_bridge(interactive=False)
+            self.assertIn('113年雲林照片', v.tree.topLevelItem(1).text(0))
+            self.assertIn('111年雲林照片', v.tree.topLevelItem(2).text(0))
+            dlg = RootsDialog(v.roots(), None, v.periods())
+            self.assertIn('照片資料夾關聯', dlg.windowTitle())
+            dlg.deleteLater()
+            v.shutdown()
+            v.deleteLater()
+
 
 if __name__ == '__main__':
     unittest.main()

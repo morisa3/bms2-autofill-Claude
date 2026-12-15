@@ -2,9 +2,10 @@
 import re
 from pathlib import Path
 
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
-    QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout,
-    QWidget,
+    QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from .custom_schema_mixin import CustomSchemaMixin
@@ -100,92 +101,252 @@ class CustomFieldsMixin(CustomSchemaMixin):
         self.custom_editor_card.hide()
         outer.addWidget(self.custom_editor_card)
 
-        # 淨高與委外尺寸回推檢核區（橋面板厚／大梁高度／欄杆至河床高度＋自動與 ③ 檢測員意見比對導引）
+        self.apply_active_schema()
+        return box
+
+    def build_height_verify_card(self):
+        """建立「結構尺寸與淨高回推」可收合卡片（置於 ③ 檢測員意見的目前／前期意見上方）。"""
+        class _RtbClickFilter(QObject):
+            def __init__(self, on_click, parent=None):
+                super().__init__(parent)
+                self._on_click = on_click
+
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                    self._on_click()
+                    return True
+                return False
+
         self.height_verify_card = QFrame()
         self.height_verify_card.setObjectName('BasicBar')
         self.height_verify_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         hv_lay = QVBoxLayout(self.height_verify_card)
-        hv_lay.setContentsMargins(10, 8, 10, 8)
+        hv_lay.setContentsMargins(10, 6, 10, 6)
         hv_lay.setSpacing(6)
 
         hv_head = QHBoxLayout()
         hv_head.setSpacing(8)
-        hv_title = QLabel('<b>📏 橋面板厚／大梁高度與委外淨高回推檢核</b>')
-        hv_title.setStyleSheet('color:#00549e; font-size:9pt;')
-        btn_rtb_tpl = QPushButton('多跨輸入範本 (P1, P2…)')
-        btn_rtb_tpl.setToolTip('依本橋跨數自動帶入多跨格式（例：P1=、P2=…）至「欄杆至河床高度(m)」欄位')
-        btn_rtb_tpl.clicked.connect(self._fill_rtb_multispan_template)
-        btn_own_photos = QPushButton('📂 本橋拍攝照片檢核')
-        btn_own_photos.setToolTip('切到「拍攝照片檢核」並定位本橋資料夾，對照委外掃描檔確認淨高與其他資料（僅供檢視）')
-        btn_own_photos.clicked.connect(lambda: getattr(self, 'open_own_photos', lambda: None)())
-        btn_own_photos.setVisible(hasattr(self, 'open_own_photos'))
-        hv_head.addWidget(hv_title, 1)
-        hv_head.addWidget(btn_own_photos)
-        hv_head.addWidget(btn_rtb_tpl)
+        self.height_card_heading = QLabel('<b>📏 結構尺寸與淨高回推</b>')
+        self.height_card_heading.setStyleSheet('color:#00549e; font-size:9pt;')
+        self.height_card_heading.setWordWrap(True)
+
+        self.height_fix_opinion_btn = QPushButton('✨ 套用回推淨高至意見')
+        self.height_fix_opinion_btn.setToolTip('將回推計算之正確梁下淨高自動套用到 ③ 檢測員意見')
+        self.height_fix_opinion_btn.clicked.connect(self.apply_backcalculated_height_to_opinion)
+        theme.primary(self.height_fix_opinion_btn)
+        self.height_fix_opinion_btn.hide()
+
+        self.height_card_toggle_btn = QToolButton()
+        self.height_card_toggle_btn.setText('收合')
+        self.height_card_toggle_btn.setCheckable(True)
+        self.height_card_toggle_btn.setChecked(True)
+        self.height_card_toggle_btn.setArrowType(Qt.ArrowType.DownArrow)
+        self.height_card_toggle_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.height_card_toggle_btn.toggled.connect(lambda on: self.set_height_card_collapsed(not on))
+
+        hv_head.addWidget(self.height_card_heading, 1)
+        hv_head.addWidget(self.height_fix_opinion_btn)
+        hv_head.addWidget(self.height_card_toggle_btn)
         hv_lay.addLayout(hv_head)
 
+        self.height_card_body = QWidget()
+        body_lay = QVBoxLayout(self.height_card_body)
+        body_lay.setContentsMargins(0, 2, 0, 0)
+        body_lay.setSpacing(6)
 
         self.height_railing_edit = QLineEdit()
         self.height_railing_edit.setPlaceholderText('例 1.10')
-        self.height_railing_edit.setFixedWidth(74)
+        self.height_railing_edit.setFixedWidth(72)
         self.height_railing_edit.setToolTip('護欄／欄杆高度（單位：公尺 m）；會自動嘗試由本期掃描帶入，可手動微調')
 
         self.height_slab_edit = QLineEdit()
         self.height_slab_edit.setPlaceholderText('例 0.20')
-        self.height_slab_edit.setFixedWidth(74)
+        self.height_slab_edit.setFixedWidth(72)
         self.height_slab_edit.setToolTip('橋面板厚（單位：公尺 m）；填寫後會一併寫入總表「橋面板厚(m)」欄')
 
         self.height_girder_edit = QLineEdit()
         self.height_girder_edit.setPlaceholderText('例 0.90')
-        self.height_girder_edit.setFixedWidth(74)
+        self.height_girder_edit.setFixedWidth(72)
         self.height_girder_edit.setToolTip('大梁高度（單位：公尺 m）；委外檢測提供時可直接補填並同步寫入總表「大梁高度(m)」欄')
 
         self.height_rtb_edit = QLineEdit()
-        self.height_rtb_edit.setPlaceholderText('委外填寫（留空則以 ③ 意見淨高為主）；單跨如 5.80，多跨如 P1=5.80、P2=5.65')
-        self.height_rtb_edit.setToolTip('委外檢測提供之「欄杆至河床高度(m)」：填寫且四項齊全時自動回推梁下淨高並檢核 ③ 檢測員意見；同步總表時將於本期梁下淨高自動導入反推公式')
+        self.height_rtb_edit.setPlaceholderText('點擊開啟單跨(H)／多跨(P1, P2…)填寫視窗（含副螢幕拍攝照片檢核）')
+        self.height_rtb_edit.setToolTip('點擊開啟獨立填寫視窗（單跨 H=／多跨 P1=, P2=…，並可於副螢幕開啟拍攝照片檢核）')
+        self.height_rtb_edit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._rtb_click_filter = _RtbClickFilter(self.open_rtb_height_dialog, self.height_rtb_edit)
+        self.height_rtb_edit.installEventFilter(self._rtb_click_filter)
 
         for ed in (self.height_railing_edit, self.height_slab_edit, self.height_girder_edit, self.height_rtb_edit):
             ed.textEdited.connect(self._on_height_input_edited)
+        for ed in (self.height_railing_edit, self.height_slab_edit, self.height_girder_edit):
+            ed.editingFinished.connect(self._maybe_collapse_height_card)
 
-        # 第一列：護欄高度／橋面板厚／大梁高度（標籤緊貼輸入格，三組之間留間隔，右側顯示主梁型式防呆提示）
+        # 第一列：護欄高度／橋面板厚／大梁高度（標籤緊貼輸入格，右側顯示主梁型式防呆提示）
         hv_row1 = QHBoxLayout()
         hv_row1.setSpacing(4)
         for n, (text, ed) in enumerate((('護欄高度(m)', self.height_railing_edit), ('橋面板厚(m)', self.height_slab_edit),
                                         ('大梁高度(m)', self.height_girder_edit))):
             if n:
-                hv_row1.addSpacing(14)
+                hv_row1.addSpacing(12)
             hv_row1.addWidget(QLabel(text))
             hv_row1.addWidget(ed)
         self.height_girder_type_label = QLabel('')
         self.height_girder_type_label.setStyleSheet('color:#64748b; font-size:8.6pt;')
-        hv_row1.addSpacing(14)
+        hv_row1.addSpacing(12)
         hv_row1.addWidget(self.height_girder_type_label, 1)
-        hv_lay.addLayout(hv_row1)
-        # 第二列：欄杆至河床高度（較長，獨立一列）
+        body_lay.addLayout(hv_row1)
+
+        # 第二列：欄杆至河床高度（點擊即開啟獨立填寫小窗）
         hv_row2 = QHBoxLayout()
-        hv_row2.setSpacing(4)
+        hv_row2.setSpacing(6)
         hv_row2.addWidget(QLabel('欄杆至河床高度(m)'))
         hv_row2.addWidget(self.height_rtb_edit, 1)
-        hv_lay.addLayout(hv_row2)
+        body_lay.addLayout(hv_row2)
 
-        hv_res_row = QHBoxLayout()
-        hv_res_row.setSpacing(8)
         self.height_verify_label = QLabel('未填欄杆至河床高度：以 ③ 檢測員意見所輸入淨高為主（補填板厚／大梁高度仍會寫入總表）')
         self.height_verify_label.setWordWrap(True)
         self.height_verify_label.setStyleSheet('color:#64748b; font-size:8.6pt;')
-        self.height_fix_opinion_btn = QPushButton('✨ 修正 ③ 意見淨高並前往確認')
-        self.height_fix_opinion_btn.setToolTip('將回推計算之正確梁下淨高自動套用到 ③ 檢測員意見，並切換至 ③ 分頁引導確認送出')
-        self.height_fix_opinion_btn.clicked.connect(self.apply_backcalculated_height_to_opinion)
-        theme.primary(self.height_fix_opinion_btn)
-        self.height_fix_opinion_btn.hide()
-        hv_res_row.addWidget(self.height_verify_label, 1)
-        hv_res_row.addWidget(self.height_fix_opinion_btn)
-        hv_lay.addLayout(hv_res_row)
+        body_lay.addWidget(self.height_verify_label)
 
-        outer.addWidget(self.height_verify_card)
+        hv_lay.addWidget(self.height_card_body)
+        self._rtb_height_dialog = None
+        return self.height_verify_card
 
-        self.apply_active_schema()
-        return box
+    def _height_fields_complete(self) -> bool:
+        """所有必填結構尺寸與欄杆至河床高度皆已有值（實心版梁免填大梁高度）。"""
+        if not hasattr(self, 'height_rtb_edit'):
+            return False
+        railing = self.height_railing_edit.text().strip()
+        slab = self.height_slab_edit.text().strip()
+        girder = self.height_girder_edit.text().strip()
+        rtb = self.height_rtb_edit.text().strip()
+        girder_ok = bool(girder) or getattr(self, '_girder_kind', '') == 'slab'
+        return bool(railing and slab and rtb and girder_ok)
+
+    def set_height_card_collapsed(self, collapsed: bool):
+        """收合／展開 ③ 結構尺寸與淨高回推卡片；收合時於標題列顯示單行摘要。"""
+        body = getattr(self, 'height_card_body', None)
+        btn = getattr(self, 'height_card_toggle_btn', None)
+        if body is None or btn is None:
+            return
+        expanded = not bool(collapsed)
+        body.setVisible(expanded)
+        btn.blockSignals(True)
+        btn.setChecked(expanded)
+        btn.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+        btn.setText('收合' if expanded else '展開修改')
+        btn.blockSignals(False)
+        self._update_height_card_heading()
+
+    def _update_height_card_heading(self):
+        head = getattr(self, 'height_card_heading', None)
+        body = getattr(self, 'height_card_body', None)
+        if head is None or body is None:
+            return
+        if body.isVisible():
+            head.setText('<b>📏 結構尺寸與淨高回推</b>')
+            head.setStyleSheet(f"color:{theme.adapt_fg('#00549e')}; font-size:9pt;")
+            return
+        parts = []
+        r = self.height_railing_edit.text().strip()
+        s = self.height_slab_edit.text().strip()
+        g = self.height_girder_edit.text().strip()
+        rtb = self.height_rtb_edit.text().strip()
+        if r:
+            parts.append(f'護欄 {r}')
+        if s:
+            parts.append(f'板厚 {s}')
+        if getattr(self, '_girder_kind', '') == 'slab':
+            parts.append('實心版(免大梁)')
+        elif g:
+            parts.append(f'大梁 {g}')
+        if rtb:
+            parts.append(f'欄杆至河床 {rtb}')
+        summary = ' · '.join(parts) if parts else '尚未填寫'
+        res = self.current_height_check()
+        st = res.get('status')
+        if st == 'mismatch':
+            head.setText(f'<b>⚠ 結構尺寸｜{summary}（回推與意見不一致）</b>')
+            head.setStyleSheet(f"color:{theme.adapt_fg('#b91c1c')}; font-size:9pt;")
+        elif self._height_fields_complete():
+            head.setText(f'<b>✓ 結構尺寸｜{summary}</b>')
+            head.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-size:9pt;")
+        else:
+            head.setText(f'<b>📏 結構尺寸｜{summary}</b>')
+            head.setStyleSheet(f"color:{theme.adapt_fg('#00549e')}; font-size:9pt;")
+
+    def _maybe_collapse_height_card(self):
+        if not self._height_fields_complete():
+            return
+        card = getattr(self, 'height_verify_card', None)
+        fw = card.window().focusWidget() if card is not None and card.window() is not None else None
+        if fw is not None and card is not None and card.isAncestorOf(fw):
+            return
+        self.set_height_card_collapsed(True)
+
+    def _bridge_span_count(self) -> int:
+        from ..core.opinion import number as _op_num
+        header = getattr(self, 'current_header', None) or {}
+        spans = _op_num(header.get('總橋孔數'))
+        if spans <= 0:
+            basic = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
+            spans = _op_num((basic or {}).get('總橋孔數') or (basic or {}).get('跨數'))
+        return spans
+
+    def open_rtb_height_dialog(self):
+        """點擊「欄杆至河床高度(m)」開啟獨立小視窗（單跨 H=／多跨 P1=, P2=…，並可副螢幕開啟拍攝照片檢核）。"""
+        from .height_dialog import RtbHeightDialog
+        existing = getattr(self, '_rtb_height_dialog', None)
+        if existing is not None:
+            try:
+                if existing.isVisible():
+                    existing.raise_()
+                    existing.activateWindow()
+                    existing.refresh_photo_btn()
+                    return existing
+            except RuntimeError:
+                pass
+            self._rtb_height_dialog = None
+        header = getattr(self, 'current_header', None) or {}
+        bname = str(header.get('橋梁名稱') or '').strip()
+        opener = getattr(self, 'open_own_photos_detached', None)
+        is_det = (lambda: getattr(self, 'own_photo_window', None) is not None) if opener is not None else None
+        dlg = RtbHeightDialog(
+            bname,
+            spans=self._bridge_span_count(),
+            current_text=self.height_rtb_edit.text().strip(),
+            railing=self.height_railing_edit.text().strip(),
+            slab=self.height_slab_edit.text().strip(),
+            girder=self.height_girder_edit.text().strip(),
+            girder_required=getattr(self, '_girder_kind', '') != 'slab',
+            own_photo_opener=opener,
+            is_photo_detached=is_det,
+            parent=self,
+        )
+
+        def on_applied(text):
+            self.height_rtb_edit.setText(text)
+            self._on_height_input_edited()
+            if self._height_fields_complete():
+                self.set_height_card_collapsed(True)
+
+        def on_closed(_=0):
+            if getattr(self, '_rtb_height_dialog', None) is dlg:
+                self._rtb_height_dialog = None
+
+        dlg.applied.connect(on_applied)
+        dlg.finished.connect(on_closed)
+        self._rtb_height_dialog = dlg
+        dlg.open()
+        return dlg
+
+    def _refresh_rtb_dialog_photo_btn(self):
+        dlg = getattr(self, '_rtb_height_dialog', None)
+        if dlg is not None:
+            try:
+                dlg.refresh_photo_btn()
+            except RuntimeError:
+                self._rtb_height_dialog = None
 
     def _clear_layout(self, layout):
         while layout.count():
@@ -475,6 +636,7 @@ class CustomFieldsMixin(CustomSchemaMixin):
             ed.blockSignals(False)
         self.apply_girder_guard()
         self.refresh_height_verification()
+        self.set_height_card_collapsed(self._height_fields_complete())
 
     def main_girder_type(self):
         """本橋主梁型式（網站基本資料；6.9 起基本資料 json 的 cad／site_fields 才有）；讀不到回傳空白。"""
@@ -601,6 +763,7 @@ class CustomFieldsMixin(CustomSchemaMixin):
             self.height_verify_label.setStyleSheet('color:#b91c1c; font-weight:bold; font-size:8.8pt;')
         if hasattr(self, 'height_fix_opinion_btn'):
             self.height_fix_opinion_btn.setVisible(st == 'mismatch' and bool(res.get('expected_opinion_line')))
+        self._update_height_card_heading()
 
     def apply_backcalculated_height_to_opinion(self):
         """將由 ⑤ 欄杆至河床高度回推的梁下淨高自動套用到 ③ 檢測員意見並導引使用者確認送出。"""
