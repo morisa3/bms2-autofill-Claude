@@ -203,6 +203,7 @@ class TestBidirectionalHeightAndOutsourcedCheck(unittest.TestCase):
                 self.logs = []
                 self.recomposed = False
                 self.box = self.build_custom_box()
+                self.build_height_verify_card()
 
             def _effective_access_bridge(self):
                 return {'name': '古坑橋', 'date': '2026-12-10', 'standalone': False}

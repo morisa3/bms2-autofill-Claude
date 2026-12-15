@@ -40,7 +40,7 @@ class GirderKindTests(unittest.TestCase):
 
 class HeightUiTests(unittest.TestCase):
     def window(self, tmp, girder_type, list_path=None):
-        from PySide6.QtWidgets import QApplication, QWidget
+        from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
         from bridgefill.ui.custom_fields_mixin import CustomFieldsMixin
         QApplication.instance() or QApplication([])
 
@@ -53,7 +53,10 @@ class HeightUiTests(unittest.TestCase):
                 self.inventory = '23649'
                 self.current_header = {'橋梁名稱': '馬西橋', '總橋孔數': '1', '檢測員意見': ''}
                 self.logs = []
+                lay = QVBoxLayout(self)
                 self.box = self.build_custom_box()
+                lay.addWidget(self.box)
+                lay.addWidget(self.build_height_verify_card())
 
             def basic_values_saved(self):
                 return {'cad': {'主梁型式': girder_type}}

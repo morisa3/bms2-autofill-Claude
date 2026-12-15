@@ -48,11 +48,23 @@ class OwnPhotosMixin:
         self.own_photo_viewer.auto_locate()
 
     def open_own_photos(self):
-        """⑤ 淨高回推卡片／並排檢核的「📂 本橋拍攝照片檢核」：切到照片頁並定位本橋資料夾。"""
+        """並排檢核等處的「📂 本橋拍攝照片檢核」：切到照片頁並定位本橋資料夾。"""
         self.set_workspace_mode(OWN_PHOTO_MODE)
         self.sync_own_photo_bridge()
         if self.own_photo_viewer.roots():
             self.own_photo_viewer.locate_bridge(interactive=True)
+        else:
+            self.own_photo_viewer.edit_roots()
+
+    def open_own_photos_detached(self):
+        """從「欄杆至河床高度」小窗開啟拍攝照片檢核：預設分離至副螢幕並定位本橋資料夾。"""
+        self.sync_own_photo_bridge()
+        if self.own_photo_window is None:
+            self.detach_own_photos(True)
+        else:
+            self._raise_own_photo_window()
+        if self.own_photo_viewer.roots():
+            self.own_photo_viewer.locate_bridge(interactive=False)
         else:
             self.own_photo_viewer.edit_roots()
 
@@ -90,6 +102,8 @@ class OwnPhotosMixin:
             theme.show_toast(self, '✓ 拍攝照片檢核已收回主視窗', kind='info')
         else:
             viewer.set_detached_state(self.own_photo_window is not None)
+        if hasattr(self, '_refresh_rtb_dialog_photo_btn'):
+            self._refresh_rtb_dialog_photo_btn()
 
     def _raise_own_photo_window(self):
         if self.own_photo_window is not None:

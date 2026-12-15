@@ -29,7 +29,7 @@ from .ui_constants import history_text, open_photos
 
 
 class ModeSliderSwitch(QWidget):
-    """多段式圓角滑軌切換開關（支援 2 段或 3 段，例：填報作業 | 並排檢核 | 工作進度溫度計），內建平滑滑動動畫與日間／夜間主題。"""
+    """多段式圓角滑軌切換開關（支援 2～4 段，例：填報作業 | 並排檢核 | 工作進度 | 拍攝照片檢核），依各段字寬緊貼配置、內建平滑滑動動畫與日間／夜間主題。"""
 
     modeChanged = Signal(int)
 
@@ -52,10 +52,24 @@ class ModeSliderSwitch(QWidget):
         self._anim = QPropertyAnimation(self, b'offset', self)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        width = 170 if len(labels) == 2 else max(284, int(sum(max(len(s) * 16 + 24, 82) for s in labels)))
+        # 依各段文字長度配寬（四字左右緊貼不外擴，較長標籤依字數等比加寬）
+        pad_x = 18 if len(labels) >= 3 else 22
+        raw_widths = [max(len(s) * 13 + pad_x, 66) for s in labels]
+        self._seg_weights = raw_widths
+        width = 160 if len(labels) == 2 else int(sum(raw_widths) + 8)
         self.setFixedSize(width, 30)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setToolTip(f'滑軌切換：{" ⇄ ".join(labels)}（共用同一個主視窗，不另開新視窗）')
+
+    def _segment_bounds(self, left: float, usable_w: float) -> list[tuple[float, float]]:
+        """回傳每段的 (x, width)，依各段字數比例配置。"""
+        total = float(sum(self._seg_weights)) or 1.0
+        out, cur = [], left
+        for w in self._seg_weights:
+            sw = usable_w * (w / total)
+            out.append((cur, sw))
+            cur += sw
+        return out
 
     def count(self) -> int:
         return len(self._labels)
@@ -94,8 +108,13 @@ class ModeSliderSwitch(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             n = len(self._labels)
-            seg_w = max(1.0, self.width() / float(n))
-            clicked = max(0, min(n - 1, int(event.position().x() // seg_w)))
+            x = event.position().x()
+            bounds = self._segment_bounds(3.5, max(1.0, self.width() - 7.0))
+            clicked = n - 1
+            for i, (sx, sw) in enumerate(bounds):
+                if x < sx + sw:
+                    clicked = i
+                    break
             if n == 2:
                 next_idx = clicked if clicked != self._index else (1 - self._index)
             else:
@@ -126,7 +145,7 @@ class ModeSliderSwitch(QWidget):
         p.drawPath(track_path)
 
         pad = 2.5
-        seg_w = (rect.width() - pad * 2) / float(n)
+        bounds = self._segment_bounds(rect.left() + pad, rect.width() - pad * 2)
 
         # 三段以上時在非選中格間畫淡色分隔線，提升段位辨識度
         if n >= 3:
@@ -135,11 +154,15 @@ class ModeSliderSwitch(QWidget):
             for i in range(1, n):
                 if abs(self._offset - (i - 1)) < 0.6 or abs(self._offset - i) < 0.6:
                     continue
-                dx = rect.left() + pad + i * seg_w
+                dx = bounds[i][0]
                 p.drawLine(int(dx), int(rect.top() + 7), int(dx), int(rect.bottom() - 7))
 
-        thumb_x = rect.left() + pad + self._offset * seg_w
-        thumb_rect = QRectF(thumb_x, rect.top() + pad, seg_w, rect.height() - pad * 2)
+        lo = max(0, min(n - 1, int(self._offset)))
+        hi = max(0, min(n - 1, lo + 1))
+        frac = max(0.0, min(1.0, self._offset - lo))
+        thumb_x = bounds[lo][0] + (bounds[hi][0] - bounds[lo][0]) * frac
+        thumb_w = bounds[lo][1] + (bounds[hi][1] - bounds[lo][1]) * frac
+        thumb_rect = QRectF(thumb_x, rect.top() + pad, thumb_w, rect.height() - pad * 2)
         thumb_r = thumb_rect.height() / 2.0
         thumb_path = QPainterPath()
         thumb_path.addRoundedRect(thumb_rect, thumb_r, thumb_r)
@@ -151,7 +174,8 @@ class ModeSliderSwitch(QWidget):
         inactive_fg = QColor('#cbd5e1' if dark else '#334155')
 
         for i, lbl in enumerate(self._labels):
-            seg_rect = QRectF(rect.left() + pad + i * seg_w, rect.top(), seg_w, rect.height())
+            sx, sw = bounds[i]
+            seg_rect = QRectF(sx, rect.top(), sw, rect.height())
             is_active = abs(self._offset - i) < 0.5
             font.setBold(self._index == i)
             p.setFont(font)

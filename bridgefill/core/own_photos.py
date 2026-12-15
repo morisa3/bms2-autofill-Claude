@@ -67,6 +67,17 @@ def period_rank(period: str) -> int:
     return PERIODS.index(period) if period in PERIODS else len(PERIODS)
 
 
+def prior_number(root: str, trail: str = '') -> int:
+    """萃取前期照片資料夾關聯的年份／數字（供多個前期由大到小排序：113年排在111年之前；無數字回傳 -1）。"""
+    rname = Path(str(root or '')).name or str(root or '')
+    for text in (rname, str(trail or '')):
+        m = re.search(r'(\d{2,4})\s*年', text)
+        if m:
+            return int(m.group(1))
+    m = re.search(r'\d+', rname)
+    return int(m.group(0)) if m else -1
+
+
 def is_image(path) -> bool:
     return Path(path).suffix.lower() in IMAGE_EXT
 
@@ -199,5 +210,10 @@ def find_bridge_folders(roots, *, name='', code='', inventory='', depth=MAX_DEPT
                     if not entry.via_link:            # 捷徑只作為終點，不沿著捷徑往下展開（避免繞到別處）
                         nxt.append((entry.path, label))
             frontier = nxt
-    found.sort(key=lambda m: (period_rank(m.period), -m.score, natural_key(m.trail)))
+    found.sort(key=lambda m: (
+        period_rank(m.period),
+        -prior_number(m.root, m.trail) if m.period == '前期' else 0,
+        -m.score,
+        natural_key(m.trail),
+    ))
     return found
