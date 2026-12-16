@@ -10,9 +10,10 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from ..core.prior_sheet import (
-    PRIOR_DOC_DIR, PdfConvertError, build_prior_plan, detect_multi_span, export_prior_docx, export_prior_pdf,
+    PRIOR_DOC_DIR, PdfConvertError, detect_multi_span, export_prior_docx, export_prior_pdf,
     export_prior_pdfs, export_prior_photo_docx, export_prior_photo_pdf, export_prior_xlsx, lookup_meta_for_scan,
 )
+from ..core.prior_sheet_plan import build_prior_plan
 from ..site.scan import Stopped
 from . import theme
 from .fetcher import FetchError

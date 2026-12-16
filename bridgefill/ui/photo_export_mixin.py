@@ -24,7 +24,7 @@ from ..core.manual import apply_manual
 from ..core.opinion import height_text, heights
 from ..core.report import report_name, write_report
 from ..core.review import Review
-from ..site.pages import parse_basic_data
+from ..site.pages_basic import parse_basic_data
 from ..site.scan import basic_urls, inventory_id
 from ..site.session import LOGIN_URL
 from . import theme

@@ -64,8 +64,10 @@ def main(argv):
         sys.exit(f'被搬的方法用到原檔模組層級名稱（會循環 import），請先處理：{sorted(used)}')
     risky = []
     for m in methods:
+        nested_cls = {id(x) for c in ast.walk(funcs[m]) if isinstance(c, ast.ClassDef) for x in ast.walk(c)}
         for n in ast.walk(funcs[m]):
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'super':
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'super' \
+                    and id(n) not in nested_cls:        # 方法內自訂小類別的 super() 不受影響
                 risky.append(f'{m} 用到 super()')
             if isinstance(n, ast.Attribute) and n.attr.startswith('__') and not n.attr.endswith('__'):
                 risky.append(f'{m} 用到私有名稱 {n.attr}（換類別會改名）')

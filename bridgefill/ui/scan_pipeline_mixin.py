@@ -16,7 +16,8 @@ from ..core.storage import (
     NOW_DATA_FOLDER, REPAIR_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder,
     resolve_county, resolve_township_folder, scan_bucket, temp_bucket,
 )
-from ..site.pages import parse_basic_data, parse_history, parse_inspection
+from ..site.pages import parse_history, parse_inspection
+from ..site.pages_basic import parse_basic_data
 from ..site.scan import (
     Stopped, basic_urls, find_prior, history_url, inventory_id, scan_basic, scan_inspection, scan_record,
     validate_prior_scan,

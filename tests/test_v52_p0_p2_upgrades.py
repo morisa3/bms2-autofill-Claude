@@ -30,7 +30,7 @@ from bridgefill.core.opinion import Entry
 from bridgefill.core.prior_sheet import (
     build_prior_plan, export_prior_pdfs, export_prior_xlsx,
 )
-from bridgefill.core import prior_sheet_docx
+from bridgefill.core import prior_sheet_pdf
 from bridgefill.core.storage import (
     NOW_OUTPUT_FOLDER, atomic_write_json, discover_completed_outputs,
     match_existing_township_folder, read_completed_output, sources_from_completed,
@@ -172,8 +172,8 @@ class P0PriorPdfXlsxTests(unittest.TestCase):
         return build_prior_plan(scan, {}, mode='flat', access_path='D\nA1下游徒步下橋', access_aux='無')
 
     def test_word_com_scripts_disable_alerts_and_release_com(self):
-        src_single = inspect.getsource(prior_sheet_docx._word_to_pdf)
-        src_batch = inspect.getsource(prior_sheet_docx._word_batch_to_pdf)
+        src_single = inspect.getsource(prior_sheet_pdf._word_to_pdf)
+        src_batch = inspect.getsource(prior_sheet_pdf._word_batch_to_pdf)
         for src in (src_single, src_batch):
             self.assertIn('DisplayAlerts=0', src)
             self.assertIn('ReleaseComObject', src)
@@ -194,7 +194,7 @@ class P0PriorPdfXlsxTests(unittest.TestCase):
                 Path(pdf).write_bytes(b'%PDF-1.4 mock')
                 return True
 
-            with mock.patch.object(prior_sheet_docx, 'CONVERTERS', [fake_conv]):
+            with mock.patch.object(prior_sheet_pdf, 'CONVERTERS', [fake_conv]):
                 pdfs = export_prior_pdfs([(p1, Path(td) / 'a.pdf'), (p2, Path(td) / 'b.pdf')])
             self.assertEqual(len(pdfs), 2)
             self.assertTrue(all(p.is_file() for p in pdfs))
