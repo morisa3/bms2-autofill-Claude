@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 
-from bridgefill.site.pages import parse_basic_data
+from bridgefill.site.pages_basic import parse_basic_data
 
 PAGE = Path(__file__).resolve().parents[1] / 'fixtures' / 'private' / 'pages' / '編輯橋梁基本資料頁.html'
 

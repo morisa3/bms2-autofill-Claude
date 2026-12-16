@@ -7,7 +7,7 @@ from openpyxl import Workbook
 from bridgefill.core import bridge_list as bl
 from bridgefill.core.list_layout import fit_rows, left_aligned_column
 from bridgefill.core.matching import Defect, Pair
-from bridgefill.core.prior_sheet import build_prior_plan
+from bridgefill.core.prior_sheet_plan import build_prior_plan
 from bridgefill.ui import theme
 from bridgefill.ui.fetcher import SessionExpiredError
 from bridgefill.ui.list_batch_mixin import ListBatchMixin

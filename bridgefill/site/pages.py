@@ -666,14 +666,3 @@ _FIELD_SKIP = {'返回列表', '建檔人員', '建檔單位'}
 # ---------------------------------------------------------------- 筆數核對
 
 # ---------------------------------------------------------------- 歷年維修紀錄
-
-
-# ── 已拆到其他模組的名稱：舊的 from pages import … 寫法照常可用（延後載入，不循環 import） ──
-_MOVED_TO = {'BasicData': 'pages_basic', 'CountCheck': 'pages_basic', 'RepairRecord': 'pages_basic', 'Span': 'pages_basic', 'basic_page_fields': 'pages_basic', 'cad_summary': 'pages_basic', 'check_count': 'pages_basic', 'parse_basic_data': 'pages_basic', 'parse_clearance': 'pages_basic', 'parse_girders': 'pages_basic', 'parse_repairs': 'pages_basic', 'parse_slabs': 'pages_basic', 'parse_spans': 'pages_basic'}
-
-
-def __getattr__(name):
-    if name in _MOVED_TO:
-        from importlib import import_module
-        return getattr(import_module(f'.{_MOVED_TO[name]}', __package__), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

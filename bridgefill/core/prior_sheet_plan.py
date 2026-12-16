@@ -1,12 +1,12 @@
 """前期資料排版計畫：跨距指標整理與各構件區塊／群組／分區的組合（build_prior_plan）。
 
-（由 prior_sheet.py 拆出；舊的 from .prior_sheet import … 寫法照常可用。）
+（由 prior_sheet.py 拆出。）
 """
 from __future__ import annotations
 
 import re
 from .errors import PARSE_ERRORS
-from .prior_sheet import (  # noqa: F401（原模組的共用函式與常數）
+from .prior_sheet import (
     ComponentBlock,
     GroupSection,
     PriorSheetPlan,
@@ -353,4 +353,3 @@ def build_prior_plan(scan: dict, basic: dict | None = None, mode: str = 'flat', 
         total_defects=total_defects,
         total_rows=total_rows,
     )
-

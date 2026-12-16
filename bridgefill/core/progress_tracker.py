@@ -539,14 +539,3 @@ def _add_workdays(start: date, days: int, extra_holidays: set[date] | frozenset[
             else:
                 left -= 1
     return current, holidays_skipped
-
-
-# ── 已拆到其他模組的名稱：舊的 from progress_tracker import … 寫法照常可用（延後載入，不循環 import） ──
-_MOVED_TO = {'compute_dashboard_metrics': 'dashboard_metrics'}
-
-
-def __getattr__(name):
-    if name in _MOVED_TO:
-        from importlib import import_module
-        return getattr(import_module(f'.{_MOVED_TO[name]}', __package__), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

@@ -1,16 +1,12 @@
 """前後期並排檢核表 HTML 輸出（搜尋篩選、差異標示、淺色／深色主題）。
 
-（由 side_compare.py 拆出；舊的 from .side_compare import … 寫法照常可用。）
+（由 side_compare.py 拆出。）
 """
 from __future__ import annotations
 
 import html
 from urllib.parse import quote
-from .side_compare import (  # noqa: F401（原模組的共用函式與常數）
-    AlignedCompareRow,
-    CompareRow,
-    SideCompareModel,
-)
+from .side_compare import AlignedCompareRow, CompareRow, SideCompareModel
 
 
 def _esc(text: str) -> str:
@@ -311,4 +307,3 @@ def render_side_compare_html(
         f'{"".join(blocks)}'
         f'</body></html>'
     )
-

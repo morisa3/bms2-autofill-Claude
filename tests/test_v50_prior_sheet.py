@@ -6,12 +6,19 @@ import unittest
 from docx import Document
 from openpyxl import load_workbook
 
+from bridgefill.core.prior_sheet_plan import build_prior_plan
 from bridgefill.core.prior_sheet import (
-    build_prior_plan, check_mode_compatibility, classify_row_zone, detect_multi_span,
-    PdfConvertError, export_prior_docx, export_prior_pdf, load_access_lookup_from_excel,
-    load_access_lookup_from_google, lookup_access_for_scan,
+    check_mode_compatibility,
+    classify_row_zone,
+    detect_multi_span,
+    load_access_lookup_from_excel,
+    load_access_lookup_from_google,
+    lookup_access_for_scan,
 )
-from bridgefill.core.scheduler import display_township, load_list_bridges
+from bridgefill.core.prior_sheet_docx import PdfConvertError, export_prior_docx
+from bridgefill.core.prior_sheet_pdf import export_prior_pdf
+from bridgefill.core.scheduler import display_township
+from bridgefill.core.list_loader import load_list_bridges
 
 
 def _row(comp, cols, deru='1 _ _ _', status='良好', defects=None):
@@ -287,24 +294,24 @@ class PriorSheetV5Tests(unittest.TestCase):
             # 合併多座輸出 Word；PDF 由 Word 檔轉出（測試以假轉檔器代替 Word／LibreOffice）
             merged_docx = export_prior_docx([plan_single, plan_multi], Path(td) / '合併.docx')
             self.assertTrue(merged_docx.is_file())
-            from bridgefill.core import prior_sheet_docx
+            from bridgefill.core import prior_sheet_pdf
             seen = []
 
             def fake(docx, pdf, timeout):
                 seen.append(Document(str(docx)).paragraphs[0].text if Document(str(docx)).paragraphs else '')
                 pdf.write_bytes(b'%PDF-1.4 test')
                 return True
-            original = prior_sheet_docx.CONVERTERS[:]
-            prior_sheet_docx.CONVERTERS[:] = [fake]
+            original = prior_sheet_pdf.CONVERTERS[:]
+            prior_sheet_pdf.CONVERTERS[:] = [fake]
             try:
                 pdf = export_prior_pdf([plan_single, plan_multi], Path(td) / '合併.pdf')
                 self.assertTrue(pdf.read_bytes().startswith(b'%PDF'))
                 self.assertEqual(len(seen), 1)
-                prior_sheet_docx.CONVERTERS[:] = [lambda *a: False]
+                prior_sheet_pdf.CONVERTERS[:] = [lambda *a: False]
                 with self.assertRaises(PdfConvertError):
                     export_prior_pdf(plan_single, Path(td) / '失敗.pdf')
             finally:
-                prior_sheet_docx.CONVERTERS[:] = original
+                prior_sheet_pdf.CONVERTERS[:] = original
             self.assertFalse(list(Path(td).glob('*.xlsx')))
 
             # 僅輸出有缺失項目

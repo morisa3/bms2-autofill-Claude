@@ -355,7 +355,7 @@ class DeckThicknessTests(unittest.TestCase):
                          {'S001': '0.30', 'S002': '0.30'})
 
     def test_real_slab_page(self):
-        from bridgefill.site.pages import parse_slabs
+        from bridgefill.site.pages_basic import parse_slabs
         path = Path(__file__).resolve().parents[1] / 'fixtures' / 'private' / 'pages' / '橋孔資料表-點擊橋面板按鈕後.html'
         if not path.exists():
             self.skipTest('沒有實際網頁')

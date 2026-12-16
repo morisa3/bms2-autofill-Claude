@@ -27,9 +27,9 @@ from bridgefill.core.google_sync import (
 from bridgefill.core.list_fields import audit_before_sync
 from bridgefill.core.matching import Defect, KIND_NEW, KIND_REPAIRED, Pair
 from bridgefill.core.opinion import Entry
-from bridgefill.core.prior_sheet import (
-    build_prior_plan, export_prior_pdfs, export_prior_xlsx,
-)
+from bridgefill.core.prior_sheet_plan import build_prior_plan
+from bridgefill.core.prior_sheet_pdf import export_prior_pdfs
+from bridgefill.core.prior_sheet_xlsx import export_prior_xlsx
 from bridgefill.core import prior_sheet_pdf
 from bridgefill.core.storage import (
     NOW_OUTPUT_FOLDER, atomic_write_json, discover_completed_outputs,
@@ -533,7 +533,7 @@ class SmartCompletionDetectionTests(unittest.TestCase):
     def test_load_list_bridges_local_excel_smart_detection(self):
         from openpyxl import Workbook
         from openpyxl.styles import PatternFill
-        from bridgefill.core.scheduler import load_list_bridges
+        from bridgefill.core.list_loader import load_list_bridges
 
         with tempfile.TemporaryDirectory() as td:
             xlsx = Path(td) / 'list.xlsx'
@@ -582,7 +582,7 @@ class SmartCompletionDetectionTests(unittest.TestCase):
             self.assertEqual(by_name['仁愛橋-647']['exempt_reason'], '已拆除')
 
     def test_load_list_bridges_google_v521_and_legacy_fallback(self):
-        from bridgefill.core.scheduler import load_list_bridges
+        from bridgefill.core.list_loader import load_list_bridges
 
         class NewGoogle:
             def list_bridges(self):

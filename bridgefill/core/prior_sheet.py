@@ -606,17 +606,3 @@ def _is_leak_only_entry(entry: SheetEntry) -> bool:
         return False
     txt = f'{entry.deterioration} {entry.remark}'
     return any(w in txt for w in _LEAK_WORDS) and not any(w in txt for w in _NON_LEAK_JOINT_WORDS)
-
-
-# Word／PDF／Excel 輸出（prior_sheet_docx／_pdf／_xlsx）由下方 _MOVED_TO 延後載入：舊的匯入位置照常可用，也不循環匯入
-
-
-# ── 已拆到其他模組的名稱：舊的 from prior_sheet import … 寫法照常可用（延後載入，不循環 import） ──
-_MOVED_TO = {'_build_blocks_for_rows': 'prior_sheet_plan', '_build_flat_groups': 'prior_sheet_plan', '_build_multi_span_zones': 'prior_sheet_plan', '_distribution_lengths': 'prior_sheet_plan', '_extract_span_metrics': 'prior_sheet_plan', '_fmt_meter': 'prior_sheet_plan', '_format_span_metrics_text': 'prior_sheet_plan', '_norm_meter_key': 'prior_sheet_plan', '_width_text': 'prior_sheet_plan', 'build_prior_plan': 'prior_sheet_plan', 'convert_many_docx_to_pdf': 'prior_sheet_pdf', 'export_prior_pdf': 'prior_sheet_pdf', 'export_prior_pdfs': 'prior_sheet_pdf', 'export_prior_photo_pdf': 'prior_sheet_pdf', 'export_prior_xlsx': 'prior_sheet_xlsx', 'PdfConvertError': 'prior_sheet_docx', 'export_prior_docx': 'prior_sheet_docx', 'export_prior_photo_docx': 'prior_sheet_docx'}
-
-
-def __getattr__(name):
-    if name in _MOVED_TO:
-        from importlib import import_module
-        return getattr(import_module(f'.{_MOVED_TO[name]}', __package__), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

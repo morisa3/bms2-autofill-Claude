@@ -648,14 +648,3 @@ def export_prior_photo_docx(plans: PriorSheetPlan | list[PriorSheetPlan], path: 
         _render_photo_pages(doc, plan, photo_u, photo_files or {}, include_mark, page_break=idx > 0)
     doc.save(str(out))
     return out
-
-
-# ── 已拆到其他模組的名稱：舊的 from prior_sheet_docx import … 寫法照常可用（延後載入，不循環 import） ──
-_MOVED_TO = {'export_prior_xlsx': 'prior_sheet_xlsx', 'CONVERTERS': 'prior_sheet_pdf', '_DEFAULT_CONVERTERS': 'prior_sheet_pdf', '_libreoffice_to_pdf': 'prior_sheet_pdf', '_word_batch_to_pdf': 'prior_sheet_pdf', '_word_to_pdf': 'prior_sheet_pdf', 'convert_docx_to_pdf': 'prior_sheet_pdf', 'convert_many_docx_to_pdf': 'prior_sheet_pdf', 'export_prior_pdf': 'prior_sheet_pdf', 'export_prior_pdfs': 'prior_sheet_pdf', 'export_prior_photo_pdf': 'prior_sheet_pdf'}
-
-
-def __getattr__(name):
-    if name in _MOVED_TO:
-        from importlib import import_module
-        return getattr(import_module(f'.{_MOVED_TO[name]}', __package__), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

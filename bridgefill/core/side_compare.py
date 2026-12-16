@@ -696,14 +696,3 @@ def build_side_compare(
 
 
 # ---------------------------------------------------------------- HTML 並排檢核報表產出（單一 21 欄統一對齊表）
-
-
-# ── 已拆到其他模組的名稱：舊的 from side_compare import … 寫法照常可用（延後載入，不循環 import） ──
-_MOVED_TO = {'_aligned_matches_search': 'side_compare_html', '_esc': 'side_compare_html', '_row_matches_search': 'side_compare_html', 'render_side_compare_html': 'side_compare_html'}
-
-
-def __getattr__(name):
-    if name in _MOVED_TO:
-        from importlib import import_module
-        return getattr(import_module(f'.{_MOVED_TO[name]}', __package__), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

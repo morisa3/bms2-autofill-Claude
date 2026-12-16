@@ -1,12 +1,12 @@
 """從本機 Excel 總表或 Google 試算表讀取橋梁目錄（load_list_bridges）。
 
-（由 scheduler.py 拆出；舊的 from .scheduler import … 寫法照常可用。）
+（由 scheduler.py 拆出。）
 """
 from pathlib import Path
 from openpyxl import load_workbook
 from .errors import FILE_ERRORS
 from .bridge_list import DONE_HEAD, INSPECT_DATE_HEAD, key as header_key
-from .scheduler import (  # noqa: F401（原模組的共用函式與常數）
+from .scheduler import (
     SKIP_SHEETS,
     _cell_rgb,
     _cell_strike,
@@ -364,4 +364,3 @@ def load_list_bridges(local_path=None, google_client=None):
     finally:
         wb.close()
     return {'sheets': sheets, 'bridges': bridges}
-

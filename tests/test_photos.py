@@ -13,7 +13,7 @@ from pathlib import Path
 
 from bridgefill.core.bridge_photos import (LAND, WATER, PhotoPlan, add_photo_url, date_choices, exif_date,
                                            parse_photo_list, slot_names)
-from bridgefill.site.pages import parse_basic_data
+from bridgefill.site.pages_basic import parse_basic_data
 
 JPEG = b'\xff\xd8\xff\xe1\x00\x20Exif\x00\x00MM2026:11:03 09:12:30\x00\xff\xd9'
 

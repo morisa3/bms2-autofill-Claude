@@ -8,7 +8,7 @@ from openpyxl import Workbook, load_workbook
 from bridgefill.core import bridge_list as bl
 from bridgefill.core.matching import Defect
 from bridgefill.core.opinion import Entry
-from bridgefill.site.pages import RepairRecord
+from bridgefill.site.pages_basic import RepairRecord
 
 HEADS = ['序號', '二代系統ID', '橋梁編號\n 須修正', '橋梁名稱', '道路等級', '路線', '跨數', '橋長', '最大淨寬',
          '橋孔面積\n(橋長*淨寬)', '跨越物體', '下橋路徑(ABCD)', '輔助設備(A/B)', '前期觀測劣化\n(U=1)', '前期觀測劣化\n(U=2)',
@@ -213,7 +213,7 @@ if __name__ == '__main__':
 
 class PageTests(unittest.TestCase):
     def test_parse_repairs_and_basic_fields(self):
-        from bridgefill.site.pages import parse_basic_data, parse_repairs
+        from bridgefill.site.pages_basic import parse_basic_data, parse_repairs
         from bridgefill.site.scan import is_read_only_url, repair_url
         html = ('<table><tr><th>項次</th><th>橋梁名稱</th><th>檢測日期</th><th>U</th><th>構件名稱</th><th>構件位置</th>'
                 '<th>構件編號</th><th>劣化類型</th><th>維修工法</th><th>維修數量</th><th>單位</th><th>開工日期</th><th>完工日期</th>'

@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from bridgefill.site import pages as P
+from bridgefill.site import pages_basic as PB
 
 LINK = ('<a href="https://bms2.iot.gov.tw/bms3/inspect/inspect/der_list/component_form,{form}/component_id,{cid}/'
         'inspect_id,9/inventory_id,8/from,result/view,/" class="popup">詳細資料({n})</a>')
@@ -98,13 +99,13 @@ class SyntheticPageTests(unittest.TestCase):
         page = P.parse_inspection(main_page(WITH_STATUS))
         defect_row, good_row = page.rows
         two = P.parse_defect_list(defect_list(('3', '3', 'a', '1', '1', False), ('2', '2', 'b', '2', '2', False)))
-        self.assertTrue(P.check_count(defect_row, two).ok)
-        missing = P.check_count(defect_row, two[:1])
+        self.assertTrue(PB.check_count(defect_row, two).ok)
+        missing = PB.check_count(defect_row, two[:1])
         self.assertFalse(missing.ok)
         self.assertIn('只讀到 1 筆', missing.message)
-        dup = P.check_count(defect_row, [two[0], two[0]])
+        dup = PB.check_count(defect_row, [two[0], two[0]])
         self.assertIn('重複 ID：1', dup.message)
-        self.assertTrue(P.check_count(good_row, []).ok)  # D=1 的 (1) 是照片紀錄
+        self.assertTrue(PB.check_count(good_row, []).ok)  # D=1 的 (1) 是照片紀錄
 
     def test_defect_form_reads_fields_hidden_ids_and_options(self):
         form = P.parse_defect_form("""<form id="form1"><input type="hidden" name="id" value="2297410">
@@ -125,10 +126,10 @@ class SyntheticPageTests(unittest.TestCase):
                          [Decimal('25'), Decimal('42.5'), Decimal('40'), Decimal('40'), Decimal('30')])
         with self.assertRaises(ValueError):
             P.parse_distribution('25+abc')
-        self.assertEqual(P.parse_clearance('單跨H=7.2m'), {'H': Decimal('7.2')})
-        self.assertEqual(P.parse_clearance('P1=7.5m, P2=m'), {'P1': Decimal('7.5'), 'P2': None})
-        self.assertEqual(P.parse_clearance('梁下淨高P1=7.5m，P2=7.1m'), {'P1': Decimal('7.5'), 'P2': Decimal('7.1')})
-        self.assertEqual(P.parse_clearance('S1GH=3m'), {})
+        self.assertEqual(PB.parse_clearance('單跨H=7.2m'), {'H': Decimal('7.2')})
+        self.assertEqual(PB.parse_clearance('P1=7.5m, P2=m'), {'P1': Decimal('7.5'), 'P2': None})
+        self.assertEqual(PB.parse_clearance('梁下淨高P1=7.5m，P2=7.1m'), {'P1': Decimal('7.5'), 'P2': Decimal('7.1')})
+        self.assertEqual(PB.parse_clearance('S1GH=3m'), {})
 
 
 VIEW_PAGE = """<table><tr><th>DER</th><td> D:2 E:2 R:2</td><th>急迫性（U）</th><td colspan="3">2</td></tr>
@@ -183,7 +184,7 @@ class RealPageTests(unittest.TestCase):
         self.assertEqual(page.problems, [])
         guard = [r for r in page.rows if r.component == '橋護欄'][0]
         self.assertEqual(guard.columns['橋護欄高度'], '1.2')
-        clearance = P.parse_clearance(page.header['檢測員意見'])
+        clearance = PB.parse_clearance(page.header['檢測員意見'])
         self.assertEqual((clearance['P6'], clearance['P1']), (Decimal('10.25'), None))
 
     def test_shenmu_prior_page_has_three_repair_states(self):
@@ -195,13 +196,13 @@ class RealPageTests(unittest.TestCase):
         longmen = P.parse_inspection(self.read('龍門大橋-缺失主頁面.html'))
         row = [r for r in longmen.rows if r.identity == ('approach_protect', '16261')][0]
         defects = P.parse_defect_list(self.read('第一級缺失頁面-多筆缺失.html'))
-        self.assertTrue(P.check_count(row, defects).ok)
+        self.assertTrue(PB.check_count(row, defects).ok)
         shenmu = P.parse_inspection(self.read('神木橋-缺失主頁面(有維修、部分未維修、與已維修紀錄).html'))
         row = [r for r in shenmu.rows if r.identity == ('abutment_fund', '31890')][0]
         defects = P.parse_defect_list(self.read('第一級缺失頁面-多筆缺失(部分未維修紀錄).html'))
         self.assertEqual(row.repair, '部分未維修')
         self.assertEqual([d.repaired for d in defects], [True, False])
-        self.assertTrue(P.check_count(row, defects).ok)
+        self.assertTrue(PB.check_count(row, defects).ok)
 
     def test_view_page_and_history(self):
         view = P.parse_defect_view(self.read('第二級缺失頁面-檢視模式.html'))
@@ -214,13 +215,13 @@ class RealPageTests(unittest.TestCase):
     def test_form_basic_spans_and_girders(self):
         form = P.parse_defect_form(self.read('第二級缺失頁面-填寫頁.html'))
         self.assertEqual((form.method_id, form.fields['remark']), ('2297410', 'A1-R 混凝土剝落。(2m*6m)'))
-        basic = P.parse_basic_data(self.read('編輯橋梁基本資料頁.html'))
+        basic = PB.parse_basic_data(self.read('編輯橋梁基本資料頁.html'))
         self.assertEqual((basic.values['width_min'], basic.values['height_below'], len(basic.spans)), ('8', '8.5', 13))
-        spans = P.parse_spans(self.read('點到橋孔資料表.html'))
+        spans = PB.parse_spans(self.read('點到橋孔資料表.html'))
         self.assertEqual([(s.code, s.length, s.full_width) for s in spans[:2]],
                          [('S001', Decimal('25'), Decimal('9.1')), ('S002', Decimal('42.5'), Decimal('9.1'))])
         self.assertEqual(len(spans), len(basic.spans))
-        self.assertEqual(P.parse_girders(self.read('神木橋-主梁網頁.html')), ['S1G1', 'S1G2', 'S1G3'])
+        self.assertEqual(PB.parse_girders(self.read('神木橋-主梁網頁.html')), ['S1G1', 'S1G2', 'S1G3'])
 
 
 if __name__ == '__main__':
@@ -253,7 +254,7 @@ class LivePageTests(unittest.TestCase):
 
     def test_basic_data_and_structures(self):
         from bridgefill.site.scan import extended_ids
-        basic = P.parse_basic_data(self.read('產業一號橋-基本資料.html'))
+        basic = PB.parse_basic_data(self.read('產業一號橋-基本資料.html'))
         self.assertEqual((basic.values['width_min'], basic.values['width_max'], basic.values['height_below']),
                          ('9', '11.6', '7.93'))
         self.assertEqual([str(s) for s in basic.spans], ['40', '40', '35', '45', '45', '20'])

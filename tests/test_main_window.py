@@ -1900,7 +1900,7 @@ class MainWindowTests(unittest.TestCase):
         """附前期缺失照片：舊快取沒有照片網址時唯讀開檢視頁補讀並寫回前期檔；已下載的不重抓；只取勾選的 U 值。"""
         import json
         from bridgefill.core import local_files
-        from bridgefill.core.prior_sheet import build_prior_plan
+        from bridgefill.core.prior_sheet_plan import build_prior_plan
         page = ('<html><body><div class="panel"><div class="panel-heading"><span>損壞照片</span></div>'
                 '<a data-fancybox="gallery" href="https://bms2.iot.gov.tw/bms3/upload/a_real_0_take.jpg"><img></a>'
                 '<a href="https://bms2.iot.gov.tw/bms3/inspect/damage_photo/delete/1/">刪除</a></div></body></html>')

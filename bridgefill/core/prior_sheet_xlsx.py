@@ -1,14 +1,12 @@
 """前期資料 Excel 輸出（export_prior_xlsx）。
 
-（由 prior_sheet_docx.py 拆出；舊的 from .prior_sheet_docx import … 寫法照常可用。）
+（由 prior_sheet_docx.py 拆出。）
 """
 from __future__ import annotations
 
 from pathlib import Path
 from .prior_sheet import PriorSheetPlan
-from .prior_sheet_docx import (  # noqa: F401（原模組的共用函式與常數）
-    _FONT_NAME,
-)
+from .prior_sheet_docx import _FONT_NAME
 
 
 def export_prior_xlsx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path,
@@ -108,4 +106,3 @@ def export_prior_xlsx(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | 
 
     wb.save(str(out))
     return out
-
