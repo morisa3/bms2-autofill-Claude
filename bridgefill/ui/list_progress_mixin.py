@@ -9,7 +9,8 @@ from ..core.errors import FILE_ERRORS, READ_ERRORS
 from ..core import bridge_list, progress_tracker
 from ..core.google_sync import GoogleSyncError
 from ..core.local_files import BACKUP_DIR
-from ..core.scheduler import load_list_bridges
+from ..core.dashboard_metrics import compute_dashboard_metrics
+from ..core.list_loader import load_list_bridges
 from . import theme
 from .progress_ui import BusyProgressDialog, run_with_progress
 from .fetcher import SessionExpiredError
@@ -110,7 +111,7 @@ class ListProgressMixin:
         catalog = load_list_bridges(local_path=path)
         cache = progress_tracker.load_schedule_cache(self._active_schedule_dir(), path.stem)
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
-        metrics = progress_tracker.compute_dashboard_metrics(catalog.get('bridges') or [], cache, schema=schema)
+        metrics = compute_dashboard_metrics(catalog.get('bridges') or [], cache, schema=schema)
         return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
 
     def _format_cloud_status_text(self, client):
@@ -205,7 +206,7 @@ class ListProgressMixin:
                 bridges = catalog.get('bridges') or []
                 if bridges:
                     scache = progress_tracker.load_schedule_cache(sched_dir, book_name)
-                    metrics = progress_tracker.compute_dashboard_metrics(bridges, scache, schema=schema)
+                    metrics = compute_dashboard_metrics(bridges, scache, schema=schema)
                     return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
                 raw_stats = client.get_stats()
                 return dict(raw_stats, at=datetime.now().strftime('%H:%M'), _ts=datetime.now())
@@ -429,7 +430,7 @@ class ListProgressMixin:
 
         # 4. 立即以最新 schedule 快取重算工作進度溫度計
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
-        metrics = progress_tracker.compute_dashboard_metrics(bridges, updated_cache, schema=schema)
+        metrics = compute_dashboard_metrics(bridges, updated_cache, schema=schema)
         saved = self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
         if is_cloud:
             self.__dict__.setdefault('_cloud_stats_cache', {})[client.url] = saved

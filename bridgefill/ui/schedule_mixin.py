@@ -8,7 +8,8 @@ from PySide6.QtWidgets import QMessageBox
 from .list_picker_mixin import ListPickerMixin
 from .schedule_dialog_mixin import ScheduleDialogMixin
 from ..core.review import saved_sessions
-from ..core.scheduler import STATUS_DONE, disambiguate_bridge, display_township, load_list_bridges, page_fingerprint
+from ..core.scheduler import STATUS_DONE, disambiguate_bridge, display_township, page_fingerprint
+from ..core.list_loader import load_list_bridges
 from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspection, previous_inspection
 from ..site.scan import Stopped, history_url, inventory_id
 from ..site.session import LOGIN_URL

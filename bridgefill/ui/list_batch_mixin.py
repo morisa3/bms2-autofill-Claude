@@ -14,7 +14,7 @@ from ..core.errors import BATCH_ITEM_ERRORS, FILE_ERRORS, brief_trace
 from ..core import bridge_list, list_template, store_organize
 from ..core.local_files import BACKUP_DIR
 from ..core.matching import defects_from_scan
-from ..core.scheduler import load_list_bridges
+from ..core.list_loader import load_list_bridges
 from ..site.pages import comment_list_url, group_bridges, parse_comment_list, parse_history, previous_inspection
 from ..site.scan import Stopped
 from ..site.session import LOGIN_URL

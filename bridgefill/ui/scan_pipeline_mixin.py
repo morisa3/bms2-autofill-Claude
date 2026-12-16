@@ -10,7 +10,8 @@ from ..core.bridge_photos import government
 from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import match_scans
 from ..core.review import Review, county_of, review_path, saved_sessions
-from ..core.scheduler import is_demolished, load_list_bridges
+from ..core.list_loader import load_list_bridges
+from ..core.scheduler import is_demolished
 from ..core.storage import (
     NOW_DATA_FOLDER, REPAIR_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder,
     resolve_county, resolve_township_folder, scan_bucket, temp_bucket,

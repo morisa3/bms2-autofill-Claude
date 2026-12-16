@@ -23,7 +23,8 @@ from ..core.errors import FILE_ERRORS
 from ..core.local_files import REPORTS_DIR
 from ..core.matching import match_scans
 from ..core.review import Review, saved_sessions
-from ..core.side_compare import SideCompareModel, build_side_compare, render_side_compare_html
+from ..core.side_compare import SideCompareModel, build_side_compare
+from ..core.side_compare_html import render_side_compare_html
 from . import theme
 from .ui_constants import history_text, open_photos
 
