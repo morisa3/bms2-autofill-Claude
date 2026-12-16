@@ -7,9 +7,9 @@ import re
 from dataclasses import asdict, dataclass, field
 
 from ..core.errors import READ_ERRORS
-from .pages import (DEFECT, GOOD, UNABLE, check_count, parse_damage_photos, parse_basic_data, parse_defect_form, parse_defect_list,
-                    parse_defect_view, parse_girders, parse_history, parse_inspection, parse_slabs, parse_spans,
-                    previous_inspection, url_params)
+from .pages import (DEFECT, GOOD, UNABLE, parse_damage_photos, parse_defect_form, parse_defect_list,
+                    parse_defect_view, parse_history, parse_inspection, previous_inspection, url_params)
+from .pages_basic import check_count, parse_basic_data, parse_girders, parse_slabs, parse_spans
 
 # 允許開啟的唯讀頁面（GET）；其他一律拒絕
 READ_ONLY = (

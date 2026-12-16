@@ -21,7 +21,8 @@ from ..core.local_files import BACKUP_DIR, SCHEDULE_DIR, SHEETS_DIR
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
 from ..core.opinion import entries_from
 from ..core.storage import atomic_write_json
-from ..site.pages import parse_basic_data, parse_history, parse_repairs
+from ..site.pages import parse_history
+from ..site.pages_basic import parse_basic_data, parse_repairs
 from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair_url
 from . import theme
 from .progress_dashboard import ProgressDashboardWidget
