@@ -50,6 +50,13 @@ def compute_dashboard_metrics(
         if rname and rtown:
             sched_by_nt[(rname, rtown)] = rec
 
+    # 有檢測日期來源（排程快取有紀錄，或總表「系統檢測完成日期」欄有任何日期）時，
+    # 「系統檢測完成日期」空白就代表網站尚無本期檢測：手填內容不算完成（見下方 manual_no_system）
+    has_inspect_info = bool(sched_records) or any(
+        isinstance(b, dict) and _parse_iso_date(str(b.get('inspect_date') or '').strip()[:10])
+        for b in (list_bridges or [])
+    )
+
     metrics = DashboardMetrics(
         last_scan_date=str(cache.get('last_scan_date') or ''),
     )
@@ -120,6 +127,10 @@ def compute_dashboard_metrics(
         done_date = done_date_raw if _parse_iso_date(done_date_raw) else ''
         is_done_prog = bool(b.get('done_program')) or done_kind == 'program' or bool(done_date)
         is_done_man = (not is_done_prog) and (bool(b.get('done_manual')) or done_kind == 'manual' or bool(b.get('done')))
+        # 總表手填了內容（新增劣化、淨高、橋名綠底），但網站還沒有本期檢測紀錄 → 仍列尚未檢測，只加提示
+        manual_no_system = is_done_man and has_inspect_info and not inspect_date
+        if manual_no_system:
+            is_done_man = False
         is_filled = is_done_prog or is_done_man
 
         # 若已經填寫完成但尚未掃到檢測日期，仍視為外業已完成（以完成日作為日期後援避免完成率倒掛）
@@ -169,6 +180,7 @@ def compute_dashboard_metrics(
                 'access_path': apath,
                 'is_ab': is_ab,
                 'missing_id': not bool(bid),
+                'manual_hint': (str(b.get('done_reason') or '').strip() or '手填') if manual_no_system else '',
             })
 
         if is_filled:

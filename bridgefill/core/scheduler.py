@@ -25,7 +25,7 @@ EXEMPT_KEYWORDS = (
     '已拆除', '已改建', '原橋改建', '重複建檔', '重覆建檔',
     '已移交', '待移交', '移交', '已損毀', '解除管養', '免檢',
 )
-EMPTY_MARKERS = frozenset({'', '無', '無新增', '-', '—', '–', 'N/A', 'n/a', 'NA', 'na'})
+EMPTY_MARKERS = frozenset({'', '無', '無新增', '無新增劣化', '本期無新增', '本期無新增劣化', '-', '—', '–', 'N/A', 'n/a', 'NA', 'na'})
 TOWNSHIP_SUFFIX_RE = re.compile(r'(?:鄉|鎮|市|區)$')
 SHEET_NOISE_RE = re.compile(r'[\(（][^()（）]*[\)）]|\d+年?|\s+')
 TOWNSHIP_PREFIX_RE = re.compile(r'^\s*(?:[\(（]\s*\d+\s*[\)）]|\d+\s*[.．、\-_－\s]+)\s*')

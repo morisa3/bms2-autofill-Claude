@@ -259,6 +259,8 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
                     tags.append('A/B 裝備')
                 if item.get('missing_id'):
                     tags.append('缺 ID')
+                if item.get('manual_hint'):
+                    tags.append('已手填、系統尚無檢測')
                 note_txt = '／'.join(tags) if tags else '一般待檢'
 
                 for c_i, txt in (
@@ -285,6 +287,9 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
                         it.setForeground(red_fg if item.get('missing_id') else amber_fg)
                     elif c_i == 6:
                         it.setForeground(muted_fg)
+                    if c_i == 6 and item.get('manual_hint'):
+                        it.setToolTip(f"總表已手填（{item['manual_hint']}），但網站尚無本期檢測紀錄"
+                                      '（系統檢測完成日期空白），仍列為尚未檢測')
                     self.uninsp_table.setItem(r_i, c_i, it)
             self._fit_table_height(self.uninsp_table, len(filtered), row_h=27, max_h=400)
         else:
