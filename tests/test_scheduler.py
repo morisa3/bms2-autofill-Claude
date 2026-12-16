@@ -7,9 +7,15 @@ from pathlib import Path
 from openpyxl import Workbook
 
 from bridgefill.core.scheduler import (
-    STATUS_AMBIGUOUS, STATUS_DONE, STATUS_STABILIZING, STATUS_WAITING,
-    WatchItem, WatchQueue, disambiguate_bridge, load_list_bridges,
+    STATUS_AMBIGUOUS,
+    STATUS_DONE,
+    STATUS_STABILIZING,
+    STATUS_WAITING,
+    WatchItem,
+    WatchQueue,
+    disambiguate_bridge,
 )
+from bridgefill.core.list_loader import load_list_bridges
 from bridgefill.site.pages import BridgeMatch, InspectionRecord
 
 

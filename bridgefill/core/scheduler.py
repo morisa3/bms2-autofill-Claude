@@ -647,14 +647,3 @@ class WatchQueue:
             if counts.get(st):
                 parts.append(f'{STATUS_ICON[st]} {STATUS_LABEL[st]} {counts[st]}')
         return '｜'.join(parts)
-
-
-# ── 已拆到其他模組的名稱：舊的 from scheduler import … 寫法照常可用（延後載入，不循環 import） ──
-_MOVED_TO = {'load_list_bridges': 'list_loader'}
-
-
-def __getattr__(name):
-    if name in _MOVED_TO:
-        from importlib import import_module
-        return getattr(import_module(f'.{_MOVED_TO[name]}', __package__), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

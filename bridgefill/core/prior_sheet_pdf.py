@@ -1,6 +1,6 @@
 """前期資料 Word 轉 PDF（Word 自動化／LibreOffice，可批次）。
 
-（由 prior_sheet_docx.py 拆出；舊的 from .prior_sheet_docx import … 寫法照常可用。）
+（由 prior_sheet_docx.py 拆出。）
 """
 from __future__ import annotations
 
@@ -10,11 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 from .prior_sheet import PriorSheetPlan
-from .prior_sheet_docx import (  # noqa: F401（原模組的共用函式與常數）
-    PdfConvertError,
-    export_prior_docx,
-    export_prior_photo_docx,
-)
+from .prior_sheet_docx import PdfConvertError, export_prior_docx, export_prior_photo_docx
 
 
 def export_prior_photo_pdf(plans: PriorSheetPlan | list[PriorSheetPlan], path: str | Path, photo_u,
@@ -163,4 +159,3 @@ def export_prior_pdfs(items: list[tuple[PriorSheetPlan | list[PriorSheetPlan], s
             export_prior_docx(plans, tmp_docx, include_check_col=include_check_col, **photo_opts)
             pairs.append((tmp_docx, out))
         return convert_many_docx_to_pdf(pairs)
-

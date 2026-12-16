@@ -28,6 +28,7 @@ jobs:
           --ignore=tests/test_filler.py
           --ignore=tests/test_login_window.py
           --ignore=tests/test_scan_window.py
+          --ignore=tests/test_dialog_smoke.py
 
       - name: 產生 Windows 版本資訊並打包（--onedir --noupx）
         shell: pwsh

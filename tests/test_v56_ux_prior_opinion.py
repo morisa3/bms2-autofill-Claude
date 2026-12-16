@@ -3,9 +3,9 @@ import unittest
 
 from bridgefill.core.matching import Defect, Pair
 from bridgefill.core.opinion import detect_sidewalk, generate
-from bridgefill.core.prior_sheet import build_prior_plan
+from bridgefill.core.prior_sheet_plan import build_prior_plan
 from bridgefill.core.review import Review
-from bridgefill.site.pages import parse_spans
+from bridgefill.site.pages_basic import parse_spans
 from bridgefill.ui import theme
 
 

@@ -9,14 +9,11 @@ from openpyxl import Workbook, load_workbook
 
 from bridgefill.core import bridge_list, matching
 from bridgefill.core.editing import split_remark
-from bridgefill.core.prior_sheet import (
-    _select_id_columns,
-    build_prior_plan,
-    load_access_lookup_from_excel,
-    lookup_meta_for_scan,
-)
-from bridgefill.core.prior_sheet_docx import export_prior_docx, export_prior_xlsx
-from bridgefill.core.scheduler import load_list_bridges
+from bridgefill.core.prior_sheet import _select_id_columns, load_access_lookup_from_excel, lookup_meta_for_scan
+from bridgefill.core.prior_sheet_plan import build_prior_plan
+from bridgefill.core.prior_sheet_docx import export_prior_docx
+from bridgefill.core.prior_sheet_xlsx import export_prior_xlsx
+from bridgefill.core.list_loader import load_list_bridges
 from bridgefill.ui.filler import FillError, SiteFiller
 
 
@@ -334,7 +331,7 @@ def test_open_photos_skips_reload_when_same_url():
 def test_single_span_height_without_h_prefix():
     from bridgefill.core.list_fields import compute_railing_to_bed, format_height, heights_value
     from bridgefill.core.opinion import heights as opinion_heights
-    from bridgefill.site.pages import parse_clearance
+    from bridgefill.site.pages_basic import parse_clearance
 
     opinion = '1. 主梁混凝土剝落，建議持續追蹤。\n橋下淨高:2.55m'
     assert heights_value(opinion) == '2.55'

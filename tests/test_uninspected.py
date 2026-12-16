@@ -85,7 +85,8 @@ class ViewOnlyListTests(unittest.TestCase):
     </tbody></table></body></html>'''
 
     def test_both_entries_read(self):
-        from bridgefill.site.pages import DEFECT, GOOD, check_count, parse_defect_list
+        from bridgefill.site.pages import DEFECT, GOOD, parse_defect_list
+        from bridgefill.site.pages_basic import check_count
         found = parse_defect_list(self.HTML)
         self.assertEqual([(d.deru, d.status, d.der_id, d.method_id) for d in found],
                          [('1___', GOOD, '111', ''), ('2122', DEFECT, '222', '1892199')])
@@ -139,7 +140,8 @@ class PhotoRecordEntryTests(unittest.TestCase):
     </tbody></table></body></html>'''
 
     def test_photo_record_counted(self):
-        from bridgefill.site.pages import DEFECT, GOOD, check_count, parse_defect_list
+        from bridgefill.site.pages import DEFECT, GOOD, parse_defect_list
+        from bridgefill.site.pages_basic import check_count
         found = parse_defect_list(self.HTML)
         self.assertEqual([(d.status, d.der_id) for d in found], [(GOOD, '5699422'), (DEFECT, '5699438')])
         self.assertIn('inspect_photo/view', found[0].view_url)
@@ -154,7 +156,7 @@ class SpanMetricsTests(unittest.TestCase):
     """前期資料(分跨)各跨標題：跨距分配依 n@L 展開；淨寬取基本資料；全寬取橋孔資料表（柳例橋）。"""
 
     def test_distribution_string_and_widths(self):
-        from bridgefill.core.prior_sheet import _extract_span_metrics, _format_span_metrics_text
+        from bridgefill.core.prior_sheet_plan import _extract_span_metrics, _format_span_metrics_text
         basic = {'distribution': '1@12.1M+1@12M+1@12.2M+1@12.1M+1@12.2M+1@10M+1@12.5M', 'width_min': '5', 'width_max': '5.1',
                  'structures': [{'spans': [{'code': f'S00{i}', 'full_width': '5.4'} for i in range(1, 8)]}]}
         metrics = _extract_span_metrics(basic, {'總橋孔數': '7'})

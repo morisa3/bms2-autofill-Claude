@@ -5,12 +5,8 @@ import unittest
 
 from bridgefill.core.matching import match_scans
 from bridgefill.core.review import Review
-from bridgefill.core.side_compare import (
-    build_side_compare,
-    format_position_label,
-    position_sort_key,
-    render_side_compare_html,
-)
+from bridgefill.core.side_compare import build_side_compare, format_position_label, position_sort_key
+from bridgefill.core.side_compare_html import render_side_compare_html
 
 
 def _row(comp, label, form, cid, iid, columns, *, status='缺失', deru='2122', defects=None):

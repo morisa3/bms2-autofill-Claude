@@ -5,7 +5,8 @@ from pathlib import Path
 
 from docx import Document
 
-from bridgefill.core.prior_sheet import build_prior_plan, defect_view_url, photo_entries
+from bridgefill.core.prior_sheet_plan import build_prior_plan
+from bridgefill.core.prior_sheet import defect_view_url, photo_entries
 from bridgefill.core.prior_sheet_docx import export_prior_docx, export_prior_photo_docx
 from bridgefill.site.pages import parse_damage_photos
 

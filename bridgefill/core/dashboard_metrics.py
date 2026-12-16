@@ -1,13 +1,13 @@
 """工作進度儀表板指標計算（compute_dashboard_metrics）。
 
-（由 progress_tracker.py 拆出；舊的 from .progress_tracker import … 寫法照常可用。）
+（由 progress_tracker.py 拆出。）
 """
 from __future__ import annotations
 
 import math
 from datetime import date, timedelta
 from .scheduler import find_exempt_reason, is_demolished
-from .progress_tracker import (  # noqa: F401（原模組的共用函式與常數）
+from .progress_tracker import (
     DashboardMetrics,
     _add_workdays,
     _clean_id,
@@ -454,4 +454,3 @@ def compute_dashboard_metrics(
 
     metrics.forecast = forecast
     return metrics
-

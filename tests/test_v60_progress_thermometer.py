@@ -9,9 +9,9 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 
-from bridgefill.core import bridge_list, local_files, progress_tracker
+from bridgefill.core import bridge_list, dashboard_metrics, local_files, progress_tracker
 from bridgefill.core.google_sync import GoogleSheetClient
-from bridgefill.core.scheduler import load_list_bridges
+from bridgefill.core.list_loader import load_list_bridges
 from bridgefill.site.pages import parse_inspect_search_page
 
 
@@ -196,7 +196,7 @@ class V60CoreTests(unittest.TestCase):
             {'sheet': '02.二崙', 'name': '舊橋(已拆除)', 'inventory_id': '90001', 'spans': '2',
              'exempt': True, 'done_kind': 'exempt'},
         ]
-        metrics = progress_tracker.compute_dashboard_metrics(
+        metrics = dashboard_metrics.compute_dashboard_metrics(
             bridges,
             {'last_scan_date': '2026-12-05', 'records': {}},
             today=date(2026, 12, 5),
@@ -294,7 +294,7 @@ class V60UITests(unittest.TestCase):
         })()
         dash = ProgressDashboardWidget(owner)
         dash.resize(1240, 820)
-        metrics = progress_tracker.compute_dashboard_metrics([
+        metrics = dashboard_metrics.compute_dashboard_metrics([
             {'sheet': '01.臺西', 'name': '測丙N2', 'inventory_id': '97185', 'spans': '4',
              'inspect_date': '2026-11-20', 'done': True, 'done_kind': 'program', 'access_path': 'D'},
             {'sheet': '01.臺西', 'name': '蕉例橋', 'inventory_id': '93383', 'spans': '6',
@@ -419,7 +419,7 @@ class SpeedWithoutGapWeeksTests(unittest.TestCase):
 
     def test_gap_weeks_excluded_and_workday_rate(self):
         from datetime import date
-        from bridgefill.core.progress_tracker import compute_dashboard_metrics
+        from bridgefill.core.dashboard_metrics import compute_dashboard_metrics
         bridges = [{'name': '早期橋', 'sheet': '甲', 'spans': 3, 'inspect_date': '2026-02-10'}]   # W07 只有一座
         # W48（11/23～11/29）：週一、週二兩個工作天各 10 孔；W49（11/30～12/06）：週一 20 孔
         for n, (d, sp) in enumerate([('2026-11-23', 10), ('2026-11-24', 10), ('2026-11-30', 20)]):
@@ -443,7 +443,7 @@ class SpeedWithoutGapWeeksTests(unittest.TestCase):
 
     def test_current_week_counts_only_to_today(self):
         from datetime import date
-        from bridgefill.core.progress_tracker import compute_dashboard_metrics
+        from bridgefill.core.dashboard_metrics import compute_dashboard_metrics
         bridges = [{'name': 'A', 'sheet': '甲', 'spans': 14, 'inspect_date': '2026-11-30'},
                    {'name': 'B', 'sheet': '甲', 'spans': 10}]
         fc = compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 1)).forecast   # 週二：本週只算 2 天
@@ -479,7 +479,7 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
             {'sheet': '01.臺西', 'name': '乙橋', 'spans': '10', 'inspect_date': '2026-12-22', 'done': True, 'done_kind': 'program'},
             {'sheet': '01.臺西', 'name': '待檢橋', 'spans': '60', 'inspect_date': '', 'done': False},
         ]
-        m = progress_tracker.compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 23))
+        m = dashboard_metrics.compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 23))
         fc = m.forecast
         # 均速 20 孔 / 2 出勤天 = 10.0 孔/出勤日 → 60 孔需 6 天出勤：
         # - 工作日版（週休二日＋扣 12/25 與 1/1 國定假）：需 6 工作日、跨 12 天 → 2027-01-04
@@ -509,7 +509,7 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
             {'sheet': '03.西螺', 'name': '測乙N1', 'inventory_id': '95001', 'spans': '12',
              'inspect_date': '', 'done': False, 'done_kind': '', 'access_path': 'A'},
         ]
-        m = progress_tracker.compute_dashboard_metrics(
+        m = dashboard_metrics.compute_dashboard_metrics(
             bridges, {'last_scan_date': '2026-12-05', 'records': {}}, today=date(2026, 12, 5)
         )
         self.assertEqual(m.available_months, ['2026-12', '2026-11'])
@@ -600,7 +600,7 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
             {'sheet': '98.加強', 'serial': '1', 'name': '加強未檢B', 'inventory_id': '98001', 'spans': '22', 'inspect_date': '', 'done': False, 'access_path': 'B(橋檢車)'},
             {'sheet': '98.加強', 'serial': '2', 'name': '加強未檢2', 'inventory_id': '98002', 'spans': '18', 'inspect_date': '', 'done': False, 'access_path': '委外檢測，無法得到下橋方式'},
         ]
-        m = progress_tracker.compute_dashboard_metrics(
+        m = dashboard_metrics.compute_dashboard_metrics(
             bridges, {'last_scan_date': '2026-12-07', 'records': {}}, today=date(2026, 12, 7)
         )
         self.assertEqual(len(m.weekly_spans), 8)
@@ -732,7 +732,7 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
             wb.save(p)
 
             cat = load_list_bridges(local_path=p)
-            m = progress_tracker.compute_dashboard_metrics(
+            m = dashboard_metrics.compute_dashboard_metrics(
                 cat['bridges'], {'last_scan_date': '2026-12-07', 'records': {}},
                 today=date(2026, 12, 7), schema=schema,
             )
@@ -820,8 +820,9 @@ class V661ExemptAndStrikethroughTests(unittest.TestCase):
     def test_five_exempt_categories_and_strikethrough_in_excel(self):
         from openpyxl import Workbook
         from openpyxl.styles import Font
-        from bridgefill.core.scheduler import load_list_bridges, find_exempt_reason
-        from bridgefill.core.progress_tracker import compute_dashboard_metrics
+        from bridgefill.core.list_loader import load_list_bridges
+        from bridgefill.core.scheduler import find_exempt_reason
+        from bridgefill.core.dashboard_metrics import compute_dashboard_metrics
 
         # 單獨檢查五類關鍵字與刪除線
         self.assertEqual(find_exempt_reason('資料標示已拆除'), '已拆除')
@@ -878,7 +879,7 @@ class V661ExemptAndStrikethroughTests(unittest.TestCase):
     def test_cloud_export_preserves_strikethrough_and_fills_across_blank_rows(self):
         from openpyxl import load_workbook
         from bridgefill.core.google_sync import build_xlsx_from_cloud
-        from bridgefill.core.scheduler import load_list_bridges
+        from bridgefill.core.list_loader import load_list_bridges
 
         cloud_data = {
             'sheets': [{

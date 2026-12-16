@@ -1,11 +1,11 @@
 """基本資料、跨距／版／梁、淨高、數量核對與維修紀錄頁面解析。
 
-（由 pages.py 拆出；舊的 from .pages import … 寫法照常可用。）
+（由 pages.py 拆出。）
 """
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
-from .pages import (  # noqa: F401（原模組的共用函式與常數）
+from .pages import (
     BASIC_FIELDS,
     ComponentRow,
     DEFECT,
@@ -311,4 +311,3 @@ def parse_repairs(source):
                                               value('單位'), value('開工日期'), value('完工日期')))
                 return found
     return []
-
