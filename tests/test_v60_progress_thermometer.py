@@ -410,6 +410,48 @@ class V60UITests(unittest.TestCase):
             host.deleteLater()
 
 
+class ManualFilledWithoutSystemInspectionTests(unittest.TestCase):
+    """7.5.006：總表手填了新增劣化，但「系統檢測完成日期」空白（網站尚無本期檢測）→ 仍列尚未檢測並提示。"""
+
+    def bridges(self):
+        from bridgefill.core.scheduler import classify_bridge_status
+        rows = [
+            ('仁測試橋', '2026-11-23', ['無', '無', '無']),                                  # 已檢測
+            ('六測試橋', '', ['本期無新增劣化', '1.河道下游破裂', '本期無新增劣化']),          # 手填但網站未檢
+            ('莿測試橋', '', ['無', '無', '無']),                                             # 尚未檢測
+        ]
+        out = []
+        for name, idate, new in rows:
+            st = classify_bridge_status(new_defects=new, name=name)
+            out.append({'name': name, 'sheet': '13.莿桐', 'spans': 1, 'inventory_id': str(len(out) + 1),
+                        'inspect_date': idate, **st})
+        return out
+
+    def test_manual_without_inspect_date_listed_as_uninspected(self):
+        from datetime import date
+        from bridgefill.core.dashboard_metrics import compute_dashboard_metrics
+        m = compute_dashboard_metrics(self.bridges(), {}, today=date(2026, 12, 16))
+        names = {i['name']: i for i in m.uninspected_list}
+        self.assertEqual(set(names), {'六測試橋', '莿測試橋'})
+        self.assertEqual(names['六測試橋']['manual_hint'], '新增劣化')
+        self.assertEqual(names['莿測試橋']['manual_hint'], '')
+        self.assertEqual(m.filled_manual, 0)
+
+    def test_no_inspect_info_keeps_manual_rule(self):
+        from datetime import date
+        from bridgefill.core.dashboard_metrics import compute_dashboard_metrics
+        bridges = [dict(b, inspect_date='') for b in self.bridges()]   # 沒跑過檢測進度、總表也沒有日期
+        m = compute_dashboard_metrics(bridges, {}, today=date(2026, 12, 16))
+        self.assertEqual([i['name'] for i in m.uninspected_list], ['仁測試橋', '莿測試橋'])
+        self.assertEqual(m.filled_manual, 1)
+
+    def test_no_new_defect_wording_is_empty(self):
+        from bridgefill.core.scheduler import has_meaningful_value
+        for text in ('本期無新增劣化', '無新增劣化', '本期無新增'):
+            self.assertFalse(has_meaningful_value(text))
+        self.assertTrue(has_meaningful_value('1.河道下游破裂'))
+
+
 if __name__ == '__main__':
     unittest.main()
 
