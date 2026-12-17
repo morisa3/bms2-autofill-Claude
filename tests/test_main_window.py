@@ -49,6 +49,8 @@ def history_actions(menu):
     """歷史紀錄選單的所有項目（4.0 起依最新檢測日期分組成子選單）。"""
     found = []
     for action in menu.actions():
+        if action.text().startswith('🏘'):          # 7.6.001：「依總表鄉鎮」是同一批紀錄的另一種分組，另外測
+            continue
         found.append(action)
         if action.menu() is not None:
             found += history_actions(action.menu())
@@ -1250,6 +1252,10 @@ class MainWindowTests(unittest.TestCase):
             entries = [a.text() for a in history_actions(window.history_menu) if '｜' in a.text()]   # 4.0：依日期分組
             self.assertEqual(len(entries), 1)
             self.assertIn('測試橋｜本期 2026-11-05', entries[0])
+            book_menu = next(a.menu() for a in window.history_menu.actions() if a.menu() is not None)
+            town = next(a for a in book_menu.actions() if a.text().startswith('🏘 依總表鄉鎮'))
+            town_entries = [x.text() for t in town.menu().actions() for x in t.menu().actions()]
+            self.assertEqual(town_entries, entries)                                   # 依鄉鎮也能開同一筆紀錄
             self.assertIn('已修改 1', entries[0])
             MockSite.requests.clear()
             window.ask_resume = lambda item: 'continue'

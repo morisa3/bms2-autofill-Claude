@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (
 
 from ..core.local_files import APP_DIR
 from ..core.review import (
-    Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions, sessions_before_date,
-    sessions_for_dates,
+    Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, group_sessions_by_township, saved_sessions,
+    sessions_before_date, sessions_for_dates,
 )
 from . import credentials, theme
 from .review_card import SiteWindow
@@ -440,7 +440,8 @@ class DialogsMixin:
                                                                         'true' if force else 'false'))
 
     def fill_history(self):
-        """歷史紀錄先依橋梁總表分組（目前同步的總表排最前、舊資料最後），每份總表內再依檢測日期分組（由新到舊）；
+        """歷史紀錄先依橋梁總表分組（目前同步的總表排最前、舊資料最後），每份總表內最上方「依總表鄉鎮」可依鄉鎮挑選，
+        其下再依檢測日期分組（由新到舊）；
         下載其他總表的資料也不會混在一起。每個日期子選單可一鍵清除該日紀錄。"""
         self.history_menu.clear()
         sessions = saved_sessions(self.scan_dir, self.review_dir)
@@ -451,6 +452,13 @@ class DialogsMixin:
             for book, items in group_sessions_by_book(sessions, current):
                 mark = '★ ' if book == current else ''
                 book_menu = self.history_menu.addMenu(f'📘 {mark}{book}（{len(items)} 座）')
+                towns = group_sessions_by_township(items)
+                town_menu = book_menu.addMenu(f'🏘 依總表鄉鎮（{len(towns)} 個鄉鎮）')
+                for town, group in towns:
+                    sub = town_menu.addMenu(f'{town}（{len(group)} 座）')
+                    for item in group:
+                        sub.addAction(history_text(item), lambda p=item['path']: self.resume(p))
+                book_menu.addSeparator()
                 for date_str, group in group_sessions_by_date(items):
                     sub = book_menu.addMenu(f'📅 {date_str}（{len(group)} 座）')
                     for item in group:
