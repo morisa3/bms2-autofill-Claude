@@ -364,6 +364,20 @@ class ScanPipelineMixin:
                 QMessageBox.warning(self, '本期檢測紀錄提醒', notice)
         return True
 
+    def current_scan_notices(self, scan=None):
+        """比對 Excel「本期檢測紀錄提醒」用：本期掃描的 [(類型, 構件)]，類型為「漏檢」或「良好與劣化並存」。"""
+        from ..core.bridge_list import uninspected_lines
+        scan = scan if scan is not None else getattr(self, 'current_scan', None)
+        if not isinstance(scan, dict):
+            return []
+        rows = [r for r in scan.get('rows', []) if isinstance(r, dict)]
+        out = []
+        for kind, flag, words in (('漏檢', 'uninspected', '未有檢測紀錄'), ('良好與劣化並存', 'mixed_good', '有良好與劣化並存之檢測紀錄')):
+            other = 'mixed_good' if flag == 'uninspected' else 'uninspected'
+            for line in uninspected_lines({'rows': [dict(r, **{other: False}) for r in rows]}, ''):
+                out.append((kind, line[:-len(words)] if line.endswith(words) else line))
+        return out
+
     def current_scan_notice(self, scan):
         """本期掃描的漏檢列、良好與劣化並存列：寫入日誌並回傳提醒文字（程式不刪除、不補登，請到網站處理）。"""
         from ..core.bridge_list import uninspected_lines

@@ -82,7 +82,8 @@ class PhotoExportMixin(AccessPathMixin):
                          heights=self.height_rows() if want_heights else None,
                          access=self.export_access_texts() if want_access else None,
                          planned=export_planned,
-                         custom_items=custom_rows)
+                         custom_items=custom_rows,
+                         notices=self.current_scan_notices())
         except PermissionError:
             QMessageBox.warning(self, '比對資料輸出', f'無法寫入 {target.name}，檔案可能正在 Excel 中開啟，請關閉後再試。')
             return None
