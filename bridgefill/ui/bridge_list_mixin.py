@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from .list_progress_mixin import ListProgressMixin
 from .list_setup_mixin import ListSetupMixin
 from ..core.errors import READ_ERRORS
-from ..core import bridge_list, list_template
+from ..core import bridge_list, fill_done, list_template
 from ..core.bridge_photos import parse_photo_list, photo_list_url, six_uploaded
 from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.google_sync import GoogleSyncError, script_version_warning
@@ -750,6 +750,10 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         if review is None or not hasattr(review, 'list_sync'):
             return
         review.list_sync = {'time': datetime.now().isoformat(timespec='seconds'), 'pending': list(pending or [])}
+        if not pending:                                  # 剛填入系統填寫完成日期：歷史紀錄立即標示已填寫（綠色）
+            fill_done.record_done(self._active_schedule_dir(), self._active_book_name(), getattr(self, 'inventory', ''),
+                                  getattr(self, 'list_sheet', '') or self.current_header.get('總表鄉鎮', ''),
+                                  self.current_header.get('橋梁名稱', ''), datetime.now().strftime('%Y-%m-%d'))
         if getattr(self, 'review_file', None) is not None:
             try:
                 review.save(self.review_file)

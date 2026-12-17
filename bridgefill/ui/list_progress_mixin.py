@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from PySide6.QtWidgets import QMessageBox
 from ..core.errors import FILE_ERRORS, READ_ERRORS
-from ..core import bridge_list, progress_tracker
+from ..core import bridge_list, fill_done, progress_tracker
 from ..core.google_sync import GoogleSyncError
 from ..core.local_files import BACKUP_DIR
 from ..core.dashboard_metrics import compute_dashboard_metrics
@@ -109,6 +109,7 @@ class ListProgressMixin:
     def _compute_local_excel_stats(self, path: Path) -> dict:
         """從本機橋梁總表 Excel＋user_data\\schedule\\ 快取計算完整工作進度溫度計統計。"""
         catalog = load_list_bridges(local_path=path)
+        fill_done.save_index(self._active_schedule_dir(), path.stem, catalog.get('bridges') or [])   # 歷史紀錄標示已填寫用
         cache = progress_tracker.load_schedule_cache(self._active_schedule_dir(), path.stem)
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
         metrics = compute_dashboard_metrics(catalog.get('bridges') or [], cache, schema=schema)
@@ -205,6 +206,7 @@ class ListProgressMixin:
                 catalog = load_list_bridges(google_client=client)
                 bridges = catalog.get('bridges') or []
                 if bridges:
+                    fill_done.save_index(sched_dir, book_name, bridges)        # 歷史紀錄標示已填寫用
                     scache = progress_tracker.load_schedule_cache(sched_dir, book_name)
                     metrics = compute_dashboard_metrics(bridges, scache, schema=schema)
                     return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
