@@ -269,6 +269,40 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(bl.build(bl.Sources(**dict(now_base, railing='0.9')))[1].get('guard'), '否')
         self.assertEqual(bl.build(bl.Sources(**dict(now_base, railing='')))[1].get('guard'), '')     # 判斷不出來不填
 
+    def test_guard_fallback_railing(self):
+        """7.10：本期掃描沒有護欄高度時用備用值判讀，高度足夠也寫「否」；系統核對的欄杆高度不受影響。"""
+        base = dict(inventory_id='1', header={'檢測日期': '2026-11-19'}, railing='', new_items=[])
+        system, values, _ = bl.build(bl.Sources(**dict(base, guard_railing='1.2')))
+        self.assertEqual(values['guard'], '否')
+        self.assertEqual(system['railing'], '')
+        self.assertEqual(bl.build(bl.Sources(**dict(base, guard_railing='0.9')))[1]['guard'], '是')
+        self.assertEqual(bl.build(bl.Sources(**dict(base, railing='0.9', guard_railing='1.2')))[1]['guard'], '是')  # 本期掃描優先
+
+
+class GuardFallbackSourceTests(unittest.TestCase):
+    def make(self, custom=None, listed=None, basic=None, prior=None):
+        from bridgefill.ui.custom_height_mixin import CustomHeightMixin
+
+        class Fake(CustomHeightMixin):
+            custom_field_values = custom or {}
+            prior_scan = prior
+
+            def list_heights_for_bridge(self):
+                return listed or {}
+
+            def basic_values_saved(self):
+                return basic or {}
+        return Fake()
+
+    def test_order(self):
+        from bridgefill.ui.custom_height_mixin import HEIGHT_KEY_RAILING
+        prior = {'rows': [{'columns': {'護欄高度(cm)': '95'}}]}
+        self.assertEqual(self.make({HEIGHT_KEY_RAILING: '1.15'}, {'railing': '1.0'}).guard_railing_fallback(), ('1.15', '⑤ 淨高回推'))
+        self.assertEqual(self.make({}, {'railing': '1.0'}, {'欄杆高度(m)': '0.8'}).guard_railing_fallback(), ('1.0', '總表欄杆高度'))
+        self.assertEqual(self.make({}, {}, {'欄杆高度(m)': '0.8'}, prior).guard_railing_fallback(), ('0.8', '基本資料'))
+        self.assertEqual(self.make({}, {'railing': '不詳'}, {}, prior).guard_railing_fallback(), ('0.95', '前期掃描'))
+        self.assertEqual(self.make().guard_railing_fallback(), ('', ''))
+
 
 class GeneratedNoteTests(unittest.TestCase):
     def test_manual_correction_is_kept(self):
