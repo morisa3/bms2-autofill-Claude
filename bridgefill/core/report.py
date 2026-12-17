@@ -127,9 +127,11 @@ def comparison_row(pair, review, planned=None):
     return visible + hidden, COLORS.get(judged) or COLORS.get(change.split('（')[0])
 
 
-def write_report(pairs, target, review=None, title='', sheets=(), heights=None, access=None, planned=None, custom_items=None):
+def write_report(pairs, target, review=None, title='', sheets=(), heights=None, access=None, planned=None, custom_items=None,
+                 notices=None):
     """pairs：已排序的配對；review：審查紀錄；planned(pair)：本期修改完成的值（填寫清單預定值），沒有時用網站值＋人工修改。
-    sheets：另外輸出的工作表（U值增減、新增劣化、未建（漏建）劣化）。heights：淨高；access：下橋路徑；custom_items：其他自訂項目。回傳寫出的路徑。"""
+    sheets：另外輸出的工作表（U值增減、新增劣化、未建（漏建）劣化）。heights：淨高；access：下橋路徑；custom_items：其他自訂項目。
+    notices：本期檢測紀錄提醒 [(類型, 構件)]（漏檢、良好與劣化並存），有才輸出「本期檢測紀錄提醒」工作表。回傳寫出的路徑。"""
     review = review or Review()
     wb = Workbook()
     ws = wb.active
@@ -165,6 +167,8 @@ def write_report(pairs, target, review=None, title='', sheets=(), heights=None, 
         access_sheet(wb.create_sheet('下橋路徑'), access)
     if custom_items:
         custom_sheet(wb.create_sheet('其他自訂項目'), custom_items)
+    if notices:
+        notice_sheet(wb.create_sheet(NOTICE_SHEET), notices, review)
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     wb.save(target)
@@ -236,6 +240,23 @@ def missing_sheet(ws, pairs, review, planned=None):
 
 
 SHEETS = {'U值增減': u_sheet, '新增劣化': new_sheet, '未建（漏建）劣化': missing_sheet}
+
+NOTICE_SHEET = '本期檢測紀錄提醒'
+NOTICE_KINDS = {
+    '漏檢': ('未有檢測紀錄', '請到網站補登本期檢測紀錄'),
+    '良好與劣化並存': ('有良好與劣化並存之檢測紀錄', '以劣化那筆為正式紀錄，請到網站刪除良好那筆（程式不會刪除）'),
+}
+
+
+def notice_sheet(ws, notices, review=None):
+    """本期漏檢、良好與劣化並存的構件：列出待到網站處理的項目，最後一欄留給人工勾選。"""
+    rows = []
+    for kind, line in notices:
+        words, todo = NOTICE_KINDS.get(kind, ('', ''))
+        rows.append((kind, line + words if words and not line.endswith(words) else line, todo, ''))
+    when = f'（本期 {review.current_date}）' if review is not None and getattr(review, 'current_date', '') else ''
+    simple_sheet(ws, (('類型', 14), ('構件', 36), ('處理方式', 52), ('已到網站處理（✓）', 16)),
+                 rows, f'本期檢測紀錄提醒{when}：{len(rows)} 筆（程式不補登、不刪除，請到網站處理後勾選）')
 
 
 def access_sheet(ws, access):
