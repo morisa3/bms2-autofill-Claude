@@ -788,6 +788,8 @@ class OpinionMixin:
         theme.show_toast(self, '✓ 檢測員意見已寫入網站')
         if self.view.isVisibleTo(self) and self.current_main:
             self.view.open(self.current_main)
+        if hasattr(self, 'maybe_finish_list_sync'):
+            self.maybe_finish_list_sync()                # 先前同步總表時 ③ 未完成：補寫系統填寫完成
         return True
 
     def _sync_basic_dropdown_options(self, live_options):

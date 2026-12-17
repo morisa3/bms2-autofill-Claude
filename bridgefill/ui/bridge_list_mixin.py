@@ -21,7 +21,7 @@ from ..core.local_files import BACKUP_DIR, SCHEDULE_DIR, SHEETS_DIR
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
 from ..core.opinion import entries_from
 from ..core.storage import atomic_write_json
-from ..site.pages import parse_history
+from ..site.pages import parse_history, parse_inspection
 from ..site.pages_basic import parse_basic_data, parse_repairs
 from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair_url
 from . import theme
@@ -31,6 +31,8 @@ from .fetcher import SessionExpiredError
 from .fetcher import FetchError
 from .filler import OPINION_KEY
 from .ui_constants import SKIP_TEXT, repaired_note, roc_year_of, run_bg
+
+OPINION_PENDING = '③ 檢測員意見尚未寫入網站'
 
 
 class BridgeListMixin(ListProgressMixin, ListSetupMixin):
@@ -403,7 +405,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
                 pending.append(f'② 還有 {counts[status]} 筆{text}')
         written = bool(self.fill_log) and self.fill_log.get(OPINION_KEY).get('status') == DONE
         if not written and 'opinion' not in skipped and not str(self.current_header.get('檢測員意見', '') or '').strip():
-            pending.append('③ 檢測員意見尚未寫入網站')                # 網站已有意見（手動寫入）也算完成
+            pending.append(OPINION_PENDING)                            # 網站已有意見（手動寫入）也算完成
         return pending
 
     def skip_button(self, step):
@@ -560,6 +562,8 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         self.review.save(self.review_file)
         self.update_step_badges()
         self.refresh_list_status()
+        if step in skipped:
+            self.maybe_finish_list_sync()
         return step in skipped
 
     def refresh_skip_buttons(self):
@@ -661,6 +665,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             current_scan = self.read_scan(head.get('檢測日期', ''), name, '檢測')
             repairs, triggers = (None, {}) if is_cloud else self.repair_sources(self.inventory, name, history, prior_year)
             prog.set_step(f'正在核對「{name}」網站基本資料…', 1, 3, detail='步驟 2/3：比對橋長、淨寬、護欄高度與基本照片')
+            self.refresh_site_opinion()                  # ③ 未完成時先唯讀回讀網站意見（逾時後在網站手動貼上的也算完成）
             basic = parse_basic_data(self.fetcher.get(basic_urls(self.inventory)['basic'])).values   # 基本資料一律重讀核對
             later = [(prior_year, p.prior) for p in self.pairs if p.prior is not None] + \
                     [(now_year, p.current) for p in self.pairs if p.current is not None]
@@ -710,8 +715,73 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         finally:
             prog.finish()
             self.set_busy(False)
+        self.remember_list_sync(pending)
         self.show_list_report(report, ask)
         return True
+
+    def refresh_site_opinion(self):
+        """同步總表前：③ 檢測員意見仍判為未完成時，唯讀重新讀取本期主頁面的檢測員意見（不送出、不改網站）。
+        網站已有意見（例：寫入逾時後在網站手動貼上）→ 更新目前資料，③ 改判完成，「系統填寫完成」才能填入日期。"""
+        if OPINION_PENDING not in self.session_pending() or not getattr(self, 'current_main', ''):
+            return False
+        try:
+            html = self.fetcher.get(self.current_main)
+        except SessionExpiredError:
+            raise
+        except READ_ERRORS as error:
+            self.log(f'回讀網站檢測員意見失敗（沿用掃描時的內容）：{error}')
+            return False
+        live = parse_inspection(html).header
+        name = self.current_header.get('橋梁名稱', '')
+        if str(live.get('橋梁名稱') or '').strip() not in ('', str(name).strip()):
+            return False                                 # 讀到的不是這座橋：不採用
+        text = str(live.get('檢測員意見') or '').strip()
+        if not text:
+            return False
+        self.current_header['檢測員意見'] = text
+        self.log(f'{name}：網站上已有檢測員意見（回讀確認），③ 視為已完成')
+        if hasattr(self, 'update_step_badges'):
+            self.update_step_badges()
+        return True
+
+    def remember_list_sync(self, pending):
+        """記下這次同步總表時還沒完成的步驟：之後 ①②③ 都完成時，可補寫「系統填寫完成」日期。"""
+        review = getattr(self, 'review', None)
+        if review is None or not hasattr(review, 'list_sync'):
+            return
+        review.list_sync = {'time': datetime.now().isoformat(timespec='seconds'), 'pending': list(pending or [])}
+        if getattr(self, 'review_file', None) is not None:
+            try:
+                review.save(self.review_file)
+            except OSError as error:
+                self.log(f'審查紀錄存檔失敗：{error}')
+
+    def maybe_finish_list_sync(self):
+        """先前同步總表時 ①②③ 尚未完成、現在都完成了（例：重新送出成功、意見寫入、人工認可）：補寫「系統填寫完成」日期。
+        勾選「同步輸出到總表」時自動重新同步（認可 ①② 的橋除外），否則詢問；選「否」之後不再詢問，可按「輸出到總表」手動同步。"""
+        state = getattr(getattr(self, 'review', None), 'list_sync', None) or {}
+        if not state.get('pending') or state.get('declined') or getattr(self, 'busy', False) or not self.pairs \
+                or self.session_pending():
+            return False
+        name = self.current_header.get('橋梁名稱', '')
+        skipped = getattr(self.review, 'skipped', {}) or {}
+        if getattr(self, 'list_auto', None) is not None and self.list_auto.isChecked() and 'fix' not in skipped:
+            self.log(f'{name}：①②③ 已全部完成（先前同步總表時尚未完成），自動重新同步總表、填入「系統填寫完成」日期')
+            return self.sync_bridge_list(ask=False, warn_on_error=self.isVisible())
+        answer = QMessageBox.question(
+            self, '補寫系統填寫完成',
+            f'「{name}」①②③ 已全部完成。\n先前同步總表時尚未完成（{"；".join(state["pending"])}），'
+            '總表的「系統填寫完成」還沒有日期。\n\n要現在重新同步總表、填入日期嗎？')
+        if answer == QMessageBox.StandardButton.Yes:
+            return self.sync_bridge_list(ask=True)
+        state['declined'] = datetime.now().isoformat(timespec='seconds')
+        self.log(f'{name}：暫不補寫「系統填寫完成」日期（之後可按「輸出到總表」手動同步）')
+        if getattr(self, 'review_file', None) is not None:
+            try:
+                self.review.save(self.review_file)
+            except OSError as error:
+                self.log(f'審查紀錄存檔失敗：{error}')
+        return False
 
     def add_report_data(self, sources, name, prior_year):
         """判讀結果資料夾有這座橋本年度的比對 Excel（自己或其他人用 ⑤ 輸出的）：一併寫入本期資料——

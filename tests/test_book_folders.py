@@ -96,7 +96,7 @@ class CurrentNoticeTests(unittest.TestCase):
                 {'component': '橋台', 'label': 'A1', 'columns': {}}]
         text = ScanPipelineMixin.current_scan_notice(win, {'rows': rows})
         self.assertIn('沒有檢測紀錄（漏檢）', text)
-        self.assertIn('良好與劣化紀錄', text)
+        self.assertIn('良好與劣化並存', text)
         self.assertIn('程式不會刪除', text)
         self.assertEqual(len(logs), 2)
 
