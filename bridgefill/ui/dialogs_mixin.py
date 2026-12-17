@@ -5,10 +5,11 @@ from pathlib import Path
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from ..core import fill_done
 from ..core.local_files import APP_DIR
 from ..core.review import (
     Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, group_sessions_by_township, saved_sessions,
@@ -17,6 +18,44 @@ from ..core.review import (
 from . import credentials, theme
 from .review_card import SiteWindow
 from .ui_constants import VERSION, history_text
+
+HISTORY_DONE_FG = '#1b5e20'
+
+
+def count_text(items):
+    done = sum(1 for item in items if item.get('fill_done'))
+    return f'{len(items)} 座' + (f'，✅ 已填寫 {done}' if done else '')
+
+
+class HistoryRow(QLabel):
+    """歷史紀錄選單中「已審查、已填寫」的項目：綠色文字（QMenu 無法個別設定項目顏色），點一下等同選取該項。"""
+
+    def __init__(self, action, text):
+        super().__init__(text)
+        self.action = action
+        green = theme.adapt_fg(HISTORY_DONE_FG)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setStyleSheet(f'QLabel {{ color:{green}; font-weight:bold; padding:3px 12px 3px 4px; }}'
+                           'QLabel:hover { background:palette(highlight); color:palette(highlighted-text); }')
+        self.setToolTip('總表「系統填寫完成」已有日期（依「檢測進度計算」比對）：已審查、已填寫')
+
+    def mouseReleaseEvent(self, event):
+        while QApplication.activePopupWidget() is not None:   # 關閉整串選單後再開啟紀錄
+            QApplication.activePopupWidget().close()
+        self.action.trigger()
+
+
+def add_history_action(menu, item, callback):
+    """加入一筆歷史紀錄；系統填寫完成者以綠色顯示。"""
+    text = history_text(item)
+    if not item.get('fill_done'):
+        return menu.addAction(text, callback)
+    action = QWidgetAction(menu)
+    action.setText(text)
+    action.setDefaultWidget(HistoryRow(action, text))
+    action.triggered.connect(callback)
+    menu.addAction(action)
+    return action
 
 
 class DialogsMixin:
@@ -449,20 +488,24 @@ class DialogsMixin:
             self.history_menu.addAction('（尚無掃描紀錄）').setEnabled(False)
         else:
             current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
+            folder = self._active_schedule_dir() if hasattr(self, '_active_schedule_dir') else None
             for book, items in group_sessions_by_book(sessions, current):
+                index = fill_done.load_index(folder, book) if folder is not None else {}
+                for item in items:                       # 依「檢測進度計算」存下的系統填寫完成日期標示已填寫（綠色）
+                    item['fill_done'] = fill_done.match_done(item, index)
                 mark = '★ ' if book == current else ''
-                book_menu = self.history_menu.addMenu(f'📘 {mark}{book}（{len(items)} 座）')
+                book_menu = self.history_menu.addMenu(f'📘 {mark}{book}（{count_text(items)}）')
                 towns = group_sessions_by_township(items)
                 town_menu = book_menu.addMenu(f'🏘 依總表鄉鎮（{len(towns)} 個鄉鎮）')
                 for town, group in towns:
-                    sub = town_menu.addMenu(f'{town}（{len(group)} 座）')
+                    sub = town_menu.addMenu(f'{town}（{count_text(group)}）')
                     for item in group:
-                        sub.addAction(history_text(item), lambda p=item['path']: self.resume(p))
+                        add_history_action(sub, item, lambda p=item['path']: self.resume(p))
                 book_menu.addSeparator()
                 for date_str, group in group_sessions_by_date(items):
-                    sub = book_menu.addMenu(f'📅 {date_str}（{len(group)} 座）')
+                    sub = book_menu.addMenu(f'📅 {date_str}（{count_text(group)}）')
                     for item in group:
-                        sub.addAction(history_text(item), lambda p=item['path']: self.resume(p))
+                        add_history_action(sub, item, lambda p=item['path']: self.resume(p))
                     sub.addSeparator()
                     sub.addAction(f'🗑 清除 {date_str} 這份總表的紀錄（{len(group)} 筆）…',
                                   lambda g=list(group), d=date_str: self.clear_history_items(g, d))

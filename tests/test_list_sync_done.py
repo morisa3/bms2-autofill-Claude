@@ -24,6 +24,13 @@ class Fake(BridgeListMixin):
         self.list_auto = SimpleNamespace(isChecked=lambda: auto)
         self.fetcher = SimpleNamespace(get=lambda url: '<html></html>')
         self.live = live or {}
+        self.schedule = tempfile.mkdtemp()
+
+    def _active_schedule_dir(self):
+        return Path(self.schedule)
+
+    def _active_book_name(self):
+        return '測試總表'
 
     def log(self, text):
         self.logs.append(text)
@@ -51,6 +58,18 @@ class FinishListSyncTests(unittest.TestCase):
         win.remember_list_sync(['② 還有 1 筆送出失敗'])      # 上次同步時 ② 有失敗
         self.assertTrue(win.maybe_finish_list_sync())       # 重新送出後 ①②③ 都完成：自動重新同步
         self.assertEqual(win.synced, [False])
+
+    def test_done_sync_records_fill_index(self):
+        from bridgefill.core import fill_done
+        win = Fake()
+        win.inventory, win.list_sheet = '123', '01.斗六'
+        win.remember_list_sync([])
+        index = fill_done.load_index(win.schedule, '測試總表')
+        self.assertIn('123', index['by_id'])
+        self.assertIn('斗六|王測試橋', index['by_name'])
+        win = Fake()
+        win.remember_list_sync([OPINION_PENDING])            # 未完成：不記
+        self.assertEqual(fill_done.load_index(win.schedule, '測試總表'), {})
 
     def test_no_resync_when_still_pending_or_was_done(self):
         win = Fake(pending=[OPINION_PENDING])
