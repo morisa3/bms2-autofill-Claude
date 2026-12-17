@@ -332,6 +332,29 @@ def group_sessions_by_book(sessions, current=''):
     return sorted(groups.items(), key=lambda kv: (kv[0] != current, kv[0] == NO_BOOK, kv[0]))
 
 
+NO_TOWNSHIP = '未分鄉鎮'
+
+
+def group_sessions_by_township(sessions):
+    """歷史紀錄依總表鄉鎮分組（鄉鎮依序號自然排序，例 2.西螺 在 13.莿桐 前；未分鄉鎮排最後）；
+    組內依本期日期新到舊、同日最近更新在前。回傳 [(鄉鎮, [紀錄…])]。"""
+    import re
+    groups = {}
+    for item in sessions:
+        groups.setdefault(str(item.get('township') or '').strip() or NO_TOWNSHIP, []).append(item)
+
+    def town_key(name):
+        m = re.match(r'\s*(\d+)', name)
+        return (name == NO_TOWNSHIP, int(m.group(1)) if m else 10 ** 6, name)
+
+    out = []
+    for name in sorted(groups, key=town_key):
+        items = sorted(groups[name], key=lambda i: i['updated'], reverse=True)
+        items.sort(key=lambda i: str(i.get('date') or ''), reverse=True)     # 穩定排序：日期新到舊，同日保留更新順序
+        out.append((name, items))
+    return out
+
+
 def group_sessions_by_date(sessions):
     """將歷史紀錄依最新檢測日期分組（日期由新到舊，未知日期排最後；同日內維持最近更新在前）。"""
     groups = {}

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from bridgefill.core.review import (
-    clear_sessions, group_sessions_by_date, saved_sessions,
+    clear_sessions, group_sessions_by_date, group_sessions_by_township, saved_sessions,
     sessions_before_date, sessions_for_dates,
 )
 
@@ -47,6 +47,21 @@ class HistoryDateGroupingTests(unittest.TestCase):
 
             remaining = saved_sessions(scan_dir, review_dir)
             self.assertEqual({s['bridge'] for s in remaining}, {'乙橋', '丙橋', '無日期橋'})
+
+
+class HistoryTownshipGroupingTests(unittest.TestCase):
+    def test_group_by_township_natural_order(self):
+        from datetime import datetime
+        def item(town, date, minute):
+            return {'bridge': f'{town}{date}{minute}', 'township': town, 'date': date,
+                    'updated': datetime(2026, 12, 1, 9, minute)}
+        sessions = [item('13.莿桐', '2026-11-20', 1), item('2.西螺', '2026-11-01', 2), item('', '2026-10-01', 3),
+                    item('13.莿桐', '2026-11-25', 4), item('13.莿桐', '2026-11-25', 5)]
+        groups = group_sessions_by_township(sessions)
+        self.assertEqual([g for g, _ in groups], ['2.西螺', '13.莿桐', '未分鄉鎮'])
+        tz = dict(groups)['13.莿桐']
+        self.assertEqual([(i['date'], i['updated'].minute) for i in tz],
+                         [('2026-11-25', 5), ('2026-11-25', 4), ('2026-11-20', 1)])
 
 
 if __name__ == '__main__':
