@@ -279,6 +279,22 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(bl.build(bl.Sources(**dict(base, railing='0.9', guard_railing='1.2')))[1]['guard'], '是')  # 本期掃描優先
 
 
+class SourcesOrderTests(unittest.TestCase):
+    def test_positional_fields_unchanged(self):
+        """7.9.003：Sources 前面的欄位有用位置傳入；7.9.001 把 guard_railing 插在中間，完成旗標錯位、不填系統填寫完成日期。"""
+        from dataclasses import fields
+        names = [f.name for f in fields(bl.Sources)]
+        self.assertEqual(names[:17], [
+            'inventory_id', 'header', 'basic', 'prior_items', 'new_items', 'current_entries', 'repairs', 'repaired_now',
+            'later_defects', 'before_year', 'triggers', 'prior_height', 'current_height', 'railing', 'photos_done', 'done',
+            'access_path'])
+        self.assertEqual(names[-1], 'guard_railing')
+        src = bl.Sources('1', {'檢測日期': '2026-11-19'}, {}, [], [], [], [], [], [], 115, {}, '', '', '1.2', True, True)
+        values = bl.build(src)[1]
+        self.assertTrue(values.get('done'))                       # ①②③ 完成 → 填系統填寫完成日期
+        self.assertEqual((values['photos'], values['guard']), ('是', '否'))
+
+
 class GuardFallbackSourceTests(unittest.TestCase):
     def make(self, custom=None, listed=None, basic=None, prior=None):
         from bridgefill.ui.custom_height_mixin import CustomHeightMixin

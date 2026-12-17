@@ -685,7 +685,6 @@ class Sources:
     prior_height: str = ''
     current_height: str = ''
     railing: str = ''
-    guard_railing: str = ''              # 本期掃描沒有護欄高度時的備用值（⑤ 淨高回推、總表欄杆高度、基本資料、前期）：只用於護欄高度不足判讀
     photos_done: bool | None = None      # True：本年度六張都在；False：沒有；None：讀不到（不填）
     done: bool = False
     access_path: str = ''                # 下橋路徑（⑤ 設定；有值才寫入總表）
@@ -697,6 +696,8 @@ class Sources:
     custom_values: dict = field(default_factory=dict)   # ⑤ 區塊二自訂欄位：{表頭名稱: 填寫值}
     uninspected: list = field(default_factory=list)   # 前期漏檢、良好與劣化並存的提醒文字（寫入前期觀測劣化 U=2，紅色粗體）
     current_only: bool = False           # Google 總表：只寫本期資料與基本資料核對，不寫前期觀測劣化、前期淨高與維修紀錄
+    # 新欄位一律加在最後：前面的欄位有用位置傳入（7.9.001.0 插在中間，造成完成旗標錯位、不填系統填寫完成日期）
+    guard_railing: str = ''              # 本期掃描沒有護欄高度時的備用值（⑤ 淨高回推、總表欄杆高度、基本資料、前期）：只用於護欄高度不足判讀
 
 
 def build(sources):
