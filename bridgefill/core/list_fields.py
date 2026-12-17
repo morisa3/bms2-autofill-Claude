@@ -685,6 +685,7 @@ class Sources:
     prior_height: str = ''
     current_height: str = ''
     railing: str = ''
+    guard_railing: str = ''              # 本期掃描沒有護欄高度時的備用值（⑤ 淨高回推、總表欄杆高度、基本資料、前期）：只用於護欄高度不足判讀
     photos_done: bool | None = None      # True：本年度六張都在；False：沒有；None：讀不到（不填）
     done: bool = False
     access_path: str = ''                # 下橋路徑（⑤ 設定；有值才寫入總表）
@@ -759,8 +760,8 @@ def build(sources):
                  or any(w in e.remark for w in RIVER_TEXT)]
         values['river'] = numbered(member_lines(river), '')
         written = any('護欄' in e.component and '高度不足' in e.remark for e in sources.current_entries)
-        values['guard'] = yes_no(railing_low(sources.railing, header.get('檢測日期')) or written,
-                                 bool(sources.railing) or written)
+        rail = sources.railing or getattr(sources, 'guard_railing', '')   # 高度足夠也要寫「否」（不是只在不足時寫「是」）
+        values['guard'] = yes_no(railing_low(rail, header.get('檢測日期')) or written, bool(rail) or written)
         from .opinion import WASTE_WORDS
         said = str(header.get('橋下有無堆放雜物', '')).strip()
         waste = said in ('是', '有') or any(w in e.remark for e in sources.current_entries for w in WASTE_WORDS)

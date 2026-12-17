@@ -678,6 +678,10 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
                 bridge_list.heights_value(head.get('檢測員意見')), bridge_list.railing_height(current_scan),
                 photos, self.session_done())
             sources.access_path, sources.access_aux = self.access_texts()
+            if not sources.railing and hasattr(self, 'guard_railing_fallback'):
+                sources.guard_railing, rail_from = self.guard_railing_fallback()
+                if sources.guard_railing:
+                    self.log(f'{name}：本期掃描沒有護欄高度，護欄高度不足改用{rail_from}的 {sources.guard_railing}m 判讀')
             sources.uninspected = bridge_list.uninspected_lines(getattr(self, 'prior_scan', None), prior_year)
             sources.special_note = self.access_note.text().strip() if hasattr(self, 'access_note') else ''
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}

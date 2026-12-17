@@ -3,6 +3,7 @@
 （由 custom_fields_mixin.py 拆出；CustomFieldsMixin 繼承本類別，方法名稱與用法不變。）
 """
 import re
+from decimal import Decimal, InvalidOperation
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QToolButton, QVBoxLayout,
@@ -289,6 +290,32 @@ class CustomHeightMixin:
             if not railing_val:
                 railing_val = str(basic.get('欄杆高度(m)') or basic.get('護欄高度(m)') or '').strip()
         return railing_val, slab_val, girder_val
+
+    def guard_railing_fallback(self):
+        """同步總表「護欄高度不足」：本期掃描沒有護欄高度時的備用值與來源。
+        依序：⑤ 淨高回推填的護欄高度 → 總表這座橋的欄杆高度(m) → 網站基本資料 → 前期掃描；都沒有回傳 ('', '')。"""
+        def clean(value):
+            text = str(value or '').strip()
+            try:
+                return text if text and Decimal(text) > 0 else ''
+            except InvalidOperation:
+                return ''
+        vals = getattr(self, 'custom_field_values', None) or {}
+        found = clean(vals.get(HEIGHT_KEY_RAILING))
+        if found:
+            return found, '⑤ 淨高回推'
+        found = clean(self.list_heights_for_bridge().get('railing'))
+        if found:
+            return found, '總表欄杆高度'
+        basic = self.basic_values_saved() if hasattr(self, 'basic_values_saved') else {}
+        if isinstance(basic, dict):
+            found = clean(basic.get('欄杆高度(m)') or basic.get('護欄高度(m)'))
+            if found:
+                return found, '基本資料'
+        found = clean(bridge_list.railing_height(getattr(self, 'prior_scan', None)))
+        if found:
+            return found, '前期掃描'
+        return '', ''
 
     def list_heights_for_bridge(self):
         """這座橋在目前同步的總表裡已填的橋面板厚／大梁高度／欄杆高度（依二代系統ID，其次橋名）；讀不到回傳空 dict。
