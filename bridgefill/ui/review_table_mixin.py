@@ -15,7 +15,7 @@ from . import theme
 from .fetcher import FetchError
 from .filler import OPINION_KEY
 from .ui_constants import (
-    CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, SENDABLE,
+    CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, RECORD_ISSUE, SENDABLE,
     SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TABLE_WIDTHS, TODO, component_label, fit_columns, open_photos,
     remark_lines, row_detail_url,
 )
@@ -375,6 +375,7 @@ class ReviewTableMixin:
                 else:
                     unconfirmed_send += 1
         good_rows = getattr(self, 'good_unable_rows', []) or []
+        issue_rows = getattr(self, 'record_issue_rows', []) or []
         pill_counts = {
             TODO: counts.get(TODO, 0),
             SENDABLE: unconfirmed_send,
@@ -384,6 +385,7 @@ class ReviewTableMixin:
             NOTHING: counts.get(NOTHING, 0),
             '全部': len(self.pairs),
             GOOD_UNABLE: len(good_rows),
+            RECORD_ISSUE: len(issue_rows),
         }
         t = theme.tokens()
         for key, button in self.status_buttons.items():
@@ -446,6 +448,8 @@ class ReviewTableMixin:
             self.table.blockSignals(False)
             self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().lineSpacing() + 14)
             fit_columns(self.table, TABLE_WIDTHS)
+        elif self.overall_filter == RECORD_ISSUE:
+            self._fill_record_issues(issue_rows)
         else:
             self.table.setHorizontalHeaderLabels(TABLE_COLUMNS)
             def _matches_pill(p):
@@ -489,11 +493,43 @@ class ReviewTableMixin:
         self.confirm_all_button.setText(f'確認全部（{waiting}）')
         self.confirm_all_button.setEnabled(waiting > 0 and not self.busy)
         if getattr(self, 'check_stack', None) is not None:
-            self.check_stack.setCurrentIndex(1 if (self.pairs or good_rows) else 0)
+            self.check_stack.setCurrentIndex(1 if (self.pairs or good_rows or issue_rows) else 0)
         self.refresh_send_button()
         self.update_step_badges(counts)
         if hasattr(self, 'update_list_title'):
             self.update_list_title()
+
+    def _fill_record_issues(self, rows):
+        """「漏檢／重複」檢視：網站上檢測紀錄本身有問題的構件（不參與送出判斷），處理方式與比對 Excel 的提醒工作表相同。"""
+        self.visible = []
+        self.table.setHorizontalHeaderLabels(('構件', '編號／位置', '處理方式', '網站上的紀錄', '問題', 'DERU', '操作提示'))
+        self.table.setRowCount(len(rows))
+        bg, fg = QColor(theme.adapt_bg(OVERALL_COLORS[RECORD_ISSUE])), QColor(theme.tokens()['text'])
+        for r_idx, row in enumerate(rows):
+            for col, value in enumerate((row['component'], row['label'] or '—', row['todo'], row['records'], row['kind'],
+                                         row['deru'] or '—', '點此列開啟網站頁面')):
+                item = QTableWidgetItem(value)
+                item.setBackground(bg)
+                item.setForeground(fg)
+                item.setToolTip(f"{row['component']} {row['label']}：{row['words']}\n{row['todo']}\n點一下在左側開啟網站頁面")
+                self.table.setItem(r_idx, col, item)
+        self.table.blockSignals(False)
+        self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().lineSpacing() * 2 + 10)
+        fit_columns(self.table, TABLE_WIDTHS)
+
+    def open_record_issue(self, row_index):
+        """在左側開啟這個構件的網站頁：重複紀錄開第一級明細清單（看得到每一筆），漏檢開本期缺失主頁面。"""
+        rows = getattr(self, 'record_issue_rows', []) or []
+        if not 0 <= row_index < len(rows):
+            return
+        row = rows[row_index]
+        url = row['url'] or self.current_main
+        if not url:
+            return
+        self.set_sites(prior=False, current=True, open_default=False)
+        self.view.leave_to(url)
+        self.log(f"開啟「{row['kind']}」構件：{row['component']} {row['label']}")
+        theme.show_toast(self, f"{row['component']} {row['label']}：{row['todo']}", kind='info', ms=5000)
 
     def _shortcut_accept_next(self):
         if self.tabs.currentWidget() is self.check_page and self.pairs and not self.busy and 0 <= self.index < len(self.pairs):
@@ -703,6 +739,9 @@ class ReviewTableMixin:
         """點選清單的一筆：一般缺失在下方工作區顯示；「良好／無法檢測照片」模式直接開啟左側網站頁。"""
         if self.overall_filter == GOOD_UNABLE:
             self.open_good_unable_row(row)
+            return
+        if self.overall_filter == RECORD_ISSUE:
+            self.open_record_issue(row)
             return
         if 0 <= row < len(self.visible):
             pair = self.visible[row]

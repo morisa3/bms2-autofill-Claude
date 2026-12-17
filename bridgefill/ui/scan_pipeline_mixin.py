@@ -3,12 +3,15 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import government
 from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import match_scans
+from ..core.report import record_issue_rows
+from ..core.scan_index import hold_scans
 from ..core.review import Review, county_of, review_path, saved_sessions
 from ..core.list_loader import load_list_bridges
 from ..core.scheduler import is_demolished
@@ -24,6 +27,7 @@ from ..site.scan import (
 )
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
+from .history_panel import remember_recent
 from .ui_constants import BASIC_FOLDER, NO_CURRENT_TIP, PRIOR_FOLDER, TODO, history_text, is_bridge_id, split_names
 
 
@@ -252,13 +256,22 @@ class ScanPipelineMixin:
             self.statusBar().showMessage(message, 8000)
             self.log(message)
             return
-        self.load_saved(path)
+        if getattr(self, '_loading_pairs', False):       # 上一座還在載入（例：等 Google 總表）：排隊，載完立即改開最後點的這座
+            self._next_load = lambda: self.resume(path)
+            self.statusBar().showMessage('上一座橋還在載入，完成後會自動開啟您剛點的這座', 8000)
+            return
+        self._open_site_on_load = True                   # 知道網址就先開網站，不等 Google 總表
+        try:
+            with hold_scans():
+                self.load_saved(path)
+        finally:
+            self._open_site_on_load = False
+        if getattr(self, '_next_load', None) is not None:       # 載入途中又點了別座：不必再開這座的網站
+            return
+        self.remember_setting('recent_bridges', remember_recent(self.layout_ratios().get('recent_bridges') or [], path))
         county = county_of(self.current_header)
         if county:
             self.log(f"已開啟：{self.current_header.get('橋梁名稱', '')}（{county}），請確認左側網站登入的是這個縣市的帳號")
-        if self.current_main:
-            self.view.open(self.current_main)
-            self.show_site(True)
 
     def ask_resume(self, item):
         """同一座橋已有掃描紀錄：接續（不重新掃描）或重新掃描。回傳 'continue'／'rescan'／None。"""
@@ -610,6 +623,9 @@ class ScanPipelineMixin:
             self.load_saved(path)
 
     def load_saved(self, current_path):
+        if getattr(self, '_loading_pairs', False):
+            self._next_load = lambda: self.load_saved(current_path)
+            return
         current_path = Path(current_path)
         current = json.loads(current_path.read_text(encoding='utf-8'))
         head = current.get('header', {})
@@ -630,12 +646,38 @@ class ScanPipelineMixin:
         self.load_pairs(prior, current)
 
     def load_pairs(self, prior_scan, current_scan):
+        """載入一座橋的前後期資料。途中會等 Google 總表，畫面仍可操作，所以載入期間不接受另一座橋：
+        兩座交錯執行會把 A 橋的下橋路徑等資料存進 B 橋。途中要開的橋記在 _next_load（只留最後一座），載完再開。"""
+        if getattr(self, '_loading_pairs', False):
+            self._next_load = lambda: self.load_pairs(prior_scan, current_scan)
+            return
+        self._loading_pairs = True
+        self._load_seq = getattr(self, '_load_seq', 0) + 1    # 背景補資料時用來確認還是同一座橋
+        self.index = -1                                  # 上一座橋的位置：載入途中按「確認」會存到這座橋的別筆
+        self.card.show_loading((current_scan or {}).get('header', {}).get('橋梁名稱', ''))
+        self.tabs.setEnabled(False)                      # 載入完成前整個工作區不可操作（一般不到 1 秒）
+        try:
+            with hold_scans():
+                self._load_pairs_now(prior_scan, current_scan)
+        finally:
+            self._loading_pairs = False
+            self.tabs.setEnabled(True)
+            if getattr(self, '_next_load', None) is not None:
+                QTimer.singleShot(0, self._run_next_load)
+
+    def _run_next_load(self):
+        load, self._next_load = getattr(self, '_next_load', None), None
+        if load is not None:
+            load()
+
+    def _load_pairs_now(self, prior_scan, current_scan):
         self.prior_scan, self.current_scan = prior_scan, current_scan
         result = match_scans(prior_scan, current_scan)
         self.good_unable_rows = [
             dict(r) for r in current_scan.get('rows', [])
             if str(r.get('status', '') or '') in ('良好', '無法檢測')
         ]
+        self.record_issue_rows = record_issue_rows(current_scan)
         self.order = {(r['keys'].get('component_form'), r['keys'].get('component_id')): i
                       for i, r in enumerate(current_scan.get('rows', []))}
         self.auto_pairs = result.pairs
@@ -661,6 +703,9 @@ class ScanPipelineMixin:
         else:
             self.opinion_items = []
         self.inventory = current_keys.get('inventory_id', '')
+        self.switch_prior_site()
+        if getattr(self, '_open_site_on_load', False):
+            self.open_bridge_sites()
         self.load_photo_plan(head)
         if hasattr(self, 'update_current_bridge_banner'):
             self.update_current_bridge_banner()

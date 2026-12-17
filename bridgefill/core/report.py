@@ -271,6 +271,21 @@ def row_notice_kinds(row):
     return kinds
 
 
+def record_issue_rows(scan):
+    """① 核對缺失「漏檢／重複」清單：每個有問題的構件一列（同一構件有兩種問題就列兩列）。
+    url：重複紀錄開第一級明細清單；漏檢沒有明細，留空由呼叫端開主頁面。"""
+    out = []
+    for row in (scan or {}).get('rows', []) if isinstance(scan, dict) else []:
+        for kind in row_notice_kinds(row):
+            words, todo = NOTICE_KINDS[kind]
+            statuses = [str(d.get('status') or '') for d in row.get('defects') or [] if isinstance(d, dict)]
+            records = '、'.join(f'{s} {statuses.count(s)} 筆' for s in ('良好', '無法檢測', '缺失') if s in statuses)
+            out.append({'component': str(row.get('component') or ''), 'label': str(row.get('label') or ''), 'kind': kind,
+                        'words': words, 'todo': todo, 'deru': str(row.get('deru') or ''), 'records': records or '沒有紀錄',
+                        'url': '' if kind == '漏檢' else str(row.get('detail_url') or '')})
+    return out
+
+
 def scan_notices(scan):
     """本期掃描要到網站處理的構件：[(類型, 'A2引道路堤護欄')]，依 NOTICE_KINDS 的順序排列、不重複。"""
     from .locations import short_code

@@ -15,8 +15,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTextBrowser, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QPushButton, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from ..core.errors import FILE_ERRORS
@@ -26,11 +26,12 @@ from ..core.review import Review, saved_sessions
 from ..core.side_compare import SideCompareModel, build_side_compare
 from ..core.side_compare_html import render_side_compare_html
 from . import theme
-from .ui_constants import history_text, open_photos
+from .history_panel import HistoryPanel
+from .ui_constants import open_photos
 
 
 class ModeSliderSwitch(QWidget):
-    """多段式圓角滑軌切換開關（支援 2～4 段，例：填報作業 | 並排檢核 | 工作進度 | 拍攝照片檢核），依各段字寬緊貼配置、內建平滑滑動動畫與日間／夜間主題。"""
+    """多段式圓角滑軌切換開關（支援 2～5 段，例：填報作業 | 並排檢核 | 工作進度 | 照片核對 | 資料下載），依各段字寬緊貼配置、內建平滑滑動動畫與日間／夜間主題。"""
 
     modeChanged = Signal(int)
 
@@ -54,8 +55,8 @@ class ModeSliderSwitch(QWidget):
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         # 依各段文字長度配寬（四字左右緊貼不外擴，較長標籤依字數等比加寬）
-        pad_x = 18 if len(labels) >= 3 else 22
-        raw_widths = [max(len(s) * 13 + pad_x, 66) for s in labels]
+        pad_x = 9 if len(labels) >= 5 else 18 if len(labels) >= 3 else 22     # 五段時收緊，視窗最小寬度不增加
+        raw_widths = [max(len(s) * 13 + pad_x, 60) for s in labels]
         self._seg_weights = raw_widths
         width = 160 if len(labels) == 2 else int(sum(raw_widths) + 8)
         self.setFixedSize(width, 30)
@@ -217,8 +218,8 @@ class SideCompareWidget(QWidget):
             self.back_btn.clicked.connect(self._go_back)
             top_lay.addWidget(self.back_btn)
             if hasattr(main_window, 'open_own_photos'):
-                self.own_photos_btn = QPushButton('📂 本橋拍攝照片檢核')
-                self.own_photos_btn.setToolTip('切到「拍攝照片檢核」並定位本橋資料夾，對照委外掃描檔（可分離到副螢幕與並排檢核同時看）')
+                self.own_photos_btn = QPushButton('📂 本橋照片核對')
+                self.own_photos_btn.setToolTip('切到「照片核對」並定位本橋資料夾，對照委外掃描檔（可分離到副螢幕與並排檢核同時看）')
                 self.own_photos_btn.clicked.connect(main_window.open_own_photos)
                 top_lay.addWidget(self.own_photos_btn)
         else:
@@ -388,11 +389,14 @@ class SideCompareWidget(QWidget):
         if not sessions:
             QMessageBox.information(self, '載入其他橋梁', '目前本機還沒有其他已掃描的前後期橋梁紀錄。')
             return
-        labels = [history_text(s) for s in sessions]
-        chosen, ok = QInputDialog.getItem(self, '選擇要並排比對的橋梁', '已掃描的橋梁紀錄：', labels, 0, False)
-        if not ok or not chosen:
+        chosen = []
+        panel = HistoryPanel(self, lambda picked: (chosen.append(picked), panel.accept()), title='選擇要並排比對的橋梁', open_text='載入比對')
+        sessions, current = mw.history_sessions() if hasattr(mw, 'history_sessions') else (sessions, '')
+        panel.load(sessions, current, mw.layout_ratios().get('recent_bridges') or [] if hasattr(mw, 'layout_ratios') else [])
+        panel.exec()
+        if not chosen:
             return
-        item = sessions[labels.index(chosen)]
+        item = chosen[0]
         try:
             current_path = Path(item['path'])
             current_scan = json.loads(current_path.read_text(encoding='utf-8'))

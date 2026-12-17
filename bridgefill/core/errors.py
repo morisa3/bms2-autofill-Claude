@@ -51,6 +51,12 @@ IMAGE_ERRORS = FILE_ERRORS + tuple(_IMAGE_EXTRA)
 BATCH_ITEM_ERRORS = (Exception,)
 
 
+class BackgroundInterrupted(RuntimeError):
+    """背景作業還沒完成，程式就關閉了（run_bg 的等待提早結束）：沒有結果可用，不可當成成功。"""
+
+    normal_on_exit = True          # 關閉程式時的正常情形：全域錯誤處理不寫入錯誤紀錄
+
+
 def brief_trace(error: BaseException, limit: int = 3) -> str:
     """錯誤的最後幾層呼叫位置（寫進紀錄方便追查，不印整段堆疊）。"""
     frames = traceback.extract_tb(error.__traceback__)[-limit:]

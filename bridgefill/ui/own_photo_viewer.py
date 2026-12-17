@@ -1,4 +1,4 @@
-"""📷 拍攝照片檢核檢視器：多個捷徑根資料夾 → 資料夾樹＋縮圖＋大圖預覽（可分離到副螢幕）。
+"""📷 照片核對檢視器：多個捷徑根資料夾 → 資料夾樹＋縮圖＋大圖預覽（可分離到副螢幕）。
 
 用途：檢核委外橋梁時，開啟委外廠商的掃描檔／拍攝照片，確認淨高與其他資料是否更改。
 僅供檢視：不複製、不改名、不刪除、不修改任何檔案；讀取（列目錄、產生縮圖）都在背景執行緒，網路磁碟慢也不卡畫面。
@@ -96,7 +96,7 @@ class RootsDialog(QDialog):
 
     def __init__(self, roots, parent=None, periods=None):
         super().__init__(parent)
-        self.setWindowTitle('拍攝照片檢核：照片資料夾關聯')
+        self.setWindowTitle('照片核對：照片資料夾關聯')
         self.resize(640, 360)
         lay = QVBoxLayout(self)
         tip = QLabel('加入存放委外掃描檔／拍攝照片的資料夾（可多個，例如各鄉鎮或各委外廠商的照片資料夾關聯）。'
@@ -239,7 +239,7 @@ class _Preview(QScrollArea):
 
 
 class OwnPhotoViewer(QWidget):
-    """拍攝照片檢核瀏覽器本體（可放在主視窗分頁，也可整個搬到副螢幕的獨立視窗）。"""
+    """照片核對瀏覽器本體（可放在主視窗分頁，也可整個搬到副螢幕的獨立視窗）。"""
 
     roots_changed = Signal(list, dict)        # (根資料夾, {根資料夾: 本期／前期})
     detach_toggled = Signal(bool)
@@ -276,7 +276,7 @@ class OwnPhotoViewer(QWidget):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 6, 10, 6)
         bl.setSpacing(8)
-        self.bridge_label = QLabel('<b>📷 拍攝照片檢核</b>（委外掃描檔檢視，僅供檢視不修改檔案）')
+        self.bridge_label = QLabel('<b>📷 照片核對</b>（委外掃描檔檢視，僅供檢視不修改檔案）')
         self.bridge_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bl.addWidget(self.bridge_label, 1)
         self.roots_btn = QPushButton('📁 照片資料夾關聯（0）…')
@@ -456,7 +456,7 @@ class OwnPhotoViewer(QWidget):
                         'inventory': str(inventory or '').strip()}
         parts = [p for p in (self._bridge['name'], self._bridge['code'] and f"編號 {self._bridge['code']}",
                              self._bridge['inventory'] and f"ID {self._bridge['inventory']}") if p]
-        self.bridge_label.setText('<b>📷 拍攝照片檢核</b>　' + ('本橋：' + '・'.join(parts) if parts else '（尚未開啟橋梁）')
+        self.bridge_label.setText('<b>📷 照片核對</b>　' + ('本橋：' + '・'.join(parts) if parts else '（尚未開啟橋梁）')
                                   + '　<span style="color:#64748b;">僅供檢視，不修改檔案</span>')
         self._refresh_buttons()
 
@@ -476,7 +476,7 @@ class OwnPhotoViewer(QWidget):
             return None
         if not self._bridge_known():
             if interactive:
-                QMessageBox.information(self, '拍攝照片檢核', '尚未開啟橋梁：請先掃描或開啟一座橋梁，再按「定位本橋」。')
+                QMessageBox.information(self, '照片核對', '尚未開啟橋梁：請先掃描或開啟一座橋梁，再按「定位本橋」。')
             return None
         self._located_for = self.bridge_key()
         matches = own_photos.find_bridge_folders(self._roots, periods=self._periods, **self._bridge)
@@ -655,7 +655,7 @@ class OwnPhotoPage(QStackedWidget):
         self.placeholder = QWidget()
         pl = QVBoxLayout(self.placeholder)
         pl.addStretch(1)
-        msg = QLabel('📷 拍攝照片檢核已分離到副螢幕顯示\n關閉該視窗或按下方按鈕即可收回')
+        msg = QLabel('📷 照片核對已分離到副螢幕顯示\n關閉該視窗或按下方按鈕即可收回')
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         msg.setStyleSheet('font-size:11pt; color:#475569;')
         pl.addWidget(msg)

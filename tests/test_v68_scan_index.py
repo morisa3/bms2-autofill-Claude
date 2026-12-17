@@ -357,5 +357,23 @@ class V68ScanIndexTest(unittest.TestCase):
             self.assertEqual(meta['county'], '雲林縣')
 
 
+def test_hold_scans_reads_each_folder_once_but_always_fresh(tmp_path, monkeypatch):
+    """換橋時同一個資料夾只掃一次；每次操作開始仍會重新掃描，外部剛新增的檔案找得到。"""
+    from bridgefill.core import scan_index as si
+    calls = []
+    real = si._scandir_json_files
+    monkeypatch.setattr(si, '_scandir_json_files', lambda root, recursive=True: calls.append(root) or real(root, recursive))
+    index = si.ScanIndex()
+    with si.hold_scans():
+        with si.hold_scans():
+            for _ in range(5):
+                assert index.find_stored_files('*-甲橋-前期.json', tmp_path) == []
+        assert len(calls) == 1
+    (tmp_path / '2024-01-01-甲橋-前期.json').write_text('{"header": {"橋梁名稱": "甲橋"}, "rows": []}', encoding='utf-8')
+    with si.hold_scans():
+        assert [p.name for p in index.find_stored_files('*-甲橋-前期.json', tmp_path)] == ['2024-01-01-甲橋-前期.json']
+    assert len(calls) == 2
+
+
 if __name__ == '__main__':
     unittest.main()

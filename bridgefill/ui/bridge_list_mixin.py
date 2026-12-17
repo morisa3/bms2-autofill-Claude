@@ -685,6 +685,8 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             sources.uninspected = bridge_list.uninspected_lines(getattr(self, 'prior_scan', None), prior_year)
             sources.special_note = self.access_note.text().strip() if hasattr(self, 'access_note') else ''
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}
+            if hasattr(self, 'slab_girder_zero'):
+                sources.custom_values.update(self.slab_girder_zero())
             sources.current_only = is_cloud
             sources.deck = '' if is_cloud else self.read_deck(self.inventory, name)
             prog.set_step(f'正在將「{name}」寫入{target_label}…', 2, 3, detail='步驟 3/3：寫入資料並核對變動欄位，請勿關閉視窗')

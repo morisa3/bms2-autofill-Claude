@@ -111,7 +111,7 @@ class _SteppedChoiceScrollArea(QScrollArea):
         event.accept()
 
 
-def make_photo_options_button(photo_checks, main_button=None, parent=None):
+def make_photo_options_button(photo_checks, parent=None):
     """將 5 個照片核取方塊收成一個精簡下拉選單按鈕，按鈕文字即時顯示目前勾選摘要（例：「本期 ▾」「前後期·自動 ▾」）。"""
     btn = QToolButton(parent)
     btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -123,12 +123,6 @@ def make_photo_options_button(photo_checks, main_button=None, parent=None):
         act = QWidgetAction(menu)
         act.setDefaultWidget(cb)
         menu.addAction(act)
-    if main_button is not None:
-        menu.addSeparator()
-        act_main = menu.addAction(main_button.text())
-        act_main.setToolTip(main_button.toolTip())
-        act_main.triggered.connect(main_button.click)
-        menu.aboutToShow.connect(lambda: act_main.setEnabled(main_button.isEnabled()))
     btn.setMenu(menu)
 
     def _refresh_label(*_):

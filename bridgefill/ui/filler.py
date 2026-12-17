@@ -283,7 +283,13 @@ class FillPage(SitePage):
         return super().javaScriptConfirm(origin, message)
 
 
+FILL_STEPS = ('開啟編輯頁', '填入並核對', '送出', '回讀確認')
+
+
 class SiteFiller(PageFetcher):
+    on_step = None               # 寫入時回報目前步驟：on_step(第幾步 1～4, 說明)
+    _step = 0
+
     def __init__(self, profile, parent=None, delay_ms=500, timeout_ms=30000, rewrite=None):
         super().__init__(profile, parent, delay_ms, timeout_ms, rewrite)
         self.page.deleteLater()
@@ -291,6 +297,11 @@ class SiteFiller(PageFetcher):
         no_images(self.page)
         self.photo_list = None            # (照片簿網址, HTML)：上一張上傳後讀到的照片簿，下一張直接沿用核對
         self.retries = 0                  # 這次執行中連線重試的次數（紀錄用）
+
+    def step(self, number, note=''):
+        self._step = number
+        if self.on_step is not None and number:
+            self.on_step(number, FILL_STEPS[number - 1] + (f'（{note}）' if note else ''))
 
     def patient(self, action, *args):
         """只讀取的動作：連線失敗（逾時、開啟失敗）時等幾秒再試，最多 RETRY_TIMES 次。
@@ -304,6 +315,7 @@ class SiteFiller(PageFetcher):
                 if attempt == RETRY_TIMES:
                     raise
                 self.retries += 1
+                self.step(self._step, f'連線不穩，等 {RETRY_WAIT_MS * (attempt + 1) // 1000} 秒後重試 {attempt + 1}／{RETRY_TIMES}')
                 self.pause(RETRY_WAIT_MS * (attempt + 1))
 
     def read(self, url):
@@ -319,6 +331,7 @@ class SiteFiller(PageFetcher):
 
         if not item.url or not EDIT_PAGE.search(item.url):
             fail('沒有第二級編輯頁網址，請重新掃描')
+        self.step(1)
         try:
             form, live = self.patient(self.read, item.url)
         except FetchError as error:
@@ -344,6 +357,7 @@ class SiteFiller(PageFetcher):
         if changed and not (written and not compare(live, written, present)):
             fail('網站資料在掃描後有變動（' + '、'.join(NAMES[k] for k in changed) + '），請重新掃描，未送出')
 
+        self.step(2)
         fields_to_write = compare(live, item.target, present)
         self.page.dialogs.clear()
         self.page.blocked.clear()
@@ -359,6 +373,7 @@ class SiteFiller(PageFetcher):
         if snapshot.method_id != item.method_id:
             fail('填寫期間頁面 ID 改變，未送出')
 
+        self.step(3)
         log.mark(item.key, PENDING, item.target, '已送出，等待回讀核對')
         self.page.armed = SUBMIT_TARGET
         self.page.runJavaScript(SUBMIT_JS)
@@ -373,6 +388,7 @@ class SiteFiller(PageFetcher):
         # 送出後沒收到完整回應（網路不穩）：不直接判定，先重新開啟回讀（只讀取、可重試）；一致就算完成
         unclear = '' if finished and args and args[0] else '（送出後沒有收到完整回應，以回讀確認）'
         self.pause(self.delay_ms)
+        self.step(4)
         try:
             _, saved = self.patient(self.read, item.url)
         except (FetchError, PermissionError) as error:
@@ -435,6 +451,7 @@ class SiteFiller(PageFetcher):
             raise FillError(message, network, kind=kind, live=live_map, fields=fields, live_options=live_opts)
         if not MAIN_PAGE.search(main_url or ''):
             fail('沒有本期缺失主頁面網址，請重新掃描')
+        self.step(1)
         try:
             html = self.patient(self.get, main_url)
         except (FetchError, PermissionError) as error:
@@ -463,6 +480,7 @@ class SiteFiller(PageFetcher):
                      kind='changed', live_map=live, fields=changed, live_opts=live_opts)
         self.page.dialogs.clear()
         self.page.submitted.clear()
+        self.step(2)
         self.page.runJavaScript(OPINION_JS % json.dumps(target['檢測員意見'], ensure_ascii=False))
         fields = {selector: (kind, target[name]) for name, selector, kind in BASIC_FIELDS
                   if name in target and target[name] != live.get(name)}
@@ -479,6 +497,7 @@ class SiteFiller(PageFetcher):
                 detail_parts.append(f"{k}（欲填「{target[k] or '空白'}」，頁上為「{after_fill.get(k) or '空白'}」{opt_hint}）")
             fail('填入後讀回的' + '、'.join(wrong) + '與預定不同（下拉選單可能沒有該選項），未送出\n' + '\n'.join(detail_parts),
                  kind='mismatch', live_map=after_fill, fields=wrong, live_opts=live_opts)
+        self.step(3)
         log.mark(OPINION_KEY, PENDING, target, '已送出，等待回讀核對')
         self.page.armed = MAIN_SUBMIT
         self.page.runJavaScript(OPINION_SUBMIT_JS)
@@ -490,6 +509,7 @@ class SiteFiller(PageFetcher):
             raise FillError('沒有送出：' + (notes or '找不到唯一的「送出修改內容」按鈕或網站檢查未通過'))
         unclear = '' if finished and args and args[0] else '（送出後沒有收到完整回應，以回讀確認）'
         self.pause(self.delay_ms)
+        self.step(4)
         try:
             saved = self.main_state(self.patient(self.get, main_url), keys)
         except (FetchError, PermissionError) as error:

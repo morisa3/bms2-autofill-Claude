@@ -4,6 +4,7 @@ import re
 
 from ..core import bridge_list, list_template
 from ..core.editing import split_remark
+from ..core.errors import BackgroundInterrupted
 from ..core.fill import DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.local_files import (
     APP_DIR, REPORTS_DIR, REVIEW_CACHE_DIR, SCAN_STORE_DIR, TEMP_DIR, TEMP_SCAN_DIR,
@@ -23,7 +24,8 @@ STEPS = ('① 核對缺失', '② 回填網站', '③ 填寫意見', '④ 基本
 # 合併狀態（審查＋填寫）：清單上方的數字膠囊，點了就篩選（v4.7 區分「程式建議(待確認)」與「已確認可送出」並新增「良好／無法檢測照片」）
 TODO, SENDABLE, SENT, SEND_ISSUE, NOTHING = '待處理', '可送出', '已送出', '送出異常', '無需修改'
 CONFIRMED_SENDABLE, GOOD_UNABLE = '已確認可送出', '良好無法檢測'
-OVERALL_CARDS = (TODO, SENDABLE, CONFIRMED_SENDABLE, SENT, SEND_ISSUE, NOTHING, '全部', GOOD_UNABLE)
+RECORD_ISSUE = '漏檢重複'               # 網站上的檢測紀錄本身有問題（漏檢、同一構件重複紀錄），與「送出異常」無關
+OVERALL_CARDS = (TODO, SENDABLE, CONFIRMED_SENDABLE, SENT, SEND_ISSUE, NOTHING, '全部', RECORD_ISSUE, GOOD_UNABLE)
 OVERALL_LABELS = {
     TODO: '需人工判讀',
     SENDABLE: '程式建議(待確認)',
@@ -32,6 +34,7 @@ OVERALL_LABELS = {
     SEND_ISSUE: '送出異常',
     NOTHING: '無需修改',
     '全部': '全部',
+    RECORD_ISSUE: '漏檢／重複紀錄',
     GOOD_UNABLE: '良好／無法檢測照片',
 }
 OVERALL_SHORT_LABELS = {
@@ -42,6 +45,7 @@ OVERALL_SHORT_LABELS = {
     SEND_ISSUE: '送出異常',
     NOTHING: '無需修改',
     '全部': '全部',
+    RECORD_ISSUE: '漏檢／重複',
     GOOD_UNABLE: '良好／無法檢測',
 }
 OVERALL_TIPS = {
@@ -52,6 +56,8 @@ OVERALL_TIPS = {
     SEND_ISSUE: '送出結果不明（待確認）或沒有送出（失敗）',
     NOTHING: '網站已符合、不需填寫，或只有前期（漏建、已維修等）',
     '全部': '全部配對缺失（不含良好／無法檢測）',
+    RECORD_ISSUE: '網站上沒有檢測紀錄（漏檢），或同一構件有互相矛盾／重複的紀錄：請到網站補登或刪除多餘的一筆，'
+                  '處理後按「重新掃描本期」更新（程式不會補登或刪除；與「送出異常」無關）',
     GOOD_UNABLE: '僅列出本期狀態為「良好」或「無法檢測」的構件，點選即可在左側開啟照片頁刪除多餘照片（不參與送出判斷）',
 }
 OVERALL_COLORS = {
@@ -60,6 +66,7 @@ OVERALL_COLORS = {
     CONFIRMED_SENDABLE: '#d4edda',
     SENT: '#ddebf7',
     SEND_ISSUE: '#f8cbad',
+    RECORD_ISSUE: '#ede7f6',
     GOOD_UNABLE: '#e8f4f8',
 }
 NO_CURRENT_TIP = ('{bridge}：網站上還沒有 {year} 年的定期檢測紀錄。\n\n'
@@ -321,7 +328,9 @@ def run_bg(fn, *args, **kwargs):
     """在背景執行緒執行阻塞式網路呼叫（如 Google 試算表 Apps Script），期間保持 Qt 介面流暢不凍結。
 
     不使用背景執行緒直接觸發局部 QObject.Signal.emit()，改以 threading.Event + 主執行緒可停止 QTimer，
-    徹底消除工作執行緒與主執行緒回收局部 QObject 之間的 C++ Use-After-Free 閃退競態。"""
+    徹底消除工作執行緒與主執行緒回收局部 QObject 之間的 C++ Use-After-Free 閃退競態。
+
+    等待途中程式關閉時，Qt 會結束所有事件迴圈：工作還沒完成就丟出 BackgroundInterrupted，不回傳 None 讓呼叫端誤用。"""
     import threading
     from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
 
@@ -359,9 +368,45 @@ def run_bg(fn, *args, **kwargs):
         finally:
             poll.stop()
             poll.deleteLater()
+        if not done.is_set():
+            raise BackgroundInterrupted('程式關閉，背景作業未完成')
     if 'error' in box:
         raise box['error']
     return box.get('value')
+
+
+def start_bg(owner, fn, done, failed=None):
+    """在背景執行 fn，畫面不等待；完成後在主執行緒呼叫 done(結果)，失敗呼叫 failed(錯誤)。
+    與 run_bg 不同：不開巢狀事件迴圈，所以呼叫端不會停在半途。owner（視窗）關閉後不再回呼。
+    回呼時畫面可能已換到別座橋，done 必須自行確認還適用。"""
+    import threading
+    from PySide6.QtCore import QTimer
+    box, finished = {}, threading.Event()
+
+    def worker():
+        try:
+            box['value'] = fn()
+        except BaseException as err:
+            box['error'] = err
+        finally:
+            finished.set()
+
+    timer = QTimer(owner)
+    timer.setInterval(40)
+
+    def check():
+        if not finished.is_set():
+            return
+        timer.stop()
+        timer.deleteLater()
+        if 'error' not in box:
+            done(box.get('value'))
+        elif failed is not None:
+            failed(box['error'])
+
+    timer.timeout.connect(check)
+    timer.start()
+    threading.Thread(target=worker, daemon=True).start()
 
 
 def open_photos(view, url, photos_only=False):

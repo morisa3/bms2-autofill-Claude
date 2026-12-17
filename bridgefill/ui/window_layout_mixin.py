@@ -13,6 +13,8 @@ from .window_bars_mixin import WindowBarsMixin
 from ..core.local_files import KEYS_DIR, LAYOUT_FILE
 from ..core.opinion import STYLE_COMPACT, STYLE_DETAILED
 from . import theme
+from .site_veil import SiteVeil
+from .fe_page import FeDownloadPage
 from .photo_panel import PhotoPanel
 from .progress_ui import InlineProgressBanner
 from .side_compare_dialog import SideCompareWidget
@@ -447,6 +449,7 @@ class WindowLayoutMixin(WindowBarsMixin):
         )
         ps_lay.addWidget(self._site_banner_row(self.prior_site_banner))
         ps_lay.addWidget(self.prior_view, 1)
+        self.prior_veil = SiteVeil(self.prior_view, self.prior_site_box, self.update_site_headers)
         self.prior_site_box.hide()
 
         self.current_site_box = QWidget()
@@ -460,13 +463,18 @@ class WindowLayoutMixin(WindowBarsMixin):
         )
         cs_lay.addWidget(self._site_banner_row(self.current_site_banner))
         cs_lay.addWidget(self.view, 1)
+        self.current_veil = SiteVeil(self.view, self.current_site_box, self.update_site_headers)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.sites = QSplitter(Qt.Orientation.Horizontal)
         self.sites.addWidget(self.prior_site_box)
         self.sites.addWidget(self.current_site_box)
         self.splitter.addWidget(self.sites)
-        self.splitter.addWidget(self.work)
+        self.work_stack = QStackedWidget()                # 網站右側：填報工作區／資料下載頁，共用同一個網站
+        self.work_stack.addWidget(self.work)
+        self.fe_page = FeDownloadPage(self)
+        self.work_stack.addWidget(self.fe_page)
+        self.splitter.addWidget(self.work_stack)
         self.splitter.setSizes([980, 700])
         from .ui_constants import SCAN_DIR
         self.layout_file = LAYOUT_FILE if Path(self.scan_dir) == SCAN_DIR else self.scan_dir.parent / 'layout.json'

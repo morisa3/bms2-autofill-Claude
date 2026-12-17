@@ -142,7 +142,10 @@ class FillerTests(unittest.TestCase):
     def test_fill_submit_and_verify(self):
         item = self.item(u='3')
         self.assertEqual(set(item.changes), {'method', 'price', 'u'})
+        steps = []
+        self.filler.on_step = lambda number, text: steps.append((number, text))
         self.filler.fill(item, self.log)
+        self.assertEqual(steps, [(1, '開啟編輯頁'), (2, '填入並核對'), (3, '送出'), (4, '回讀確認')])
         self.assertEqual(len(Site.posts), 1)
         self.assertIn('update_damage', Site.posts[0][0])
         self.assertEqual((Site.state['method'], Site.state['price'], Site.state['u']), ('混凝土修復', '800', '3'))

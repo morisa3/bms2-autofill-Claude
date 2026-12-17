@@ -5,66 +5,35 @@ from pathlib import Path
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget, QWidgetAction,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..core import fill_done
 from ..core.local_files import APP_DIR
 from ..core.review import (
-    Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, group_sessions_by_township, saved_sessions,
+    Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions,
     sessions_before_date, sessions_for_dates,
 )
 from . import credentials, theme
+from .history_panel import HistoryPanel
 from .review_card import SiteWindow
 from .ui_constants import VERSION, history_text
 
-HISTORY_DONE_FG = '#1b5e20'
-
-
-def count_text(items):
-    done = sum(1 for item in items if item.get('fill_done'))
-    return f'{len(items)} 座' + (f'，✅ 已填寫 {done}' if done else '')
-
-
-class HistoryRow(QLabel):
-    """歷史紀錄選單中「已審查、已填寫」的項目：綠色文字（QMenu 無法個別設定項目顏色），點一下等同選取該項。"""
-
-    def __init__(self, action, text):
-        super().__init__(text)
-        self.action = action
-        green = theme.adapt_fg(HISTORY_DONE_FG)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
-        self.setStyleSheet(f'QLabel {{ color:{green}; font-weight:bold; padding:3px 12px 3px 4px; }}'
-                           'QLabel:hover { background:palette(highlight); color:palette(highlighted-text); }')
-        self.setToolTip('總表「系統填寫完成」已有日期（依「檢測進度計算」比對）：已審查、已填寫')
-
-    def mouseReleaseEvent(self, event):
-        while QApplication.activePopupWidget() is not None:   # 關閉整串選單後再開啟紀錄
-            QApplication.activePopupWidget().close()
-        self.action.trigger()
-
-
-def add_history_action(menu, item, callback):
-    """加入一筆歷史紀錄；系統填寫完成者以綠色顯示。"""
-    text = history_text(item)
-    if not item.get('fill_done'):
-        return menu.addAction(text, callback)
-    action = QWidgetAction(menu)
-    action.setText(text)
-    action.setDefaultWidget(HistoryRow(action, text))
-    action.triggered.connect(lambda _checked=False: callback())   # triggered 會帶 checked，不可直接傳給 callback 的預設參數
-    menu.addAction(action)
-    return action
-
-
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
-        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝拍攝照片檢核），共用同一個主視窗不另開新視窗。"""
-        idx = max(0, min(3, int(mode_index)))
+        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝照片核對，4＝資料下載），共用同一個主視窗不另開新視窗。"""
+        idx = max(0, min(4, int(mode_index)))
         if hasattr(self, 'mode_switch') and self.mode_switch.current_index() != idx:
             self.mode_switch.set_index(idx, animate=True, emit=False)
         if not hasattr(self, 'mode_stack'):
+            return
+        if hasattr(self, 'work_stack'):                   # 資料下載頁保留左側網站，只換右邊
+            self.work_stack.setCurrentWidget(self.fe_page if idx == 4 else self.work)
+        if idx == 4 and hasattr(self, 'fe_page'):
+            self.summary.hide()
+            self.mode_stack.setCurrentWidget(self.splitter)
+            self.fe_page.activate()
             return
         if idx == 1 and hasattr(self, 'side_compare_view'):
             if getattr(self, 'prior_scan', None) and getattr(self, 'current_scan', None):
@@ -478,40 +447,51 @@ class DialogsMixin:
             self.view.page().runJavaScript(credentials.LOGIN_FILL_JS % (json.dumps(saved[0]), json.dumps(saved[1]),
                                                                         'true' if force else 'false'))
 
-    def fill_history(self):
-        """歷史紀錄先依橋梁總表分組（目前同步的總表排最前、舊資料最後），每份總表內最上方「依總表鄉鎮」可依鄉鎮挑選，
-        其下再依檢測日期分組（由新到舊）；
-        下載其他總表的資料也不會混在一起。每個日期子選單可一鍵清除該日紀錄。"""
-        self.history_menu.clear()
+    def history_sessions(self):
+        """全部歷史紀錄，並依「檢測進度計算」存下的系統填寫完成日期標示已填寫。"""
         sessions = saved_sessions(self.scan_dir, self.review_dir)
-        if not sessions:
-            self.history_menu.addAction('（尚無掃描紀錄）').setEnabled(False)
-        else:
-            current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
-            folder = self._active_schedule_dir() if hasattr(self, '_active_schedule_dir') else None
-            for book, items in group_sessions_by_book(sessions, current):
-                index = fill_done.load_index(folder, book) if folder is not None else {}
-                for item in items:                       # 依「檢測進度計算」存下的系統填寫完成日期標示已填寫（綠色）
-                    item['fill_done'] = fill_done.match_done(item, index)
-                mark = '★ ' if book == current else ''
-                book_menu = self.history_menu.addMenu(f'📘 {mark}{book}（{count_text(items)}）')
-                towns = group_sessions_by_township(items)
-                town_menu = book_menu.addMenu(f'🏘 依總表鄉鎮（{len(towns)} 個鄉鎮）')
-                for town, group in towns:
-                    sub = town_menu.addMenu(f'{town}（{count_text(group)}）')
-                    for item in group:
-                        add_history_action(sub, item, lambda p=item['path']: self.resume(p))
-                book_menu.addSeparator()
-                for date_str, group in group_sessions_by_date(items):
-                    sub = book_menu.addMenu(f'📅 {date_str}（{count_text(group)}）')
-                    for item in group:
-                        add_history_action(sub, item, lambda p=item['path']: self.resume(p))
-                    sub.addSeparator()
-                    sub.addAction(f'🗑 清除 {date_str} 這份總表的紀錄（{len(group)} 筆）…',
-                                  lambda g=list(group), d=date_str: self.clear_history_items(g, d))
-        self.history_menu.addSeparator()
-        clear = self.history_menu.addAction('清除歷史紀錄（依日期篩選／多選）…', self.clear_history)
-        clear.setEnabled(bool(sessions))
+        current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
+        folder = self._active_schedule_dir() if hasattr(self, '_active_schedule_dir') else None
+        for book, items in group_sessions_by_book(sessions, current):
+            index = fill_done.load_index(folder, book) if folder is not None else {}
+            for item in items:
+                item['fill_done'] = fill_done.match_done(item, index)
+        return sessions, current
+
+    def open_history(self):
+        """歷史紀錄選橋面板（不擋主視窗）；再次開啟時保留上次的總表、鄉鎮與篩選。"""
+        panel = getattr(self, '_history_panel', None)
+        if panel is None:
+            panel = self._history_panel = HistoryPanel(self, self.open_history_item, self._clear_from_panel,
+                                                       self._clear_dates_from_panel)
+        self.refresh_history_panel()
+        panel.show()
+        panel.raise_()
+        panel.activateWindow()
+        panel.search.setFocus()
+        panel.search.selectAll()
+        return panel
+
+    def refresh_history_panel(self):
+        panel = getattr(self, '_history_panel', None)
+        if panel is not None:
+            sessions, current = self.history_sessions()
+            panel.load(sessions, current, self.layout_ratios().get('recent_bridges') or [])
+
+    def open_history_item(self, item):
+        if self.busy and not self.sending:
+            QMessageBox.information(self._history_panel, '歷史紀錄', '目前正在掃描、上傳照片或寫入意見，完成或按「停止」後才能開啟其他橋。')
+            return
+        self._history_panel.hide()
+        self.resume(item['path'])
+
+    def _clear_from_panel(self, items):
+        self.clear_history_items(items, '選取')
+        self.refresh_history_panel()
+
+    def _clear_dates_from_panel(self):
+        self.clear_history()
+        self.refresh_history_panel()
 
     def choose_history(self, sessions):
         """勾選要清除的歷史紀錄（支援依檢測日期篩選、勾選單一日期或早於指定日期）；回傳選取的項目。"""

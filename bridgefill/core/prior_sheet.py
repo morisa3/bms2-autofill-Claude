@@ -413,6 +413,7 @@ class PriorSheetPlan:
     zones: list[ZoneSection] = field(default_factory=list)
     total_defects: int = 0
     total_rows: int = 0
+    period: str = '前期'        # 標題用字：前期／最新（資料下載頁的最新檢測資料）
 
 
 def _merge_header(scan: dict, basic: dict | None = None, access_path: str = '', access_aux: str = '',

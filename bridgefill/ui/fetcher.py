@@ -7,6 +7,7 @@
 - 每次讀取後暫停 delay_ms 毫秒，避免對網站造成負擔。
 """
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -66,6 +67,13 @@ def is_read_only_image_url(url: str) -> bool:
     if any(bad in low_path for bad in ('/delete', '/update', '/insert', '/save', '/remove', '/edit/')):
         return False
     return bool(low_path and low_path != '/')
+
+
+def is_word_export_url(url: str) -> bool:
+    """只允許「橋梁基本資料 → 輸出Word檔案」這一個網址（唯讀匯出，不修改網站資料）。"""
+    parsed = urlparse(str(url or '').strip())
+    return parsed.scheme in ('http', 'https') and (parsed.hostname or '').lower() in ('bms2.iot.gov.tw', '127.0.0.1', 'localhost') \
+        and re.fullmatch(r'/bms3/basic/inventory/word/\d+/', parsed.path or '') is not None
 
 
 def no_images(page):
@@ -211,11 +219,21 @@ class PageFetcher:
         finally:
             self._in_use = previous
 
+    def download_word_zip(self, url, dest_path):
+        """下載基本資料頁「輸出Word檔案」的壓縮檔（網站現場產生，等待時間放寬為三分鐘）。"""
+        url = absolute(url)
+        if not is_word_export_url(url):
+            raise PermissionError(f'不在唯讀匯出清單，拒絕下載：{url}')
+        return self._download(url, dest_path, '基本資料', max(self.timeout_ms, 180000), must_start=b'PK')
+
     def download_file(self, url, dest_path):
         """沿用目前已登入的瀏覽器 Session，唯讀下載單張照片至 dest_path（供 ④ 基本照片回讀預覽用）。"""
         url = absolute(url)
         if not is_read_only_image_url(url):
             raise PermissionError(f'不在唯讀照片下載清單，拒絕下載：{url}')
+        return self._download(url, dest_path, '照片', self.timeout_ms)
+
+    def _download(self, url, dest_path, what, timeout_ms, must_start=b''):
         if self._in_use:
             raise FetchError('目前正在讀取網站資料，請等目前操作完成後再試')
         if self.page is None or not shiboken6.isValid(self.page):
@@ -259,7 +277,7 @@ class PageFetcher:
         self.profile.downloadRequested.connect(on_download)
         try:
             self.page.download(QUrl(target), dest.name)
-            self._run_loop(loop, timer, self.timeout_ms)
+            self._run_loop(loop, timer, timeout_ms)
         finally:
             box['closed'] = True
             self._in_use = False
@@ -269,9 +287,9 @@ class PageFetcher:
                 pass
         req = box['req']
         if req is None or not box['done']:
-            raise FetchError(f'下載照片逾時：{url}')
+            raise FetchError(f'下載{what}逾時：{url}')
         if req.state() != QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
-            raise FetchError(f'下載照片失敗（狀態 {req.state().name}）：{url}')
+            raise FetchError(f'下載{what}失敗（狀態 {req.state().name}）：{url}')
         saved = Path(req.downloadDirectory()) / req.downloadFileName()
         if saved != dest and saved.is_file():
             try:
@@ -279,17 +297,17 @@ class PageFetcher:
             except OSError:
                 dest = saved
         if not dest.is_file() or dest.stat().st_size == 0:
-            raise FetchError(f'下載照片為空檔：{url}')
+            raise FetchError(f'下載{what}為空檔：{url}')
         head = dest.read_bytes()[:512].lstrip().lower()
-        if head.startswith((b'<!doctype', b'<html', b'<head', b'<script')):
+        if head.startswith((b'<!doctype', b'<html', b'<head', b'<script')) or not head.startswith(must_start.lower()):
             html_snip = head.decode('utf-8', errors='ignore')
             try:
                 dest.unlink()
             except OSError:
                 pass
             if 'id="user"' in html_snip or "id='user'" in html_snip or 'login' in html_snip:
-                raise SessionExpiredError('BMS2 網站登入已逾時（下載照片被導向登入頁），請重新登入後再試')
-            raise FetchError(f'下載到的不是照片檔：{url}')
+                raise SessionExpiredError(f'BMS2 網站登入已逾時（下載{what}被導向登入頁），請重新登入後再試')
+            raise FetchError(f'下載到的不是{what}檔：{url}')
         return dest
 
     def load(self, url):

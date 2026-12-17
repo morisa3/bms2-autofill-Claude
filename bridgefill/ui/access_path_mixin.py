@@ -13,7 +13,7 @@ from ..site.scan import inventory_id
 from . import theme
 from .progress_ui import run_with_progress
 from .review_card import WheelSafeCombo
-from .ui_constants import run_bg
+from .ui_constants import run_bg, start_bg
 
 
 class AccessPathMixin:
@@ -410,14 +410,12 @@ class AccessPathMixin:
                             client.list_bridges, sheet=sheet_name,
                             detail='請稍候，完成後將自動帶入選項',
                         )
+                    elif getattr(self, '_loading_pairs', False):     # 換橋：不等 Google，先開橋再補上
+                        self._fetch_access_later(client, inv, code, name, sheet_name)
+                        return False
                     else:
                         data = run_bg(client.list_bridges, sheet=sheet_name)
-                    for item in data.get('bridges') or []:
-                        if (inv and bridge_list.same_value(item.get('id', ''), inv)) \
-                                or (code and bridge_list.same_value(item.get('code', ''), code)) \
-                                or (name and bridge_list.same_value(item.get('name', ''), name)):
-                            found = (str(item.get('access_path') or '').strip(), str(item.get('access_aux') or '').strip())
-                            break
+                    found = self._access_in_list(data, inv, code, name)
                 except GoogleSyncError as error:
                     if ask:
                         QMessageBox.warning(self, '從 Google 試算表讀取', str(error))
@@ -437,14 +435,44 @@ class AccessPathMixin:
             if ask:
                 QMessageBox.information(self, '從橋梁總表讀取', f'總表中「{name or inv}」尚未填寫下橋路徑或輔助設備（或尚未設定總表）。')
             return False
+        self._apply_list_access(found, name or inv)
+        return True
+
+    @staticmethod
+    def _access_in_list(data, inv, code, name):
+        for item in (data or {}).get('bridges') or []:
+            if (inv and bridge_list.same_value(item.get('id', ''), inv)) \
+                    or (code and bridge_list.same_value(item.get('code', ''), code)) \
+                    or (name and bridge_list.same_value(item.get('name', ''), name)):
+                return str(item.get('access_path') or '').strip(), str(item.get('access_aux') or '').strip()
+        return None
+
+    def _fetch_access_later(self, client, inv, code, name, sheet_name):
+        """換橋時在背景讀 Google 總表的下橋路徑；回來時已換別座橋、改選別座目標或使用者已自己填，就不套用。"""
+        seq = self._load_seq
+        target = (self.review.bridge, self.review.current_date)
+
+        def done(data):
+            found = self._access_in_list(data, inv, code, name)
+            if seq != self._load_seq or self.access_bridge is not None or not found or not any(found):
+                return
+            if access_mod.load(self.review_dir, *target) is not None or self.access_path_edit.toPlainText().strip():
+                return
+            self._apply_list_access(found, name or inv)
+
+        def failed(error):
+            if seq == self._load_seq:
+                self.log(f'背景讀取總表下橋路徑失敗（可按「從總表讀取」重試）：{error}')
+        start_bg(self, lambda: client.list_bridges(sheet=sheet_name), done, failed)
+
+    def _apply_list_access(self, found, label):
         self.show_access(access_mod.parse(*found), *found)
         self.save_access()
         first_line = found[0].splitlines()[0] if found[0] else ''
-        self.log(f'下橋路徑：從橋梁總表讀取「{name or inv}」{first_line}')
+        self.log(f'下橋路徑：從橋梁總表讀取「{label}」{first_line}')
         if hasattr(self, 'access_status'):
-            self.access_status.setText(f'✓ 已從總表讀取「{name or inv}」的下橋路徑與輔助設備')
+            self.access_status.setText(f'✓ 已從總表讀取「{label}」的下橋路徑與輔助設備')
             self.access_status.setStyleSheet('color:#00549e;')
-        return True
 
     def write_access_to_list(self):
         """將目前目標橋梁的「下橋路徑(ABCD)」與「輔助設備(A/B)」單獨寫入本機 Excel 或 Google 橋梁總表。"""
@@ -474,6 +502,8 @@ class AccessPathMixin:
         self.save_access()
         if hasattr(self, 'save_custom_for_access'):
             self.save_custom_for_access()
+        if not info.get('standalone') and hasattr(self, 'slab_girder_zero'):
+            extra_fields.update(self.slab_girder_zero())
         inv, code, name, sheet_name = info.get('inventory', ''), info.get('code', ''), info.get('name', ''), info.get('sheet', '')
         if self.list_is_google():
             client = self.google_client()

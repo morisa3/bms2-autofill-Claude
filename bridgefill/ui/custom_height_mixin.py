@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from ..core.errors import FILE_ERRORS
 from ..core import bridge_list
 from . import theme
-from .ui_constants import run_bg
+from .ui_constants import run_bg, start_bg
 
 
 HEIGHT_KEY_RAILING = '_height_railing'
@@ -89,8 +89,8 @@ class CustomHeightMixin:
         self.height_girder_edit.setToolTip('大梁高度（單位：公尺 m）；委外檢測提供時可直接補填並同步寫入總表「大梁高度(m)」欄')
 
         self.height_rtb_edit = QLineEdit()
-        self.height_rtb_edit.setPlaceholderText('點擊開啟單跨(H)／多跨(P1, P2…)填寫視窗（含副螢幕拍攝照片檢核）')
-        self.height_rtb_edit.setToolTip('點擊開啟獨立填寫視窗（單跨 H=／多跨 P1=, P2=…，並可於副螢幕開啟拍攝照片檢核）')
+        self.height_rtb_edit.setPlaceholderText('點擊開啟單跨(H)／多跨(P1, P2…)填寫視窗（含副螢幕照片核對）')
+        self.height_rtb_edit.setToolTip('點擊開啟獨立填寫視窗（單跨 H=／多跨 P1=, P2=…，並可於副螢幕開啟照片核對）')
         self.height_rtb_edit.setCursor(Qt.CursorShape.PointingHandCursor)
         self._rtb_click_filter = _RtbClickFilter(self.open_rtb_height_dialog, self.height_rtb_edit)
         self.height_rtb_edit.installEventFilter(self._rtb_click_filter)
@@ -213,7 +213,7 @@ class CustomHeightMixin:
         return spans
 
     def open_rtb_height_dialog(self):
-        """點擊「欄杆至河床高度(m)」開啟獨立小視窗（單跨 H=／多跨 P1=, P2=…，並可副螢幕開啟拍攝照片檢核）。"""
+        """點擊「欄杆至河床高度(m)」開啟獨立小視窗（單跨 H=／多跨 P1=, P2=…，並可副螢幕開啟照片核對）。"""
         from .height_dialog import RtbHeightDialog
         existing = getattr(self, '_rtb_height_dialog', None)
         if existing is not None:
@@ -341,6 +341,9 @@ class CustomHeightMixin:
                 cache_key = ('excel', str(path), path.stat().st_mtime)
             cached = getattr(self, '_heights_index_cache', None)
             fresh = cached and cached[0] == cache_key and (cache_key[0] == 'excel' or (_dt.now() - cached[1]).total_seconds() < 600)
+            if not fresh and cloud and getattr(self, '_loading_pairs', False):
+                self._fetch_heights_later(client, cache_key)     # 換橋：不等 Google，先開橋再補上
+                return {}
             if not fresh:
                 if cloud:
                     exported = run_bg(client.export_all) or {}
@@ -365,6 +368,29 @@ class CustomHeightMixin:
         index = cached[2]
         return dict(index.get(('id', ident)) or index.get(('name', name)) or {})
 
+    def _fetch_heights_later(self, client, cache_key):
+        """換橋時在背景讀 Google 總表的板厚／大梁／欄杆高度（整份一次，快取 10 分鐘），回來後補進目前這座橋的空格。"""
+        from datetime import datetime as _dt
+        from ..core.list_fields import heights_index
+        if getattr(self, '_heights_fetching', None) == cache_key:
+            return                                         # 已經在讀同一份：讀完會補目前開著的橋
+        self._heights_fetching = cache_key
+
+        def fetch():
+            exported = client.export_all() or {}
+            return heights_index([(sh.get('headers') or [], sh.get('rows') or []) for sh in exported.get('sheets') or []])
+
+        def done(index):
+            self._heights_fetching = None
+            self._heights_index_cache = (cache_key, _dt.now(), index)
+            if not (getattr(self, 'access_bridge', None) or {}).get('standalone'):
+                self._sync_height_inputs_from_values()     # 使用者已填的值優先，只補空格
+
+        def failed(error):
+            self._heights_fetching = None
+            self.log(f'⑤ 淨高回推：背景讀取總表板厚／大梁高度失敗（{error}），請手動填寫')
+        start_bg(self, fetch, done, failed)
+
     def _sync_height_inputs_from_values(self):
         """切換橋梁或重載自訂資料時，同步填入 ⑤ 淨高／板厚／大梁／欄杆至河床高度輸入格並更新檢核。"""
         if not hasattr(self, 'height_rtb_edit'):
@@ -378,6 +404,8 @@ class CustomHeightMixin:
             (self.height_rtb_edit, str(vals.get(HEIGHT_KEY_RTB) or '').strip()),
         )
         for ed, txt in mapping:
+            if ed.text() == txt:
+                continue
             ed.blockSignals(True)
             ed.setText(txt)
             ed.blockSignals(False)
@@ -408,8 +436,8 @@ class CustomHeightMixin:
         ed.setPlaceholderText('實心版免填' if kind == 'slab' else '例 0.90')
         if label is not None:
             if kind == 'slab':
-                note = f'主梁型式：{kind_text}（版即梁，大梁高度免填，淨高回推只扣護欄高度＋橋面板厚）'
-                if ed.text().strip():
+                note = f'主梁型式：{kind_text}（版即梁，大梁高度免填，淨高回推只扣護欄高度＋橋面板厚；總表空白時同步自動補 0）'
+                if ed.text().strip().strip('0.'):
                     note += '；已填的大梁高度不列入計算、不寫入總表'
             elif kind == 'girder':
                 note = f'主梁型式：{kind_text}（梁式橋，大梁高度必填）'
