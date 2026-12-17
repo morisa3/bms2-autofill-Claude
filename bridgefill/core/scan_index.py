@@ -15,6 +15,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .bridge_photos import government
@@ -268,6 +269,24 @@ def _scandir_json_files(root: Path, recursive: bool = True) -> list[tuple[Path, 
     return out
 
 
+_HOLD: set | None = None          # hold_scans() 期間已掃過的 (索引, 資料夾, 是否含子資料夾)
+
+
+@contextmanager
+def hold_scans():
+    """一次操作（例：開啟一座橋）裡會查很多次檔案：期間每個資料夾只實際掃一次，結束後恢復每次檢查。
+    第一次一定重新掃描，所以操作開始前外部新增的檔案都找得到；程式自己存的檔由 record_file 登記。"""
+    global _HOLD
+    if _HOLD is not None:                 # 巢狀：沿用外層
+        yield
+        return
+    _HOLD = set()
+    try:
+        yield
+    finally:
+        _HOLD = None
+
+
 class ScanIndex:
     """持久化增量檔案索引（執行緒安全）。"""
 
@@ -386,6 +405,13 @@ class ScanIndex:
             seen_spec.add((rk, bool(rec)))
             normalized.append((rp, rk, bool(rec)))
 
+        held = _HOLD
+        if held is not None:
+            normalized = [n for n in normalized if (id(self), n[1], n[2]) not in held]
+            if not normalized:
+                return dict(self.last_stats)
+            force = True
+
         sig = tuple(sorted((rk, rec) for _, rk, rec in normalized))
         with self._lock:
             self._ensure_loaded()
@@ -438,6 +464,8 @@ class ScanIndex:
             if changed:
                 self._save()
             self._last_sync_by_roots[sig] = time.monotonic()
+            if held is not None:
+                held.update((id(self), rk, recursive) for _rp, rk, recursive in normalized)
             stats = {
                 'total': len(seen_keys),
                 'hits': hits,

@@ -214,6 +214,13 @@ class PriorSheetMixin:
                 removed, freed = clean(self.picture_dir(), older_than_days=days)
                 if removed:
                     self.log(f'照片暫存：自動清除 {removed} 張超過 {days} 天未使用的照片（釋放 {human_size(freed)}）')
+            from ..core import fe_store
+            page = getattr(self, 'fe_page', None)
+            fe_days = page.keep_days() if page is not None and store_dir else 0
+            if fe_days > 0:
+                removed, freed = fe_store.clean_photos(fe_store.fe_root(store_dir), fe_days)
+                if removed:
+                    self.log(f'資料下載：自動清理 {removed} 張超過 {fe_days} 天未使用的照片（釋放 {human_size(freed)}）；資料檔保留')
         except OSError as error:
             self.log(f'照片暫存自動清理失敗：{error}')
 

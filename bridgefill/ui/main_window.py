@@ -4,6 +4,7 @@
     python -m bridgefill.ui.main_window
 """
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -313,14 +314,43 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         loading = getattr(self, 'loading', None) or {}
         if hasattr(self, 'prior_site_banner'):
             p_pct = loading.get('前期網站')
-            p_state = f'｜載入中 {p_pct}%' if p_pct is not None else ('｜✓ 已載入' if prior_main else '')
+            p_state = self._site_state('prior_veil', self.prior_view, p_pct, prior_main)
             p_info = f'{bname}（{pdate}）' if (bname and pdate) else (bname or '尚未載入前期資料')
             self.prior_site_banner.setText(f'【前期網站】{p_info}{p_state}')
         if hasattr(self, 'current_site_banner'):
             c_pct = loading.get('本期網站')
-            c_state = f'｜載入中 {c_pct}%' if c_pct is not None else ('｜✓ 已載入' if current_main else '')
+            c_state = self._site_state('current_veil', self.view, c_pct, current_main)
             c_info = f'{bname}（{cdate}）' if (bname and cdate) else (bname or '尚未載入本期資料')
             self.current_site_banner.setText(f'【本期網站】{c_info}{c_state}')
+
+    def _site_state(self, veil_name, view, percent, main_url):
+        """標題條的載入狀態：網站真的換到這座橋才寫「已載入」，網頁是別座橋時明白警告。"""
+        if percent is not None:
+            return f'｜載入中 {percent}%'
+        veil = getattr(self, veil_name, None)
+        if veil is not None and veil.pending:
+            return '｜正在開啟…'
+        if not main_url:
+            return ''
+        shown = re.search(r'inventory_id,(\d+)', view.url().toString())
+        if shown and self.inventory and shown[1] != str(self.inventory):
+            return f'｜⚠ 網站目前是別座橋（ID {shown[1]}），請按「回到缺失主頁面」'
+        return '｜✓ 已載入'
+
+    def open_bridge_sites(self):
+        """換橋：左側網站改開這座橋。前期網站有顯示就一起換，沒顯示則等下次顯示時再開（不會停在上一座橋）。"""
+        name = (self.current_header or {}).get('橋梁名稱', '')
+        if self.current_main:
+            self.show_site(True)
+            self.current_veil.begin(name, self.current_main)
+
+    def switch_prior_site(self):
+        if self.prior_view.url().isEmpty():
+            return                                        # 還沒用過前期網站：第一次顯示時才開
+        self._prior_site_stale = True
+        if self.prior_site_box.isVisibleTo(self):
+            self._prior_site_stale = False
+            self.prior_veil.begin((self.current_header or {}).get('橋梁名稱', ''), self.prior_main or 'about:blank')
 
     def toggle_theme_mode(self):
         """頂部工具列／設定選單：一鍵即時切換日間模式 ↔ 夜間模式。"""
@@ -456,8 +486,11 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             box.setVisible(on)
             if box is not view:
                 view.setVisible(True)
-            if open_default and on and view is self.prior_view and self.prior_main and self.prior_view.url().isEmpty():
-                self.prior_view.open(self.prior_main)       # 第一次顯示前期網站時開前期缺失主頁面
+            if on and view is self.prior_view and self.prior_main and \
+                    (self.prior_view.url().isEmpty() or getattr(self, '_prior_site_stale', False)):
+                self._prior_site_stale = False
+                if open_default:
+                    self.prior_view.open(self.prior_main)   # 第一次顯示、或換橋後第一次顯示前期網站時開前期缺失主頁面
         mode = self.site_mode()
         if mode != 'none':
             self.chosen_mode = mode
@@ -788,7 +821,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             # 掃描／讀取途中關閉：外層事件迴圈返回後還會用到頁面與元件，先停止，停好再關（避免已釋放物件被存取而閃退）
             self.stop_requested = True
             event.ignore()
-            QMessageBox.information(self, '作業進行中', '目前有掃描或讀取作業進行中，已要求停止。\n'
+            writing = f'正在把「{self.sending["bridge"]}」寫入網站，會等目前這一筆寫完並核對後停止。\n' if self.sending else ''
+            QMessageBox.information(self, '作業進行中', writing or '目前有掃描或讀取作業進行中，已要求停止。\n'
                                     '請等目前這一頁完成、狀態列顯示停止後再關閉視窗。')
             return
         if hasattr(self, 'cleanup_photo_previews'):

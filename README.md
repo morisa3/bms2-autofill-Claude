@@ -1,4 +1,4 @@
-# 公路橋梁填報助手（v7.9）
+# 公路橋梁填報助手（v8.0）
 
 協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、生成檢測員意見（詳細版／精簡版）、上傳基本照片、依劣化 ID 回填網站，並同步到本機 Excel 或 Google 試算表橋梁總表；內建頂部三段滑軌「填報作業 | 並排檢核 | 工作進度溫度計」，支援增量掃描網站檢測日期寫入總表末欄、雙軌 10 格升溫溫度計、總體／月份切換、工作日／日曆天雙版本完工預估、中央四視圖一鍵切換、U≧3 自動導入 ⑤ 應維修構件、**劣化規則表全面雲端化管理（支援原地導入原試算表不換網址）**，以及**大量前期／掃描檔增量索引引擎（500+ 座秒開不卡頓）**；另可依前期資料輸出現場用的「建立前期資料（不分跨／分跨）」Word／PDF 與**獨立「前期缺失照片」Word／PDF（逐格等比最大化填滿格框）**。
 
@@ -6,7 +6,7 @@
 - 操作說明（簡易版—填寫用）：[templates/docs/操作說明_簡易版.md](templates/docs/操作說明_簡易版.md)
 - 操作說明（詳細版—建檔＋填寫用）：[templates/docs/操作說明_詳細版.md](templates/docs/操作說明_詳細版.md)
 - 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
-- 版本紀錄（目前 `v7.9.003.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- 版本紀錄（目前 `v8.0.000.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
 - Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
 - 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
 - 劣化維修規則本機備份檔：`templates/rules/劣化說明與維修單價v3.xlsx`（雲端同步時自動更新）
@@ -34,7 +34,7 @@ bridgefill/
 | 資料夾 | 內容 |
 |---|---|
 | `templates\` | 套用文件：`rules\` 規則表、`sheets\` 預設總表、`scripts\` Apps Script（`Code.gs`／`RulesCode.gs`）、`docs\` 說明文件 |
-| `workspace\` | 建立資料：`scan\{縣市政府}\{總表名稱}\{總表鄉鎮}\pre-brigdedata\`（前期；維修追溯的舊期與維修紀錄在 `pre-brigdedata\brigde-repair\`）、`pre-brigdeFEdata\`（基本資料）；`temp\{縣市政府}\{總表名稱}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
+| `workspace\` | 建立資料：`FE_data\{縣市政府}\{編號 橋名 檢測日期}\`（資料下載頁；照片 2 天後自動清理）；`scan\{縣市政府}\{總表名稱}\{總表鄉鎮}\pre-brigdedata\`（前期；維修追溯的舊期與維修紀錄在 `pre-brigdedata\brigde-repair\`）、`pre-brigdeFEdata\`（基本資料）；`temp\{縣市政府}\{總表名稱}\{總表鄉鎮}\now-brigdedata\`、`now-check\`、`now-output\`（本期、核對、完成檔） |
 | `output\` | 輸出資料：`reports\` 比對 Excel、`prior_sheets\` 前期資料 Word／PDF／Excel、`exported_lists\` 匯出總表 |
 | `user_data\` | 使用者資料：`layout.json`、`keys\`（Google 總表／規則表 `.json` 金鑰自動讀取區）、`schedule\`（各總表網站檢測日期與開工日可遷移排程快取，不上傳雲端）、`browser-profile\`、`review\`、`backup\`、`log\`（交接分享時可依需求遷移 `keys\` 與 `schedule\`） |
 

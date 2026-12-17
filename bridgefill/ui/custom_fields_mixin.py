@@ -293,6 +293,21 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
             self._open_custom_editor(self._active_custom_key)
         self.refresh_export_custom_option()
 
+    def slab_girder_zero(self):
+        """同步總表時，實心版梁（版即梁、沒有大梁）且總表大梁高度空白 → 要補的 {'大梁高度(m)': '0'}，否則空 dict。
+        總表的欄杆至河床高度公式要護欄、板厚、大梁三格都有數字才會計算，空白會算不出來。
+        寫入前重新讀一次總表確認真的空白；讀不到就不補，避免蓋掉人工填的數字。"""
+        if getattr(self, '_girder_kind', '') != 'slab':
+            return {}
+        if self.list_heights_for_bridge().get('girder'):
+            return {}
+        self._heights_index_cache = None
+        listed = self.list_heights_for_bridge()
+        if getattr(self, '_heights_index_cache', None) is None or listed.get('girder'):
+            return {}
+        self.log('實心版梁：總表大梁高度空白，自動補 0')
+        return {'大梁高度(m)': '0'}
+
     def export_custom_values_map(self, for_export_bridge=False):
         """回傳 {總表表頭: 填寫值} 供同步總表（本機 Excel／Google 試算表）使用（含板厚、大梁高度、委外欄杆至河床高度）。"""
         schema = self.active_sheet_schema()

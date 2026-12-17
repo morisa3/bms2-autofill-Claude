@@ -45,18 +45,6 @@ def search_results(*rows):
             f'<th>所在區鄉</th><th></th></tr>{body}</table>')
 
 
-def history_actions(menu):
-    """歷史紀錄選單的所有項目（4.0 起依最新檢測日期分組成子選單）。"""
-    found = []
-    for action in menu.actions():
-        if action.text().startswith('🏘'):          # 7.6.001：「依總表鄉鎮」是同一批紀錄的另一種分組，另外測
-            continue
-        found.append(action)
-        if action.menu() is not None:
-            found += history_actions(action.menu())
-    return found
-
-
 def current_scan(folder, name='測試橋', date='2026-11-05'):
     """5.0：本期掃描檔存在 temp\\{縣市}\\{鄉鎮}\\now-brigdedata\\{日期}-{橋名}-本期.json（測試的 temp 根目錄為 folder）。"""
     return next(Path(folder).rglob(f'now-brigdedata/{date}-{name}-本期.json'), None)
@@ -1248,15 +1236,22 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
             window = self.open_window(folder)
-            window.fill_history()
-            entries = [a.text() for a in history_actions(window.history_menu) if '｜' in a.text()]   # 4.0：依日期分組
-            self.assertEqual(len(entries), 1)
-            self.assertIn('測試橋｜本期 2026-11-05', entries[0])
-            book_menu = next(a.menu() for a in window.history_menu.actions() if a.menu() is not None)
-            town = next(a for a in book_menu.actions() if a.text().startswith('🏘 依總表鄉鎮'))
-            town_entries = [x.text() for t in town.menu().actions() for x in t.menu().actions()]
-            self.assertEqual(town_entries, entries)                                   # 依鄉鎮也能開同一筆紀錄
-            self.assertIn('已修改 1', entries[0])
+            panel = window.open_history()
+            self.assertEqual(panel.table.rowCount(), 1)
+            self.assertEqual((panel.table.item(0, 0).text(), panel.table.item(0, 2).text()), ('測試橋', '2026-11-05'))
+            self.assertIn('已核對', panel.table.item(0, 3).text())
+            self.assertEqual(panel.table.item(0, 4).text(), '1')                      # 已修改 1
+            panel.search.setText('沒有這座')
+            self.assertEqual(panel.table.rowCount(), 0)
+            self.assertIn('沒有符合', panel.hint.text())
+            panel.search.setText('測試')
+            panel.table.selectRow(0)
+            opened = []
+            resume, window.resume = window.resume, opened.append
+            panel.open_selected()
+            window.resume = resume
+            self.assertEqual(len(opened), 1)
+            self.assertFalse(panel.isVisible())
             MockSite.requests.clear()
             window.ask_resume = lambda item: 'continue'
             window.run_by_name('測試橋')                               # 同名且有紀錄：接續，不查詢、不掃描
@@ -1276,21 +1271,21 @@ class MainWindowTests(unittest.TestCase):
             window.fill_log.mark(window.fill_items[0].key, '已完成', window.fill_items[0].target)
             files = sorted(p.name for p in Path(folder).rglob('*.json') if 'layout' not in p.name)
             self.assertEqual(len(files), 6)                           # 本期、前期、基本資料、審查、填寫、自訂項目（6.6 自動帶入 U≧3）
-            window.fill_history()
-            self.assertTrue(window.history_menu.actions()[-1].text().startswith('清除歷史紀錄'))
+            panel = window.open_history()
+            self.assertEqual(len(panel.sessions), 1)
             window.choose_history = lambda sessions: []               # 取消：不刪
             window.clear_history()
             self.assertEqual(len([p for p in Path(folder).rglob('*.json') if 'layout' not in p.name]), 6)
             window.choose_history = lambda sessions: sessions
             window.confirm_clear = lambda items: True
-            window.clear_history()
+            window._clear_dates_from_panel()
             left = [p for p in Path(folder).rglob('*.json') if 'layout' not in p.name]
             self.assertEqual(sorted(p.name for p in left), ['2024-12-05-測試橋-前期.json', '2026-11-05-測試橋-基本資料.json'])
             self.assertTrue(all(window.store_dir in p.parents for p in left))   # 前期、基本資料存在 scan 資料夾，不隨歷史清除
             self.assertEqual(window.pairs, [])
             self.assertIn('已清除', window.summary.text())
-            window.fill_history()
-            self.assertEqual(window.history_menu.actions()[0].text(), '（尚無掃描紀錄）')
+            self.assertEqual(panel.table.rowCount(), 0)
+            self.assertIn('還沒有掃描紀錄', panel.hint.text())
             self.close(window)
 
     def test_relink_and_split(self):
@@ -1682,8 +1677,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertTrue(window.fill_items)
             self.assertIs(window.tabs.currentWidget(), window.fill_tab)
             window.fill_log.mark(window.fill_items[0].key, '已完成', window.fill_items[0].target)
-            window.fill_history()
-            self.assertTrue(any('已填寫 1' in a.text() for a in history_actions(window.history_menu)))
+            self.assertEqual(window.open_history().table.item(0, 5).text(), '1')          # 已寫入網站 1
             self.close(window)
 
     def test_typing_height_keeps_panel_open_until_leaving(self):
@@ -1877,9 +1871,9 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn('115年度總表\\05.西螺\\now-brigdedata', state['folder'].text())
             state['table'].item(0, 0).setCheckState(screen.Qt.CheckState.Unchecked)
             self.assertEqual([e['name'] for e in state['chosen']()], ['乙橋'])        # 其他工作表的勾選保留
-            window.fill_history()
-            books = [a.text() for a in window.history_menu.actions() if a.menu() is not None]
-            self.assertTrue(any('115年度總表' in t for t in books))
+            panel = window.open_history()
+            self.assertIn('115年度總表', panel.books)
+            self.assertEqual(panel.towns.item(1).data(256)[0], '01.斗六')
             dialog.deleteLater()
             self.close(window)
 
@@ -2030,13 +2024,13 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_own_photos_fourth_segment(self):
-        """7.5：頂部滑軌第 3 段改名「工作進度」、第 4 段「拍攝照片檢核」；結構尺寸卡移至 ③ 意見並移除原兩顆按鈕，改由欄杆至河床小窗副螢幕開啟拍攝照片。"""
+        """7.5：頂部滑軌第 3 段改名「工作進度」、第 4 段「照片核對」；結構尺寸卡移至 ③ 意見並移除原兩顆按鈕，改由欄杆至河床小窗副螢幕開啟拍攝照片。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            self.assertEqual(window.mode_switch.labels(), ('填報作業', '並排檢核', '工作進度', '拍攝照片檢核'))
+            self.assertEqual(window.mode_switch.labels(), ('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載'))
             # 四字格寬應小於六字格寬（不再四格硬性等寬）
             bounds = window.mode_switch._segment_bounds(0.0, float(window.mode_switch.width()))
-            self.assertLess(bounds[0][1], bounds[3][1])
+            self.assertEqual(bounds[0][1], bounds[3][1])              # 8.0 改名「照片核對」後各段同為四字，寬度一致
             window.current_header = {'橋梁名稱': '王測試橋', '橋梁編號': '99-001', '總橋孔數': '3'}
             window.set_workspace_mode(3)
             self.assertIs(window.mode_stack.currentWidget(), window.own_photo_page)
@@ -2044,7 +2038,7 @@ class MainWindowTests(unittest.TestCase):
             # 結構尺寸卡已移入 ③ 檢測員意見，不再放原本兩顆按鈕
             self.assertTrue(window.opinion_tab.isAncestorOf(window.height_verify_card))
             btn_texts = [b.text() for b in window.height_verify_card.findChildren(QPushButton)]
-            self.assertNotIn('📂 本橋拍攝照片檢核', btn_texts)
+            self.assertNotIn('📂 本橋照片核對', btn_texts)
             self.assertNotIn('多跨輸入範本 (P1, P2…)', btn_texts)
             # 開啟欄杆至河床高度獨立小窗：多跨預設列出 P1、P2；內含拍攝照片按鈕，分離副螢幕後反灰
             window.set_workspace_mode(0)
@@ -2076,7 +2070,6 @@ class MainWindowTests(unittest.TestCase):
             window = self.open_window(folder)
             self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
-                                                         'prior_doc_flat', 'prior_doc_span',
                                                          'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'login', 'logout',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',

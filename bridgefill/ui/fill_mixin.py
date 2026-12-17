@@ -17,8 +17,8 @@ from ..core.storage import output_file_path, resolve_county, resolve_township_fo
 from ..site.scan import Stopped, inventory_id, scan_inspection
 from . import theme
 from .fetcher import FetchError
-from .filler import FillError, SiteFiller
-from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, run_bg, short_fill_source
+from .filler import FILL_STEPS, FillError, SiteFiller
+from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, run_bg, short_fill_source, start_bg
 
 
 class FillMixin:
@@ -215,7 +215,10 @@ class FillMixin:
 
         added_cloud_ok = 0
         exp_cloud_ok = 0
-        if new_rows:
+        later = getattr(self, '_loading_pairs', False)     # 換橋途中：改在背景寫入，不讓使用者等
+        if later:
+            self._record_rules_later(client, new_rows, exp_rows)
+        if new_rows and not later:
             try:
                 res = run_bg(client.append_rules, new_rows)
                 added_cloud_ok = int(res.get('added', 0) or 0)
@@ -229,7 +232,7 @@ class FillMixin:
             except RulesCloudError as error:
                 self.log(f'寫入 Google「新增規則清單」失敗：{error}')
 
-        if exp_rows:
+        if exp_rows and not later:
             ok_exp, _exp_msg = self.sync_expansions_to_cloud(exp_rows, force=True)
             if ok_exp:
                 exp_cloud_ok = len(exp_rows)
@@ -257,6 +260,21 @@ class FillMixin:
             if self.isVisible():
                 theme.show_toast(self, summary_msg, kind='info')
         return merged_new
+
+    def _record_rules_later(self, client, new_rows, exp_rows):
+        """在背景把新規則／既有規則擴建寫入 Google 規則表；結果寫在紀錄與狀態列。"""
+        def write():
+            if new_rows:
+                client.append_rules(new_rows)
+            if exp_rows:
+                client.append_expansions(exp_rows)
+
+        def done(_):
+            parts = [f'{label} {len(rows)} 條' for label, rows in (('新增規則清單', new_rows), ('既有規則擴建', exp_rows)) if rows]
+            message = f"☁ 已自動記錄至 Google 規則表（{'、'.join(parts)}；本機 Excel 未更動）"
+            self.log(message)
+            self.statusBar().showMessage(message, 8000)
+        start_bg(self, write, done, lambda error: self.log(f'寫入 Google 規則表失敗：{error}'))
 
     def confirm_new_rules(self, additions):
         """舊版互動式確認接口（v5.5 起已改為靜默寫入 Google 試算表，不再彈窗）。"""
@@ -462,6 +480,25 @@ class FillMixin:
         self.build_fill_plan()
         self.refresh_fill_status()
 
+    def ask_rescan_current(self):
+        """「重新掃描本期」按鈕：先說明會做什麼、哪些資料會保留，確認後才開始；完成後提示結果。"""
+        if self.busy or not self.current_main:
+            return False
+        text = (f'要重新掃描「{self.review.bridge}」本期（{self.review.current_date}）嗎？\n\n'
+                '・會逐一讀取網站上的本期缺失，只讀取、不修改網站。\n'
+                '・前期資料沿用上次掃描。\n'
+                '・已存的審查與修改會沿用；網站上有變動的項目可能要重新確認。\n'
+                '・掃描期間不能開啟其他橋，可按「停止」中斷。\n\n'
+                '剛在網站上新增、修改或刪除缺失時才需要重新掃描。')
+        if QMessageBox.question(self, '重新掃描本期', text) != QMessageBox.StandardButton.Yes:
+            return False
+        done = self.rescan_current()
+        if done:
+            theme.show_toast(self, f'✓ 已重新掃描「{self.review.bridge}」本期，共 {len(self.pairs)} 組')
+        else:
+            theme.show_toast(self, '重新掃描沒有完成，清單維持原本內容（原因見下方紀錄）', kind='warn', ms=6000)
+        return done
+
     def rescan_current(self):
         """填寫後重新掃描本期（前期沿用上次的掃描檔），更新配對、審查與填寫清單。"""
         if self.busy or not self.current_main:
@@ -621,6 +658,8 @@ class FillMixin:
                         f'📤 {bridge[0]} 送出中 {number}／{len(items)}：{label}',
                         current=number - 1, total=len(items),
                     )
+                self.filler.on_step = lambda n, text, number=number, label=label: self._show_fill_step(
+                    bridge[0], number, len(items), label, n, text)
                 try:
                     message = self.filler.fill(item, log)
                     done += 1
@@ -643,6 +682,7 @@ class FillMixin:
         finally:
             if hasattr(self, 'task_banner'):
                 self.task_banner.finish()
+            self.filler.on_step = None
             retries = getattr(self.filler, 'retries', 0)
             if retries:
                 self.log(f'{bridge[0]} 送出期間連線不穩，自動重新讀取 {retries} 次（只重試讀取，沒有重送）')
@@ -659,6 +699,14 @@ class FillMixin:
                 self.maybe_finish_list_sync()            # 先前同步總表時未完成、這次送出後 ①②③ 都完成：補寫系統填寫完成
         else:
             self.log(f'{bridge[0]} 背景送出完成：{done}／{len(items)} 筆（開啟該橋即可看到結果）')
+
+    def _show_fill_step(self, bridge, number, total, label, step, text):
+        """寫入時顯示第幾筆、目前在哪一步；網站慢時使用者看得出仍在寫入，不是當機。"""
+        message = f'📤 {bridge} 第 {number}／{total} 筆｜步驟 {step}／{len(FILL_STEPS)}：{text}'
+        if hasattr(self, 'task_banner'):
+            self.task_banner.update_progress(message, current=number - 1, total=total)
+            self.task_banner.label.setToolTip(f'{label}\n寫入期間可以核對別座橋，請不要關閉程式')
+        self.statusBar().showMessage(f'{bridge} 寫入中 {number}／{total}：{label}｜{text}｜可先核對別座橋，請不要關閉程式')
 
     def same_bridge(self, bridge):
         return (self.review.bridge, self.review.current_date) == tuple(bridge)

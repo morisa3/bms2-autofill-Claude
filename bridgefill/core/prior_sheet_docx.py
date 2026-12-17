@@ -368,7 +368,7 @@ def _render_plan_into_doc(doc: Document, plan: PriorSheetPlan, include_check_col
     title_p.paragraph_format.space_before = Pt(0)
     title_p.paragraph_format.space_after = Pt(2)
     title_p.paragraph_format.keep_with_next = True
-    r_title = title_p.add_run(f'橋梁定期檢測前期資料表（{mode_tag}）')
+    r_title = title_p.add_run(f'橋梁定期檢測{plan.period}資料表（{mode_tag}）')
     _set_run_font(r_title, size_pt=14, bold=True, color=_BLACK)
 
     sub_p = doc.add_paragraph()
@@ -376,7 +376,7 @@ def _render_plan_into_doc(doc: Document, plan: PriorSheetPlan, include_check_col
     sub_p.paragraph_format.space_before = Pt(0)
     sub_p.paragraph_format.space_after = Pt(5)
     sub_p.paragraph_format.keep_with_next = True
-    sub_txt = f'{plan.bridge_name}｜前期檢測日期：{plan.prior_date or "未記錄"}｜{span_tag}｜缺失共 {plan.total_defects} 筆'
+    sub_txt = f'{plan.bridge_name}｜{plan.period}檢測日期：{plan.prior_date or "未記錄"}｜{span_tag}｜缺失共 {plan.total_defects} 筆'
     r_sub = sub_p.add_run(sub_txt)
     _set_run_font(r_sub, size_pt=8.8, bold=False, color=_BLACK)
 
@@ -389,7 +389,7 @@ def _render_plan_into_doc(doc: Document, plan: PriorSheetPlan, include_check_col
 
     if not plan.zones:
         empty_p = doc.add_paragraph()
-        r = empty_p.add_run('（前期無符合條件之構件／劣化資料）')
+        r = empty_p.add_run(f'（{plan.period}無符合條件之構件／劣化資料）')
         _set_run_font(r, size_pt=9.5, color=_BLACK)
         return
 
@@ -485,7 +485,7 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     title_p.paragraph_format.keep_with_next = True
-    _set_run_font(title_p.add_run(f'前期缺失照片（U＝{u_txt}）'), size_pt=13, bold=True, color=_BLACK)
+    _set_run_font(title_p.add_run(f'{plan.period}缺失照片（U＝{u_txt}）'), size_pt=13, bold=True, color=_BLACK)
     sub_p = doc.add_paragraph()
     sub_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     sub_p.paragraph_format.keep_with_next = True
@@ -609,7 +609,7 @@ def _header_text(plan_list: list[PriorSheetPlan], kind: str) -> str:
     mode_tag = '分跨' if plan_list[0].mode == 'span' else '不分跨'
     if len(plan_list) == 1:
         p0 = plan_list[0]
-        return f'{p0.bridge_name}｜前期{kind}（{p0.prior_date or "未記錄"}・{mode_tag}）'
+        return f'{p0.bridge_name}｜{p0.period}{kind}（{p0.prior_date or "未記錄"}・{mode_tag}）'
     label = '資料' if kind == '檢測資料' else kind
     return f'橋梁定期檢測前期{label}彙整（共 {len(plan_list)} 座・{mode_tag}）'
 

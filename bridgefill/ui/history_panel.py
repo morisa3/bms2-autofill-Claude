@@ -1,0 +1,316 @@
+"""歷史紀錄選橋面板：左邊鄉鎮與完成進度、右邊橋梁清單，可搜尋、篩選、看最近開啟（取代層層展開的選單）。"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView, QButtonGroup, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout,
+)
+
+from ..core.review import group_sessions_by_book, group_sessions_by_township
+from . import theme
+from .ui_constants import history_text
+
+FILTERS = (('all', '全部'), ('open', '未完成'), ('done', '已填寫'), ('recent', '最近開啟'))
+COLUMNS = ('橋名', '鄉鎮', '本期日期', '狀態', '已修改', '已寫入網站', '最後處理')
+ALL_TOWNS = '全部鄉鎮'
+ITEM = Qt.ItemDataRole.UserRole
+SORT = Qt.ItemDataRole.UserRole + 1
+COLORS = {'done': ('#dcfce7', '#166534'), 'todo': ('#fef3c7', '#92400e'), 'ready': ('#dbeafe', '#1e40af'), 'new': ('#f1f5f9', '#475569')}
+
+
+def natural(text):
+    """自然排序：橋名裡的數字依大小排（2 號在 10 號前）。"""
+    return [(0, int(p), '') if p.isdigit() else (1, 0, p) for p in re.split(r'(\d+)', str(text or '')) if p]
+
+
+def state_of(item):
+    """一筆紀錄的狀態（代碼, 顯示文字）；符號不同，不只靠顏色分辨。"""
+    if item.get('fill_done'):
+        return 'done', '✓ 已填寫'
+    pending = item.get('pending')
+    if pending is None:
+        return 'new', '○ 未開始'
+    return ('todo', f'● 待處理 {pending} 筆') if pending else ('ready', '◐ 已核對，未完成')
+
+
+class SortItem(QTableWidgetItem):
+    def __lt__(self, other):
+        return self.data(SORT) < other.data(SORT)
+
+
+class TownDelegate(QStyledItemDelegate):
+    """鄉鎮列：名稱、已填寫／總數，下方細進度條。"""
+
+    def sizeHint(self, option, index):
+        return QSize(150, option.fontMetrics.height() + 20)
+
+    def paint(self, painter, option, index):
+        name, done, total = index.data(ITEM)
+        t, box = theme.tokens(), option.rect.adjusted(2, 2, -2, -2)
+        chosen = bool(option.state & option.state.State_Selected)
+        painter.save()
+        painter.setPen(QColor(t['accent'] if chosen else t['surface']))
+        painter.setBrush(QColor(t['accent_soft'] if chosen else t['surface']))
+        painter.drawRoundedRect(box, 5, 5)
+        painter.setPen(QColor(t['accent_fg'] if chosen else t['text']))
+        line = box.adjusted(8, 3, -8, -9)
+        painter.drawText(line, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
+        painter.drawText(line, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f'{done}／{total}')
+        bar = QRect(box.left() + 8, box.bottom() - 7, box.width() - 16, 4)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(t['border']))
+        painter.drawRoundedRect(bar, 2, 2)
+        if total and done:
+            bar.setWidth(max(4, int(bar.width() * done / total)))
+            painter.setBrush(QColor('#16a34a'))
+            painter.drawRoundedRect(bar, 2, 2)
+        painter.restore()
+
+
+class HistoryPanel(QDialog):
+    """on_open(紀錄)：開啟；on_clear([紀錄])／on_clear_dates()：清除（不給就不顯示清除按鈕）。"""
+
+    def __init__(self, parent, on_open, on_clear=None, on_clear_dates=None, title='歷史紀錄', open_text='開啟'):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.on_open = on_open
+        self.sessions, self.recent, self.shown = [], [], []
+        self.book, self.town, self.mode = '', '', 'all'
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('輸入橋名或二代系統ID（搜尋全部總表），按 Enter 開啟第一筆')
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.fill)
+        self.search.installEventFilter(self)
+        top = QHBoxLayout()
+        top.addWidget(self.search, 1)
+        self.filter_buttons, group = {}, QButtonGroup(self)
+        for key, text in FILTERS:
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, k=key: self.set_mode(k))
+            group.addButton(button)
+            top.addWidget(button)
+            self.filter_buttons[key] = button
+        self.book_row = QHBoxLayout()
+        self.book_group = QButtonGroup(self)
+        self.towns = QListWidget()
+        self.towns.setItemDelegate(TownDelegate(self.towns))
+        self.towns.setFixedWidth(210)
+        self.towns.currentItemChanged.connect(self._town_changed)
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 14)
+        head = self.table.horizontalHeader()
+        head.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col, width in enumerate((0, 110, 100, 150, 70, 90, 105)):
+            if width:
+                self.table.setColumnWidth(col, width)
+        head.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        self.table.itemDoubleClicked.connect(lambda *_: self.open_selected())
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.installEventFilter(self)
+        middle = QHBoxLayout()
+        middle.addWidget(self.towns)
+        middle.addWidget(self.table, 1)
+        self.count = QLabel('')
+        self.hint = QLabel('')
+        self.hint.setWordWrap(True)
+        self.open_button = QPushButton(open_text)
+        theme.primary(self.open_button)
+        self.open_button.clicked.connect(self.open_selected)
+        close = QPushButton('關閉')
+        close.clicked.connect(self.reject)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.count)
+        bottom.addStretch()
+        self.clear_button = None
+        if on_clear is not None:
+            self.clear_button = QPushButton('清除選取的紀錄…')
+            self.clear_button.setToolTip('可用 Ctrl／Shift 選多筆；只刪本機紀錄，不影響網站')
+            theme.danger(self.clear_button)
+            self.clear_button.clicked.connect(lambda: on_clear(self.selected()))
+            bottom.addWidget(self.clear_button)
+        else:
+            self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        if on_clear_dates is not None:
+            by_date = QPushButton('依日期清除…')
+            by_date.clicked.connect(lambda: on_clear_dates())
+            bottom.addWidget(by_date)
+        bottom.addWidget(close)
+        bottom.addWidget(self.open_button)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)               # Enter 由搜尋框與清單處理，不誤觸其他按鈕
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addLayout(self.book_row)
+        layout.addLayout(middle, 1)
+        layout.addWidget(self.hint)
+        layout.addLayout(bottom)
+        self.resize(1040, 640)
+
+    # ── 資料 ──
+    def load(self, sessions, current_book='', recent=()):
+        """換上最新紀錄；上次選的總表、鄉鎮、篩選都保留，連續處理同一鄉鎮不必重選。"""
+        self.sessions, self.recent = list(sessions), [str(p) for p in recent]
+        self.books = dict(group_sessions_by_book(self.sessions, current_book))
+        if self.book not in self.books:
+            self.book, self.town = next(iter(self.books), ''), ''
+        while self.book_row.count():
+            widget = self.book_row.takeAt(0).widget()
+            if widget is not None:
+                self.book_group.removeButton(widget)
+                widget.deleteLater()
+        for name, items in self.books.items():
+            button = QPushButton(f"{'★ ' if name == current_book else ''}{name}（{len(items)}）")
+            button.setCheckable(True)
+            button.setAutoDefault(False)
+            button.setChecked(name == self.book)
+            button.clicked.connect(lambda _=False, n=name: self.set_book(n))
+            self.book_group.addButton(button)
+            self.book_row.addWidget(button)
+        self.book_row.addStretch()
+        self._fill_towns()
+        self.fill()
+
+    def _fill_towns(self):
+        self.towns.blockSignals(True)
+        self.towns.clear()
+        items = self.books.get(self.book, [])
+        rows = [('', items)] + group_sessions_by_township(items)
+        for name, group in rows:
+            row = QListWidgetItem(name or ALL_TOWNS)
+            row.setData(ITEM, (name or ALL_TOWNS, sum(bool(i.get('fill_done')) for i in group), len(group)))
+            self.towns.addItem(row)
+            if name == self.town:
+                self.towns.setCurrentItem(row)
+        self.towns.blockSignals(False)
+
+    def set_book(self, name):
+        self.book, self.town = name, ''
+        self._leave_search()
+        self._fill_towns()
+        self.fill()
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.fill()
+
+    def _leave_search(self):
+        """選總表或鄉鎮：回到該處的清單（搜尋與「最近開啟」是跨總表的）。"""
+        self.set_mode('all' if self.mode == 'recent' else self.mode)
+
+    def _town_changed(self, row, _old=None):
+        if row is not None:
+            name = row.data(ITEM)[0]
+            self.town = '' if name == ALL_TOWNS else name
+            self._leave_search()
+
+    def matching(self):
+        text = self.search.text().strip().casefold()
+        if text:
+            return [i for i in self.sessions if text in i['bridge'].casefold() or text in str(i.get('inventory_id') or '')]
+        if self.mode == 'recent':
+            order = {p: n for n, p in enumerate(self.recent)}
+            return sorted((i for i in self.sessions if str(i['path']) in order), key=lambda i: order[str(i['path'])])
+        items = self.books.get(self.book, [])
+        if self.town:
+            items = dict(group_sessions_by_township(items)).get(self.town, [])
+        if self.mode != 'all':
+            items = [i for i in items if bool(i.get('fill_done')) == (self.mode == 'done')]
+        return items
+
+    def fill(self, *_):
+        self.shown = self.matching()
+        searching = bool(self.search.text().strip())
+        for key, button in self.filter_buttons.items():
+            button.setChecked(key == self.mode and not searching)
+        table = self.table
+        table.setUpdatesEnabled(False)
+        table.setSortingEnabled(False)
+        table.clearContents()
+        table.setRowCount(len(self.shown))
+        for row, item in enumerate(self.shown):
+            code, label = state_of(item)
+            number = lambda key: item.get(key) or 0  # noqa: E731
+            cells = ((item['bridge'], natural(item['bridge'])), (item.get('township') or '—', natural(item.get('township'))),
+                     (item.get('date') or '—', str(item.get('date') or '')),
+                     (label, (('new', 'todo', 'ready', 'done').index(code), number('pending'))),
+                     (str(number('edits') or '—'), number('edits')), (str(number('filled') or '—'), number('filled')),
+                     (f"{item['updated']:%m/%d %H:%M}", item['updated'].timestamp()))
+            for col, (text, key) in enumerate(cells):
+                cell = SortItem(text)
+                cell.setData(SORT, key)
+                cell.setToolTip(history_text(item))
+                if col == 0:
+                    cell.setData(ITEM, item)
+                if col == 3:
+                    cell.setBackground(QColor(theme.adapt_bg(COLORS[code][0])))
+                    cell.setForeground(QColor(theme.adapt_fg(COLORS[code][1])))
+                table.setItem(row, col, cell)
+        if self.mode != 'recent' or searching:            # 最近開啟維持開啟順序
+            table.setSortingEnabled(True)
+        table.setUpdatesEnabled(True)
+        scope = '搜尋全部總表' if searching else '最近開啟' if self.mode == 'recent' else (self.town or ALL_TOWNS)
+        self.count.setText(f'{scope}：{len(self.shown)} 座')
+        if not self.sessions:
+            hint = '還沒有掃描紀錄。輸入橋名按「開始掃描」，或用「總表／排程掃描」。'
+        elif not self.shown:
+            hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
+        elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
+            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；到「工作進度」做一次檢測進度計算後才會更新。'
+        else:
+            hint = ''
+        self.hint.setText(hint)
+        self.hint.setVisible(bool(hint))
+        self._selection_changed()
+
+    # ── 操作 ──
+    def selected(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        return [self.table.item(r, 0).data(ITEM) for r in rows]
+
+    def _selection_changed(self):
+        number = len(self.selected())
+        self.open_button.setEnabled(number == 1)
+        if self.clear_button is not None:
+            self.clear_button.setEnabled(number > 0)
+            self.clear_button.setText(f'清除選取的紀錄（{number}）…' if number > 1 else '清除選取的紀錄…')
+
+    def open_selected(self):
+        chosen = self.selected()
+        if len(chosen) == 1:
+            self.on_open(chosen[0])
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.KeyPress:
+            enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            if obj is self.search and self.table.rowCount():
+                if enter:
+                    self.table.selectRow(0)
+                    self.open_selected()
+                    return True
+                if event.key() == Qt.Key.Key_Down:
+                    self.table.setFocus()
+                    self.table.selectRow(0)
+                    return True
+            if obj is self.table and enter:
+                self.open_selected()
+                return True
+        return super().eventFilter(obj, event)
+
+
+def remember_recent(paths, path, limit=20):
+    """最近開啟清單：最新的排最前、不重複。"""
+    path = str(Path(path))
+    return [path] + [p for p in paths if p != path][:limit - 1]

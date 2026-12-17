@@ -2,6 +2,7 @@
 7.8：再加無法檢測與劣化並存、良好與無法檢測並存、兩筆以上無法檢測。"""
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -18,6 +19,87 @@ def scan_rows():
         {'component': '橋台', 'columns': {'位置': 'A1'}, 'mixed_good': True},
         {'component': '伸縮縫', 'columns': {'位置': 'A1'}},
     ]}
+
+
+class RecordIssueRowsTests(unittest.TestCase):
+    def test_rows_for_check_tab(self):
+        from bridgefill.core.report import record_issue_rows
+        scan = {'rows': [
+            {'component': '護欄', 'label': 'A2', 'uninspected': True, 'detail_url': 'x'},
+            {'component': '橋台', 'label': 'A1', 'detail_url': 'list-url', 'defects': [{'status': '良好'}, {'status': '缺失'}]},
+            {'component': '伸縮縫', 'label': 'A1', 'defects': [{'status': '缺失'}, {'status': '缺失'}]},
+        ]}
+        rows = record_issue_rows(scan)
+        self.assertEqual([(r['component'], r['kind'], r['records'], r['url']) for r in rows],
+                         [('護欄', '漏檢', '沒有紀錄', ''), ('橋台', '良好與劣化並存', '良好 1 筆、缺失 1 筆', 'list-url')])
+        self.assertEqual(record_issue_rows(None), [])
+
+
+class LoadPairsGuardTests(unittest.TestCase):
+    def test_second_bridge_waits_until_first_finishes(self):
+        """載入 A 橋途中（等 Google 總表時畫面可操作）點 B、再點 C：A 先完整載完，接著只開最後點的 C。"""
+        from PySide6.QtWidgets import QApplication
+        from bridgefill.ui.scan_pipeline_mixin import ScanPipelineMixin
+        app = QApplication.instance() or QApplication([])
+        events = []
+
+        def scan(name):
+            return {'header': {'橋梁名稱': name}}
+
+        class Fake(ScanPipelineMixin):
+            card = mock.MagicMock()
+            tabs = mock.MagicMock()
+
+            def _load_pairs_now(self, prior, current):
+                current = current['header']['橋梁名稱']
+                events.append(('start', current))
+                assert self.index == -1 and self.tabs.setEnabled.call_args.args == (False,)   # 載入中不可操作
+                if current == 'A':
+                    self.load_pairs(None, scan('B'))
+                    self.load_pairs(None, scan('C'))
+                events.append(('end', current))
+        win = Fake()
+        win.load_pairs(None, scan('A'))
+        for _ in range(5):
+            app.processEvents()
+        self.assertEqual(events, [('start', 'A'), ('end', 'A'), ('start', 'C'), ('end', 'C')])
+        self.assertEqual(win.tabs.setEnabled.call_args.args, (True,))
+
+
+class LateListAccessTests(unittest.TestCase):
+    """換橋時背景讀到的下橋路徑，只能套用在原本那座橋、且使用者還沒自己填。"""
+
+    def fetch(self, change=None):
+        from bridgefill.ui import access_path_mixin as m
+        applied, box = [], {}
+
+        class Fake(m.AccessPathMixin):
+            _load_seq = 3
+            access_bridge = None
+            review_dir = Path('.')
+            review = mock.Mock(bridge='A', current_date='2026-12-01')
+            access_path_edit = mock.Mock()
+            log = mock.Mock()
+
+            def _apply_list_access(self, found, label):
+                applied.append((found, label))
+        win = Fake()
+        win.access_path_edit.toPlainText.return_value = ''
+        client = mock.Mock()
+        client.list_bridges.return_value = {'bridges': [{'id': '1', 'name': 'A', 'access_path': 'D：路徑'}]}
+        with mock.patch.object(m, 'start_bg', lambda owner, fn, done, failed: box.update(fn=fn, done=done)), \
+                mock.patch.object(m.access_mod, 'load', return_value=None):
+            win._fetch_access_later(client, '1', '', 'A', '')
+            if change:
+                change(win)
+            box['done'](box['fn']())
+        return applied
+
+    def test_applies_only_to_same_untouched_bridge(self):
+        self.assertEqual(self.fetch(), [(('D：路徑', ''), 'A')])
+        self.assertEqual(self.fetch(lambda w: setattr(w, '_load_seq', 4)), [])                     # 已換別座橋
+        self.assertEqual(self.fetch(lambda w: setattr(w, 'access_bridge', {'name': 'C'})), [])     # 改選別座目標
+        self.assertEqual(self.fetch(lambda w: setattr(w.access_path_edit.toPlainText, 'return_value', '我填的')), [])
 
 
 class CurrentScanNoticesTests(unittest.TestCase):

@@ -42,13 +42,9 @@ class WindowBarsMixin:
         self.start_button = QPushButton('▶ 開始掃描')
         self.start_button.clicked.connect(lambda: self.run_by_name())
         # 歷史紀錄：之前掃描過的橋，選了直接接續審查，不必重新掃描
-        self.history_menu = QMenu(self)
-        self.history_menu.aboutToShow.connect(self.fill_history)
-        history = QToolButton()
-        history.setText('歷史紀錄')
-        history.setToolTip('之前掃描過的橋：選一筆直接接續審查與修改，不必重新掃描')
-        history.setMenu(self.history_menu)
-        history.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        history = QPushButton('歷史紀錄')
+        history.setToolTip('之前掃描過的橋：依總表、鄉鎮挑選或搜尋橋名，直接接續審查與修改，不必重新掃描')
+        history.clicked.connect(lambda: self.open_history())
         schedule_btn = QPushButton('總表／排程掃描')
         schedule_btn.setToolTip('從橋梁總表勾選多座橋立即依序掃描（模式 A），或設定監看時段自動輪詢（模式 B）')
         schedule_btn.clicked.connect(self.schedule_dialog)
@@ -104,14 +100,6 @@ class WindowBarsMixin:
         self.menu_actions = {}
         for text, target in SHORTCUTS.items():
             self.menu_actions[text] = self.more.addAction(text, lambda u=target: self.view.open(u))
-        self.more.addSeparator()
-
-        self.menu_actions['prior_doc_flat'] = self.more.addAction(
-            '建立前期資料(不分跨)', lambda: self.prior_sheet_dialog('flat')
-        )
-        self.menu_actions['prior_doc_span'] = self.more.addAction(
-            '建立前期資料(分跨)', lambda: self.prior_sheet_dialog('span')
-        )
         self.more.addSeparator()
 
         settings_menu = self.more.addMenu('⚙ 設定')
@@ -190,7 +178,7 @@ class WindowBarsMixin:
         logout_btn.setToolTip('登出 BMS2 網站並回到登入頁（不刪除任何本機資料；作業進行中不會登出）')
         logout_btn.clicked.connect(self.logout_site)
         self.buttons['logout'] = logout_btn
-        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度', '拍攝照片檢核'), parent=self)
+        self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         # 方案 A：左（搜尋與掃描）｜中（模式滑軌）｜右（網站顯示與其他）
         bar.addStretch(1)
@@ -280,17 +268,18 @@ class WindowBarsMixin:
         pg_lay.setSpacing(2)
         pg_lay.addWidget(self.card.photo_buttons['open'])
         self.photo_options_btn = make_photo_options_button(
-            self.card.photo_checks, self.card.photo_buttons['main'], photo_group
+            self.card.photo_checks, photo_group
         )
         pg_lay.addWidget(self.photo_options_btn)
         toolbar.addWidget(photo_group)
         for key, text, tip, slot in (
-                ('fill_rescan', '重新掃描本期', '重新讀取網站本期缺失（前期沿用上次掃描），更新清單', lambda: self.rescan_current()),
+                ('fill_rescan', '重新掃描本期', '重新讀取網站本期缺失（前期沿用上次掃描），更新清單；按下後會先說明並確認', lambda: self.ask_rescan_current()),
                 ('fill_plan', '重新整理', '依最新的審查與修改重新計算', lambda: self.build_fill_plan())):
             button = QPushButton(text)
             button.setToolTip(tip)
             button.clicked.connect(slot)
             self.buttons[key] = button
+        toolbar.addWidget(self.card.photo_buttons['main'])
         toolbar.addWidget(self.buttons['fill_rescan'])
         toolbar.addWidget(self.buttons['skip_fix'])
         self.filter_label = QLabel('篩選')
@@ -304,19 +293,13 @@ class WindowBarsMixin:
         # 次要工具收進「⋯」選單（不佔主工具列寬度）
         more_check = QToolButton()
         more_check.setText('⋯')
-        more_check.setToolTip('更多操作（重新整理、回到缺失主頁面）')
+        more_check.setToolTip('更多操作（重新整理）')
         more_check.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_check_menu = QMenu(more_check)
         act_plan = more_check_menu.addAction('重新整理')
         act_plan.setToolTip(self.buttons['fill_plan'].toolTip())
         act_plan.triggered.connect(self.buttons['fill_plan'].click)
-        act_main = more_check_menu.addAction('回到缺失主頁面')
-        act_main.setToolTip(self.card.photo_buttons['main'].toolTip())
-        act_main.triggered.connect(self.card.photo_buttons['main'].click)
-        more_check_menu.aboutToShow.connect(lambda: (
-            act_plan.setEnabled(self.buttons['fill_plan'].isEnabled()),
-            act_main.setEnabled(self.card.photo_buttons['main'].isEnabled()),
-        ))
+        more_check_menu.aboutToShow.connect(lambda: act_plan.setEnabled(self.buttons['fill_plan'].isEnabled()))
         more_check.setMenu(more_check_menu)
         toolbar.addWidget(more_check)
         self.card.photo_sides_changed.connect(self.photo_sides_updated)

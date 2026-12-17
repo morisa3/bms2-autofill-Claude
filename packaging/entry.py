@@ -145,6 +145,8 @@ def self_test():
 def main():
     install_crash_handlers()
     def hook(kind, value, trace):
+        if getattr(kind, 'normal_on_exit', False):     # 關閉程式時中斷背景作業：正常情形，不記為錯誤
+            return
         write_error(''.join(traceback.format_exception(kind, value, trace)))
         sys.__excepthook__(kind, value, trace)
     sys.excepthook = hook                      # 執行中未處理的錯誤也記錄下來

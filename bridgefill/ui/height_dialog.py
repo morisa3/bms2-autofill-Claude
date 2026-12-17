@@ -1,4 +1,4 @@
-"""欄杆至河床高度(m) 獨立填寫視窗：單跨（H=）／多跨（P1=、P2=…）逐格輸入、即時回推淨高預覽，並內建副螢幕開啟「拍攝照片檢核」。"""
+"""欄杆至河床高度(m) 獨立填寫視窗：單跨（H=）／多跨（P1=、P2=…）逐格輸入、即時回推淨高預覽，並內建副螢幕開啟「照片核對」。"""
 from __future__ import annotations
 
 import re
@@ -47,7 +47,7 @@ def format_rtb_entries(is_multi: bool, entries: list[tuple[str, str]]) -> str:
 
 
 class RtbHeightDialog(QDialog):
-    """欄杆至河床高度(m) 獨立填寫小窗（WindowModal：不鎖定副螢幕上的拍攝照片檢核視窗）。"""
+    """欄杆至河床高度(m) 獨立填寫小窗（WindowModal：不鎖定副螢幕上的照片核對視窗）。"""
 
     applied = Signal(str)
 
@@ -91,7 +91,7 @@ class RtbHeightDialog(QDialog):
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(10)
 
-        # ── 頂部：模式切換（單跨 / 多跨）＋ 拍攝照片檢核（副螢幕開啟） ──
+        # ── 頂部：模式切換（單跨 / 多跨）＋ 照片核對（副螢幕開啟） ──
         top_row = QHBoxLayout()
         top_row.setSpacing(6)
         top_row.addWidget(QLabel('<b>格式</b>'))
@@ -109,8 +109,8 @@ class RtbHeightDialog(QDialog):
         self.multi_btn.clicked.connect(lambda: self._switch_mode(True))
         top_row.addStretch(1)
 
-        self.photo_btn = QPushButton('📂 拍攝照片檢核（副螢幕開啟）')
-        self.photo_btn.setToolTip('預設分離至副螢幕開啟「拍攝照片檢核」並定位本橋；若已在副螢幕開啟則停用')
+        self.photo_btn = QPushButton('📂 照片核對（副螢幕開啟）')
+        self.photo_btn.setToolTip('預設分離至副螢幕開啟「照片核對」並定位本橋；若已在副螢幕開啟則停用')
         self.photo_btn.clicked.connect(self._open_own_photos)
         self.photo_btn.setVisible(self._own_photo_opener is not None)
         top_row.addWidget(self.photo_btn)
@@ -256,7 +256,7 @@ class RtbHeightDialog(QDialog):
             return
         detached = bool(self._is_photo_detached()) if self._is_photo_detached is not None else False
         self.photo_btn.setEnabled(not detached)
-        self.photo_btn.setText('📂 拍攝照片檢核（已在副螢幕開啟）' if detached else '📂 拍攝照片檢核（副螢幕開啟）')
+        self.photo_btn.setText('📂 照片核對（已在副螢幕開啟）' if detached else '📂 照片核對（副螢幕開啟）')
 
     def _confirm(self):
         self.applied.emit(self.result_text())

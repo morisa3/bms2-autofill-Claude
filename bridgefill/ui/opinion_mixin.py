@@ -708,7 +708,8 @@ class OpinionMixin:
                         self, '寫入檢測員意見與基本資料',
                         f'正在將「{owner[0]}」的意見與檢測基本資料寫入網站…',
                         detail='寫入完成後將自動回讀頁面核對，請稍候',
-                    ):
+                    ) as progress:
+                        self.filler.on_step = lambda n, text: progress.set_step(f'「{owner[0]}」步驟 {n}／4：{text}', n - 1, 4)
                         message = self.filler.write_opinion(
                             self.current_main, self.current_header.get('檢測員意見', ''), text,
                             self.fill_log, basic,
@@ -775,6 +776,7 @@ class OpinionMixin:
                     self.log(f'寫入檢測員意見已取消：{error}')
                     return False
         finally:
+            self.filler.on_step = None
             self.set_busy(False)
         self.current_header['檢測員意見'] = text
         self.current_header.update(basic)

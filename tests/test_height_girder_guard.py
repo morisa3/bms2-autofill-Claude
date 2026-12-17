@@ -104,6 +104,30 @@ class HeightUiTests(unittest.TestCase):
             self.assertNotIn('大梁高度(m)', s.export_custom_values_map())   # 實心版梁不寫大梁高度
             s.close()
 
+    def test_slab_bridge_fills_zero_only_when_list_is_blank(self):
+        from openpyxl import Workbook
+
+        def book(tmp, girder):
+            wb = Workbook()
+            wb.active.append(['序號', '二代系統ID', '橋梁名稱', '橋面板厚(m)', '大梁高度(m)'])
+            wb.active.append([1, 23649, '馬西橋', 0.3, girder])
+            path = Path(tmp) / '總表.xlsx'
+            wb.save(path)
+            return path
+        for kind, girder, expected in (('實心版梁', None, {'大梁高度(m)': '0'}),     # 空白：補 0
+                                       ('實心版梁', 0.9, {}), ('實心版梁', 0, {}),    # 已有數字（含 0）：不動
+                                       ('T型梁', None, {}), ('T型梁，實心板梁', None, {}), ('', None, {})):
+            with self.subTest(kind=kind, girder=girder), tempfile.TemporaryDirectory() as tmp:
+                w = self.window(tmp, kind, book(tmp, girder))
+                w._sync_height_inputs_from_values()
+                self.assertEqual(w.slab_girder_zero(), expected)
+                w.close()
+        with tempfile.TemporaryDirectory() as tmp:                  # 讀不到總表：不知道有沒有填過，不補
+            w = self.window(tmp, '實心版梁', None)
+            w._sync_height_inputs_from_values()
+            self.assertEqual(w.slab_girder_zero(), {})
+            w.close()
+
     def test_labels_sit_next_to_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = self.window(tmp, '')

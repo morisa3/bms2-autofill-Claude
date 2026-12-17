@@ -1,0 +1,644 @@
+"""頂部滑軌「資料下載」：左邊保留網站，右邊選橋、選內容與合併順序、輸出 Word／PDF／Excel。"""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import (
+    QBoxLayout, QButtonGroup, QCheckBox, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from ..core import fe_store
+from ..core.errors import FILE_ERRORS
+from ..core.fe_docs import ITEMS_NEW, ITEMS_PRIOR, MERGE_MODES, export_files, plan_files
+from ..core.local_files import FE_OUTPUT_DIR
+from ..core.picture_cache import human_size
+from ..site.session import LOGIN_URL
+from . import theme
+from .fe_runner import DONE, FAILED, GOING, NONE, PART, WAIT, FeJob, FeRunner
+from .ui_constants import is_bridge_id, run_bg
+
+FE_MODE = 4
+OPTIONS_KEY = 'fe_options'
+STATE_TEXT = {WAIT: '○ 等待', GOING: '● 下載中', DONE: '✓ 完成', PART: '△ 部分完成', FAILED: '✕ 失敗', NONE: '— 沒有資料'}
+SHORT = {'basic': '基本資料', 'basic_photo': '基本照片', 'member': '構件資料', 'inspect': '檢測資料', 'defect_photo': '缺失照片'}
+FORMATS = (('docx', 'Word'), ('pdf', 'PDF'), ('xlsx', 'Excel'))
+
+
+class FeDownloadPage(QWidget):
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.jobs: list[FeJob] = []
+        self.source = 'new'
+        self.running = False
+        self.orders = {'new': [[k, True] for k, _n in ITEMS_NEW], 'prior': [['inspect', True], ['defect_photo', False]]}
+        self.photo_u = {2, 3, 4}
+        self.mode, self.merge, self.formats = 'flat', 'bridge', {'docx'}
+        self.out_dir = str(FE_OUTPUT_DIR)
+        self._loaded = False
+        self._build()
+        self._draw_all()
+
+    # ---------------------------------------------------------------- 設定
+    def _load_options(self):
+        saved = self.win.layout_ratios().get(OPTIONS_KEY)
+        saved = saved if isinstance(saved, dict) else {}
+        for source, pool in (('new', ITEMS_NEW), ('prior', ITEMS_PRIOR)):
+            known, rows = dict(pool), []
+            for entry in (saved.get('orders') or {}).get(source) or []:
+                if isinstance(entry, list) and len(entry) == 2 and entry[0] in known and entry[0] not in [r[0] for r in rows]:
+                    rows.append([entry[0], bool(entry[1])])
+            if rows:                                          # 新版新增的項目補在最後
+                self.orders[source] = rows + [r for r in self.orders[source] if r[0] not in [x[0] for x in rows]]
+        if isinstance(saved.get('u'), list):
+            self.photo_u = {u for u in saved['u'] if u in (1, 2, 3, 4)}
+        self.mode = 'span' if saved.get('mode') == 'span' else 'flat'
+        self.merge = saved.get('merge') if saved.get('merge') in dict(MERGE_MODES) else 'bridge'
+        if isinstance(saved.get('formats'), list):
+            self.formats = {f for f in saved['formats'] if f in dict(FORMATS)} or {'docx'}
+        self.out_dir = str(saved.get('out_dir') or self.out_dir)
+
+    def _save_options(self):
+        if self._loaded:
+            self.win.remember_setting(OPTIONS_KEY, {
+                'orders': self.orders, 'u': sorted(self.photo_u), 'mode': self.mode, 'merge': self.merge,
+                'formats': sorted(self.formats), 'out_dir': self.out_dir})
+
+    def keep_days(self) -> int:
+        try:
+            return max(0, int(self.win.layout_ratios().get(fe_store.SETTING_KEY, fe_store.DEFAULT_KEEP_DAYS)))
+        except (TypeError, ValueError):
+            return fe_store.DEFAULT_KEEP_DAYS
+
+    def _keep_changed(self, days):
+        if self._loaded:
+            self.win.remember_setting(fe_store.SETTING_KEY, int(days))
+
+    def root(self) -> Path:
+        return fe_store.fe_root(self.win.store_dir)
+
+    def activate(self):
+        """切到這一頁：第一次讀回上次的選項；更新照片用量。"""
+        if not self._loaded:
+            self._load_options()
+            self.keep_box.setValue(self.keep_days())
+            self._loaded = True
+            self._draw_all()
+        self._draw_storage()
+
+    # ---------------------------------------------------------------- 版面
+    def _build(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 0, 0, 0)
+        outer.setSpacing(6)
+        head = QHBoxLayout()
+        head.addWidget(QLabel('<b>要下載</b>'))
+        self.source_buttons = {}
+        group = QButtonGroup(self)
+        for key, text, tip in (('new', '最新資料', '網站上最新一期檢測，加上橋梁基本資料與基本照片'),
+                               ('prior', '前期資料（現場檢測用）', '沿用現有的前期資料與讀取方式')):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _=False, k=key: self.set_source(k))
+            group.addButton(button)
+            self.source_buttons[key] = button
+            head.addWidget(button)
+        self.prior_list_btn = QPushButton('前期清單與總表匯入…')
+        self.prior_list_btn.setToolTip('開啟原本「其他功能 → 建立前期資料」的視窗：本機前期清單、匯入前期總表的下橋路徑、現場核對欄')
+        self.prior_list_btn.clicked.connect(lambda: self.win.prior_sheet_dialog(self.mode))
+        head.addWidget(self.prior_list_btn)
+        head.addStretch(1)
+        outer.addLayout(head)
+
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(8)
+        lay.addWidget(self._build_bridges(), 1)
+        self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.columns.setSpacing(8)
+        self.columns.addWidget(self._build_items(), 1)
+        self.columns.addWidget(self._build_output(), 1)
+        lay.addLayout(self.columns)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+        outer.addWidget(self._build_bottom())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        wide = self.width() >= 700                             # 網站佔較寬時，內容與輸出改為上下排列
+        self.columns.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        self._fit_name_column()
+
+    def _build_bridges(self):
+        box = QGroupBox('① 選橋')
+        lay = QVBoxLayout(box)
+        row = QHBoxLayout()
+        self.input = QPlainTextEdit()
+        self.input.setPlaceholderText('輸入橋名或二代系統ID，一行一座；也可直接貼上 Excel 的整欄')
+        self.input.setAccessibleName('橋名或二代系統ID')
+        self.input.setTabChangesFocus(True)
+        self.input.setFixedHeight(64)
+        row.addWidget(self.input, 1)
+        self.add_btn = QPushButton('加入')
+        self.add_btn.clicked.connect(self.add_typed)
+        row.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(row)
+        more = QHBoxLayout()
+        self.excel_btn = QPushButton('匯入 Excel…')
+        self.excel_btn.setToolTip('讀取「二代系統ID」或「橋梁名稱」欄；沒有標題時讀每個工作表的第一欄')
+        self.excel_btn.clicked.connect(self.add_excel)
+        self.list_btn = QPushButton('從總表選橋…')
+        self.list_btn.clicked.connect(self.add_from_list)
+        self.count_label = QLabel('')
+        more.addWidget(self.excel_btn)
+        more.addWidget(self.list_btn)
+        more.addWidget(self.count_label, 1)
+        lay.addLayout(more)
+        self.table = QTableWidget(0, 0)
+        self.table.setMinimumHeight(150)
+        self.table.setWordWrap(False)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        lay.addWidget(self.table, 1)
+        foot = QHBoxLayout()
+        self.remove_btn = QPushButton('移除選取的橋')
+        self.remove_btn.clicked.connect(self.remove_selected)
+        self.clear_btn = QPushButton('清空清單')
+        self.clear_btn.clicked.connect(self.clear_jobs)
+        self.retry_btn = QPushButton('重試失敗的橋')
+        self.retry_btn.clicked.connect(self.retry_failed)
+        self.again_btn = QPushButton('全部重新下載')
+        self.again_btn.setToolTip('已完成的項目平常會沿用；網站資料有更新時用這個重新讀取')
+        self.again_btn.clicked.connect(self.download_again)
+        foot.addWidget(self.remove_btn)
+        foot.addWidget(self.clear_btn)
+        foot.addStretch(1)
+        foot.addWidget(self.again_btn)
+        foot.addWidget(self.retry_btn)
+        lay.addLayout(foot)
+        return box
+
+    def _build_items(self):
+        box = QGroupBox('② 內容與合併順序')
+        lay = QVBoxLayout(box)
+        self.items_box = QWidget()
+        self.items_grid = QGridLayout(self.items_box)
+        self.items_grid.setContentsMargins(0, 0, 0, 0)
+        self.items_grid.setColumnStretch(0, 1)
+        self.items_grid.setVerticalSpacing(3)
+        lay.addWidget(self.items_box)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('檢測資料'))
+        self.mode_buttons = {}
+        group = QButtonGroup(self)
+        for key, text in (('flat', '不分跨'), ('span', '分跨')):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, k=key: self.set_mode(k))
+            group.addButton(button)
+            self.mode_buttons[key] = button
+            row.addWidget(button)
+        self.mode_buttons['span'].setToolTip('單跨橋沒有分跨版面，會自動用不分跨')
+        row.addStretch(1)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('缺失照片'))
+        self.u_buttons = {}
+        for u in (1, 2, 3, 4):
+            button = QPushButton(f'U={u}')
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, v=u: self.toggle_u(v))
+            self.u_buttons[u] = button
+            row.addWidget(button)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        return box
+
+    def _build_output(self):
+        box = QGroupBox('③ 輸出')
+        lay = QVBoxLayout(box)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('格式'))
+        self.format_boxes = {}
+        for key, text in FORMATS:
+            check = QCheckBox(text)
+            check.clicked.connect(lambda _=False: self._formats_changed())
+            self.format_boxes[key] = check
+            row.addWidget(check)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.merge_buttons = {}
+        for key, text in MERGE_MODES:
+            radio = QRadioButton(text)
+            radio.clicked.connect(lambda _=False, k=key: self.set_merge(k))
+            self.merge_buttons[key] = radio
+            lay.addWidget(radio)
+        self.name_label = QLabel('')
+        self.name_label.setWordWrap(True)
+        lay.addWidget(self.name_label)
+        row = QHBoxLayout()
+        self.out_btn = QPushButton('變更輸出資料夾…')
+        self.out_btn.clicked.connect(self.pick_out_dir)
+        open_btn = QPushButton('開啟')
+        open_btn.setToolTip('開啟輸出資料夾')
+        open_btn.clicked.connect(lambda: self._open(Path(self.out_dir)))
+        row.addWidget(self.out_btn)
+        row.addWidget(open_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        return box
+
+    def _build_bottom(self):
+        box = QFrame()
+        box.setObjectName('BasicBar')
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(10, 6, 10, 8)
+        lay.setSpacing(5)
+        row = QHBoxLayout()
+        self.storage_label = QLabel('')
+        self.data_btn = QPushButton('開啟下載資料夾')
+        self.data_btn.clicked.connect(lambda: self._open(self.root()))
+        self.clean_btn = QPushButton('立即清理照片')
+        self.clean_btn.setToolTip('只清理下載的照片（basicPic、brigdePic），基本資料、檢測資料與已輸出的檔案都保留')
+        self.clean_btn.clicked.connect(self.clean_now)
+        self.keep_box = QSpinBox()
+        self.keep_box.setRange(0, 365)
+        self.keep_box.setValue(fe_store.DEFAULT_KEEP_DAYS)
+        self.keep_box.setPrefix('保留 ')
+        self.keep_box.setSuffix(' 天')
+        self.keep_box.setSpecialValueText('不自動清理')
+        self.keep_box.setToolTip('每次開啟程式時，清理超過這個天數沒有用到的下載照片；0＝不自動清理')
+        self.keep_box.setAccessibleName('下載照片保留天數')
+        self.keep_box.valueChanged.connect(self._keep_changed)
+        row.addWidget(self.storage_label, 1)
+        row.addWidget(self.keep_box)
+        row.addWidget(self.data_btn)
+        row.addWidget(self.clean_btn)
+        lay.addLayout(row)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        lay.addWidget(self.bar)
+        row = QHBoxLayout()
+        self.message = QLabel('')
+        self.message.setWordWrap(True)
+        self.only_btn = QPushButton('只下載')
+        self.only_btn.setToolTip('下載到 FE_data，先不產生輸出檔')
+        self.only_btn.clicked.connect(lambda: self.start(export=False))
+        self.go_btn = QPushButton('下載並輸出')
+        theme.primary(self.go_btn)
+        self.go_btn.clicked.connect(lambda: self.start(export=True))
+        self.stop_btn = QPushButton('■ 停止')
+        theme.danger(self.stop_btn)
+        self.stop_btn.clicked.connect(self.win.stop)
+        row.addWidget(self.message, 1)
+        row.addWidget(self.stop_btn)
+        row.addWidget(self.only_btn)
+        row.addWidget(self.go_btn)
+        lay.addLayout(row)
+        return box
+
+    # ---------------------------------------------------------------- 顯示
+    def names(self):
+        return dict(ITEMS_NEW if self.source == 'new' else ITEMS_PRIOR)
+
+    def chosen(self) -> list[str]:
+        return [key for key, on in self.orders[self.source] if on]
+
+    def _draw_all(self):
+        for key, button in self.source_buttons.items():
+            button.setChecked(key == self.source)
+        self.prior_list_btn.setVisible(self.source == 'prior')
+        for key, button in self.mode_buttons.items():
+            button.setChecked(key == self.mode)
+        for u, button in self.u_buttons.items():
+            button.setChecked(u in self.photo_u)
+        for key, check in self.format_boxes.items():
+            check.setChecked(key in self.formats)
+        for key, radio in self.merge_buttons.items():
+            radio.setChecked(key == self.merge)
+        self._draw_items()
+        self._draw_table()
+        self._draw_state()
+
+    def _draw_items(self):
+        while self.items_grid.count():
+            widget = self.items_grid.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        rows, names = self.orders[self.source], self.names()
+        for n, (key, on) in enumerate(rows):
+            check = QCheckBox(names[key])
+            check.setChecked(on)
+            check.clicked.connect(lambda state, k=n: self._toggle_item(k, state))
+            self.items_grid.addWidget(check, n, 0)
+            for col, (text, step, where) in enumerate((('↑', -1, '往前'), ('↓', 1, '往後')), 1):
+                button = QPushButton(text)
+                button.setFixedWidth(34)
+                button.setAccessibleName(f'{names[key]}{where}')
+                button.setToolTip(f'合併時{where}移一個位置')
+                button.setEnabled(0 <= n + step < len(rows))
+                button.clicked.connect(lambda _=False, k=n, s=step: self.move_item(k, s))
+                self.items_grid.addWidget(button, n, col)
+
+    def _draw_table(self):
+        items = self.chosen()
+        heads = ['二代ID', '橋名', '編號', '檢測日期'] + [SHORT[i] for i in items]
+        self.table.setColumnCount(len(heads))
+        self.table.setHorizontalHeaderLabels(heads)
+        self.table.setRowCount(len(self.jobs))
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setMinimumSectionSize(64)
+        for y in range(len(self.jobs)):
+            self._draw_row(y)
+        self._fit_name_column()
+
+    def _fit_name_column(self):
+        """空間夠時橋名欄撐滿；太窄時固定寬度並改用水平捲動，橋名不會被擠成兩行。"""
+        header = self.table.horizontalHeader()
+        others = sum(header.sectionSizeHint(c) if not self.jobs else max(header.sectionSizeHint(c), self.table.sizeHintForColumn(c))
+                     for c in range(self.table.columnCount()) if c != 1)
+        roomy = self.table.viewport().width() - others >= 104
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch if roomy else QHeaderView.ResizeMode.Interactive)
+        if not roomy:
+            self.table.setColumnWidth(1, 104)
+
+    def _draw_row(self, y):
+        job, dark = self.jobs[y], theme.is_dark()
+        colors = {DONE: '#4ade80' if dark else '#15803d', FAILED: '#f87171' if dark else '#c42b1c',
+                  PART: '#fbbf24' if dark else '#92400e', GOING: '#93c5fd' if dark else '#00549e'}
+        texts = [job.inventory_id or '待查詢', job.name or '待查詢', job.code, job.dates.get(self.source, '')]
+        for x, value in enumerate(texts):
+            self.table.setItem(y, x, QTableWidgetItem(value))
+        for x, item in enumerate(self.chosen(), len(texts)):
+            state = job.state(self.source, item)
+            cell = QTableWidgetItem(STATE_TEXT[state])
+            cell.setToolTip(job.notes.get((self.source, item), ''))
+            if state in colors:
+                cell.setForeground(QColor(colors[state]))
+            self.table.setItem(y, x, cell)
+
+    def _bad_jobs(self):
+        return [j for j in self.jobs if any(j.state(self.source, i) in (FAILED, PART) for i in self.chosen())]
+
+    def _draw_state(self):
+        items, bad, idle = self.chosen(), len(self._bad_jobs()), not self.running
+        self.count_label.setText(f'共 {len(self.jobs)} 座' + (f'，{bad} 座有項目沒下載完整' if bad else ''))
+        ready = idle and bool(self.jobs) and bool(items)
+        self.only_btn.setEnabled(ready)
+        self.go_btn.setEnabled(ready and bool(self.formats))
+        self.stop_btn.setVisible(self.running)
+        self.retry_btn.setVisible(bool(bad) and idle)
+        finished = any(j.state(self.source, i) in (DONE, PART, NONE) for j in self.jobs for i in items)
+        self.again_btn.setVisible(finished and idle)
+        has = bool(self.jobs) and idle
+        self.remove_btn.setEnabled(has)
+        self.clear_btn.setEnabled(has)
+        for widget in (self.input, self.add_btn, self.excel_btn, self.list_btn, self.items_box, self.clean_btn, self.out_btn,
+                       self.prior_list_btn, *self.source_buttons.values(), *self.mode_buttons.values(),
+                       *self.u_buttons.values(), *self.format_boxes.values(), *self.merge_buttons.values()):
+            widget.setEnabled(idle)
+        kinds = '／'.join(text for key, text in FORMATS if key in self.formats) or '請至少選一種格式'
+        sample = self.jobs[0].label(self.source) if self.jobs and self.jobs[0].bridge else '橋梁編號 橋梁名稱 檢測日期'
+        if self.merge == 'all':
+            sample = f'{datetime.now():%Y-%m-%d}-資料彙整-{len(self.jobs)}座'
+        elif self.merge == 'item' and items:
+            sample += f'-{self.names()[items[0]]}'
+        self.name_label.setText(f'檔名：{sample}（{kinds}）')
+        self.name_label.setToolTip(self.out_dir)
+        self.out_btn.setToolTip(f'目前輸出到：{self.out_dir}')
+
+    def _draw_storage(self):
+        count, size = fe_store.photo_stats(self.root())
+        self.storage_label.setText(f'下載的照片 {count} 張、{human_size(size)}')
+
+    # ---------------------------------------------------------------- 選橋
+    def add_entries(self, entries) -> tuple[int, int]:
+        """加入清單（去重複）。entries：[{'id', 'name', 'sheet'}]；回傳 (加入, 略過)。"""
+        ids = {j.inventory_id for j in self.jobs if j.inventory_id}
+        names = {(j.name, j.sheet) for j in self.jobs if j.name}
+        added = skipped = 0
+        for entry in entries:
+            ident, name, sheet = (str(entry.get(k) or '').strip() for k in ('id', 'name', 'sheet'))
+            if not ident and not name:
+                continue
+            if (ident and ident in ids) or (not ident and (name, sheet) in names):
+                skipped += 1
+                continue
+            ids.add(ident)
+            names.add((name, sheet))
+            self.jobs.append(FeJob(inventory_id=ident, name=name, sheet=sheet))
+            added += 1
+        self._draw_table()
+        self._draw_state()
+        self.message.setText(f'加入 {added} 座' + (f'，略過重複 {skipped} 座' if skipped else ''))
+        return added, skipped
+
+    def add_typed(self):
+        tokens = fe_store.parse_tokens(self.input.toPlainText())
+        if not tokens:
+            self.message.setText('請先輸入橋名或二代系統ID')
+            self.input.setFocus()
+            return
+        self.add_entries([{'id': t} if is_bridge_id(t) else {'name': t} for t in tokens])
+        self.input.clear()
+
+    def add_excel(self):
+        path, _ = QFileDialog.getOpenFileName(self, '匯入橋梁清單', '', 'Excel 檔 (*.xlsx *.xlsm)')
+        if not path:
+            return
+        try:
+            found = run_bg(fe_store.read_bridge_excel, path)
+        except PermissionError:
+            QMessageBox.warning(self, '匯入 Excel', '無法讀取檔案。若正在 Excel 中開啟，請先關閉再匯入。')
+            return
+        except FILE_ERRORS as error:
+            QMessageBox.warning(self, '匯入 Excel', f'無法讀取這個檔案：{error}')
+            return
+        if not found:
+            QMessageBox.information(self, '匯入 Excel', '檔案內沒有找到橋梁。請確認有「二代系統ID」或「橋梁名稱」欄。')
+            return
+        self.add_entries(found)
+
+    def add_from_list(self):
+        picked = self.win.pick_from_bridge_list(self, title='從橋梁總表選擇要下載的橋')
+        if picked:
+            self.add_entries([{'id': e.get('inventory_id'), 'name': e.get('name'), 'sheet': e.get('sheet')} for e in picked])
+
+    def remove_selected(self):
+        rows = {i.row() for i in self.table.selectedIndexes()}
+        if not rows:
+            self.message.setText('請先在清單點選要移除的橋')
+            return
+        self.jobs = [j for n, j in enumerate(self.jobs) if n not in rows]
+        self._draw_table()
+        self._draw_state()
+
+    def clear_jobs(self):
+        self.jobs = []
+        self.bar.setValue(0)
+        self.message.setText('')
+        self._draw_table()
+        self._draw_state()
+
+    # ---------------------------------------------------------------- 選項
+    def _changed(self):
+        self._save_options()
+        self._draw_all()
+
+    def set_source(self, source):
+        self.source = source
+        self._changed()
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self._changed()
+
+    def set_merge(self, merge):
+        self.merge = merge
+        self._changed()
+
+    def toggle_u(self, u):
+        self.photo_u ^= {u}
+        for job in self.jobs:                              # U 值改變：照片要重新核對（已下載的檔案會沿用）
+            job.reset(items={'defect_photo'})
+        self._changed()
+
+    def _formats_changed(self):
+        self.formats = {key for key, check in self.format_boxes.items() if check.isChecked()}
+        self._changed()
+
+    def _toggle_item(self, n, on):
+        self.orders[self.source][n][1] = bool(on)
+        self._changed()
+
+    def move_item(self, n, step):
+        rows = self.orders[self.source]
+        if 0 <= n + step < len(rows):
+            rows[n], rows[n + step] = rows[n + step], rows[n]
+            self._changed()
+
+    def pick_out_dir(self):
+        chosen = QFileDialog.getExistingDirectory(self, '選擇輸出資料夾', self.out_dir)
+        if chosen:
+            self.out_dir = chosen
+            self._changed()
+
+    @staticmethod
+    def _open(path: Path):
+        path.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def clean_now(self):
+        count, size = fe_store.photo_stats(self.root())
+        if not count:
+            self.message.setText('目前沒有下載的照片')
+            return
+        if QMessageBox.question(self, '立即清理照片', f'刪除下載的 {count} 張照片（{human_size(size)}）？\n'
+                                '基本資料、檢測資料與已輸出的檔案都保留；需要時可以再下載。') != QMessageBox.StandardButton.Yes:
+            return
+        removed, freed = fe_store.clean_photos(self.root())
+        self.win.log(f'資料下載：清理照片 {removed} 張（釋放 {human_size(freed)}）')
+        self.message.setText(f'已清理 {removed} 張照片')
+        self._draw_storage()
+
+    # ---------------------------------------------------------------- 執行
+    def retry_failed(self):
+        for job in self._bad_jobs():
+            job.reset(self.source, {i for i in self.chosen() if job.state(self.source, i) in (FAILED, PART)})
+        self.start(export=False)
+
+    def download_again(self):
+        for job in self.jobs:
+            job.reset(self.source)
+            job.bridge = None                              # 歷史紀錄也重新讀，才會抓到新的一期
+            job.scans.pop(self.source, None)
+            job.sheets, job.photos = [], []
+        self.start(export=False)
+
+    def start(self, export: bool):
+        if self.running:
+            return
+        if self.win.busy:
+            QMessageBox.information(self, '資料下載', '目前正在執行其他作業，請等它完成後再下載。')
+            return
+        items = self.chosen()
+        if 'defect_photo' in items and not self.photo_u:
+            self.message.setText('請至少選一個 U 值，或取消勾選缺失照片')
+            return
+        jobs = list(self.jobs)
+        self.bar.setRange(0, max(len(jobs) * len(items), 1))
+
+        def changed(job, _item):
+            if job in self.jobs:
+                self._draw_row(self.jobs.index(job))
+            self.bar.setValue(sum(j.state(self.source, i) not in (WAIT, GOING) for j in jobs for i in items))
+
+        runner = FeRunner(self.win, self.source, items, self.photo_u, self.mode, changed=changed, say=self.message.setText)
+        self.running = True
+        self.win.stop_requested = False
+        self.win.set_busy(True)
+        self._draw_state()
+        try:
+            finished = runner.run(jobs)
+            if finished and export:
+                self._export(runner, jobs, items)
+            elif finished:
+                self.message.setText('下載完成' + self._missing_text())
+            elif runner.expired:
+                self.message.setText('網站登入已逾時，請在左邊重新登入後再按一次；已完成的都保留')
+                self.win.show_site(True)
+                self.win.view.open(LOGIN_URL)
+            else:
+                self.message.setText('已停止；已完成的都保留，再按一次會接著下載')
+        finally:
+            self.running = False
+            self.win.set_busy(False)
+            self._draw_all()
+            self._draw_storage()
+
+    def _missing_text(self):
+        bad = len(self._bad_jobs())
+        return f'；{bad} 座有項目沒下載完整，滑鼠停在狀態上可看原因' if bad else ''
+
+    def _export(self, runner, jobs, items):
+        stamp = f'{datetime.now():%Y-%m-%d}'
+        bundles = [runner.bundle(job) for job in jobs]
+        if not plan_files(bundles, items, self.merge, stamp, self.names()):
+            self.message.setText('沒有可以輸出的內容' + self._missing_text())
+            return
+        self.message.setText('下載完成，正在產生輸出檔…')
+        out = Path(self.out_dir)
+        try:
+            created, problem = run_bg(export_files, bundles, items, self.merge, set(self.formats), out, stamp, self.names())
+        except PermissionError as error:
+            name = Path(error.filename or '').name
+            self.message.setText(f'輸出檔正在其他程式中開啟，請關閉後再按一次「下載並輸出」（{name}）')
+            return
+        except FILE_ERRORS as error:
+            self.win.log(f'資料下載：輸出失敗：{error}')
+            self.message.setText(f'輸出失敗：{error}（下載的資料都保留，可再按一次）')
+            return
+        self.win.log(f'資料下載：輸出 {len(created)} 個檔案到 {out}')
+        self.message.setText(f'已輸出 {len(created)} 個檔案' + (f'；PDF 沒有產生：{problem}' if problem else '') + self._missing_text())
+        theme.show_toast(self.win, f'已輸出 {len(created)} 個檔案', kind='warn' if problem else 'success')

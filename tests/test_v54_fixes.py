@@ -299,6 +299,51 @@ def test_run_bg_executes_off_main_thread_and_propagates_errors():
         run_bg(boom)
 
 
+def _interrupt_run_bg(monkeypatch):
+    """模擬等待途中程式關閉：Qt 結束所有事件迴圈，exec() 立即返回。"""
+    from PySide6 import QtCore
+
+    class ClosedLoop(QtCore.QEventLoop):
+        def exec(self, *args):
+            return -1
+    monkeypatch.setattr(QtCore, 'QEventLoop', ClosedLoop)
+
+
+def test_run_bg_raises_when_app_closes_before_result(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from bridgefill.core.errors import BackgroundInterrupted
+    from bridgefill.ui.ui_constants import run_bg
+
+    _app = QApplication.instance() or QApplication([])
+    _interrupt_run_bg(monkeypatch)
+    release = threading.Event()
+    try:
+        with pytest.raises(BackgroundInterrupted):      # 以前回傳 None，呼叫端出現 'NoneType' has no attribute 'get'
+            run_bg(release.wait, 5)
+    finally:
+        release.set()
+
+
+def test_cloud_rule_sync_interrupted_by_exit_keeps_local_rules(monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QApplication
+    from bridgefill.ui.rules_mixin import RulesMixin
+
+    _app = QApplication.instance() or QApplication([])
+    _interrupt_run_bg(monkeypatch)
+    release = threading.Event()
+    win = RulesMixin()
+    win.rules, win.log = ['本機規則'], lambda *_: None
+    win.rules_cloud_config = lambda: {'auto': True}
+    win.rules_cloud_client = lambda: SimpleNamespace(export_full_rules=lambda: release.wait(5))
+    try:
+        assert win.refresh_cloud_rules_bg() is False
+    finally:
+        release.set()
+    assert win.rules == ['本機規則']
+    assert not getattr(win, '_cloud_rules_ts', 0)        # 沒有誤記成已同步，下次會重新同步
+
+
 def test_open_photos_skips_reload_when_same_url():
     from PySide6.QtCore import QUrl
     from bridgefill.ui.ui_constants import open_photos

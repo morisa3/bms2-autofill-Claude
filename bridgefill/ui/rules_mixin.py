@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from .missing_rules_actions import MissingRulesActionsMixin
 from .rules_dialog_mixin import RulesDialogMixin
 from ..core.editing import load_rules_checked
+from ..core.errors import BackgroundInterrupted
 from ..core.local_files import BACKUP_DIR, DEFAULT_REPAIR_NAME, LAYOUT_FILE, RULES_DIR
 from . import theme
 from .ui_constants import run_bg
@@ -190,7 +191,10 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
         if self.rules_cloud_client() is None:
             return False
         prev_cnt = int(getattr(self, 'cloud_rules_count', 0) or 0)
-        ok, mode, msg = self.sync_cloud_full_rules(force=force, quiet=True)
+        try:
+            ok, mode, msg = self.sync_cloud_full_rules(force=force, quiet=True)
+        except BackgroundInterrupted:                  # 同步途中關閉程式：本機規則表未改動，下次啟動再同步
+            return False
         if not ok:
             if force and mode == 'error':
                 self.log(f'雲端規則同步失敗（持續使用本機備份檔）：{msg}')

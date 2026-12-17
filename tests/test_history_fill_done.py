@@ -1,12 +1,13 @@
-"""7.9：歷史紀錄依總表「系統填寫完成」日期（檢測進度計算比對）標示已審查、已填寫（綠色）。"""
+"""7.9：歷史紀錄面板依總表「系統填寫完成」日期（檢測進度計算比對）標示已審查、已填寫（綠色）。"""
 import tempfile
 import unittest
 from datetime import datetime
 
-from PySide6.QtWidgets import QApplication, QMenu, QWidgetAction
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from bridgefill.core import fill_done
-from bridgefill.ui.dialogs_mixin import add_history_action, count_text
+from bridgefill.ui.history_panel import HistoryPanel, remember_recent, state_of
 from bridgefill.ui.ui_constants import history_text
 
 BRIDGES = [
@@ -45,37 +46,75 @@ class FillDoneIndexTests(unittest.TestCase):
             self.assertEqual(fill_done.load_index(td, '不存在'), {})
 
 
-class HistoryMenuTests(unittest.TestCase):
+class HistoryPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_done_item_is_green_action(self):
-        done = dict(item('王測試橋'), fill_done='2026-11-25')
-        plain = item('別的橋')
-        self.assertIn('已審查、已填寫（系統填寫完成 2026-11-25）', history_text(done))
-        self.assertTrue(history_text(done).startswith('✅'))
-        self.assertNotIn('已填寫（系統', history_text(plain))
-        self.assertEqual(count_text([done, plain]), '2 座，✅ 已填寫 1')
-        self.assertEqual(count_text([plain]), '1 座')
-        menu = QMenu()
-        hits = []
-        a = add_history_action(menu, done, lambda: hits.append('done'))
-        b = add_history_action(menu, plain, lambda: hits.append('plain'))
-        self.assertIsInstance(a, QWidgetAction)
-        self.assertNotIsInstance(b, QWidgetAction)
-        self.assertIn('color', a.defaultWidget().styleSheet())
-        a.trigger()
-        b.trigger()
-        self.assertEqual(hits, ['done', 'plain'])
+    def panel(self, **kwargs):
+        self.opened = []
+        panel = HistoryPanel(None, self.opened.append, **kwargs)
+        self.addCleanup(panel.deleteLater)
+        rows = [dict(item('虎尾10號橋', town='03.虎尾'), book='甲表'), dict(item('虎尾2號橋', town='03.虎尾', inv='777'), book='甲表'),
+                dict(item('斗六1號橋', town='01.斗六'), book='甲表', fill_done='2026-11-25'),
+                dict(item('西螺1號橋', town='02.西螺'), book='乙表', pending=3)]
+        panel.load(rows, '甲表', ['/x/西螺1號橋', '/x/虎尾2號橋'])
+        return panel
 
-    def test_green_item_opens_its_own_path(self):
-        """7.9.002：綠色項目點選要開啟該筆紀錄（之前 triggered 的 checked=False 蓋掉預設參數，開不了）。"""
-        got = []
-        menu = QMenu()
-        for it in (dict(item('王測試橋'), fill_done='2026-11-25'), item('別的橋')):
-            add_history_action(menu, it, lambda p=it['path']: got.append(p)).trigger()
-        self.assertEqual(got, ['/x/王測試橋', '/x/別的橋'])
+    @staticmethod
+    def names(panel):
+        return [panel.table.item(r, 0).text() for r in range(panel.table.rowCount())]
+
+    def test_state_uses_symbol_and_text(self):
+        self.assertEqual(state_of(item('a')), ('ready', '◐ 已核對，未完成'))
+        self.assertEqual(state_of(dict(item('a'), pending=2)), ('todo', '● 待處理 2 筆'))
+        self.assertEqual(state_of(dict(item('a'), pending=None)), ('new', '○ 未開始'))
+        self.assertEqual(state_of(dict(item('a'), pending=2, fill_done='2026-11-25')), ('done', '✓ 已填寫'))
+        self.assertIn('已審查、已填寫（系統填寫完成 2026-11-25）', history_text(dict(item('a'), fill_done='2026-11-25')))
+
+    def test_pick_by_town_filter_search_recent(self):
+        panel = self.panel()
+        self.assertEqual(panel.book, '甲表')                                   # 目前同步的總表優先
+        self.assertEqual(self.names(panel), ['斗六1號橋', '虎尾2號橋', '虎尾10號橋'])   # 2 號在 10 號前
+        self.assertEqual([panel.towns.item(i).data(256) for i in range(3)],
+                         [('全部鄉鎮', 1, 3), ('01.斗六', 1, 1), ('03.虎尾', 0, 2)])
+        panel.towns.setCurrentRow(2)
+        self.assertEqual(self.names(panel), ['虎尾2號橋', '虎尾10號橋'])
+        panel.set_mode('done')
+        self.assertEqual(self.names(panel), [])
+        panel.towns.setCurrentRow(0)
+        self.assertEqual(self.names(panel), ['斗六1號橋'])
+        panel.search.setText('西螺')                                          # 搜尋跨總表
+        self.assertEqual(self.names(panel), ['西螺1號橋'])
+        panel.search.setText('777')                                          # 二代系統ID
+        self.assertEqual(self.names(panel), ['虎尾2號橋'])
+        panel.set_mode('recent')                                             # 依開啟順序
+        self.assertEqual(self.names(panel), ['西螺1號橋', '虎尾2號橋'])
+
+    def test_open_after_sort_and_keep_place_on_reload(self):
+        panel = self.panel()
+        panel.table.sortItems(0, Qt.SortOrder.DescendingOrder)
+        panel.table.selectRow(0)
+        panel.open_selected()                                                # 排序後開的仍是點選的那座
+        self.assertEqual(self.opened[0]['path'], '/x/虎尾10號橋')
+        panel.towns.setCurrentRow(2)
+        panel.load(panel.sessions, '甲表')
+        self.assertEqual((panel.town, len(self.names(panel))), ('03.虎尾', 2))     # 重開面板保留上次的鄉鎮
+
+    def test_clear_selected(self):
+        cleared = []
+        panel = self.panel(on_clear=cleared.extend)
+        self.assertFalse(panel.clear_button.isEnabled())
+        panel.table.selectAll()
+        self.assertFalse(panel.open_button.isEnabled())                      # 多選不能開啟
+        panel.clear_button.click()
+        self.assertEqual(len(cleared), 3)
+
+    def test_recent_list(self):
+        paths = []
+        for name in ('a', 'b', 'a'):
+            paths = remember_recent(paths, name, limit=2)
+        self.assertEqual(paths, ['a', 'b'])
 
 
 if __name__ == '__main__':

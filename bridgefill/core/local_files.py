@@ -35,6 +35,7 @@ PICTURE_DIR = WORKSPACE_DIR / 'picture'     # 前期缺失照片暫存（可隨�
 OUTPUT_ROOT_DIR = APP_DIR / 'output'
 REPORTS_DIR = OUTPUT_ROOT_DIR / 'reports'
 PRIOR_SHEETS_DIR = OUTPUT_ROOT_DIR / 'prior_sheets'
+FE_OUTPUT_DIR = OUTPUT_ROOT_DIR / 'FE_output'          # 資料下載頁的 Word／PDF／Excel
 EXPORTED_LISTS_DIR = OUTPUT_ROOT_DIR / 'exported_lists'
 
 # 4. 使用者資料（個人本機環境）

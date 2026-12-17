@@ -333,6 +333,11 @@ class ReviewCard(QWidget):
             stack.updateGeometry()
         self.heads[2].setText('本期（修改中：藍底＝與網站不同）' if on else '本期（將填寫；藍底＝會修改網站）')
 
+    def show_loading(self, name):
+        """換橋載入中：立即清掉上一座橋的內容，避免看著 A 橋按下 B 橋的確認。"""
+        self.show_done('')
+        self.title.setText(f'正在載入「{name}」…')
+
     def show_done(self, message):
         """核對完成：前期、本期兩欄清空，標題顯示完成訊息（避免停在最後一筆，誤以為還沒處理完）。"""
         self.pair, self.site_values = None, {}
