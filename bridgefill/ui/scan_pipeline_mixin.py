@@ -365,37 +365,32 @@ class ScanPipelineMixin:
         return True
 
     def current_scan_notices(self, scan=None):
-        """比對 Excel「本期檢測紀錄提醒」用：本期掃描的 [(類型, 構件)]，類型為「漏檢」或「良好與劣化並存」。"""
-        from ..core.bridge_list import uninspected_lines
+        """比對 Excel「本期檢測紀錄提醒」用：本期掃描的 [(類型, 構件)]，類型見 report.NOTICE_KINDS
+        （漏檢、良好與劣化並存、無法檢測與劣化並存、良好與無法檢測並存、無法檢測重複）。"""
+        from ..core.report import scan_notices
         scan = scan if scan is not None else getattr(self, 'current_scan', None)
-        if not isinstance(scan, dict):
-            return []
-        rows = [r for r in scan.get('rows', []) if isinstance(r, dict)]
-        out = []
-        for kind, flag, words in (('漏檢', 'uninspected', '未有檢測紀錄'), ('良好與劣化並存', 'mixed_good', '有良好與劣化並存之檢測紀錄')):
-            other = 'mixed_good' if flag == 'uninspected' else 'uninspected'
-            for line in uninspected_lines({'rows': [dict(r, **{other: False}) for r in rows]}, ''):
-                out.append((kind, line[:-len(words)] if line.endswith(words) else line))
-        return out
+        return scan_notices(scan) if isinstance(scan, dict) else []
 
     def current_scan_notice(self, scan):
-        """本期掃描的漏檢列、良好與劣化並存列：寫入日誌並回傳提醒文字（程式不刪除、不補登，請到網站處理）。"""
-        from ..core.bridge_list import uninspected_lines
+        """本期掃描要到網站處理的構件：寫入日誌並回傳提醒文字（程式不刪除、不補登，請到網站處理）。"""
+        from ..core.report import NOTICE_KINDS, scan_notices
         rows = [r for r in scan.get('rows', []) if isinstance(r, dict)]
-        missing = uninspected_lines({'rows': [dict(r, mixed_good=False) for r in rows]}, '')
-        mixed = uninspected_lines({'rows': [dict(r, uninspected=False) for r in rows]}, '')
-        if not missing and not mixed:
+        notices = scan_notices(scan)
+        if not notices:
             return ''
         parts = []
-        if missing and len(missing) == len(rows):
-            parts.append('本期各構件都還沒有檢測紀錄（可能尚未填寫）。')
-        elif missing:
-            parts.append(f'本期有 {len(missing)} 個構件沒有檢測紀錄（漏檢），請到網站補登：\n' + '\n'.join(f'・{m}' for m in missing))
-        if mixed:
-            parts.append(f'本期有 {len(mixed)} 個構件同時有良好與劣化紀錄；一般以劣化那筆為正式紀錄，'
-                         '請到網站刪除良好那筆（程式不會刪除）：\n' + '\n'.join(f'・{m}' for m in mixed))
-        for line in missing + mixed:
-            self.log(f'⚠ 本期：{line}')
+        for kind, (words, todo) in NOTICE_KINDS.items():
+            items = [line for k, line in notices if k == kind]
+            if not items:
+                continue
+            if kind == '漏檢' and len(items) == len(rows):
+                parts.append('本期各構件都還沒有檢測紀錄（可能尚未填寫）。')
+            elif kind == '漏檢':
+                parts.append(f'本期有 {len(items)} 個構件沒有檢測紀錄（漏檢），請到網站補登：\n' + '\n'.join(f'・{m}' for m in items))
+            else:
+                parts.append(f'本期有 {len(items)} 個構件{words}；{todo}：\n' + '\n'.join(f'・{m}' for m in items))
+        for kind, line in notices:
+            self.log(f'⚠ 本期：{line}{NOTICE_KINDS[kind][0]}')
         text = '\n\n'.join(parts)
         if hasattr(self, 'summary'):
             self.summary.setText(text.split('\n')[0])

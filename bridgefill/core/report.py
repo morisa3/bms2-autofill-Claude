@@ -245,11 +245,48 @@ NOTICE_SHEET = '本期檢測紀錄提醒'
 NOTICE_KINDS = {
     '漏檢': ('未有檢測紀錄', '請到網站補登本期檢測紀錄'),
     '良好與劣化並存': ('有良好與劣化並存之檢測紀錄', '以劣化那筆為正式紀錄，請到網站刪除良好那筆（程式不會刪除）'),
+    '無法檢測與劣化並存': ('有無法檢測與劣化並存之檢測紀錄', '以劣化那筆為正式紀錄，請到網站刪除無法檢測那筆（程式不會刪除）'),
+    '良好與無法檢測並存': ('有良好與無法檢測並存之檢測紀錄', '請到網站確認哪一筆才正確，刪除另一筆（程式不會刪除）'),
+    '無法檢測重複': ('有兩筆以上無法檢測之檢測紀錄', '重複紀錄，請到網站確認後只保留一筆（程式不會刪除）'),
 }
 
 
+def row_notice_kinds(row):
+    """掃描檔的一列（構件）要提醒的類型：漏檢，或同一構件多筆紀錄的狀態組合（依第一級各筆的狀態判斷，舊掃描檔也適用）。"""
+    if not isinstance(row, dict):
+        return []
+    if row.get('uninspected'):
+        return ['漏檢']
+    statuses = [str(d.get('status') or '') for d in row.get('defects') or [] if isinstance(d, dict)]
+    good, unable, defect = (statuses.count(s) for s in ('良好', '無法檢測', '缺失'))
+    kinds = []
+    if row.get('mixed_good') or (good and defect):
+        kinds.append('良好與劣化並存')
+    if unable and defect:
+        kinds.append('無法檢測與劣化並存')
+    if good and unable and not defect:
+        kinds.append('良好與無法檢測並存')
+    if unable >= 2 and not good and not defect:
+        kinds.append('無法檢測重複')
+    return kinds
+
+
+def scan_notices(scan):
+    """本期掃描要到網站處理的構件：[(類型, 'A2引道路堤護欄')]，依 NOTICE_KINDS 的順序排列、不重複。"""
+    from .locations import short_code
+    rows = [r for r in (scan or {}).get('rows', []) if isinstance(r, dict)] if isinstance(scan, dict) else []
+    out = []
+    for kind in NOTICE_KINDS:
+        for row in rows:
+            if kind in row_notice_kinds(row):
+                item = (kind, short_code(row.get('component', ''), row.get('columns') or {}) + row.get('component', ''))
+                if item not in out:
+                    out.append(item)
+    return out
+
+
 def notice_sheet(ws, notices, review=None):
-    """本期漏檢、良好與劣化並存的構件：列出待到網站處理的項目，最後一欄留給人工勾選。"""
+    """本期漏檢、同一構件多筆紀錄狀態並存（良好／無法檢測／劣化）的構件：列出待到網站處理的項目，最後一欄留給人工勾選。"""
     rows = []
     for kind, line in notices:
         words, todo = NOTICE_KINDS.get(kind, ('', ''))

@@ -51,6 +51,7 @@ class Review:
     opinion: dict = field(default_factory=dict)     # 檢測員意見草稿（文字、勾選、待選項目）
     manual: dict = field(default_factory=dict)      # 本期 Pair.key → 人工確認的完整欄位值（送出時不再套用 Excel 規則）
     skipped: dict = field(default_factory=dict)     # 人工認可已完成（跳過流程）：{'fix': 時間（①②）, 'opinion': 時間（③）}
+    list_sync: dict = field(default_factory=dict)   # 最近一次同步總表：{'time': 時間, 'pending': [當時未完成的步驟]}（空清單＝已填系統填寫完成）
 
     def sync(self, pairs):
         """配對結果更新後：保留已審查的判斷；新出現的配對以程式判定、待審查；高信心者視為已確認；
@@ -152,7 +153,7 @@ class Review:
                 'decisions': {key: asdict(value) for key, value in self.decisions.items()},
                 'links': self.links, 'splits': self.splits, 'edits': self.edits,
                 'kept': self.kept, 'opinion': self.opinion, 'manual': self.manual,
-                'skipped': self.skipped}
+                'skipped': self.skipped, 'list_sync': self.list_sync}
 
     def save(self, path):
         path = Path(path)
@@ -168,7 +169,7 @@ class Review:
         return cls(data.get('bridge', ''), data.get('current_date', ''), data.get('prior_date', ''),
                    {key: Decision(**value) for key, value in data.get('decisions', {}).items()},
                    data.get('links', {}), [list(s) for s in data.get('splits', [])], data.get('edits', {}), data.get('kept', {}), data.get('opinion', {}),
-                   data.get('manual', {}), data.get('skipped', {}))
+                   data.get('manual', {}), data.get('skipped', {}), data.get('list_sync', {}))
 
 
 def site_value(defect, name):

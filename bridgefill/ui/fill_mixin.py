@@ -655,6 +655,8 @@ class FillMixin:
             theme.show_toast(self, f'✓ 送出完成：{done}／{len(items)} 筆')
             if self.view.isVisibleTo(self) and main_url:
                 self.view.open(main_url)                 # 左側重新載入本期主頁面，看得到最新結果
+            if hasattr(self, 'maybe_finish_list_sync'):
+                self.maybe_finish_list_sync()            # 先前同步總表時未完成、這次送出後 ①②③ 都完成：補寫系統填寫完成
         else:
             self.log(f'{bridge[0]} 背景送出完成：{done}／{len(items)} 筆（開啟該橋即可看到結果）')
 
