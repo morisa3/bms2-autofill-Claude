@@ -676,7 +676,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
                 self.inventory, head, basic, prior_items, new_items, list(entries.values()), repairs, repaired_now,
                 later, prior_year, triggers, bridge_list.heights_value(self.prior_header.get('檢測員意見')),
                 bridge_list.heights_value(head.get('檢測員意見')), bridge_list.railing_height(current_scan),
-                photos, self.session_done())
+                photos_done=photos, done=self.session_done())
             sources.access_path, sources.access_aux = self.access_texts()
             if not sources.railing and hasattr(self, 'guard_railing_fallback'):
                 sources.guard_railing, rail_from = self.guard_railing_fallback()
