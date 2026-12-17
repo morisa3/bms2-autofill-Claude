@@ -53,7 +53,7 @@ def add_history_action(menu, item, callback):
     action = QWidgetAction(menu)
     action.setText(text)
     action.setDefaultWidget(HistoryRow(action, text))
-    action.triggered.connect(callback)
+    action.triggered.connect(lambda _checked=False: callback())   # triggered 會帶 checked，不可直接傳給 callback 的預設參數
     menu.addAction(action)
     return action
 

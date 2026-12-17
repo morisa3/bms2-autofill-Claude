@@ -69,6 +69,14 @@ class HistoryMenuTests(unittest.TestCase):
         b.trigger()
         self.assertEqual(hits, ['done', 'plain'])
 
+    def test_green_item_opens_its_own_path(self):
+        """7.9.002：綠色項目點選要開啟該筆紀錄（之前 triggered 的 checked=False 蓋掉預設參數，開不了）。"""
+        got = []
+        menu = QMenu()
+        for it in (dict(item('王測試橋'), fill_done='2026-11-25'), item('別的橋')):
+            add_history_action(menu, it, lambda p=it['path']: got.append(p)).trigger()
+        self.assertEqual(got, ['/x/王測試橋', '/x/別的橋'])
+
 
 if __name__ == '__main__':
     unittest.main()
