@@ -86,7 +86,7 @@ jobs:
           Copy-Item "templates\docs\規則表雲端同步設定.md" "$root\templates\docs\"
           Get-ChildItem -Recurse $root -Directory | Select-Object -First 40 | ForEach-Object { $_.FullName }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: 公路橋梁填報助手-v${{ env.APP_VERSION }}
           path: release/
