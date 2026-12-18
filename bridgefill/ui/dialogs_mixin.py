@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import fill_done
-from ..core.local_files import APP_DIR
+from ..core.local_files import APP_DIR, SHEETS_DIR
 from ..core.review import (
     Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions,
     sessions_before_date, sessions_for_dates,
@@ -483,8 +483,47 @@ class DialogsMixin:
         if self.busy and not self.sending:
             QMessageBox.information(self._history_panel, '歷史紀錄', '目前正在掃描、上傳照片或寫入意見，完成或按「停止」後才能開啟其他橋。')
             return
+        if not self.switch_list_for_book(item.get('book'), self._history_panel):
+            return
         self._history_panel.hide()
         self.resume(item['path'])
+
+    def switch_list_for_book(self, book, parent=None):
+        """開啟歷史紀錄前：這座橋屬於另一份總表時，自動改用同名的 Google 連線或本機 Excel（templates\\sheets、
+        目前總表的資料夾）；都找不到時詢問是否用目前的總表繼續。舊紀錄沒有總表名稱的不切換。回傳是否繼續開啟。"""
+        from ..core.review import NO_BOOK
+        book = str(book or '').strip()
+        current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
+        if not book or book == NO_BOOK or book == current or not hasattr(self, 'google_profiles'):
+            return True
+        if book in self.google_profiles():
+            self.use_google_profile(book)
+            self.remember_setting('list_mode', 'google')
+            self.refresh_list_status()
+            return self._switched_to(book, 'Google 試算表')
+        folders = [SHEETS_DIR] + ([self.list_path().parent] if self.list_path() else [])
+        found = next((p for folder in folders if folder.is_dir() for p in sorted(folder.glob('*.xlsx'))
+                      if p.stem == book and not p.name.startswith('~$')), None)
+        if found is not None:
+            self.remember_setting('list_path', str(found))
+            self.remember_setting('list_mode', 'local')
+            self.refresh_list_status()
+            return self._switched_to(book, '本機 Excel')
+        box = QMessageBox(QMessageBox.Icon.Warning, '切換總表',
+                          f'這座橋屬於「{book}」總表，但找不到這個 Google 試算表連線或本機 Excel。\n\n'
+                          f'要用目前的「{current or "（未設定）"}」繼續開啟嗎？（同步總表會寫到目前這份）', parent=parent or self)
+        keep = box.addButton('用目前總表繼續', QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton('取消', QMessageBox.ButtonRole.RejectRole))
+        box.exec()
+        if box.clickedButton() is not keep:
+            return False
+        self.log(f'歷史紀錄：找不到「{book}」總表，以目前的「{current}」開啟')
+        return True
+
+    def _switched_to(self, book, kind):
+        self.log(f'歷史紀錄：這座橋屬於「{book}」總表，已自動切換（{kind}）')
+        theme.show_toast(self, f'已切換總表：{book}（{kind}）', kind='info')
+        return True
 
     def _clear_from_panel(self, items):
         self.clear_history_items(items, '選取')
