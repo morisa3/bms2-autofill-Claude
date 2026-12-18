@@ -30,8 +30,11 @@ class SiteVeil(QFrame):
         self.close_btn.setToolTip('先不等載入完成；畫面可能還是上一座橋')
         self.close_btn.clicked.connect(self.finish)
         box = QVBoxLayout(self)
+        box.setContentsMargins(24, 12, 24, 12)
         box.addStretch()
-        for widget in (self.title, self.note, self.bar, self.retry, self.close_btn):
+        for label in (self.title, self.note):          # 文字撐滿寬度（置中、自動換行）：依內容寬度置中會在換橋時被截斷
+            box.addWidget(label)
+        for widget in (self.bar, self.retry, self.close_btn):
             box.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
         box.addStretch()
         self.slow = QTimer(self)
