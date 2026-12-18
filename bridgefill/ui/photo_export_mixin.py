@@ -16,7 +16,8 @@ from .access_path_mixin import AccessPathMixin
 from .widgets import AutoHideLabel as _AutoHideLabel  # noqa: F401（舊名稱相容）
 from ..core.bridge_photos import (
     BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, match_year_photos_to_slots,
-    parse_photo_list, photo_list_url, rename_plan_from_slots, save_custom, title_key, year_photos,
+    parse_photo_list, photo_list_url, rename_clashes, rename_plan_from_slots, rename_rows, save_custom, title_key,
+    year_photos,
 )
 from ..core.fill import FillLog, fill_log_path
 from ..core.matching import match_scans_fuzzy
@@ -647,18 +648,12 @@ class PhotoExportMixin(AccessPathMixin):
         if chosen is not None:
             items = chosen
         else:
-            auto_plan = rename_plan_from_slots(panel.plan, panel.book_photos, panel.book_year, kind)
+            # 本年度每一張都列出（標題改錯成另一個基本照片標題的也能再改），有建議的預先帶入
+            auto_plan = rename_rows(rename_plan_from_slots(panel.plan, panel.book_photos, panel.book_year, kind),
+                                    panel.book_photos, panel.book_year)
             if not auto_plan:
-                # 若自動偵測無異版標題，仍列出本年度全部照片供使用者直接手動修改任一張標題
-                auto_plan = [
-                    {'id': p.get('id', ''), 'edit_url': p.get('edit_url', ''), 'date': p.get('date', ''),
-                     'old': p.get('title', ''), 'new': ''}
-                    for p in year_photos(panel.book_photos, panel.book_year)
-                    if p.get('edit_url')
-                ]
-                if not auto_plan:
-                    QMessageBox.information(self, '修正照片標題', f'照片簿中尚無 {panel.book_year or self.this_year()} 年的照片可修改標題。')
-                    return {}
+                QMessageBox.information(self, '修正照片標題', f'照片簿中尚無 {panel.book_year or self.this_year()} 年的照片可修改標題。')
+                return {}
             items = self.confirm_renames(auto_plan, kind, panel.book_photos, panel.book_year)
         if not items:
             return {}
@@ -921,7 +916,8 @@ class PhotoExportMixin(AccessPathMixin):
         if not plan:
             return []
         names = list(VERSIONS.get(kind, ()))
-        keep = {p['title'] for p in year_photos(photos, year)} - {i['old'] for i in plan}
+        listed = {i['id'] for i in plan}
+        keep = {p['title'] for p in year_photos(photos, year) if p.get('id') not in listed}
         dialog = QDialog(self)
         dialog.setWindowTitle('修正照片標題')
         grid = QGridLayout()
@@ -952,9 +948,10 @@ class PhotoExportMixin(AccessPathMixin):
         while True:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return []
-            chosen = [dict(item, new=combo.currentData()) for item, combo in zip(plan, combos) if combo.currentData()]
-            news = [c['new'] for c in chosen]
-            clash = sorted({n for n in news if news.count(n) > 1} | (set(news) & keep))
+            news = [combo.currentData() for combo in combos]
+            chosen = [dict(item, new=new) for item, new in zip(plan, news) if new and new != item['old']]
+            clash = rename_clashes(plan, news, photos, year)
             if not clash:
                 return chosen
-            QMessageBox.warning(dialog, '修正照片標題', '新標題重複（或照片簿本年度已有同標題）：' + '、'.join(clash) + '，請改選。')
+            QMessageBox.warning(dialog, '修正照片標題', '修改後會有兩張同標題：' + '、'.join(clash)
+                                + '，請改選（兩張標題互換時，兩張都要選新標題）。')
