@@ -1,5 +1,5 @@
 """8.1：④「照片處理」——照片簿本期照片多於六張基本照片（例：多傳漏電檢測照）時列出全部照片並標出多出的；
-程式不刪除網站照片，只在左側網站開啟照片簿由使用者自己刪除。"""
+8.2：每張可「刪除這張」（使用者逐張確認後只刪這一張，刪完重新讀取）；不傳刪除功能時沒有刪除按鈕。"""
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +20,7 @@ def book(extra=(), year='2026'):
     for n, (title, date) in enumerate(extra):
         photos.insert(0, {'date': date, 'title': title, 'note': '', 'id': str(200 + n),
                           'edit_url': f'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/edit/{200 + n}/',
+                          'delete_url': f'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/delete/{200 + n}/',
                           'image_url': f'https://bms2.iot.gov.tw/bms3/uploads/{200 + n}.jpg'})
     photos.append({'date': '2025-10-01', 'title': '橋頭近照', 'note': '', 'id': '9', 'edit_url': '', 'image_url': ''})
     return photos
@@ -87,7 +88,7 @@ class PanelAndDialogTests(unittest.TestCase):
         self.assertEqual(len(dialog.cards), 7)
         self.assertIn('1 張不在六張基本照片中', dialog.summary.text())
         texts = {b.text() for b in dialog.findChildren(QPushButton)}
-        self.assertFalse(any('刪除' in t for t in texts))                    # 沒有刪除按鈕
+        self.assertFalse(any('刪除' in t for t in texts))                    # 沒有給刪除功能：沒有刪除按鈕
         dialog.list_button.click()
         first = dialog.cards[0].findChildren(QPushButton)[0]
         first.click()
@@ -95,6 +96,24 @@ class PanelAndDialogTests(unittest.TestCase):
         dialog.reload_button.click()
         self.assertEqual(len(dialog.cards), 6)
         self.assertIn('沒有多出的照片', dialog.summary.text())
+        dialog.close()
+
+    def test_dialog_delete_button(self):
+        from bridgefill.ui.photo_manage_dialog import PhotoManageDialog
+        roles = photo_roles(plan(), book([('漏電檢測', '2026-11-21')]), 2026)
+        asked = []
+
+        def delete(photo, slot):
+            asked.append((photo['title'], slot))
+            return None if len(asked) == 1 else (photo_roles(plan(), book(), 2026), {})   # 第一次：取消
+
+        dialog = PhotoManageDialog(None, '王測試橋', roles, {}, lambda: None, lambda p: None, lambda: None, delete)
+        buttons = [b for b in dialog.findChildren(QPushButton) if '刪除這張' in b.text()]
+        self.assertEqual(len(buttons), 1)                                     # 只有有刪除網址的那張
+        buttons[0].click()
+        self.assertEqual((asked, len(dialog.cards)), ([('漏電檢測', '')], 7))   # 取消：清單不變
+        buttons[0].click()
+        self.assertEqual(len(dialog.cards), 6)                                # 刪除後重新讀取
         dialog.close()
 
 
@@ -153,7 +172,7 @@ class MixinTests(unittest.TestCase):
             self.assertEqual(len(dialog.cards), 7)
             self.assertEqual(len(host.fetcher.urls), 7)                       # 縮圖唯讀下載
             self.assertTrue(all('/uploads/' in u for u in host.fetcher.urls))
-            self.assertTrue(any('漏電檢測' in m and '程式不刪除' in m for m in host.logs))
+            self.assertTrue(any('漏電檢測' in m for m in host.logs))
             dialog.list_button.click()
             self.assertEqual(host.opened, ['https://bms2.iot.gov.tw/bms3/basic/inventory_photo/list/inventory_id,123/'])
             self.assertFalse(any('delete' in u for u in host.opened + host.fetcher.urls))

@@ -321,7 +321,7 @@ class PhotoPanel(QWidget):
     rename = Signal()                 # 修正照片標題（照片簿本年度標題手動或自動修正）
     edit_titles = Signal()            # 各縣市政府自訂六張基本照片標題設定
     reload_book = Signal()            # 重新讀取網站照片簿（不使用快取）
-    manage = Signal()                 # 照片處理：本期照片多於六張基本照片時，列出全部照片（程式不刪除，請在網站刪除）
+    manage = Signal()                 # 照片處理：本期照片多於六張基本照片時，列出全部照片（可逐張確認後刪除）
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -400,7 +400,7 @@ class PhotoPanel(QWidget):
         self.pull_button.setEnabled(False)
         self.manage_button = QPushButton('照片處理')
         self.manage_button.setToolTip('照片簿本期照片多於六張基本照片（例：多傳漏電檢測照）時出現：列出全部本期照片並標出多出的，'
-                                      '可在左側網站開啟照片簿自行刪除（程式不刪除網站照片）')
+                                      '可逐張確認後刪除（刪錯可重新上傳），或到網站自行刪除')
         self.manage_button.clicked.connect(self.manage.emit)
         self.manage_button.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
         self.manage_button.hide()
