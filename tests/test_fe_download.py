@@ -355,6 +355,9 @@ class PageTests(unittest.TestCase):
             page = FeDownloadPage(win)
             page.activate()
             page.out_dir = str(Path(folder) / 'out')
+            opened = []
+            page._open = opened.append                                      # 不真的開檔案總管
+            page.open_after_box.setChecked(True)                            # 8.2.001：輸出完成後自動開啟輸出資料夾
             self.assertFalse(page.go_btn.isEnabled())
             page.input.setPlainText('100\n100\n查無橋')
             page.add_typed()
@@ -366,6 +369,8 @@ class PageTests(unittest.TestCase):
             self.assertFalse(win.busy)
             self.assertEqual(len(list((Path(folder) / 'out').glob('*.docx'))), 1)
             self.assertIn('已輸出 1 個檔案', page.message.text())
+            self.assertEqual(opened, [Path(folder) / 'out'])
+            self.assertEqual(win.settings['fe_options']['out_dir'], str((Path(folder) / 'out').resolve()))   # 程式資料夾外：存原路徑
             self.assertFalse(page.retry_btn.isHidden())
             page.table.selectRow(1)
             page.remove_selected()
@@ -376,6 +381,7 @@ class PageTests(unittest.TestCase):
             other.activate()
             self.assertEqual((other.keep_days(), other.keep_box.value()), (5, 5))
             self.assertEqual(other.chosen()[:2], ['basic_photo', 'basic'])
+            self.assertTrue(other.open_after_box.isChecked())
             app.processEvents()
             shiboken6.delete(win)       # 在主執行緒立刻銷毀；交給循環回收可能落在其他測試的伺服器執行緒而閃退
 

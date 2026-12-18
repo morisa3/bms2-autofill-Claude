@@ -17,7 +17,7 @@ from ..core import bridge_list, fill_done, list_template
 from ..core.bridge_photos import parse_photo_list, photo_list_url, six_uploaded
 from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.google_sync import GoogleSyncError, script_version_warning
-from ..core.local_files import BACKUP_DIR, SCHEDULE_DIR, SHEETS_DIR
+from ..core.local_files import BACKUP_DIR, SCHEDULE_DIR, SHEETS_DIR, relocated_path
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
 from ..core.opinion import entries_from
 from ..core.storage import atomic_write_json
@@ -37,8 +37,7 @@ OPINION_PENDING = '③ 檢測員意見尚未寫入網站'
 
 class BridgeListMixin(ListProgressMixin, ListSetupMixin):
     def list_path(self):
-        path = self.layout_ratios().get('list_path', '')
-        return Path(path) if path else None
+        return relocated_path(self.layout_ratios().get('list_path', ''))   # 舊版程式資料夾的路徑不存在時改用這一版的
 
     def load_list_settings(self):
         self.card.set_auto_current(bool(self.layout_ratios().get('auto_current_photos', False)))   # 上次的照片設定

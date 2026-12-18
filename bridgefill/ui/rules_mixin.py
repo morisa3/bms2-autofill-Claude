@@ -14,7 +14,7 @@ from .missing_rules_actions import MissingRulesActionsMixin
 from .rules_dialog_mixin import RulesDialogMixin
 from ..core.editing import load_rules_checked
 from ..core.errors import BackgroundInterrupted
-from ..core.local_files import BACKUP_DIR, DEFAULT_REPAIR_NAME, LAYOUT_FILE, RULES_DIR
+from ..core.local_files import BACKUP_DIR, DEFAULT_REPAIR_NAME, LAYOUT_FILE, RULES_DIR, relocated_path
 from . import theme
 from .ui_constants import run_bg
 
@@ -31,7 +31,8 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
             path = json.loads(Path(layout_path).read_text(encoding='utf-8')).get('rules_path', '')
         except (OSError, ValueError):
             return None
-        return Path(path) if path and Path(path).is_file() else None
+        path = relocated_path(path)                    # 舊版程式資料夾的路徑不存在時改用這一版的
+        return path if path and path.is_file() else None
 
     def rules_summary(self):
         """目前規則表的狀態文字（檔名、修改時間、規則數、各工作表條數、樣態同義詞與位置代碼對照筆數）。"""
