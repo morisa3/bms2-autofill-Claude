@@ -14,7 +14,7 @@ import json
 import mimetypes
 import re
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from lxml import html as lxml_html
 
@@ -39,7 +39,9 @@ PHOTO_LIMIT = 10 * 1024 * 1024                              # 網站：單一檔
 PHOTO_FORBIDDEN = re.compile(r'del|remove|edit|update', re.I)  # 照片簿中絕不開啟的頁面（刪除、修改）
 PHOTO_UPDATE = re.compile(r'/basic/inventory_photo/update/')  # 修改照片標題：使用者確認後才開放這一頁送出
 PHOTO_EDIT = re.compile(r'/basic/inventory_photo/edit/(\d+)/')
-PHOTO_DELETE = re.compile(r'del|remove', re.I)                 # 刪除：任何情況都不開
+PHOTO_DELETE = re.compile(r'del|remove', re.I)                 # 刪除：除了照片處理使用者確認的那一張，任何情況都不開
+ANY_DELETE = re.compile(r'/(delete|del|remove)[/_,]', re.I)       # 任何刪除網址
+PHOTO_DELETE_ONE = re.compile(r'/bms3/basic/inventory_photo/delete/(\d+)/$')   # 照片處理「刪除這張」：只認這個格式
 PHOTO_TITLE_JS = r"""((title) => {
   const form = document.getElementById('form1');
   const box = form && form.querySelector('input[name="name"]');
@@ -245,6 +247,8 @@ class FillPage(SitePage):
         super().__init__(profile, parent, quiet=True)
         self.armed = None           # 允許下一次表單送出的目標（正規表示式）
         self.allowed_edit = None    # 修改照片標題：只允許開啟這一張照片的修改頁（正規表示式）
+        self.allowed_delete = ''    # 照片處理：使用者確認要刪除的那一張照片的刪除網址（只放行一次）
+        self.deleted = []           # 實際開啟的刪除網址
         self.submitted = []         # 實際送出的網址
         self.blocked = []           # 被擋下的導覽
 
@@ -257,6 +261,13 @@ class FillPage(SitePage):
             # 重新整理（或上一頁）送出結果頁＝再送出一次表單：一律擋下。
             # 實測：照片簿新增視窗送出後網站腳本會重新整理頁面，曾造成同一張照片一直重複上傳。
             self.blocked.append(address)
+            return False
+        if self.allowed_delete and urlparse(address).path == urlparse(self.allowed_delete).path:
+            self.allowed_delete = ''        # 只放行一次：網站導回或重送都不會再刪
+            self.deleted.append(address)
+            return True
+        if ANY_DELETE.search(urlparse(address).path):
+            self.blocked.append(address)    # 其他刪除網址：不論先前是否送出過，一律擋下
             return False
         if self.submitted and any(p.search(address) for p in (SUBMIT_TARGET, MAIN_SUBMIT, PHOTO_SUBMIT, PHOTO_UPDATE)):
             self.blocked.append(address)    # 送出後網站腳本再次導向送出網址：擋下
@@ -608,6 +619,66 @@ class SiteFiller(PageFetcher):
                  + (f'（網站訊息：{notes}）' if notes else ''), PENDING)
         log.mark(key, DONE, target, f"標題已由「{item['old']}」改為「{item['new']}」並在照片簿核對到")
         return '已修改'
+
+    def delete_photo(self, list_url, item, log):
+        """照片處理「刪除這張」（使用者逐張確認後才呼叫）：先重新讀照片簿，核對這張（ID、日期、標題）仍在且這一列的
+        刪除網址正是這張的 → 記「待確認」→ 只放行這一個刪除網址開啟一次 → 重新讀照片簿，這張不見才記「已刪除」。
+        結果不明不重試；刪錯可重新上傳。只刪這一張，不碰其他照片。"""
+        key = f"刪除照片:{item['id']}"
+        target = {'id': item['id'], 'title': item['title'], 'date': item['date']}
+
+        def fail(message, status=FAILED):
+            log.mark(key, status, target, message)
+            raise FillError(message)
+
+        def find(photos):
+            return next((p for p in photos if p.get('id') == item['id']), None)
+
+        if not str(item.get('id') or '').isdigit():
+            fail('照片 ID 不正確，未刪除')
+        try:
+            photos = parse_photo_list(self.patient(self.get, list_url))
+        except (FetchError, PermissionError) as error:
+            fail(f'開啟照片簿失敗：{error}')
+        photo = find(photos)
+        previous = log.get(key)
+        if photo is None:
+            if previous.get('status') == PENDING:
+                log.mark(key, DONE, target, '照片簿已沒有這張（核對上次刪除成功）')
+                return '已刪除（核對上次刪除成功）'
+            fail('照片簿找不到這張照片（可能已被刪除或在其他頁），未刪除；請重新讀取照片簿')
+        if previous.get('status') == PENDING:
+            fail('上次刪除結果不明，請重新讀取照片簿確認，不會自動重試', PENDING)
+        if photo['title'] != item['title'] or photo['date'] != item['date']:
+            fail('照片簿上這張照片的標題或日期和確認時不同，未刪除；請重新讀取照片簿')
+        address = photo.get('delete_url') or ''
+        found = PHOTO_DELETE_ONE.search(urlparse(address).path)
+        if not found or found[1] != item['id'] or urlparse(address).netloc != 'bms2.iot.gov.tw':
+            fail('照片簿這一列的刪除網址和照片 ID 對不上，未刪除')
+        self.page.blocked.clear()
+        self.page.deleted.clear()
+        self.page.dialogs.clear()
+        log.mark(key, PENDING, target, '已開啟刪除，等待回讀核對')
+        self.page.allowed_delete = self.rewrite(address)
+        try:
+            self.load(address)                       # 不經過 patient：刪除絕不自動重試
+        except FetchError:
+            pass                                     # 網站回應慢或導向失敗：仍以重新讀取照片簿為準
+        finally:
+            self.page.allowed_delete = ''
+        self.park()
+        notes = '；'.join(f'{kind}：{text}' for kind, text in self.page.dialogs)
+        if not self.page.deleted:
+            fail('沒有開啟刪除網址，未刪除' + (f'（{notes}）' if notes else ''))
+        self.pause(self.delay_ms)
+        try:
+            photos = parse_photo_list(self.patient(self.get, list_url))
+        except (FetchError, PermissionError) as error:
+            fail(f'刪除後重新開啟照片簿失敗：{error}；保留「待確認」，請重新讀取照片簿確認', PENDING)
+        if find(photos) is not None:
+            fail('刪除後照片簿仍有這張照片；保留「待確認」，請到網站確認' + (f'（網站訊息：{notes}）' if notes else ''), PENDING)
+        log.mark(key, DONE, target, f"已刪除「{item['title']}」（{item['date']}），照片簿已核對不到")
+        return '已刪除'
 
     def upload_photo(self, list_url, slot, log, key=None):
         """上傳一張照片到照片簿：先核對照片簿第 1 頁沒有同標題同日期的照片（往年同標題的照片不算） → 開新增頁填入日期、標題、說明與照片 → 回讀 →

@@ -1,11 +1,16 @@
 """④「照片處理」視窗：列出網站照片簿本期全部照片（縮圖、標題、日期、說明），標出對應六張基本照片的格子與多出的照片
-（例：多傳的漏電檢測照）。程式不刪除網站照片：按「在網站開啟照片簿」由使用者自己在網站刪除，刪完按「重新讀取」確認。
+（例：多傳的漏電檢測照）。每張可按「刪除這張」：使用者逐張確認後由程式刪除這一張（刪錯可重新上傳），刪完自動重新讀取；
+也可按「在網站開啟照片簿」自己在網站刪除。
 視窗不鎖住主畫面，可以一邊看清單一邊操作左側網站。"""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
+from ..core.bridge_photos import photo_list_url
+from ..core.fill import FillLog, fill_log_path
 from . import theme
+from .fetcher import SessionExpiredError
+from .filler import FillError, SiteFiller
 from .photo_panel import thumbnail
 
 CARD_THUMB = (240, 170)
@@ -19,21 +24,22 @@ def summary_text(roles):
     if not extra:
         return f'✓ 本期照片 {len(roles)} 張，都對應到六張基本照片，沒有多出的照片。'
     return (f'⚠ 本期照片 {len(roles)} 張，其中 {extra} 張不在六張基本照片中（橘色標示）。'
-            '程式不會刪除網站照片：請按「在網站開啟照片簿」，在左側網站刪除不需要的照片，完成後按「重新讀取照片簿」確認。'
+            '可在不需要的照片按「刪除這張」（確認後只刪這一張，刪完自動重新讀取），或到網站自行刪除。'
             '多出與否依標題判斷，刪除前請看清楚照片內容。')
 
 
 class PhotoManageDialog(QDialog):
     """roles：bridge_photos.photo_roles() 的結果；files：{照片 id 或標題: 縮圖檔路徑}。
-    open_list()：左側網站開啟照片簿；open_photo(photo)：左側網站開啟這張照片的編輯頁；reload()：重新讀取並回傳 (roles, files)。"""
+    open_list()：左側網站開啟照片簿；open_photo(photo)：左側網站開啟這張照片的編輯頁；reload()：重新讀取並回傳 (roles, files)；
+    delete(photo, slot)：確認後刪除這一張並回傳重新讀取的 (roles, files)，取消或失敗未重讀回傳 None。"""
 
-    def __init__(self, parent, bridge, roles, files, open_list, open_photo, reload):
+    def __init__(self, parent, bridge, roles, files, open_list, open_photo, reload, delete=None):
         super().__init__(parent)
         self.setWindowTitle(f'照片處理｜{bridge}')
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.resize(820, 640)
-        self._open_photo, self._reload = open_photo, reload
+        self._open_photo, self._reload, self._delete = open_photo, reload, delete
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.grid_host = QWidget()
@@ -45,7 +51,7 @@ class PhotoManageDialog(QDialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self.grid_host)
         self.list_button = QPushButton('在網站開啟照片簿')
-        self.list_button.setToolTip('左側網站開啟這座橋的照片簿列表，在網站上自行刪除不需要的照片（程式不刪除）')
+        self.list_button.setToolTip('左側網站開啟這座橋的照片簿列表，可在網站上自行操作')
         self.list_button.clicked.connect(open_list)
         self.reload_button = QPushButton('↻ 重新讀取照片簿')
         self.reload_button.setToolTip('在網站刪除後按此重新讀取，確認剩下的照片')
@@ -107,10 +113,22 @@ class PhotoManageDialog(QDialog):
         box.addWidget(role)
         if photo.get('edit_url'):
             button = QPushButton('在網站開啟這張')
-            button.setToolTip('左側網站開啟這張照片的頁面（程式不刪除，請自行在網站操作）')
+            button.setToolTip('左側網站開啟這張照片的頁面')
             button.clicked.connect(lambda _=False, p=photo: self._open_photo(p))
             box.addWidget(button)
+        if self._delete is not None and photo.get('id') and photo.get('delete_url'):
+            remove = QPushButton('🗑 刪除這張')
+            remove.setObjectName('PhotoDelete')
+            remove.setToolTip('確認後由程式刪除網站照片簿上的這一張（只刪這張，刪完重新讀取核對；刪錯可重新上傳）')
+            remove.setStyleSheet(f'QPushButton#PhotoDelete {{ color:{theme.adapt_fg("#b91c1c")}; font-weight:bold; }}')
+            remove.clicked.connect(lambda _=False, p=photo, s=slot: self.delete(p, s))
+            box.addWidget(remove)
         return card
+
+    def delete(self, photo, slot):
+        result = self._delete(photo, slot)
+        if result is not None:
+            self.show_roles(*result)
 
     def reload(self):
         result = self._reload()
@@ -120,3 +138,38 @@ class PhotoManageDialog(QDialog):
 
 def photo_key(photo):
     return photo.get('id') or f"{photo.get('date', '')}:{photo.get('title', '')}"
+
+
+def delete_with_confirm(window, bridge, photo, slot, reload):
+    """照片處理「刪除這張」：使用者確認這一張（縮圖、標題、日期）後才刪除；刪完重新讀取照片簿。回傳 reload() 的結果或 None。"""
+    if window.busy:
+        return None
+    title, day = photo.get('title', ''), photo.get('date', '')
+    warn = (f'這張目前對應六張基本照片的「{slot}」，刪除後這一格會缺照片。\n\n' if slot else '')
+    box = QMessageBox(QMessageBox.Icon.Warning, '刪除網站照片',
+                      f"{warn}確定要刪除網站照片簿上的這一張？\n\n標題：{title}\n拍照日期：{day}\n"
+                      + (f"說明：{photo['note']}\n" if photo.get('note') else '')
+                      + '\n只刪除這一張，刪除後會重新讀取照片簿核對；刪錯可以重新上傳。', parent=window)
+    yes = box.addButton('刪除這張', QMessageBox.ButtonRole.DestructiveRole)
+    box.setDefaultButton(box.addButton('取消', QMessageBox.ButtonRole.RejectRole))
+    box.exec()
+    if box.clickedButton() is not yes:
+        return None
+    if window.filler is None:
+        window.filler = SiteFiller(window.profile, window, delay_ms=window.fetcher.delay_ms, rewrite=window.fetcher.rewrite)
+        window.watch_loading(window.filler.page, '填寫')
+    log = FillLog(fill_log_path(window.review_dir, bridge.get('name', ''), bridge.get('date') or '照片'))
+    item = {'id': photo.get('id', ''), 'title': title, 'date': day}
+    window.set_busy(True)
+    try:
+        result = window.filler.delete_photo(photo_list_url(bridge.get('inventory') or ''), item, log)
+    except (FillError, SessionExpiredError) as error:
+        window.log(f'照片處理：刪除「{title}」（{day}）失敗：{error}')
+        QMessageBox.warning(window, '刪除網站照片', f'「{title}」：{error}')
+        result = ''
+    finally:
+        window.set_busy(False)
+    if result:
+        window.log(f'照片處理：刪除「{title}」（{day}，照片 ID {item["id"]}）：{result}')
+        theme.show_toast(window, f'✓ 已刪除照片「{title}」', kind='success')
+    return reload()

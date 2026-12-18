@@ -101,7 +101,8 @@ class Site(BaseHTTPRequestHandler):
     def list_page(photos):
         rows = ''.join(f'<tr><td><img src="x.jpg"></td><td>{p["date"]}</td><td>{p["title"]}</td><td>{p["note"]}</td>'
                        f'<td><a href="/bms3/basic/inventory_photo/edit/{p.get("id", 1)}/_popup,1/_close,2/">修改</a>'
-                       f'<input type="button" value="刪除" onclick="location=\'/bms3/basic/inventory_photo/delete/1/\'"></td></tr>'
+                       f'<a href="https://bms2.iot.gov.tw/bms3/basic/inventory_photo/delete/{p.get("id", 1)}/" '
+                       f'onclick="return confirmDelete(\'\')" class="_delete btn red">刪除</a></td></tr>'   # 比照實際照片簿（2026-12-18）
                        for p in photos)
         # 比照實際網頁（2026-11-17 範例一號橋照片簿）：新增圖片以 easy_popup 開彈出頁、表頭在 thead 用 td、有分頁
         return f"""<html><body><input type="button" value="返回橋梁基本資料" onclick="location='/bms3/basic/inventory/edit/8/'">
@@ -113,7 +114,12 @@ class Site(BaseHTTPRequestHandler):
 
     def do_GET(self):
         Site.requests.append(self.path)
-        if '/inventory_photo/list/' in self.path:
+        if '/inventory_photo/delete/' in self.path:
+            ident = re.search(r'/delete/(\d+)/', self.path)[1]
+            if Site.save:
+                Site.photos = [p for p in Site.photos if str(p.get('id')) != ident]
+            body = '<script>alert("刪除成功"); location = "/bms3/basic/inventory_photo/list/inventory_id,8/";</script>'
+        elif '/inventory_photo/list/' in self.path:
             body = self.list_page(Site.photos)
         elif '/inventory_photo/edit/' in self.path:            # 比照實際「修改照片頁」（2026-11-26 使用者提供）
             ident = re.search(r'/edit/(\d+)/', self.path)[1]
@@ -210,6 +216,7 @@ class UploadTests(unittest.TestCase):
     def setUp(self):
         from bridgefill.core.fill import FillLog
         Site.photos, Site.posts, Site.save, Site.page, Site.real_add, Site.reply = [], [], True, 1, '', ''
+        Site.requests.clear()
         self.filler.start_photo_batch()
         self.log = FillLog(Path(self.folder.name) / f'{self._testMethodName}.json')
         self.plan = PhotoPlan.create('否')
@@ -277,6 +284,38 @@ class UploadTests(unittest.TestCase):
         with self.assertRaisesRegex(FillError, '不會自動重送'):
             self.filler.rename_photo(LIST_URL, plan[1], self.log)
         self.assertEqual(len(Site.posts), 2)
+
+    def test_delete_photo(self):
+        """照片處理「刪除這張」（2026-12-18）：只開這一張的刪除網址一次；回讀核對；結果不明不重試；其他照片不動。"""
+        from PySide6.QtCore import QUrl
+        from bridgefill.core.fill import DONE, PENDING
+        from bridgefill.ui.filler import FillError
+        Site.requests.clear()
+        Site.photos = [{'id': n, 'date': '2026-11-03', 'title': t, 'note': ''} for n, t in
+                       ((11, '橋頭近端'), (12, '漏電檢測'), (13, '橋尾遠端'))]
+        photos = parse_photo_list(Site.list_page(Site.photos))
+        self.assertEqual(photos[1]['delete_url'], 'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/delete/12/')
+        item = {'id': '12', 'title': '漏電檢測', 'date': '2026-11-03'}
+        with self.assertRaisesRegex(FillError, '和確認時不同'):
+            self.filler.delete_photo(LIST_URL, dict(item, title='橋頭近端'), self.log)
+        self.assertFalse(any('delete' in r for r in Site.requests))
+        self.assertEqual(self.filler.delete_photo(LIST_URL, item, self.log), '已刪除')
+        self.assertEqual([p['id'] for p in Site.photos], [11, 13])
+        self.assertEqual([r for r in Site.requests if 'delete' in r], ['/bms3/basic/inventory_photo/delete/12/'])
+        self.assertEqual(self.log.get('刪除照片:12')['status'], DONE)
+        self.assertEqual(self.filler.page.allowed_delete, '')                 # 放行一次就收回
+        self.filler.page.load(QUrl(self.base + '/bms3/basic/inventory_photo/delete/11/'))   # 其他刪除網址一律擋下
+        self.filler.pause(500)
+        self.assertEqual([p['id'] for p in Site.photos], [11, 13])
+        self.assertTrue(any('/delete/11/' in u for u in self.filler.page.blocked))
+        Site.save = False                                                     # 網站沒有刪到：待確認，不重試
+        other = {'id': '13', 'title': '橋尾遠端', 'date': '2026-11-03'}
+        with self.assertRaisesRegex(FillError, '待確認'):
+            self.filler.delete_photo(LIST_URL, other, self.log)
+        self.assertEqual(self.log.get('刪除照片:13')['status'], PENDING)
+        with self.assertRaisesRegex(FillError, '不會自動重試'):
+            self.filler.delete_photo(LIST_URL, other, self.log)
+        self.assertEqual(len([r for r in Site.requests if 'delete' in r]), 2)
 
     def test_real_edit_page(self):
         """使用者存下的實際「修改照片頁」：解析出照片 ID、橋梁系統ID、日期、標題與唯一的「確定送出」。"""

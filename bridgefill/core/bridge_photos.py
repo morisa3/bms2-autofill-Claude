@@ -229,6 +229,9 @@ class PhotoPlan:
 
 # ---------------------------------------------------------------- 網站照片簿
 
+PHOTO_DELETE_URL = re.compile(r'/bms3/basic/inventory_photo/delete/(\d+)/')
+
+
 def photo_list_url(inventory_id):
     return f'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/list/inventory_id,{inventory_id}/'
 
@@ -238,7 +241,8 @@ def text(node):
 
 
 def parse_photo_list(source, base_url='https://bms2.iot.gov.tw/bms3/'):
-    """照片簿列表：依表頭「拍照日期、照片標題、照片說明」讀出已上傳的照片 [{date, title, note, id, edit_url, image_url}]。"""
+    """照片簿列表：依表頭「拍照日期、照片標題、照片說明」讀出已上傳的照片 [{date, title, note, id, edit_url, image_url, delete_url}]。
+    delete_url 只從這一列的刪除按鈕讀出（照片處理「刪除這張」核對用），讀取時絕不開啟。"""
     doc = lxml_html.fromstring(source or '<html></html>')
     base_nodes = doc.xpath('//base[@href]/@href')
     effective_base = str(base_nodes[0]).strip() if base_nodes else base_url
@@ -265,6 +269,9 @@ def parse_photo_list(source, base_url='https://bms2.iot.gov.tw/bms3/'):
                     if edit and not edit.startswith('http'):
                         edit = 'https://bms2.iot.gov.tw' + ('' if edit.startswith('/') else '/') + edit
                     ident = re.search(r'/inventory_photo/edit/(\d+)', edit)
+                    deleted = next((m[0] for m in (PHOTO_DELETE_URL.search(u) for u in
+                                                   [a.get('href') or '' for a in line.xpath('.//a[@href]')] +
+                                                   [b.get('onclick') or '' for b in line.xpath('.//*[@onclick]')]) if m), '')
                     img_cell = cells[col['照片']] if '照片' in col and col['照片'] < len(cells) else line
                     img_srcs = [s.strip() for s in img_cell.xpath('.//img/@src') if str(s or '').strip()]
                     if not img_srcs:
@@ -272,7 +279,8 @@ def parse_photo_list(source, base_url='https://bms2.iot.gov.tw/bms3/'):
                     img_url = urljoin(effective_base, img_srcs[0]) if img_srcs else ''
                     found.append({'date': iso(text(cells[col['拍照日期']])), 'title': title,
                                   'note': text(cells[col['照片說明']]) if '照片說明' in col and col['照片說明'] < len(cells) else '',
-                                  'id': ident[1] if ident else '', 'edit_url': edit, 'image_url': img_url})
+                                  'id': ident[1] if ident else '', 'edit_url': edit, 'image_url': img_url,
+                                  'delete_url': f'https://bms2.iot.gov.tw{deleted}' if deleted else ''})
                 return found
     return []
 

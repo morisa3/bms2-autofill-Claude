@@ -339,7 +339,7 @@ class PhotoExportMixin(AccessPathMixin):
         if mismatched:
             msg += f'，其中 {len(mismatched)} 張標題與目標不同（已於上方括號標示）'
         if panel.manage_button.isVisibleTo(panel):
-            msg += '；照片簿本期照片多於六張基本照片，可按「照片處理」查看並到網站刪除多出的'
+            msg += '；照片簿本期照片多於六張基本照片，可按「照片處理」查看並刪除多出的'
         self.log(f'回讀本期照片：{msg}' + (f"：{'、'.join(mismatched)}" if mismatched else ''))
         self.statusBar().showMessage(msg, 10000)
         theme.show_toast(self, msg, kind='info', ms=4000)
@@ -347,9 +347,9 @@ class PhotoExportMixin(AccessPathMixin):
 
     def photo_manage(self):
         """④「照片處理」：照片簿本期照片多於六張基本照片時，列出全部本期照片（縮圖唯讀下載）並標出多出的照片。
-        程式不刪除網站照片：視窗內「在網站開啟照片簿」由使用者自己在網站刪除，刪完「重新讀取照片簿」確認。"""
+        每張可按「刪除這張」：使用者逐張確認後由程式刪除（刪錯可重新上傳），也可到網站自行刪除。"""
         from ..core.bridge_photos import photo_roles
-        from .photo_manage_dialog import PhotoManageDialog
+        from .photo_manage_dialog import PhotoManageDialog, delete_with_confirm
         if self.busy:
             return None
         bridge = self.photo_bridge or {}
@@ -381,11 +381,11 @@ class PhotoExportMixin(AccessPathMixin):
         dialog = PhotoManageDialog(self, bridge.get('name') or inventory, roles, files,
                                    lambda: self._open_site_page(photo_list_url(inventory)),
                                    lambda photo: self._open_site_page(photo.get('edit_url') or photo_list_url(inventory)),
-                                   reload)
+                                   reload, lambda photo, slot: delete_with_confirm(self, bridge, photo, slot, reload))
         self._photo_manage_dialog = dialog
         extra = [p for p, slot, _r in roles if not slot]
         self.log(f"照片處理：{bridge.get('name', '')} 本期 {len(roles)} 張" +
-                 (f"，多出 {len(extra)} 張：{'、'.join(p.get('title', '') for p in extra)}（請在網站自行刪除，程式不刪除）" if extra else ''))
+                 (f"，多出 {len(extra)} 張：{'、'.join(p.get('title', '') for p in extra)}" if extra else ''))
         dialog.show()
         return dialog
 
