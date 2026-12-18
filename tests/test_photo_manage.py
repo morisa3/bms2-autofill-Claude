@@ -74,6 +74,21 @@ class RolesTests(unittest.TestCase):
         self.assertEqual((renames['橋頭'], renames['橋尾'], renames['下游河道'], renames['橋右側']),
                          ('橋頭近端', '橋尾遠端', '往外下游', '橋右側照'))
 
+    def test_rename_rows_list_every_photo_and_allow_swap(self):
+        """8.2.001：標題改錯成另一個基本照片標題（例：左右側對調）仍可用「修正照片標題」再改：本年度每一張都列出，
+        兩張互換標題不算重複；改成照片簿已有（且不改）的標題才算重複。"""
+        from bridgefill.core.bridge_photos import rename_clashes, rename_rows
+        photos = book([('漏電檢測', '2026-11-21')])
+        rows = rename_rows([{'id': '104', 'edit_url': 'x', 'date': '2026-11-20', 'old': '上游側照', 'new': '下游側照'}],
+                           photos, 2026)
+        self.assertEqual(len(rows), 7)                                         # 去年的、沒有修改網址的不列
+        self.assertEqual({r['id']: r['new'] for r in rows}['104'], '下游側照')  # 建議預先帶入
+        self.assertEqual({r['id']: r['new'] for r in rows}['105'], '')
+        news = ['下游側照' if r['id'] == '104' else '上游側照' if r['id'] == '105' else '' for r in rows]
+        self.assertEqual(rename_clashes(rows, news, photos, 2026), [])          # 左右互換
+        news = ['下游側照' if r['id'] == '104' else '' for r in rows]
+        self.assertEqual(rename_clashes(rows, news, photos, 2026), ['下游側照'])  # 只改一張：會有兩張同標題
+
     def test_six_is_fine(self):
         self.assertEqual(extra_photos(plan(), book(), 2026), [])
         self.assertEqual(photo_roles(None, book(), 2026)[0][1], '')

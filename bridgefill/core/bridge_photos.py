@@ -498,6 +498,25 @@ def extra_photos(plan, photos, year):
     return [p for p, slot, _ in photo_roles(plan, photos, year) if not slot]
 
 
+def rename_rows(suggested, photos, year):
+    """「修正照片標題」確認視窗的列：本年度每一張可修改的照片都列出（含標題已改錯成另一個基本照片標題的），
+    有建議的預先帶入新標題，其餘預設「不修改」。回傳 [{id, edit_url, date, old, new}]。"""
+    by_id = {i.get('id'): i for i in suggested or [] if i.get('id')}
+    rows = [{'id': p['id'], 'edit_url': p['edit_url'], 'date': p['date'], 'old': p['title'],
+             'new': (by_id.get(p['id']) or {}).get('new', '')}
+            for p in period_photos(photos, year) if p.get('id') and p.get('edit_url')]
+    listed = {r['id'] for r in rows}
+    return rows + [dict(i) for i in suggested or [] if i.get('id') not in listed]
+
+
+def rename_clashes(rows, news, photos, year):
+    """改完後本年度會有兩張同標題的新標題（可對調兩張的標題；不在清單、不能修改的照片也算）。"""
+    listed = {r['id'] for r in rows}
+    final = [title_key(new or row['old']) for row, new in zip(rows, news)]
+    final += [title_key(p['title']) for p in period_photos(photos, year) if p.get('id') not in listed]
+    return sorted({n for n in news if n and final.count(title_key(n)) > 1})
+
+
 def rename_plan_from_slots(plan, photos, year, target):
     """若使用者已回讀網站照片（並可能拖曳調整格子位置），優先依目前各格擺放產生修正標題計畫；
     否則退回標準 rename_plan()。回傳 [{id, edit_url, date, old, new}]。"""
