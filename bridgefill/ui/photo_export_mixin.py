@@ -338,10 +338,100 @@ class PhotoExportMixin(AccessPathMixin):
         msg = f'✓ 已回讀 {loaded} 張本期照片（暫存預覽）'
         if mismatched:
             msg += f'，其中 {len(mismatched)} 張標題與目標不同（已於上方括號標示）'
+        if panel.manage_button.isVisibleTo(panel):
+            msg += '；照片簿本期照片多於六張基本照片，可按「照片處理」查看並到網站刪除多出的'
         self.log(f'回讀本期照片：{msg}' + (f"：{'、'.join(mismatched)}" if mismatched else ''))
         self.statusBar().showMessage(msg, 10000)
         theme.show_toast(self, msg, kind='info', ms=4000)
         return loaded
+
+    def photo_manage(self):
+        """④「照片處理」：照片簿本期照片多於六張基本照片時，列出全部本期照片（縮圖唯讀下載）並標出多出的照片。
+        程式不刪除網站照片：視窗內「在網站開啟照片簿」由使用者自己在網站刪除，刪完「重新讀取照片簿」確認。"""
+        from ..core.bridge_photos import photo_roles
+        from .photo_manage_dialog import PhotoManageDialog
+        if self.busy:
+            return None
+        bridge = self.photo_bridge or {}
+        inventory = bridge.get('inventory') or ''
+        if not inventory:
+            QMessageBox.information(self, '照片處理', '請先選擇橋梁或完成掃描。')
+            return None
+        panel = self.photo_panel
+        year = panel.book_year or (bridge.get('date') or '')[:4] or self.this_year()
+
+        def collect():
+            roles = photo_roles(panel.plan, panel.book_photos, year)
+            return roles, self._photo_manage_files(bridge, [p for p, _s, _r in roles])
+
+        def reload():
+            if self.busy:
+                return None
+            self.check_photo_book(force=True)
+            year_now = panel.book_year or year
+            roles = photo_roles(panel.plan, panel.book_photos, year_now)
+            left = sum(1 for _p, slot, _r in roles if not slot)
+            self.log(f"照片處理：重新讀取照片簿，本期 {len(roles)} 張" + (f'，仍多 {left} 張' if left else '，沒有多出的照片'))
+            return roles, self._photo_manage_files(bridge, [p for p, _s, _r in roles])
+
+        roles, files = collect()
+        old = getattr(self, '_photo_manage_dialog', None)
+        if old is not None:
+            old.close()
+        dialog = PhotoManageDialog(self, bridge.get('name') or inventory, roles, files,
+                                   lambda: self._open_site_page(photo_list_url(inventory)),
+                                   lambda photo: self._open_site_page(photo.get('edit_url') or photo_list_url(inventory)),
+                                   reload)
+        self._photo_manage_dialog = dialog
+        extra = [p for p, slot, _r in roles if not slot]
+        self.log(f"照片處理：{bridge.get('name', '')} 本期 {len(roles)} 張" +
+                 (f"，多出 {len(extra)} 張：{'、'.join(p.get('title', '') for p in extra)}（請在網站自行刪除，程式不刪除）" if extra else ''))
+        dialog.show()
+        return dialog
+
+    def _open_site_page(self, url):
+        """左側網站開啟指定頁面（照片簿或照片編輯頁），由使用者自己操作。"""
+        if hasattr(self, 'show_site'):
+            self.show_site(True)
+        if hasattr(self, 'view'):
+            self.view.open(url)
+
+    def _photo_manage_files(self, bridge, photos):
+        """照片處理用縮圖：唯讀下載到暫存（已下載的沿用）；讀不到的不顯示縮圖。回傳 {照片鍵: 檔案路徑}。"""
+        from .photo_manage_dialog import photo_key
+        inventory = bridge.get('inventory') or ''
+        folder = self.photo_preview_root() / 'manage' / f"{self.safe_name(bridge.get('name') or 'bridge')}-{inventory}"
+        files, todo = {}, []
+        for n, photo in enumerate(photos):
+            url = photo.get('image_url') or ''
+            ext = Path(urlparse(url).path).suffix.lower()
+            ext = ext if ext in ('.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp') else '.jpg'
+            dest = folder / self.safe_name(f"{photo.get('id') or n}{ext}")
+            if dest.is_file() and dest.stat().st_size > 0:
+                files[photo_key(photo)] = str(dest)
+            elif url:
+                todo.append((photo, url, dest))
+        if not todo:
+            return files
+        folder.mkdir(parents=True, exist_ok=True)
+        panel = self.photo_panel
+        self.set_busy(True)
+        panel.progress_start('照片處理：讀取照片縮圖', total=len(todo))
+        try:
+            for number, (photo, url, dest) in enumerate(todo, 1):
+                panel.progress_set(number - 1, f"照片處理（{photo.get('title', '')}）")
+                try:
+                    files[photo_key(photo)] = str(self.fetcher.download_file(url, dest))
+                except SessionExpiredError as error:
+                    self.log(f'照片處理：{error}')
+                    break
+                except (FetchError, PermissionError, OSError) as error:
+                    self.log(f"照片處理：「{photo.get('title', '')}」縮圖讀取失敗：{error}")
+                panel.progress_set(number)
+        finally:
+            panel.progress_done()
+            self.set_busy(False)
+        return files
 
     def _apply_photo_bridge_lookup(self, name, inventory_id='', township=''):
         """依橋名／二代系統ID 查詢並讀取基本資料，切換 ④ 基本照片目標橋梁並核對照片簿。"""
