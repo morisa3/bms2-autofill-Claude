@@ -185,3 +185,31 @@ def restored_path(value):
     if relative.is_absolute() or '..' in relative.parts:
         raise ValueError('可攜路徑格式不合法')
     return APP_DIR / relative
+
+
+APP_AREAS = ('templates', 'workspace', 'output', 'user_data')
+
+
+def relocated_path(value, *, prefer_current=False):
+    """設定裡存的路徑 → 目前可用的路徑。'@app/…' 接到目前程式資料夾；舊版存的絕對路徑若在另一份程式資料夾的
+    templates／workspace／output／user_data 底下（例：把 8.0 版的 layout.json 搬到新版），檔案不存在、或 prefer_current
+    時改用目前程式資料夾的同一位置（該位置存在才換）。其他位置原樣回傳。"""
+    text = str(value or '').strip()
+    if not text:
+        return None
+    try:
+        path = restored_path(text)
+    except ValueError:
+        return None
+    if text.startswith('@app/'):
+        return path
+    parts = [p for p in text.replace('\\', '/').split('/') if p]
+    hits = [i for i, p in enumerate(parts) if p in APP_AREAS]
+    if not hits or (path.exists() and not prefer_current):
+        return path
+    moved = APP_DIR.joinpath(*parts[hits[-1]:])
+    try:
+        same = moved.resolve() == path.resolve()
+    except OSError:
+        same = False
+    return moved if not same and (moved.exists() or moved.parent.exists()) else path

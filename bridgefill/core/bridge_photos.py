@@ -327,6 +327,13 @@ def mark_uploaded(plan, photos, year):
         if day.startswith(str(year)) and not slot.status.startswith(('已上傳', '網站已有')):
             slot.status = f'網站已有（照片簿 {day}）'
             marked.append(slot.title)
+    for slot in plan.slots:           # 本年度用舊式簡短標題上傳的同位置照片（例：橋頭→橋頭近端）：也算已有
+        role = title_role(slot.title)
+        same = next((p for p in year_photos(photos, year) if role and title_key(p['title']) != title_key(slot.title)
+                     and title_role(p['title']) == role and title_key(p['title']) in {title_key(n) for n in LEGACY_TITLES}), None)
+        if same and not slot.status.startswith(('已上傳', '網站已有')):
+            slot.status = f"網站已有（照片簿 {same['date']}「{same['title']}」）"
+            marked.append(slot.title)
     version = uploaded_version(photos, year) or ('混用版本' if mixed_six(photos, year) else '')
     if version:                       # 本年度已依其他版本（或混用）上傳六張（例：雲林縣的橋用跨水橋標題上傳）：六格都算已有
         for slot in plan.slots:
@@ -350,8 +357,25 @@ def year_photos(photos, year):
     return result
 
 
+# 舊式（簡短）標題：往年或部分人員仍用這些標題上傳六張基本照片，照片處理／回讀時視為基本照片並依位置對應格子
+ROLE_TITLES = {
+    'head': ('橋頭近端', '橋頭近照', '橋頭', '橋頭照'),
+    'tail': ('橋尾遠端', '橋尾遠照', '橋尾', '橋尾照'),
+    'up': ('往外上游', '上游河道'),
+    'down': ('往外下游', '下游河道'),
+    'left': ('橋左側照', '左側側照', '橋左側', '左側照'),
+    'right': ('橋右側照', '右側側照', '橋右側', '右側照'),
+}
+LEGACY_TITLES = ('橋頭', '橋頭照', '橋尾', '橋尾照', '上游河道', '下游河道', '橋左側', '橋右側', '左側照', '右側照')
+
+
+def title_role(title):
+    key = title_key(title)
+    return next((role for role, names in ROLE_TITLES.items() if key in {title_key(n) for n in names}), '')
+
+
 def known_titles():
-    return {title_key(n) for names in VERSIONS.values() for n in names}
+    return {title_key(n) for names in VERSIONS.values() for n in names} | {title_key(n) for n in LEGACY_TITLES}
 
 
 def mixed_six(photos, year):
@@ -374,10 +398,10 @@ def rename_plan(photos, year, target):
     others = [p for p in present if title_key(p['title']) not in {title_key(n) for n in wanted}
               and title_key(p['title']) in known_titles() and p.get('id')]
     plan = []
-    for group in (HEAD_TITLES, TAIL_TITLES):              # 橋頭、橋尾：意思相同直接對應
-        goal = next((n for n in missing if n in group), None)
-        photo = next((p for p in others if p['title'] in group), None)
-        if goal and photo:
+    for photo in list(others):                            # 位置相同直接對應（橋頭近照↔橋頭近端、橋頭→橋頭近端、上游河道→往外上游…）
+        role = title_role(photo['title'])
+        goal = next((n for n in missing if role and title_role(n) == role), None)
+        if goal:
             plan.append((photo, goal))
             missing.remove(goal)
             others.remove(photo)
@@ -420,6 +444,16 @@ def match_year_photos_to_slots(plan, photos, year):
                 assigned[idx] = photo
                 used_keys.add(_pkey(photo))
 
+    # 2b. 舊式簡短標題依位置對應（橋頭→橋頭近端、上游河道→往外上游、橋左側→橋左側照…）
+    for photo in present:
+        role = title_role(photo['title'])
+        if not role or _pkey(photo) in used_keys:
+            continue
+        idx = next((i for i, s in enumerate(slots) if i not in assigned and title_role(s.title) == role), None)
+        if idx is not None:
+            assigned[idx] = photo
+            used_keys.add(_pkey(photo))
+
     # 3. 剩餘本年度照片依序放入尚未佔用的格子
     free_slots = [i for i in range(len(slots)) if i not in assigned]
     leftover = [p for p in present if _pkey(p) not in used_keys]
@@ -443,8 +477,8 @@ def photo_roles(plan, photos, year):
         return [(p, '', '') for p in period_photos(photos, year)]
     known = known_titles() | {title_key(s.title) for s in plan.slots}
     # 標題不是任何基本照片標題的（例：漏電檢測）不佔格子：避免依順序補空格時把它當成基本照片、反把真的照片標成多出
-    matched = {id(p): plan.slots[i].title for i, p in match_year_photos_to_slots(plan, photos, year)
-               if title_key(p['title']) in known}
+    basic = [p for p in photos or [] if title_key(p.get('title', '')) in known]   # 只讓基本照片標題參與對應格子
+    matched = {id(p): plan.slots[i].title for i, p in match_year_photos_to_slots(plan, basic, year)}
     kept = {title_key(p['title']): matched[id(p)] for p in period_photos(photos, year) if id(p) in matched}
     roles = []
     for photo in period_photos(photos, year):

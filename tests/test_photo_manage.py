@@ -53,6 +53,27 @@ class RolesTests(unittest.TestCase):
         roles = photo_roles(plan(), photos, 2026)
         self.assertEqual(sorted(p['title'] for p, slot, _r in roles if not slot), ['下有側照', '漏電檢測'])
 
+    def test_legacy_short_titles_are_basic_photos(self):
+        """8.2.001：本期用舊式簡短標題（橋頭、橋尾、橋左側、橋右側、上游河道、下游河道）上傳的六張照片算基本照片，
+        依位置對應格子；只有漏電檢測與同標題較舊的那張算多出。"""
+        from bridgefill.core.bridge_photos import rename_plan
+        short = ('漏電檢測', '橋右側', '橋左側', '下游河道', '上游河道', '橋尾', '橋頭', '上游河道')
+        photos = [{'date': '2026-10-27', 'title': t, 'note': '', 'id': str(500 + n), 'edit_url': '', 'image_url': ''}
+                  for n, t in enumerate(short)]
+        yunlin = PhotoPlan.create('是', kind='雲林縣')
+        roles = {(p['id'], p['title']): (slot, r) for p, slot, r in photo_roles(yunlin, photos, 2026)}
+        self.assertEqual(roles[('506', '橋頭')][0], '橋頭近端')
+        self.assertEqual(roles[('504', '上游河道')][0], '往外上游')
+        self.assertEqual(roles[('502', '橋左側')][0], '橋左側照')
+        self.assertEqual(sorted(p['title'] for p in extra_photos(yunlin, photos, 2026)), ['上游河道', '漏電檢測'])
+        self.assertEqual(len(extra_photos(plan(), photos, 2026)), 2)            # 跨水橋版本也一樣只多兩張
+        from bridgefill.core.bridge_photos import mark_uploaded
+        self.assertEqual(len(mark_uploaded(yunlin, photos, 2026)), 6)             # 不會再上傳重複照片
+        self.assertIn('「橋頭」', yunlin.slots[0].status)
+        renames = {i['old']: i['new'] for i in rename_plan([p for p in photos if p['id'] != '500'], 2026, '雲林縣')}
+        self.assertEqual((renames['橋頭'], renames['橋尾'], renames['下游河道'], renames['橋右側']),
+                         ('橋頭近端', '橋尾遠端', '往外下游', '橋右側照'))
+
     def test_six_is_fine(self):
         self.assertEqual(extra_photos(plan(), book(), 2026), [])
         self.assertEqual(photo_roles(None, book(), 2026)[0][1], '')

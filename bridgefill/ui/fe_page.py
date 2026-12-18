@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..core import fe_store
 from ..core.errors import FILE_ERRORS
 from ..core.fe_docs import ITEMS_NEW, ITEMS_PRIOR, MERGE_MODES, export_files, plan_files
-from ..core.local_files import FE_OUTPUT_DIR
+from ..core.local_files import FE_OUTPUT_DIR, relocated_path, stored_path
 from ..core.picture_cache import human_size
 from ..site.session import LOGIN_URL
 from . import theme
@@ -40,6 +40,7 @@ class FeDownloadPage(QWidget):
         self.photo_u = {2, 3, 4}
         self.mode, self.merge, self.formats = 'flat', 'bridge', {'docx'}
         self.out_dir = str(FE_OUTPUT_DIR)
+        self.open_after = False
         self._loaded = False
         self._build()
         self._draw_all()
@@ -61,13 +62,15 @@ class FeDownloadPage(QWidget):
         self.merge = saved.get('merge') if saved.get('merge') in dict(MERGE_MODES) else 'bridge'
         if isinstance(saved.get('formats'), list):
             self.formats = {f for f in saved['formats'] if f in dict(FORMATS)} or {'docx'}
-        self.out_dir = str(saved.get('out_dir') or self.out_dir)
+        # 存相對於程式資料夾的位置（@app/…）；舊版存的絕對路徑若是另一版程式的 output（搬 layout.json 過來），改用這一版的
+        self.out_dir = str(relocated_path(saved.get('out_dir'), prefer_current=True) or FE_OUTPUT_DIR)
+        self.open_after = bool(saved.get('open_after', False))
 
     def _save_options(self):
         if self._loaded:
             self.win.remember_setting(OPTIONS_KEY, {
                 'orders': self.orders, 'u': sorted(self.photo_u), 'mode': self.mode, 'merge': self.merge,
-                'formats': sorted(self.formats), 'out_dir': self.out_dir})
+                'formats': sorted(self.formats), 'out_dir': stored_path(self.out_dir), 'open_after': self.open_after})
 
     def keep_days(self) -> int:
         try:
@@ -255,13 +258,16 @@ class FeDownloadPage(QWidget):
         row = QHBoxLayout()
         self.out_btn = QPushButton('變更輸出資料夾…')
         self.out_btn.clicked.connect(self.pick_out_dir)
-        open_btn = QPushButton('開啟')
-        open_btn.setToolTip('開啟輸出資料夾')
-        open_btn.clicked.connect(lambda: self._open(Path(self.out_dir)))
+        self.open_btn = QPushButton('📂 開啟輸出資料夾')
+        self.open_btn.setToolTip('在檔案總管開啟輸出資料夾')
+        self.open_btn.clicked.connect(lambda: self._open(Path(self.out_dir)))
         row.addWidget(self.out_btn)
-        row.addWidget(open_btn)
+        row.addWidget(self.open_btn)
         row.addStretch(1)
         lay.addLayout(row)
+        self.open_after_box = QCheckBox('輸出完成後自動開啟輸出資料夾')
+        self.open_after_box.toggled.connect(self._toggle_open_after)
+        lay.addWidget(self.open_after_box)
         lay.addStretch(1)
         return box
 
@@ -334,6 +340,9 @@ class FeDownloadPage(QWidget):
             check.setChecked(key in self.formats)
         for key, radio in self.merge_buttons.items():
             radio.setChecked(key == self.merge)
+        self.open_after_box.blockSignals(True)
+        self.open_after_box.setChecked(self.open_after)
+        self.open_after_box.blockSignals(False)
         self._draw_items()
         self._draw_table()
         self._draw_state()
@@ -427,6 +436,7 @@ class FeDownloadPage(QWidget):
         self.name_label.setText(f'檔名：{sample}（{kinds}）')
         self.name_label.setToolTip(self.out_dir)
         self.out_btn.setToolTip(f'目前輸出到：{self.out_dir}')
+        self.open_btn.setToolTip(f'在檔案總管開啟：{self.out_dir}')
 
     def _draw_storage(self):
         count, size = fe_store.photo_stats(self.root())
@@ -538,6 +548,10 @@ class FeDownloadPage(QWidget):
             rows[n], rows[n + step] = rows[n + step], rows[n]
             self._changed()
 
+    def _toggle_open_after(self, on):
+        self.open_after = bool(on)
+        self._save_options()
+
     def pick_out_dir(self):
         chosen = QFileDialog.getExistingDirectory(self, '選擇輸出資料夾', self.out_dir)
         if chosen:
@@ -642,3 +656,5 @@ class FeDownloadPage(QWidget):
         self.win.log(f'資料下載：輸出 {len(created)} 個檔案到 {out}')
         self.message.setText(f'已輸出 {len(created)} 個檔案' + (f'；PDF 沒有產生：{problem}' if problem else '') + self._missing_text())
         theme.show_toast(self.win, f'已輸出 {len(created)} 個檔案', kind='warn' if problem else 'success')
+        if created and self.open_after:
+            self._open(out)
