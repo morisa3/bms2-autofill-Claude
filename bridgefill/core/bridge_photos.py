@@ -422,6 +422,40 @@ def match_year_photos_to_slots(plan, photos, year):
     return sorted(assigned.items())
 
 
+def period_photos(photos, year):
+    """本年度全部照片（同標題的舊照也列出），照片簿順序（新到舊）。"""
+    return [p for p in photos or [] if str(p.get('date', '')).startswith(str(year))]
+
+
+def photo_roles(plan, photos, year):
+    """「照片處理」用：本年度每張照片 → (照片, 對應的格子標題, 說明)。
+    對應不到六張基本照片的（例：多傳的漏電檢測照、同標題較舊的那張）格子標題為空白，說明寫原因。
+    依標題判斷，實際是否多餘仍請看照片內容。程式不刪除網站照片。"""
+    if plan is None or not getattr(plan, 'slots', None):
+        return [(p, '', '') for p in period_photos(photos, year)]
+    known = known_titles() | {title_key(s.title) for s in plan.slots}
+    # 標題不是任何基本照片標題的（例：漏電檢測）不佔格子：避免依順序補空格時把它當成基本照片、反把真的照片標成多出
+    matched = {id(p): plan.slots[i].title for i, p in match_year_photos_to_slots(plan, photos, year)
+               if title_key(p['title']) in known}
+    kept = {title_key(p['title']): matched[id(p)] for p in period_photos(photos, year) if id(p) in matched}
+    roles = []
+    for photo in period_photos(photos, year):
+        slot = matched.get(id(photo), '')
+        if slot:
+            reason = ''
+        elif title_key(photo['title']) in kept:
+            reason = f"與「{kept[title_key(photo['title'])]}」同標題，較舊的那張"
+        else:
+            reason = '不在六張基本照片中'
+        roles.append((photo, slot, reason))
+    return roles
+
+
+def extra_photos(plan, photos, year):
+    """本年度多出六張基本照片的照片（photo_roles 中沒有對應格子的）。"""
+    return [p for p, slot, _ in photo_roles(plan, photos, year) if not slot]
+
+
 def rename_plan_from_slots(plan, photos, year, target):
     """若使用者已回讀網站照片（並可能拖曳調整格子位置），優先依目前各格擺放產生修正標題計畫；
     否則退回標準 rename_plan()。回傳 [{id, edit_url, date, old, new}]。"""

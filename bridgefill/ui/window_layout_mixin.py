@@ -266,6 +266,7 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.photo_panel.rename.connect(self.rename_photo_titles)
         self.photo_panel.edit_titles.connect(self.photo_titles_dialog)
         self.photo_panel.reload_book.connect(lambda: self.check_photo_book(force=True))
+        self.photo_panel.manage.connect(self.photo_manage)
         self.photo_bridge = None          # 照片的橋：{name, date, inventory, agency, river_cross}（可不掃描，只選橋）
         self.access_bridge = None         # 下橋路徑的目標橋（可獨立從總表選橋編輯並單獨寫入總表）
         self.photo_panel.upload_button.setEnabled(False)

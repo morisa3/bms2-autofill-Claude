@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridL
 
 from .widgets import AutoHideLabel
 from . import theme
-from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices, exif_date, is_image, iso, latest_dates,
-                                  mark_uploaded, rename_plan, title_key, year_photos)
+from ..core.bridge_photos import (VERSIONS, PhotoPlan, bridge_kind, date_choices, exif_date, extra_photos, is_image, iso,
+                                  latest_dates, mark_uploaded, period_photos, rename_plan, title_key, year_photos)
 
 SLOT_MIME = 'application/x-bridgefill-slot'
 THUMB = (220, 150)
@@ -321,6 +321,7 @@ class PhotoPanel(QWidget):
     rename = Signal()                 # 修正照片標題（照片簿本年度標題手動或自動修正）
     edit_titles = Signal()            # 各縣市政府自訂六張基本照片標題設定
     reload_book = Signal()            # 重新讀取網站照片簿（不使用快取）
+    manage = Signal()                 # 照片處理：本期照片多於六張基本照片時，列出全部照片（程式不刪除，請在網站刪除）
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -397,6 +398,12 @@ class PhotoPanel(QWidget):
         self.pull_button.setToolTip('從網站照片簿下載本年度照片到暫存區預覽，若標題與目標不同會於上方括號顯示；修正照片標題後自動清除暫存檔')
         self.pull_button.clicked.connect(self.pull.emit)
         self.pull_button.setEnabled(False)
+        self.manage_button = QPushButton('照片處理')
+        self.manage_button.setToolTip('照片簿本期照片多於六張基本照片（例：多傳漏電檢測照）時出現：列出全部本期照片並標出多出的，'
+                                      '可在左側網站開啟照片簿自行刪除（程式不刪除網站照片）')
+        self.manage_button.clicked.connect(self.manage.emit)
+        self.manage_button.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
+        self.manage_button.hide()
         self.rename_button = QPushButton('修正照片標題…')
         self.rename_button.setToolTip('檢視並修正網站照片簿本年度照片的標題（日期、說明、照片不動，不刪除）')
         self.rename_button.clicked.connect(self.rename.emit)
@@ -404,7 +411,8 @@ class PhotoPanel(QWidget):
         self.titles_button = QPushButton('各縣市標題設定…')
         self.titles_button.setToolTip('自訂各縣市政府跨水橋／陸橋的六張基本照片標題')
         self.titles_button.clicked.connect(self.edit_titles.emit)
-        for btn in (apply, self.upload_button, pick_all, pick_none, pick, pick_list, self.pull_button, self.rename_button, self.titles_button):
+        for btn in (apply, self.upload_button, pick_all, pick_none, pick, pick_list, self.pull_button, self.manage_button,
+                    self.rename_button, self.titles_button):
             btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.book_photos, self.book_year = [], ''
         which = QHBoxLayout()
@@ -430,6 +438,7 @@ class PhotoPanel(QWidget):
         actions.addWidget(pick_all)
         actions.addWidget(pick_none)
         actions.addWidget(self.pull_button)
+        actions.addWidget(self.manage_button)
         actions.addWidget(self.rename_button)
         actions.addWidget(self.sync_list_check)
         actions.addWidget(self.upload_button)
@@ -507,6 +516,7 @@ class PhotoPanel(QWidget):
         self.book_label.setText('')
         self.pull_button.setText('回讀本期照片')
         self.pull_button.setEnabled(False)
+        self.manage_button.hide()
         self.book_reload_button.setEnabled(False)
         self._book_busy_state = None
 
@@ -538,7 +548,7 @@ class PhotoPanel(QWidget):
 
     def book_loading(self, on):
         """讀取照片簿期間：顯示「讀取中…」並暫停上傳、回讀、修正標題（讀完依結果恢復）。"""
-        buttons = (self.upload_button, self.pull_button, self.rename_button, self.book_reload_button)
+        buttons = (self.upload_button, self.pull_button, self.manage_button, self.rename_button, self.book_reload_button)
         if on:
             if self._book_busy_state is None:
                 self._book_busy_state = [b.isEnabled() for b in buttons]
@@ -562,6 +572,7 @@ class PhotoPanel(QWidget):
         self.book_reload_button.setEnabled(True)
         if error:
             self.book_dates = {}
+            self.manage_button.hide()
             self.book_label.setText(f'照片簿：讀取失敗（{error}）')
             self.book_label.setStyleSheet('color:#c00000;')
             return []
@@ -575,6 +586,7 @@ class PhotoPanel(QWidget):
         self.rename_button.setText(f'修正照片標題（建議 {len(renames)} 張）…' if renames else '修正照片標題…')
         self.rename_button.setEnabled(bool(renames or has_year))
         self.rename_button.setVisible(True)
+        self.update_manage_button(photos, year)
         marked = mark_uploaded(self.plan, photos, year)
         self.picked = {i for i in self.picked if self.usable(i)}
         if not photos:
@@ -590,6 +602,15 @@ class PhotoPanel(QWidget):
         self.book_label.setStyleSheet('color:#2e7d32;' if newest.startswith(str(year)) else 'color:#7a4d00;')
         self.refresh()
         return marked
+
+    def update_manage_button(self, photos, year):
+        """本期照片多於六張，或有對應不到六張基本照片的照片時，顯示「照片處理（N 張）」。"""
+        count, extra = len(period_photos(photos, year)), len(extra_photos(self.plan, photos, year))
+        show = count > 6 or extra > 0
+        self.manage_button.setText(f'照片處理（{count} 張，多 {extra} 張）' if extra else f'照片處理（{count} 張）')
+        self.manage_button.setVisible(show)
+        self.manage_button.setEnabled(show)
+        return show
 
     def refresh_kinds(self):
         """版本清單（含各縣市政府自訂）改變後重新列出，維持目前選的版本。"""
@@ -608,6 +629,7 @@ class PhotoPanel(QWidget):
             self.rename_button.setText(f'修正照片標題（建議 {len(renames)} 張）…' if renames else '修正照片標題…')
             self.rename_button.setEnabled(bool(renames or has_year))
             self.rename_button.setVisible(True)
+            self.update_manage_button(self.book_photos, self.book_year)
         self.refresh()
         self.changed.emit()
 
