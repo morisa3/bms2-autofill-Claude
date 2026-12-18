@@ -11,12 +11,14 @@ from PySide6.QtWidgets import (
     QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from ..core import fill_done
 from ..core.review import group_sessions_by_book, group_sessions_by_township
 from . import theme
 from .ui_constants import history_text
 
 FILTERS = (('all', '全部'), ('open', '未完成'), ('done', '已填寫'), ('recent', '最近開啟'))
-COLUMNS = ('橋名', '鄉鎮', '本期日期', '狀態', '已修改', '已寫入網站', '最後處理')
+COLUMNS = ('序號', '橋名', '鄉鎮', '本期日期', '狀態', '已修改', '已寫入網站', '最後處理')
+SERIAL_COL, NAME_COL, TOWN_COL, STATE_COL = 0, 1, 2, 4     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
 ALL_TOWNS = '全部鄉鎮'
 ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
@@ -30,6 +32,8 @@ def natural(text):
 
 def state_of(item):
     """一筆紀錄的狀態（代碼, 顯示文字）；符號不同，不只靠顏色分辨。"""
+    if item.get('fill_done') == fill_done.MANUAL:          # 工作進度算已填寫，但總表沒有程式填寫日期
+        return 'done', '✓ 人工填寫完成'
     if item.get('fill_done'):
         return 'done', '✓ 已填寫'
     pending = item.get('pending')
@@ -109,11 +113,12 @@ class HistoryPanel(QDialog):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 14)
         head = self.table.horizontalHeader()
-        head.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col, width in enumerate((0, 110, 100, 150, 70, 90, 105)):
+        head.setSectionResizeMode(NAME_COL, QHeaderView.ResizeMode.Stretch)
+        for col, width in enumerate((56, 0, 110, 100, 150, 70, 90, 105)):
             if width:
                 self.table.setColumnWidth(col, width)
-        head.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        head.setSortIndicator(NAME_COL, Qt.SortOrder.AscendingOrder)
+        self._by_town = None
         self.table.itemDoubleClicked.connect(lambda *_: self.open_selected())
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.installEventFilter(self)
@@ -243,7 +248,9 @@ class HistoryPanel(QDialog):
         for row, item in enumerate(self.shown):
             code, label = state_of(item)
             number = lambda key: item.get(key) or 0  # noqa: E731
-            cells = ((item['bridge'], natural(item['bridge'])), (item.get('township') or '—', natural(item.get('township'))),
+            serial = str(item.get('serial') or '').strip()
+            cells = ((serial or '—', (natural(serial) if serial else [(2, 0, '')]) + natural(item['bridge'])),   # 沒序號排後面、依橋名
+                     (item['bridge'], natural(item['bridge'])), (item.get('township') or '—', natural(item.get('township'))),
                      (item.get('date') or '—', str(item.get('date') or '')),
                      (label, (('new', 'todo', 'ready', 'done').index(code), number('pending'))),
                      (str(number('edits') or '—'), number('edits')), (str(number('filled') or '—'), number('filled')),
@@ -252,12 +259,20 @@ class HistoryPanel(QDialog):
                 cell = SortItem(text)
                 cell.setData(SORT, key)
                 cell.setToolTip(history_text(item))
-                if col == 0:
+                if col == NAME_COL:
                     cell.setData(ITEM, item)
-                if col == 3:
+                if col == SERIAL_COL:
+                    cell.setToolTip('總表序號（到「工作進度」做一次檢測進度計算後才會顯示）')
+                if col == STATE_COL:
                     cell.setBackground(QColor(theme.adapt_bg(COLORS[code][0])))
                     cell.setForeground(QColor(theme.adapt_fg(COLORS[code][1])))
                 table.setItem(row, col, cell)
+        by_town = bool(self.town) and not searching and self.mode != 'recent'
+        table.setColumnHidden(SERIAL_COL, not by_town)       # 單一鄉鎮：左側已有鄉鎮，改顯示總表序號
+        table.setColumnHidden(TOWN_COL, by_town)
+        if by_town != self._by_town:                         # 切換檢視時：單一鄉鎮依序號、全部鄉鎮依橋名排序
+            table.horizontalHeader().setSortIndicator(SERIAL_COL if by_town else NAME_COL, Qt.SortOrder.AscendingOrder)
+            self._by_town = by_town
         if self.mode != 'recent' or searching:            # 最近開啟維持開啟順序
             table.setSortingEnabled(True)
         table.setUpdatesEnabled(True)
@@ -278,7 +293,7 @@ class HistoryPanel(QDialog):
     # ── 操作 ──
     def selected(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
-        return [self.table.item(r, 0).data(ITEM) for r in rows]
+        return [self.table.item(r, NAME_COL).data(ITEM) for r in rows]
 
     def _selection_changed(self):
         number = len(self.selected())

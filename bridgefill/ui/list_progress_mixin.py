@@ -109,8 +109,8 @@ class ListProgressMixin:
     def _compute_local_excel_stats(self, path: Path) -> dict:
         """從本機橋梁總表 Excel＋user_data\\schedule\\ 快取計算完整工作進度溫度計統計。"""
         catalog = load_list_bridges(local_path=path)
-        fill_done.save_index(self._active_schedule_dir(), path.stem, catalog.get('bridges') or [])   # 歷史紀錄標示已填寫用
         cache = progress_tracker.load_schedule_cache(self._active_schedule_dir(), path.stem)
+        fill_done.save_index(self._active_schedule_dir(), path.stem, catalog.get('bridges') or [], cache)   # 歷史紀錄標示已填寫用
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
         metrics = compute_dashboard_metrics(catalog.get('bridges') or [], cache, schema=schema)
         return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
@@ -206,8 +206,8 @@ class ListProgressMixin:
                 catalog = load_list_bridges(google_client=client)
                 bridges = catalog.get('bridges') or []
                 if bridges:
-                    fill_done.save_index(sched_dir, book_name, bridges)        # 歷史紀錄標示已填寫用
                     scache = progress_tracker.load_schedule_cache(sched_dir, book_name)
+                    fill_done.save_index(sched_dir, book_name, bridges, scache)        # 歷史紀錄標示已填寫用
                     metrics = compute_dashboard_metrics(bridges, scache, schema=schema)
                     return self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
                 raw_stats = client.get_stats()

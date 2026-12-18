@@ -456,6 +456,7 @@ class DialogsMixin:
             index = fill_done.load_index(folder, book) if folder is not None else {}
             for item in items:
                 item['fill_done'] = fill_done.match_done(item, index)
+                item['serial'] = fill_done.match_serial(item, index)
         return sessions, current
 
     def open_history(self):
