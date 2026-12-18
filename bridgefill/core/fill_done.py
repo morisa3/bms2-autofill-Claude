@@ -9,6 +9,7 @@ from .scheduler import display_township
 from .storage import atomic_write_json
 
 SUFFIX = '-系統填寫完成.json'
+MANUAL = 'manual'          # 人工填寫完成（總表沒有程式填寫日期，但工作進度算已填寫）
 
 
 def _safe(text):
@@ -23,25 +24,44 @@ def _name_key(township, name):
     return f'{display_township(str(township or "").strip())}|{str(name or "").strip()}'
 
 
-def build_index(bridges):
-    """總表橋梁清單（load_list_bridges 的 bridges）→ {'by_id': {二代ID: 日期}, 'by_name': {'鄉鎮|橋名': 日期}}；
-    只收「系統填寫完成」有日期（程式填寫）的橋，手動填寫、免檢不算。"""
+def build_index(bridges, schedule_cache=None):
+    """總表橋梁清單（load_list_bridges 的 bridges）→ {'by_id': {二代ID: 日期}, 'by_name': {'鄉鎮|橋名': 日期}, ...}。
+    判斷與「工作進度」完全相同（dashboard_metrics.bridge_fill_state）：「系統填寫完成」有日期 → 記日期（程式填寫）；
+    沒日期但總表已手填完成 → 記 MANUAL（人工填寫完成）；免檢、手填但網站尚無本期檢測紀錄的不算。"""
+    from .dashboard_metrics import bridge_fill_states
     by_id, by_name = {}, {}
-    for b in bridges or []:
-        if not isinstance(b, dict) or not b.get('done_program') or b.get('exempt'):
+    for b, state in bridge_fill_states(bridges, schedule_cache):
+        if not (state['program'] or state['manual']):
             continue
-        when = str(b.get('done_date') or '').strip()[:10]
-        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', when):
+        when = state['done_date'] if state['program'] and state['done_date'] else MANUAL
+        inv = str(b.get('inventory_id') or b.get('id') or '').strip()
+        if inv:
+            by_id[inv] = when
+        by_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = when
+    serial_id, serial_name = {}, {}                    # 總表序號（歷史紀錄單一鄉鎮顯示用）：全部橋都收
+    for b in bridges or []:
+        serial = str((b or {}).get('serial') or '').strip() if isinstance(b, dict) else ''
+        serial = serial[:-2] if serial.endswith('.0') and serial[:-2].isdigit() else serial   # Excel 數字 6.0 → 6
+        if not serial:
             continue
         if str(b.get('inventory_id') or '').strip():
-            by_id[str(b['inventory_id']).strip()] = when
+            serial_id[str(b['inventory_id']).strip()] = serial
         if str(b.get('name') or '').strip():
-            by_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = when
-    return {'by_id': by_id, 'by_name': by_name}
+            serial_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = serial
+    return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name}
 
 
-def save_index(folder, book, bridges):
-    index = build_index(bridges)
+def match_serial(item, index):
+    """歷史紀錄一筆 → 總表序號（先比二代系統 ID，再比鄉鎮＋橋名）；沒有回傳空白。"""
+    if not index:
+        return ''
+    inv = str(item.get('inventory_id') or '').strip()
+    found = (index.get('serial_by_id') or {}).get(inv, '') if inv else ''
+    return found or (index.get('serial_by_name') or {}).get(_name_key(item.get('township'), item.get('bridge')), '')
+
+
+def save_index(folder, book, bridges, schedule_cache=None):
+    index = build_index(bridges, schedule_cache)
     try:
         atomic_write_json(index_path(folder, book), index, ensure_ascii=False, indent=1)
     except FILE_ERRORS:
@@ -72,7 +92,7 @@ def record_done(folder, book, inventory_id, township, name, when):
 
 
 def match_done(item, index):
-    """歷史紀錄一筆 → 系統填寫完成日期（沒有回傳空白）。先比二代系統 ID，再比鄉鎮＋橋名；
+    """歷史紀錄一筆 → 系統填寫完成日期、MANUAL（人工填寫完成）或空白。先比二代系統 ID，再比鄉鎮＋橋名；
     填寫完成日期早於這筆的檢測日期（前一期的填寫）不算。"""
     if not index:
         return ''
@@ -81,6 +101,6 @@ def match_done(item, index):
     if not when:
         when = (index.get('by_name') or {}).get(_name_key(item.get('township'), item.get('bridge')), '')
     date = str(item.get('date') or '').strip()[:10]
-    if when and re.fullmatch(r'\d{4}-\d{2}-\d{2}', date) and when < date:
+    if when and when != MANUAL and re.fullmatch(r'\d{4}-\d{2}-\d{2}', date) and when < date:
         return ''
     return when

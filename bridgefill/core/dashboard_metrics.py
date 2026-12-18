@@ -23,6 +23,78 @@ from .progress_tracker import (
 )
 
 
+def bridge_exempt(b) -> bool:
+    """免檢／已拆除／異動的橋（不列入進度分母）。"""
+    bname = str(b.get('name') or '').strip()
+    return (
+        bool(b.get('exempt'))
+        or str(b.get('done_kind') or '').strip() == 'exempt'
+        or is_demolished(bname)
+        or bool(find_exempt_reason(b.get('special_note') or '', bname, str(b.get('serial') or '').strip(),
+                                   name_strike=bool(b.get('name_strike'))))
+    )
+
+
+def schedule_index(schedule_cache):
+    """排程快取 → (依二代ID, 依(橋名, 鄉鎮), 原始紀錄)。"""
+    cache = schedule_cache if isinstance(schedule_cache, dict) else {}
+    records = cache.get('records') if isinstance(cache.get('records'), dict) else {}
+    by_id, by_nt = {}, {}
+    for rec in records.values():
+        if not isinstance(rec, dict):
+            continue
+        rid = _clean_id(rec.get('inventory_id'))
+        rname = _clean_name(rec.get('name'))
+        rtown = _clean_township(rec.get('sheet') or rec.get('township'))
+        if rid:
+            by_id[rid] = rec
+        if rname and rtown:
+            by_nt[(rname, rtown)] = rec
+    return by_id, by_nt, records
+
+
+def has_inspect_source(records, list_bridges) -> bool:
+    """有檢測日期來源（排程快取有紀錄，或總表「系統檢測完成日期」欄有任何日期）。"""
+    return bool(records) or any(
+        isinstance(b, dict) and _parse_iso_date(str(b.get('inspect_date') or '').strip()[:10])
+        for b in (list_bridges or [])
+    )
+
+
+def bridge_fill_state(b, sched_by_id, sched_by_nt, has_inspect_info) -> dict:
+    """一座橋的系統填寫判斷（工作進度與歷史紀錄共用）：
+    program：「系統填寫完成」有日期（程式填寫）；manual：沒日期但總表已手填（同事手填）；
+    manual_no_system：手填了但網站還沒有本期檢測紀錄（不算完成，只提示）。"""
+    bname = str(b.get('name') or '').strip()
+    sheet = str(b.get('sheet') or '未分類').strip()
+    done_kind = str(b.get('done_kind') or '').strip()
+    bid = _clean_id(b.get('id') or b.get('inventory_id'))
+    # 找尋該橋的檢測日期（優先取總表末欄 inspect_date，次取 schedule cache，取較新者）
+    srec = (sched_by_id.get(bid) if bid else None) or sched_by_nt.get((_clean_name(bname), _clean_township(sheet)))
+    sheet_idate = str(b.get('inspect_date') or '').strip()[:10]
+    cache_idate = str(srec.get('inspect_date') or '').strip()[:10] if srec else ''
+    inspect_date = max([d for d in (sheet_idate, cache_idate) if _parse_iso_date(d)], default='')
+    # 判斷系統填寫完成（程式填寫完成日期 or 同事手填）
+    done_date_raw = str(b.get('done_date') or '').strip()[:10]
+    done_date = done_date_raw if _parse_iso_date(done_date_raw) else ''
+    is_done_prog = bool(b.get('done_program')) or done_kind == 'program' or bool(done_date)
+    is_done_man = (not is_done_prog) and (bool(b.get('done_manual')) or done_kind == 'manual' or bool(b.get('done')))
+    # 總表手填了內容（新增劣化、淨高、橋名綠底），但網站還沒有本期檢測紀錄 → 仍列尚未檢測，只加提示
+    manual_no_system = is_done_man and has_inspect_info and not inspect_date
+    if manual_no_system:
+        is_done_man = False
+    return {'srec': srec, 'inspect_date': inspect_date, 'done_date': done_date, 'program': is_done_prog,
+            'manual': is_done_man, 'manual_no_system': manual_no_system}
+
+
+def bridge_fill_states(list_bridges, schedule_cache=None):
+    """歷史紀錄用：總表各橋（免檢除外）→ [(橋, 判斷結果)]，判斷與工作進度完全相同。"""
+    by_id, by_nt, records = schedule_index(schedule_cache)
+    info = has_inspect_source(records, list_bridges)
+    return [(b, bridge_fill_state(b, by_id, by_nt, info)) for b in list_bridges or []
+            if isinstance(b, dict) and str(b.get('name') or '').strip() and not bridge_exempt(b)]
+
+
 def compute_dashboard_metrics(
     list_bridges: list[dict],
     schedule_cache: dict | None = None,
@@ -33,29 +105,11 @@ def compute_dashboard_metrics(
     """整合總表橋梁清單與 user_data\\schedule\\ 檢測日期紀錄，產出工作進度溫度計完整統計與完工預估。"""
     today_d = today or date.today()
     cache = schedule_cache if isinstance(schedule_cache, dict) else {}
-    sched_records = cache.get('records') if isinstance(cache.get('records'), dict) else {}
     custom_spec, flag_spec = _extract_custom_spec(schema)
-
     # 雙索引查找快取內的檢測日期
-    sched_by_id: dict[str, dict] = {}
-    sched_by_nt: dict[tuple[str, str], dict] = {}
-    for rec in sched_records.values():
-        if not isinstance(rec, dict):
-            continue
-        rid = _clean_id(rec.get('inventory_id'))
-        rname = _clean_name(rec.get('name'))
-        rtown = _clean_township(rec.get('sheet') or rec.get('township'))
-        if rid:
-            sched_by_id[rid] = rec
-        if rname and rtown:
-            sched_by_nt[(rname, rtown)] = rec
-
-    # 有檢測日期來源（排程快取有紀錄，或總表「系統檢測完成日期」欄有任何日期）時，
-    # 「系統檢測完成日期」空白就代表網站尚無本期檢測：手填內容不算完成（見下方 manual_no_system）
-    has_inspect_info = bool(sched_records) or any(
-        isinstance(b, dict) and _parse_iso_date(str(b.get('inspect_date') or '').strip()[:10])
-        for b in (list_bridges or [])
-    )
+    sched_by_id, sched_by_nt, sched_records = schedule_index(cache)
+    # 有檢測日期來源時，「系統檢測完成日期」空白就代表網站尚無本期檢測：手填內容不算完成（見 manual_no_system）
+    has_inspect_info = has_inspect_source(sched_records, list_bridges)
 
     metrics = DashboardMetrics(
         last_scan_date=str(cache.get('last_scan_date') or ''),
@@ -89,17 +143,7 @@ def compute_dashboard_metrics(
 
         serial_txt = str(b.get('serial') or '').strip()
         done_kind = str(b.get('done_kind') or '').strip()
-        is_exempt = (
-            bool(b.get('exempt'))
-            or done_kind == 'exempt'
-            or is_demolished(bname)
-            or bool(find_exempt_reason(
-                b.get('special_note') or '',
-                bname,
-                serial_txt,
-                name_strike=bool(b.get('name_strike')),
-            ))
-        )
+        is_exempt = bridge_exempt(b)
         if is_exempt:
             slot['exempt'] += 1
             metrics.exempt += 1
@@ -112,25 +156,10 @@ def compute_dashboard_metrics(
         if not bid:
             metrics.missing_id_count += 1
 
-        # 找尋該橋的檢測日期（優先取總表末欄 inspect_date，次取 schedule cache，取較新者）
-        srec = (sched_by_id.get(bid) if bid else None) or sched_by_nt.get((_clean_name(bname), _clean_township(sheet)))
-        sheet_idate = str(b.get('inspect_date') or '').strip()[:10]
-        cache_idate = str(srec.get('inspect_date') or '').strip()[:10] if srec else ''
-        inspect_date = max(
-            [d for d in (sheet_idate, cache_idate) if _parse_iso_date(d)],
-            default='',
-        )
+        state = bridge_fill_state(b, sched_by_id, sched_by_nt, has_inspect_info)   # 與歷史紀錄共用同一套判斷
+        srec, inspect_date, done_date = state['srec'], state['inspect_date'], state['done_date']
+        is_done_prog, is_done_man, manual_no_system = state['program'], state['manual'], state['manual_no_system']
         spans = _parse_spans(b.get('spans')) or (_parse_spans(srec.get('spans')) if srec else 0) or 1
-
-        # 判斷系統填寫完成（程式填寫完成日期 or 同事手填）
-        done_date_raw = str(b.get('done_date') or '').strip()[:10]
-        done_date = done_date_raw if _parse_iso_date(done_date_raw) else ''
-        is_done_prog = bool(b.get('done_program')) or done_kind == 'program' or bool(done_date)
-        is_done_man = (not is_done_prog) and (bool(b.get('done_manual')) or done_kind == 'manual' or bool(b.get('done')))
-        # 總表手填了內容（新增劣化、淨高、橋名綠底），但網站還沒有本期檢測紀錄 → 仍列尚未檢測，只加提示
-        manual_no_system = is_done_man and has_inspect_info and not inspect_date
-        if manual_no_system:
-            is_done_man = False
         is_filled = is_done_prog or is_done_man
 
         # 若已經填寫完成但尚未掃到檢測日期，仍視為外業已完成（以完成日作為日期後援避免完成率倒掛）

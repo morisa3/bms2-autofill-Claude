@@ -248,7 +248,9 @@ def history_text(item):
     if item.get('fill_done'):                    # 總表「系統填寫完成」有日期（檢測進度計算比對）：①②③ 都已完成
         county = item.get('county', '')
         return (f"✅ {item['bridge']}" + (f"（{county}）" if county else '') +
-                f"｜本期 {item['date']}｜已審查、已填寫（系統填寫完成 {item['fill_done']}）｜{item['updated']:%m/%d %H:%M}")
+                f"｜本期 {item['date']}｜" + ('人工填寫完成（總表沒有程式填寫日期）' if item['fill_done'] == 'manual' else
+                                             f"已審查、已填寫（系統填寫完成 {item['fill_done']}）") +
+                f"｜{item['updated']:%m/%d %H:%M}")
     progress = ('未審查' if item['pending'] is None else
                 f"待審查 {item['pending']}、已修改 {item['edits']}" if item['pending'] else f"審查完成、已修改 {item['edits']}")
     if item.get('filled') is not None:

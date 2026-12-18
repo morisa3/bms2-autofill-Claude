@@ -27,18 +27,43 @@ def item(bridge, date='2026-11-20', inv='', town='01.斗六'):
 class FillDoneIndexTests(unittest.TestCase):
     def test_build_and_match(self):
         index = fill_done.build_index(BRIDGES)
-        self.assertEqual(set(index['by_id']), {'111'})                    # 手填、免檢、無日期不算
+        self.assertEqual(index['by_id'], {'111': '2026-11-25', '222': 'manual'})    # 免檢不算；手填（工作進度算已填寫）→ 人工
         self.assertEqual(fill_done.match_done(item('改名了', inv='111'), index), '2026-11-25')   # 先比二代 ID
         self.assertEqual(fill_done.match_done(item('無ID橋', town='02.虎尾'), index), '2026-12-01')
         self.assertEqual(fill_done.match_done(item('無ID橋', town='01.斗六'), index), '')      # 鄉鎮不同不配
-        self.assertEqual(fill_done.match_done(item('手填橋', inv='222'), index), '')
+        self.assertEqual(fill_done.match_done(item('手填橋', inv='222'), index), fill_done.MANUAL)
+        self.assertEqual(fill_done.match_done(item('手填橋', date='2027-01-01', inv='222'), index), fill_done.MANUAL)
         self.assertEqual(fill_done.match_done(item('王測試橋', date='2026-11-30', inv='111'), index), '')  # 填寫早於檢測：前一期
         self.assertEqual(fill_done.match_done(item('王測試橋'), {}), '')
+
+    def test_same_logic_as_dashboard(self):
+        """8.1.002：與工作進度同一套判斷：手填但網站尚無本期檢測紀錄不算；有檢測紀錄的手填算人工填寫完成。"""
+        rows = [dict(BRIDGES[1], name='手填無檢測', inventory_id='501'),
+                dict(BRIDGES[1], name='手填有檢測', inventory_id='502'),
+                {'sheet': '01.斗六', 'name': '拆除橋', 'inventory_id': '503', 'done_kind': 'manual',
+                 'special_note': '已拆除'},
+                {'sheet': '01.斗六', 'name': '程式無日期', 'inventory_id': '504', 'done_kind': 'program'}]
+        cache = {'records': {'502': {'inventory_id': '502', 'name': '手填有檢測', 'inspect_date': '2026-10-01'}}}
+        index = fill_done.build_index(rows, cache)
+        self.assertNotIn('501', index['by_id'])
+        self.assertEqual(index['by_id']['502'], fill_done.MANUAL)
+        self.assertNotIn('503', index['by_id'])
+        self.assertEqual(index['by_id']['504'], fill_done.MANUAL)               # 程式填寫但沒日期：不顯示日期
+
+    def test_serial_index(self):
+        """8.1.002：歷史紀錄單一鄉鎮顯示總表序號（全部橋都收，不限已填寫）。"""
+        rows = [dict(BRIDGES[0], serial='12'), dict(BRIDGES[1], serial=3.0), dict(BRIDGES[2], serial='5.0')]
+        index = fill_done.build_index(rows)
+        self.assertEqual(fill_done.match_serial(item('改名了', inv='111'), index), '12')
+        self.assertEqual(fill_done.match_serial(item('手填橋', inv='222'), index), '3')
+        self.assertEqual(fill_done.match_serial(item('無ID橋', town='02.虎尾'), index), '5')
+        self.assertEqual(fill_done.match_serial(item('沒這橋'), index), '')
+        self.assertEqual(fill_done.match_serial(item('王測試橋'), {}), '')
 
     def test_save_load_record(self):
         with tempfile.TemporaryDirectory() as td:
             fill_done.save_index(td, '總表/A', BRIDGES)
-            self.assertEqual(fill_done.load_index(td, '總表/A')['by_id'], {'111': '2026-11-25'})
+            self.assertEqual(fill_done.load_index(td, '總表/A')['by_id'], {'111': '2026-11-25', '222': 'manual'})
             fill_done.record_done(td, '總表/A', '444', '03.西螺', '新橋', '2026-12-17')
             index = fill_done.load_index(td, '總表/A')
             self.assertEqual(index['by_id']['444'], '2026-12-17')
@@ -63,7 +88,7 @@ class HistoryPanelTests(unittest.TestCase):
 
     @staticmethod
     def names(panel):
-        return [panel.table.item(r, 0).text() for r in range(panel.table.rowCount())]
+        return [panel.table.item(r, 1).text() for r in range(panel.table.rowCount())]
 
     def test_state_uses_symbol_and_text(self):
         self.assertEqual(state_of(item('a')), ('ready', '◐ 已核對，未完成'))
@@ -71,6 +96,8 @@ class HistoryPanelTests(unittest.TestCase):
         self.assertEqual(state_of(dict(item('a'), pending=None)), ('new', '○ 未開始'))
         self.assertEqual(state_of(dict(item('a'), pending=2, fill_done='2026-11-25')), ('done', '✓ 已填寫'))
         self.assertIn('已審查、已填寫（系統填寫完成 2026-11-25）', history_text(dict(item('a'), fill_done='2026-11-25')))
+        self.assertEqual(state_of(dict(item('a'), fill_done='manual')), ('done', '✓ 人工填寫完成'))
+        self.assertIn('人工填寫完成', history_text(dict(item('a'), fill_done='manual')))
 
     def test_pick_by_town_filter_search_recent(self):
         panel = self.panel()
@@ -91,9 +118,28 @@ class HistoryPanelTests(unittest.TestCase):
         panel.set_mode('recent')                                             # 依開啟順序
         self.assertEqual(self.names(panel), ['西螺1號橋', '虎尾2號橋'])
 
+    def test_town_view_shows_serial_not_township(self):
+        panel = self.panel()
+        for row in panel.sessions:
+            row['serial'] = {'虎尾10號橋': '2', '虎尾2號橋': '11'}.get(row['bridge'], '')
+        panel.load(panel.sessions, '甲表')
+        self.assertTrue(panel.table.isColumnHidden(0))                        # 全部鄉鎮：顯示鄉鎮、不顯示序號
+        self.assertFalse(panel.table.isColumnHidden(2))
+        panel.towns.setCurrentRow(2)
+        self.assertFalse(panel.table.isColumnHidden(0))                       # 單一鄉鎮：序號在橋名前、鄉鎮隱藏
+        self.assertTrue(panel.table.isColumnHidden(2))
+        self.assertEqual(self.names(panel), ['虎尾10號橋', '虎尾2號橋'])          # 依序號排序（2 在 11 前）
+        self.assertEqual(panel.table.item(0, 0).text(), '2')
+        panel.table.selectRow(0)
+        panel.open_selected()
+        self.assertEqual(self.opened[0]['path'], '/x/虎尾10號橋')
+        panel.towns.setCurrentRow(0)
+        self.assertTrue(panel.table.isColumnHidden(0))
+        self.assertEqual(self.names(panel), ['斗六1號橋', '虎尾2號橋', '虎尾10號橋'])   # 回到依橋名
+
     def test_open_after_sort_and_keep_place_on_reload(self):
         panel = self.panel()
-        panel.table.sortItems(0, Qt.SortOrder.DescendingOrder)
+        panel.table.sortItems(1, Qt.SortOrder.DescendingOrder)
         panel.table.selectRow(0)
         panel.open_selected()                                                # 排序後開的仍是點選的那座
         self.assertEqual(self.opened[0]['path'], '/x/虎尾10號橋')
