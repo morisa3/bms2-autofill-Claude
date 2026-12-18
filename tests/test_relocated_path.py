@@ -36,7 +36,7 @@ class RelocatedPathTests(unittest.TestCase):
         stored = local_files.stored_path(self.app / 'output' / 'FE_output')
         self.assertEqual(stored, '@app/output/FE_output')
         self.assertEqual(local_files.relocated_path(stored), self.app / 'output' / 'FE_output')
-        self.assertEqual(str(local_files.relocated_path('D:/我的資料/輸出', prefer_current=True)), 'D:/我的資料/輸出')
+        self.assertEqual(local_files.relocated_path('D:/我的資料/輸出', prefer_current=True), Path('D:/我的資料/輸出'))
         self.assertIsNone(local_files.relocated_path(''))
 
 
