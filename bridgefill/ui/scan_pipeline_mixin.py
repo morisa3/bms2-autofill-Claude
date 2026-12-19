@@ -333,10 +333,13 @@ class ScanPipelineMixin:
                     if header.get(key) and not prior['header'].get(key):
                         prior['header'][key] = header[key]
                 ok_prior, bad_reason = validate_prior_scan(prior, expected_inventory_id=getattr(record, 'inventory_id', ''))
+                if not ok_prior and self.rebuilt_after(inventory_id(page), record):
+                    self.log(f'前期 {record.date} 是改建前原橋的檢測（本橋為改建後新建的 ID）：視為第一次檢測，沒有前期')
+                    prior, ok_prior, record = self.first_inspection_prior(header), None, None
                 if ok_prior:
                     self.save_json(prior['header'], '前期', prior)
                     self.log(f'前期：{record.date}（{record.inspectors}）')
-                else:
+                elif ok_prior is not None:
                     self.log(f'⚠ 前期 {record.date} 掃描不完整（{bad_reason}），本次僅暫供檢視、不存入正式前期快取（下次會自動重掃）')
             inventory = inventory_id(page)
             basic = scan_basic(inventory, self.fetcher, self.fetcher.call,
@@ -562,6 +565,18 @@ class ScanPipelineMixin:
                              + (f'；網頁已存供診斷：{saved}' if saved else ''))
         self.save_json(scan['header'], '前期', scan)
         return scan, f"前期 {record.date} 建檔完成（缺失 {sum(len(r.get('defects', [])) for r in scan.get('rows', []))} 筆）"
+
+    def rebuilt_after(self, inventory, record):
+        """改建後新建的 ID（例：東勢某橋改建成箱涵，網站另建新 ID 並記「原橋ID」）：基本資料有原橋ID，且「資料原始紀錄日期」
+        晚於這筆檢測 → 這筆是改建前舊橋的檢測，不能當前期，回傳 True。只在前期掃描失敗時才讀（唯讀讀基本資料頁）。"""
+        if not inventory or record is None:
+            return False
+        try:
+            fields = parse_basic_data(self.fetcher.get(basic_urls(inventory)['basic'])).values.get('site_fields') or {}
+        except (FetchError, PermissionError, ValueError):
+            return False
+        created = str(fields.get('資料原始紀錄日期') or '').strip()[:10]
+        return bool(str(fields.get('原橋ID') or '').strip()) and bool(created) and created > str(record.date or '')[:10]
 
     def dump_failed_pages(self, scan, bridge, date):
         """掃描不完整時，把讀取失敗那幾列的第一級網頁原始碼存到 user_data\\log\\（供診斷網頁結構；只存檔，不送出任何資料）。"""

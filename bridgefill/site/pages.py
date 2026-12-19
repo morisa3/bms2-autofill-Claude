@@ -20,7 +20,32 @@ DEFECT, GOOD, UNABLE, UNKNOWN = '缺失', '良好', '無法檢測', '無法判�
 
 
 def text(node):
-    return ' '.join((node.text_content() if node is not None else '').split())
+    if node is None or not isinstance(getattr(node, 'tag', None), str):
+        return ''                                   # 註解、處理指令等非元素節點（網頁 <!-- --> 夾在表格裡）
+    return ' '.join(node.text_content().split())
+
+
+def box_labels(label):
+    """箱涵的網頁欄位用「箱涵」取代「橋梁／橋」（例：箱涵名稱、箱涵編號、箱涵頭里程、是否為跨水箱涵、箱涵總長圖）：
+    橋梁的欄位名稱 → 箱涵頁可能的欄位名稱。"""
+    names = []
+    if '橋梁' in label:
+        names.append(label.replace('橋梁', '箱涵'))
+    if label.startswith(('橋頭', '橋尾')):
+        names.append('箱涵' + label[1:])
+    if '跨水橋' in label:
+        names.append(label.replace('跨水橋', '跨水箱涵'))
+    if label == '橋梁總長':
+        names.append('箱涵總長圖')
+    return names
+
+
+def bridge_label(label):
+    """箱涵頁的欄位名稱 → 對應的橋梁欄位名稱（不是箱涵欄位回傳原名）。"""
+    if '箱涵' not in label:
+        return label
+    return (label.replace('箱涵總長圖', '橋梁總長').replace('跨水箱涵', '跨水橋').replace('箱涵頭', '橋頭')
+            .replace('箱涵尾', '橋尾').replace('箱涵', '橋梁'))
 
 
 def tree(source):
@@ -198,12 +223,13 @@ def parse_component_table(table, component, base=SITE_BASE):
 
 
 def header_value(doc, label):
-    for th in doc.xpath(f'//th[normalize-space(.)="{label}"]'):
-        cell = th.getnext()
-        if cell is None:
-            continue
-        field_ = cell.xpath('.//input[@type!="hidden" or not(@type)]')
-        return (field_[0].get('value') or '').strip() if field_ else text(cell)
+    for name in [label] + box_labels(label):         # 箱涵的檢測頁：箱涵名稱、箱涵編號…
+        for th in doc.xpath(f'//th[normalize-space(.)="{name}"]'):
+            cell = th.getnext()
+            if cell is None:
+                continue
+            field_ = cell.xpath('.//input[@type!="hidden" or not(@type)]')
+            return (field_[0].get('value') or '').strip() if field_ else text(cell)
     return ''
 
 

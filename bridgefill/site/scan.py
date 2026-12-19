@@ -29,7 +29,7 @@ READ_ONLY = (
 )
 FORBIDDEN = re.compile(r'delete|update|_submit|/add/|insert|remove|save', re.I)
 # 允許呼叫的網站列表函式（頁內載入，不修改資料）
-READ_ONLY_AJAX = re.compile(r"^(?:basic|baisc)/(?:span|girder|slab)/list/[a-z_]+,\d+/(?:[a-z_]+,\d*/)*$")
+READ_ONLY_AJAX = re.compile(r"^(?:basic|baisc)/(?:span|girder|slab|top_slab)/list/[a-z_]+,\d+/(?:[a-z_]+,\d*/)*$")
 
 
 def is_read_only_url(url):
@@ -367,7 +367,7 @@ def deck_thickness(inventory_id, fetch, call):
             if not action or not is_read_only_ajax(action[1]):
                 continue
             try:
-                slabs = parse_slabs(call(member, action[1], '橋面板編號'))
+                slabs = parse_slabs(call(member, action[1], '頂板厚度' if 'top_slab/' in action[1] else '橋面板編號'))
             except Stopped:
                 raise
             except READ_ERRORS as error:
