@@ -194,7 +194,13 @@ class ListBatchMixin(BatchSyncMixin):
         if prior_record is None:
             return self.new_bridge_sources(inventory, name, latest)
         name = name or prior_record.bridge
-        prior_scan, message = self.cached_scan(prior_record, name)
+        try:
+            prior_scan, message = self.cached_scan(prior_record, name)
+        except FetchError:
+            if not self.rebuilt_after(inventory, prior_record):
+                raise
+            self.log(f'橋梁總表：{name} 前期 {prior_record.date} 是改建前原橋的檢測（本橋為改建後新建的 ID），視為沒有前期')
+            return self.new_bridge_sources(inventory, name, latest if latest is not prior_record else None)
         self.log(f'橋梁總表：{name} 前期 {prior_record.date}：{message}')
         prior_year = roc_year_of(prior_record.date)
         prior_defects = defects_from_scan(prior_scan, '前期')

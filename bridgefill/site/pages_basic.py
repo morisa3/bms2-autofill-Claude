@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from .pages import (
     BASIC_FIELDS,
+    bridge_label,
     ComponentRow,
     DEFECT,
     GOOD,
@@ -114,6 +115,8 @@ def basic_page_fields(doc):
         value = re.sub(r'\s+', ' ', value).strip()
         if value:
             found[label] = value
+    for label, value in list(found.items()):          # 箱涵的基本資料頁：箱涵名稱 → 也記成橋梁名稱（CAD、核對沿用）
+        found.setdefault(bridge_label(label), value)
     if scripted.get('structure[]') and not found.get('結構型式'):     # 結構型式在巢狀勾選表內，直接取網站選定值
         found['結構型式'] = '、'.join(dict.fromkeys(scripted['structure[]']))
     return found
@@ -156,7 +159,7 @@ class Span:
     full_width: Decimal | None
     girder_url: str
     span_id: str
-    slab_url: str = ''        # 「橋面板(n)」按鈕（橋面板厚度）
+    slab_url: str = ''        # 「橋面板(n)」按鈕（橋面板厚度）；箱涵為「頂板(n)」
     net_width: Decimal | None = None   # 淨寬(M)（網站橋孔表有提供時一併擷取）
 
 
@@ -178,7 +181,8 @@ def parse_spans(source):
                     if not code:
                         continue
                     girder = next(iter(row.xpath('.//a[starts-with(normalize-space(.),"主梁")]/@href')), '')
-                    slab = next(iter(row.xpath('.//a[starts-with(normalize-space(.),"橋面板") and '
+                    slab = next(iter(row.xpath('.//a[(starts-with(normalize-space(.),"橋面板") or '
+                                               'starts-with(normalize-space(.),"頂板")) and '
                                                'not(contains(., "批次"))]/@href')), '')
                     spans.append(Span(code, text(row_cells[col['結構型式']]) if '結構型式' in col else '',
                                       text(row_cells[col['車道數']]) if '車道數' in col else '',
@@ -193,14 +197,14 @@ def parse_spans(source):
 
 def parse_slabs(source):
     """橋面板明細（橋孔資料表點「橋面板(n)」後）：table#main 的
-    「橋面板編號、橋面板材質、橋面板厚度(公分)、保護層厚度(公分)」→ [(橋面板編號, 厚度公分)]（厚度不是數字的略過）。"""
+    「橋面板編號、橋面板材質、橋面板厚度(公分)、保護層厚度(公分)」（箱涵「頂板(n)」頁為頂板厚度(公分)）→ [(橋面板編號, 厚度公分)]（厚度不是數字的略過）。"""
     doc = tree(source)
     table = next(iter(doc.xpath('//table[@id="main"]')), None)
     if table is None:
         return []
     rows, cells = grid(table)
     heads = [header_key(text(c)) for c in cells[0]] if cells else []
-    col = next((i for i, h in enumerate(heads) if h.startswith('橋面板厚度')), None)
+    col = next((i for i, h in enumerate(heads) if h.startswith(('橋面板厚度', '頂板厚度'))), None)
     if col is None:
         return []
     code = heads.index('橋面板編號') if '橋面板編號' in heads else None

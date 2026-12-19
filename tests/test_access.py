@@ -354,6 +354,29 @@ class DeckThicknessTests(unittest.TestCase):
         self.assertEqual(deck_thickness('8', lambda url: '/basic/member/list/extended_id,7/', call)['spans'],
                          {'S001': '0.30', 'S002': '0.30'})
 
+    def test_box_culvert_top_slab(self):
+        """箱涵：橋孔資料表按鈕為「頂板(n)／底板(n)」，橋面板厚改讀頂板明細的「頂板厚度(公分)」（2026-12-19）。"""
+        from bridgefill.site.scan import deck_thickness, is_read_only_ajax
+        spans = ('<table><tr><td>橋孔編號</td><td>結構型式</td><td>跨距(M)</td><td>全寬(M)</td><td>動作</td></tr>'
+                 "<tr><td>S001</td><td>矩形箱涵</td><td>6</td><td>11.8</td><td>"
+                 "<a href=\"javascript:xajax_set_action_ajax('basic/top_slab/list/span_id,5/extended_id,7/member_action,/')\">頂板(1)</a>"
+                 "<a href=\"javascript:xajax_set_action_ajax('basic/bottom_slab/list/span_id,5/extended_id,7/member_action,/')\">底板(1)</a>"
+                 '</td></tr></table>')
+        top = ('<table id="main"><tr><th>頂板材質</th><th>頂板厚度(公分)</th><th>保護層厚度(公分)</th><th>動作</th></tr>'
+               '<tr><td>鋼筋混凝土</td><td>45</td><td>不詳</td><td></td></tr></table>')
+        calls = []
+
+        def call(page, action, ready):
+            calls.append((action, ready))
+            return spans if 'span/list' in action else top
+        found = deck_thickness('8', lambda url: '/basic/member/list/extended_id,7/', call)
+        self.assertEqual(found['spans'], {'S001': '0.45'})
+        self.assertEqual(found['value'], '0.45')
+        self.assertIn(('basic/top_slab/list/span_id,5/extended_id,7/member_action,/', '頂板厚度'), calls)
+        self.assertFalse([a for a, _ in calls if 'bottom_slab' in a])          # 底板不讀
+        self.assertTrue(is_read_only_ajax('basic/top_slab/list/span_id,5/extended_id,7/member_action,/'))
+        self.assertFalse(is_read_only_ajax('basic/top_slab/delete/span_id,5/'))
+
     def test_real_slab_page(self):
         from bridgefill.site.pages_basic import parse_slabs
         path = Path(__file__).resolve().parents[1] / 'fixtures' / 'private' / 'pages' / '橋孔資料表-點擊橋面板按鈕後.html'
