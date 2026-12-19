@@ -150,6 +150,24 @@ class WriteTests(unittest.TestCase):
         self.assertFalse(set(payload['values']) & {'prior1', 'prior2', 'prior3', 'height_prior', 'repairs'})
         self.assertIn('prior1', bl.build(self.sources())[1])                  # 本機 Excel 照舊整理前期
 
+    def test_special_note_default_none(self):
+        """8.4：其他檢測特殊情形沒選沒寫 → 寫「無」；總表那格已有內容（例：重複建檔）不覆寫；有選／有寫照寫。"""
+        from bridgefill.core.google_sync import build_sync_payload
+        head = '其他檢測特殊情形\n ex:水深無法檢測..'
+        for before, note, after in ((None, bl.SPECIAL_NONE, '無'), ('重複建檔', bl.SPECIAL_NONE, '重複建檔'),
+                                    ('無', bl.SPECIAL_NONE, '無'), ('無', '待移交；水深無法檢測', '待移交；水深無法檢測')):
+            with tempfile.TemporaryDirectory() as folder:
+                path = sheet_file(folder, {head: before} if before else {})
+                bl.write(path, self.sources(special_note=note), Path(folder) / 'backup')
+                sheet = load_workbook(path)['莿桐']
+                self.assertEqual(sheet.cell(2, HEADS.index(head) + 1).value, after)
+        payload = build_sync_payload(self.sources(current_only=True, special_note=bl.SPECIAL_NONE))
+        self.assertEqual(payload['values']['special_note'], '無')
+        self.assertIn('special_note', payload['locked'])                   # 雲端已有人工內容就保留
+        payload = build_sync_payload(self.sources(current_only=True, special_note='重複建檔'))
+        self.assertNotIn('special_note', payload['locked'])                # 使用者選的：照寫
+        self.assertNotIn('special_note', bl.build(self.sources())[1])     # 前期建檔（沒有給）：不寫
+
     def test_write_row(self):
         with tempfile.TemporaryDirectory() as folder:
             path = sheet_file(folder, {'前期梁下/橋下\n淨高(m)(113年)': 'P1=3.3\nP2=3.3'})

@@ -648,6 +648,7 @@ def railing_low(railing, date):
         return False
 
 
+SPECIAL_NONE = '無'                 # 其他檢測特殊情形：沒選特殊情況、也沒寫補充備註時同步寫這個（不蓋掉總表已有的內容）
 NEW_BRIDGE_TEXT = '本橋為新建橋梁，未有前期資料'   # 新橋沒有前期紀錄時前期格子寫這句
 NO_NEW_DEFECT_TEXT = '本期無新增劣化'                # 本期核對完成但無新增 U=2 劣化時寫入新增劣化(U=2)作完整性判讀
 
@@ -774,8 +775,8 @@ def build(sources):
     if sources.access_path:                            # 下橋路徑、輔助設備：⑤ 有設定才寫（不清掉總表上原有的）
         values['path'] = sources.access_path
         values['aux'] = sources.access_aux
-    if getattr(sources, 'special_note', ''):
-        values['special_note'] = sources.special_note
+    if getattr(sources, 'special_note', ''):          # 沒選特殊情況、也沒寫補充備註：同步本期時寫「無」（SPECIAL_NONE），
+        values['special_note'] = sources.special_note  # 總表那格已有人工內容（例：重複建檔）時不覆寫
     if sources.done:
         values['done'] = datetime.now().strftime('%Y-%m-%d')
     return system, values, notes

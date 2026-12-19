@@ -457,6 +457,7 @@ class DialogsMixin:
             for item in items:
                 item['fill_done'] = fill_done.match_done(item, index)
                 item['serial'] = fill_done.match_serial(item, index)
+                item['exempt'] = fill_done.match_exempt(item, index)
         return sessions, current
 
     def open_history(self):

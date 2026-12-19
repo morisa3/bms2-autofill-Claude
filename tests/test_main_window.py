@@ -122,6 +122,23 @@ class MainWindowTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.wait(300)
 
+    def test_special_status_combo_writes_note(self):
+        """8.4：⑤ 其他自訂項目的「橋梁特殊情況」：寫在補充備註（其他檢測特殊情形）最前面；手改備註時下拉跟著變。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.access_note.setText('水深無法檢測')
+            window.choose_special_status('重複建檔')
+            self.assertEqual(window.access_note.text(), '重複建檔；水深無法檢測')
+            self.assertEqual(window.special_status.currentData(), '重複建檔')
+            window.access_note.setText('待移交')
+            self.assertEqual(window.special_status.currentData(), '待移交')
+            window.access_note.setText('資料標示已拆除')
+            self.assertEqual(window.special_status.currentData(), '')
+            self.assertIn('已拆除', window.special_status_hint.text())
+            window.choose_special_status('')
+            self.assertEqual(window.access_note.text(), '資料標示已拆除')
+            self.close(window)
+
     def test_scan_match_review_save_and_resume(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

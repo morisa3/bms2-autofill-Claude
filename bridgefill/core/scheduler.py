@@ -25,6 +25,30 @@ EXEMPT_KEYWORDS = (
     '已拆除', '已改建', '原橋改建', '重複建檔', '重覆建檔',
     '已移交', '待移交', '移交', '已損毀', '解除管養', '免檢',
 )
+# 「其他檢測特殊情形」可直接選的橋梁特殊情況（用字與免檢判斷關鍵字一致，選了就不列入進度）
+SPECIAL_STATUSES = ('已拆除', '已改建', '原橋改建', '重複建檔', '已移交', '待移交', '已損毀', '解除管養', '免檢')
+_STATUS_PREFIX_RE = re.compile(r'^(?:' + '|'.join(sorted(map(re.escape, SPECIAL_STATUSES + ('重覆建檔',)), key=len, reverse=True))
+                               + r')(?:[；;、，,\s]+|$)')
+
+
+def special_status_of(note):
+    """「其他檢測特殊情形」開頭選的橋梁特殊情況（沒有回傳空白）。"""
+    m = _STATUS_PREFIX_RE.match(str(note or '').strip())
+    return m.group(0).rstrip('；;、，, \t\n') if m else ''
+
+
+def with_special_status(note, status):
+    """把橋梁特殊情況放在「其他檢測特殊情形」最前面（取代原本選的那個；status 空白＝移除），其他備註保留。"""
+    rest = str(note or '').strip()
+    while True:
+        m = _STATUS_PREFIX_RE.match(rest)
+        if not m:
+            break
+        rest = rest[m.end():].strip()
+    status = str(status or '').strip()
+    return '；'.join(x for x in (status, rest) if x)
+
+
 EMPTY_MARKERS = frozenset({'', '無', '無新增', '無新增劣化', '本期無新增', '本期無新增劣化', '-', '—', '–', 'N/A', 'n/a', 'NA', 'na'})
 TOWNSHIP_SUFFIX_RE = re.compile(r'(?:鄉|鎮|市|區)$')
 SHEET_NOISE_RE = re.compile(r'[\(（][^()（）]*[\)）]|\d+年?|\s+')
