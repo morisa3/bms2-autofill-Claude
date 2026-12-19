@@ -25,6 +25,8 @@ EXEMPT_KEYWORDS = (
     '已拆除', '已改建', '原橋改建', '重複建檔', '重覆建檔',
     '已移交', '待移交', '移交', '已損毀', '解除管養', '免檢',
 )
+# 原址改建後網站另建新 ID（例：「原址改建，新ID 46059」）：舊 ID 那一列不再檢測。只寫「原址改建中」不算
+NEW_ID_RE = re.compile(r'新\s*(?:二代)?(?:系統)?\s*ID', re.IGNORECASE)
 # 「其他檢測特殊情形」可直接選的橋梁特殊情況（用字與免檢判斷關鍵字一致，選了就不列入進度）
 SPECIAL_STATUSES = ('已拆除', '已改建', '原橋改建', '重複建檔', '已移交', '待移交', '已損毀', '解除管養', '免檢')
 _STATUS_PREFIX_RE = re.compile(r'^(?:' + '|'.join(sorted(map(re.escape, SPECIAL_STATUSES + ('重覆建檔',)), key=len, reverse=True))
@@ -93,6 +95,8 @@ def find_exempt_reason(special_note='', name='', serial='', *, name_strike=False
     for kw in EXEMPT_KEYWORDS:
         if kw in hay:
             return kw
+    if NEW_ID_RE.search(str(special_note or '')):
+        return '已改建（換新ID）'
     if _is_strike_val(name_strike):
         return '刪除線異動'
     return ''

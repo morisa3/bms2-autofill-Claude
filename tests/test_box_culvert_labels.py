@@ -127,3 +127,35 @@ class RebuiltBridgeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RebuiltOldRowTests(unittest.TestCase):
+    def test_new_id_note_is_exempt(self):
+        """總表舊 ID 那一列寫「原址改建，新ID 46059」：免檢（已改建換新ID）；只寫「原址改建中」照常檢測。"""
+        from bridgefill.core.scheduler import find_exempt_reason
+        self.assertEqual(find_exempt_reason('原址改建，新ID\n46059'), '已改建（換新ID）')
+        self.assertEqual(find_exempt_reason('改建後新 id：46059'), '已改建（換新ID）')
+        self.assertEqual(find_exempt_reason('原址改建中'), '')
+
+    def test_unreadable_record_of_rebuilt_id(self):
+        """改建後新建的 ID（有原橋ID）讀到原橋那筆檢測、表頭讀不到：視為沒有前期，不報「掃描不完整」。"""
+        from types import SimpleNamespace
+        from bridgefill.site.pages_basic import parse_basic_data
+        from bridgefill.site.scan import RebuiltBridge
+        import bridgefill.ui.scan_pipeline_mixin as spm
+        host = RebuiltBridgeTests.host(BASIC, [])
+        host.remember_basic_fields('46059', parse_basic_data(BASIC).values)        # 有原橋ID、沒有建檔日期
+        host.prebuilt_prior = lambda record, bridge: None
+        host.progress, host.stop_requested = (lambda *a: None), False
+        record = SimpleNamespace(date='2024-09-11', inventory_id='', edit_url='', agency='', place='')
+        real = spm.scan_record
+        spm.scan_record = lambda *a, **k: SimpleNamespace(to_dict=lambda: {'header': {}, 'rows': []})
+        try:
+            with self.assertRaises(RebuiltBridge):
+                host.cached_scan(record, '甲橋', inventory='46059')
+            host._basic_fields = {}
+            host.dump_failed_pages = lambda *a: ''
+            with self.assertRaises(spm.FetchError):                                # 一般橋：照舊報掃描不完整
+                host.cached_scan(record, '甲橋', inventory='')
+        finally:
+            spm.scan_record = real

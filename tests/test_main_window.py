@@ -837,12 +837,19 @@ class MainWindowTests(unittest.TestCase):
             sheet.append(heads)
             sheet.append([1, 8, '測試橋', None, None, None])
             sheet.append([2, None, '不存在的橋', None, None, None])
+            sheet.append([3, 23378, '改建舊橋', None, None, None])
+            sheet.cell(1, 7, '其他檢測特殊情形\nex:水深無法檢測..')
+            sheet.cell(4, 7, '原址改建，新ID\n46059')
             path = Path(folder) / '清單.xlsx'
             book.save(path)
             window.remember_setting('list_path', str(path))
             results = window.batch_prior_only('莿桐', ask=False)
             self.assertEqual(results['測試橋'], '完成')
             self.assertTrue(results['不存在的橋'].startswith('失敗'))                   # 單座失敗不影響其他座
+            self.assertNotIn('改建舊橋', results)                                       # 改建換新ID 的舊列：略過
+            self.assertIn('改建舊橋（已改建（換新ID））', window.output.toPlainText())
+            self.assertEqual(window.rebuild_prior('23378', ask=False), {})
+            self.assertIn('請改用新 ID', window.output.toPlainText())
             sheet_now = load_workbook(path).active
             row = [c.value for c in sheet_now[2]]
             self.assertTrue(row[3])                                                   # 前期觀測劣化已寫入
