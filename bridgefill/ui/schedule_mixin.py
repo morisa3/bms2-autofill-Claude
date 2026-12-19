@@ -11,7 +11,7 @@ from ..core.review import saved_sessions
 from ..core.scheduler import STATUS_DONE, disambiguate_bridge, display_township, page_fingerprint
 from ..core.list_loader import load_list_bridges
 from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspection, previous_inspection
-from ..site.scan import Stopped, history_url, inventory_id
+from ..site.scan import RebuiltBridge, Stopped, history_url, inventory_id
 from ..site.session import LOGIN_URL
 from . import theme
 from .progress_ui import run_with_progress
@@ -594,4 +594,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 return '第一次檢測（沒有前期），本期掃描時依 Excel 規則修正'
         else:
             record = latest
-        return self.cached_scan(record, bridge.name)[1]
+        try:
+            return self.cached_scan(record, bridge.name, inventory=bridge.inventory_id)[1]
+        except RebuiltBridge as error:
+            return f'{error}，本期掃描時依 Excel 規則修正'

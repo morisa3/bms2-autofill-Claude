@@ -22,13 +22,14 @@ from ..core.storage import (
 from ..site.pages import parse_history, parse_inspection
 from ..site.pages_basic import parse_basic_data
 from ..site.scan import (
-    Stopped, basic_urls, find_prior, history_url, inventory_id, scan_basic, scan_inspection, scan_record,
+    RebuiltBridge, Stopped, basic_urls, find_prior, history_url, inventory_id, scan_basic, scan_inspection, scan_record,
     validate_prior_scan,
 )
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
 from .history_panel import remember_recent
 from .ui_constants import BASIC_FOLDER, NO_CURRENT_TIP, PRIOR_FOLDER, TODO, history_text, is_bridge_id, split_names
+
 
 
 class ScanPipelineMixin:
@@ -314,12 +315,23 @@ class ScanPipelineMixin:
                 if header.get(key):
                     current.header[key] = header[key]
             self.save_json(header, '檢測', current.to_dict())
+            inventory = inventory_id(page)
+            basic = scan_basic(inventory, self.fetcher, self.fetcher.call,
+                               expected_spans=int(header.get('總橋孔數') or 0) or None) if inventory else {}
+            if basic:
+                self.save_json(header, '基本資料', basic)
+                self.remember_basic_fields(inventory, basic.get('values'))
+                for problem in basic.get('problems', []):
+                    self.log(f'基本資料問題：{problem}')
             try:
                 record = find_prior(html, self.fetcher)
             except ValueError as error:
                 if '沒有更早的檢測' not in str(error):
                     raise
                 record = None                         # 第一次檢測（新建橋梁）：沒有前期，仍依規則修正本期
+            if record is not None and self.rebuilt_after(inventory, record):
+                self.log(f'前期 {record.date} 是改建前原橋的檢測（本橋為改建後新建的 ID）：視為第一次檢測，沒有前期')
+                record = None
             prior = self.first_inspection_prior(header) if record is None else \
                 self.prebuilt_prior(record, header.get('橋梁名稱', ''))
             if record is None:
@@ -333,21 +345,11 @@ class ScanPipelineMixin:
                     if header.get(key) and not prior['header'].get(key):
                         prior['header'][key] = header[key]
                 ok_prior, bad_reason = validate_prior_scan(prior, expected_inventory_id=getattr(record, 'inventory_id', ''))
-                if not ok_prior and self.rebuilt_after(inventory_id(page), record):
-                    self.log(f'前期 {record.date} 是改建前原橋的檢測（本橋為改建後新建的 ID）：視為第一次檢測，沒有前期')
-                    prior, ok_prior, record = self.first_inspection_prior(header), None, None
                 if ok_prior:
                     self.save_json(prior['header'], '前期', prior)
                     self.log(f'前期：{record.date}（{record.inspectors}）')
-                elif ok_prior is not None:
+                else:
                     self.log(f'⚠ 前期 {record.date} 掃描不完整（{bad_reason}），本次僅暫供檢視、不存入正式前期快取（下次會自動重掃）')
-            inventory = inventory_id(page)
-            basic = scan_basic(inventory, self.fetcher, self.fetcher.call,
-                               expected_spans=int(header.get('總橋孔數') or 0) or None) if inventory else {}
-            if basic:
-                self.save_json(header, '基本資料', basic)
-                for problem in basic.get('problems', []):
-                    self.log(f'基本資料問題：{problem}')
         except Stopped as error:
             self.log(str(error))
             return False
@@ -521,6 +523,7 @@ class ScanPipelineMixin:
     def fetch_basic_values(self, inventory, name='', agency='', date=''):
         """讀基本資料頁（唯讀）並存一份到 scan\\{縣市政府}\\{表中鄉鎮市}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json。"""
         values = parse_basic_data(self.fetcher.get(basic_urls(inventory)['basic'])).values
+        self.remember_basic_fields(inventory, values)
         folder = self.store_folder(BASIC_FOLDER, agency or values.get('county', ''), header={'所在縣市': values.get('county', '')})
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -546,8 +549,11 @@ class ScanPipelineMixin:
         atomic_write_json(path, prior, indent=2, ensure_ascii=False)
         return prior
 
-    def cached_scan(self, record, bridge, *, repair_trigger: bool = False):
-        """一期檢測的唯讀掃描：已建檔且健康檢查通過就沿用，否則掃描並驗證完整後才存檔。回傳 (掃描 dict, 說明)。"""
+    def cached_scan(self, record, bridge, *, repair_trigger: bool = False, inventory=''):
+        """一期檢測的唯讀掃描：已建檔且健康檢查通過就沿用，否則掃描並驗證完整後才存檔。回傳 (掃描 dict, 說明)。
+        inventory：查詢的這座橋 ID；給了就先確認是不是改建後新建的 ID，是的話丟出 RebuiltBridge（那筆不是前期）。"""
+        if inventory and not repair_trigger and self.rebuilt_after(inventory, record):
+            raise RebuiltBridge(f'前期 {record.date} 是改建前原橋的檢測（本橋為改建後新建的 ID），視為新建橋梁、沒有前期')
         saved = self.prebuilt_prior(record, bridge)
         if saved is not None:
             return saved, f'前期 {record.date} 已建檔，不重新掃描'
@@ -566,17 +572,29 @@ class ScanPipelineMixin:
         self.save_json(scan['header'], '前期', scan)
         return scan, f"前期 {record.date} 建檔完成（缺失 {sum(len(r.get('defects', [])) for r in scan.get('rows', []))} 筆）"
 
+    def remember_basic_fields(self, inventory, values):
+        """記住這次讀到的基本資料頁欄位（原橋ID、資料原始紀錄日期），判斷改建時不必再讀一次。"""
+        fields = (values or {}).get('site_fields')
+        if inventory and isinstance(fields, dict):
+            if not isinstance(getattr(self, '_basic_fields', None), dict):
+                self._basic_fields = {}
+            self._basic_fields[str(inventory)] = fields
+
     def rebuilt_after(self, inventory, record):
-        """改建後新建的 ID（例：東勢某橋改建成箱涵，網站另建新 ID 並記「原橋ID」）：基本資料有原橋ID，且「資料原始紀錄日期」
-        晚於這筆檢測 → 這筆是改建前舊橋的檢測，不能當前期，回傳 True。只在前期掃描失敗時才讀（唯讀讀基本資料頁）。"""
+        """改建後新建的 ID（例：某橋改建成箱涵，網站另建新 ID 並記「原橋ID」）：基本資料有原橋ID，且「資料原始紀錄日期」
+        晚於這筆檢測 → 這筆是改建前舊橋的檢測，不能當前期，回傳 True。基本資料頁本次讀過就沿用，否則唯讀讀一次。"""
         if not inventory or record is None:
             return False
-        try:
-            fields = parse_basic_data(self.fetcher.get(basic_urls(inventory)['basic'])).values.get('site_fields') or {}
-        except (FetchError, PermissionError, ValueError):
-            return False
-        created = str(fields.get('資料原始紀錄日期') or '').strip()[:10]
-        return bool(str(fields.get('原橋ID') or '').strip()) and bool(created) and created > str(record.date or '')[:10]
+        cache = getattr(self, '_basic_fields', None)
+        fields = cache.get(str(inventory)) if isinstance(cache, dict) else None
+        if fields is None:
+            try:
+                values = parse_basic_data(self.fetcher.get(basic_urls(inventory)['basic'])).values
+            except (FetchError, PermissionError, ValueError):
+                return False
+            self.remember_basic_fields(inventory, values)
+            fields = values.get('site_fields') or {}
+        return rebuilt_from(fields, record)
 
     def dump_failed_pages(self, scan, bridge, date):
         """掃描不完整時，把讀取失敗那幾列的第一級網頁原始碼存到 user_data\\log\\（供診斷網頁結構；只存檔，不送出任何資料）。"""
@@ -752,3 +770,11 @@ class ScanPipelineMixin:
         self.tabs.setCurrentWidget(self.check_page)
         if self.visible:
             self.open_card(0)                      # 直接從第一筆待處理開始
+
+
+def rebuilt_from(fields, record):
+    """基本資料頁欄位有「原橋ID」，且「資料原始紀錄日期」晚於這筆檢測日期 → 這筆是改建前原橋的檢測。"""
+    fields = fields or {}
+    created = str(fields.get('資料原始紀錄日期') or '').strip()[:10]
+    date = str(getattr(record, 'date', '') or '')[:10]
+    return bool(str(fields.get('原橋ID') or '').strip()) and bool(created) and bool(date) and created > date

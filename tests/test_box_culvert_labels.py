@@ -38,26 +38,92 @@ class BoxCulvertTests(unittest.TestCase):
                          ['橋梁名稱', '橋頭里程', '是否為跨水橋', '橋梁總長', '管理機關'])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class RebuiltBridgeTests(unittest.TestCase):
+    REBUILT = BASIC.replace('</table>', '<tr><th>資料原始紀錄日期</th><td>2026-12-04 10:09:53</td></tr></table>')
+
+    @staticmethod
+    def host(page, urls):
+        from types import SimpleNamespace
+        from bridgefill.ui.scan_pipeline_mixin import ScanPipelineMixin
+
+        class Host(ScanPipelineMixin):
+            pass
+        host = Host()
+        host.fetcher = SimpleNamespace(get=lambda url: urls.append(url) or page)
+        return host
+
     def test_rebuilt_id_has_no_prior(self):
         """改建後新建的 ID（有原橋ID、2026-12-04 才建檔）：2024-09-11 那筆是原橋的檢測，不當前期；一般箱涵不受影響。"""
         from types import SimpleNamespace
-        from bridgefill.ui.scan_pipeline_mixin import ScanPipelineMixin
-        rebuilt = BASIC.replace('</table>', '<tr><th>資料原始紀錄日期</th><td>2026-12-04 10:09:53</td></tr></table>')
         normal = BASIC.replace('<tr><th>原橋ID</th><td>23378</td></tr>', '').replace(
             '</table>', '<tr><th>資料原始紀錄日期</th><td>2001-07-01 00:00:00</td></tr></table>')
         urls = []
-
-        def host(page):
-            return SimpleNamespace(fetcher=SimpleNamespace(get=lambda url: urls.append(url) or page))
-        check = ScanPipelineMixin.rebuilt_after
         record = SimpleNamespace(date='2024-09-11')
-        self.assertTrue(check(host(rebuilt), '46059', record))
-        self.assertFalse(check(host(rebuilt), '46059', SimpleNamespace(date='2026-12-10')))   # 建檔後的檢測：正常前期
-        self.assertFalse(check(host(normal), '23513', record))
-        self.assertFalse(check(host(rebuilt), '', record))
+        self.assertTrue(self.host(self.REBUILT, urls).rebuilt_after('46059', record))
+        self.assertFalse(self.host(self.REBUILT, urls).rebuilt_after('46059', SimpleNamespace(date='2026-12-10')))
+        self.assertFalse(self.host(normal, urls).rebuilt_after('23513', record))
+        self.assertFalse(self.host(self.REBUILT, urls).rebuilt_after('', record))
         self.assertTrue(all('/basic/inventory/' in u for u in urls))          # 只讀基本資料頁
+
+    def test_basic_page_read_once(self):
+        """基本資料頁本次讀過（建總表、掃描本期都會讀）就沿用，判斷改建不再多讀一次。"""
+        from types import SimpleNamespace
+        from bridgefill.site.pages_basic import parse_basic_data
+        urls = []
+        host = self.host(self.REBUILT, urls)
+        host.remember_basic_fields('46059', parse_basic_data(self.REBUILT).values)
+        self.assertTrue(host.rebuilt_after('46059', SimpleNamespace(date='2024-09-11')))
+        self.assertEqual(urls, [])
+        self.assertTrue(host.rebuilt_after('46059', SimpleNamespace(date='2024-01-01')))
+        self.assertEqual(urls, [])
+
+    def test_cached_scan_refuses_old_bridge_record(self):
+        """建總表／前期資料表／外業前期資料：改建後新建的 ID，舊橋那筆即使掃描完整也不當前期（不讀、不存）。"""
+        from types import SimpleNamespace
+        from bridgefill.site.scan import RebuiltBridge
+        urls = []
+        host = self.host(self.REBUILT, urls)
+        host.prebuilt_prior = lambda record, bridge: self.fail('不應沿用原橋的前期快取')
+        record = SimpleNamespace(date='2024-09-11', inventory_id='46059', edit_url='')
+        with self.assertRaises(RebuiltBridge):
+            host.cached_scan(record, '甲橋', inventory='46059')
+        saved = {'header': {}}
+        host.prebuilt_prior = lambda record, bridge: saved          # 維修前檢測（repair_trigger）不做改建判斷
+        self.assertIs(host.cached_scan(record, '甲橋', repair_trigger=True)[0], saved)
+        self.assertIs(host.cached_scan(record, '甲橋')[0], saved)   # 沒給 inventory：照舊
+
+    def test_batch_rebuilt_becomes_new_bridge(self):
+        """建立前期劣化資料：改建後新建的 ID 寫「新建橋梁，未有前期資料」，不再報「前期掃描不完整」。"""
+        from types import SimpleNamespace
+        from bridgefill.site.scan import RebuiltBridge
+        from bridgefill.ui.list_batch_mixin import ListBatchMixin
+        old = SimpleNamespace(date='2024-09-11', inspect_id='1', bridge='', agency='')
+        calls = {}
+
+        class Host(ListBatchMixin):
+            def history_records(self, inventory):
+                return [old]
+
+            def this_year(self):
+                return '2026'
+
+            def fetch_basic_values(self, inventory, name='', agency='', date=''):
+                calls['basic'] = calls.get('basic', 0) + 1
+                return {'bridge_name': name}
+
+            def cached_scan(self, record, bridge, **kw):
+                calls['inventory'] = kw.get('inventory')
+                raise RebuiltBridge('前期 2024-09-11 是改建前原橋的檢測')
+
+            def new_bridge_sources(self, inventory, name, latest, basic=None):
+                return ('new', latest, basic)
+
+            def log(self, message):
+                calls.setdefault('log', []).append(message)
+        self.assertEqual(Host().prior_only_sources('46059', '甲橋'), ('new', None, {'bridge_name': '甲橋'}))
+        self.assertEqual(calls['inventory'], '46059')
+        self.assertEqual(calls['basic'], 1)                                   # 基本資料只讀一次
+
+
+if __name__ == '__main__':
+    unittest.main()

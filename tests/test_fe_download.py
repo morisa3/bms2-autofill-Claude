@@ -103,7 +103,7 @@ class FakeWin:
     def prebuilt_prior(self, _record, _name):
         return SCAN
 
-    def cached_scan(self, _record, _name):
+    def cached_scan(self, _record, _name, **_kw):
         return SCAN, ''
 
     def fetch_basic_values(self, *_a, **_k):

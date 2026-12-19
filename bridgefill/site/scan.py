@@ -45,6 +45,10 @@ class Stopped(Exception):
     pass
 
 
+class RebuiltBridge(ValueError):
+    """改建後新建的 ID：歷史紀錄裡較早那筆是改建前原橋的檢測，不能當前期（視為新建橋梁、沒有前期）。"""
+
+
 @dataclass
 class RowResult:
     component: str
