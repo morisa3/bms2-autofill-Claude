@@ -674,6 +674,9 @@ class ScanPipelineMixin:
             if value and not scan['header'].get(key):
                 scan['header'][key] = value                       # 歷史紀錄的管理機關：存放到正確的縣市資料夾
         ok, reason = validate_prior_scan(scan, expected_inventory_id=getattr(record, 'inventory_id', ''))
+        if not ok and inventory and not repair_trigger and self.has_original_bridge(inventory):
+            raise RebuiltBridge(f'前期 {record.date} 讀不到內容（{reason}），本橋為改建後新建的 ID（有原橋ID），'
+                                '這筆是原橋的檢測，視為新建橋梁、沒有前期')
         if not ok:
             saved = self.dump_failed_pages(scan, bridge, record.date)
             raise FetchError(f'前期 {record.date} 掃描不完整（{reason}），未存入快取且未寫入總表，請重新掃描'
@@ -704,6 +707,12 @@ class ScanPipelineMixin:
             self.remember_basic_fields(inventory, values)
             fields = values.get('site_fields') or {}
         return rebuilt_from(fields, record)
+
+    def has_original_bridge(self, inventory):
+        """這次讀過的基本資料頁有「原橋ID」（改建後新建的 ID）。"""
+        cache = getattr(self, '_basic_fields', None)
+        fields = cache.get(str(inventory)) if isinstance(cache, dict) else None
+        return bool(str((fields or {}).get('原橋ID') or '').strip())
 
     def dump_failed_pages(self, scan, bridge, date):
         """掃描不完整時，把讀取失敗那幾列的第一級網頁原始碼存到 user_data\\log\\（供診斷網頁結構；只存檔，不送出任何資料）。"""

@@ -281,6 +281,28 @@ class ListBatchMixin(BatchSyncMixin):
                 rows.append((ident, name, bridge_list.serial_done(sheet, row, heads)))
         return rows
 
+    def exempt_row_reason(self, sheet, row):
+        """總表這一列標示免檢／異動（其他檢測特殊情形、橋名）的原因；不是回傳空白。"""
+        from ..core.scheduler import find_exempt_reason
+        heads = {bridge_list.key(c.value): c.column for c in sheet[1] if c.value}
+        cell = lambda name: (str(sheet.cell(row, heads[bridge_list.key(bridge_list.COLUMNS[name])]).value or '')  # noqa: E731
+                             if bridge_list.key(bridge_list.COLUMNS[name]) in heads else '')
+        return find_exempt_reason(cell('special_note'), cell('name'))
+
+    def exempt_list_rows(self, book, sheet_name):
+        """總表某工作表標示免檢／異動的橋：{(二代系統ID, 橋名): 原因}（建立前期劣化資料略過）。"""
+        sheet = book[sheet_name]
+        heads = {bridge_list.key(c.value): c.column for c in sheet[1] if c.value}
+        id_col, name_col = heads.get(bridge_list.key('二代系統ID')), heads.get(bridge_list.key('橋梁名稱'))
+        found = {}
+        for row in range(2, sheet.max_row + 1):
+            reason = self.exempt_row_reason(sheet, row)
+            if reason:
+                value = sheet.cell(row, id_col).value if id_col else None
+                ident = str(int(value)) if isinstance(value, (int, float)) else str(value or '').strip()
+                found[(ident, str(sheet.cell(row, name_col).value or '').strip() if name_col else '')] = reason
+        return found
+
     def batch_prior_only(self, sheet_name=None, ask=True, restart=False):
         """批次整理前期：總表某工作表的每座橋只整理前期。序號已是綠色（整理過）的跳過，可中斷後接續。"""
         path = self.list_ready(ask)
@@ -301,6 +323,11 @@ class ListBatchMixin(BatchSyncMixin):
         every = sheet_name == '（全部工作表）'
         names = [n for n in book.sheetnames if n != list_template.GUIDE_SHEET] if every else [sheet_name]
         rows = [r for name in names for r in self.list_rows(book, name)]
+        exempt = {k: v for name in names for k, v in self.exempt_list_rows(book, name).items()}
+        if exempt:                                      # 免檢／異動（已拆除、改建換新ID…）：不讀網站、不建檔
+            rows = [r for r in rows if (r[0], r[1]) not in exempt]
+            self.log('建立前期劣化資料：略過總表標示免檢／異動的 ' + '、'.join(
+                f'{name or ident}（{reason}）' for (ident, name), reason in exempt.items()))
         done = sum(1 for *_, finished in rows if finished)
         if ask:
             box = QMessageBox(self)
@@ -345,6 +372,15 @@ class ListBatchMixin(BatchSyncMixin):
         except bridge_list.ListError as error:
             if ask:
                 QMessageBox.warning(self, '重新建立前期劣化資料', str(error))
+            return {}
+        found, row, _ = bridge_list.find_row(book, inventory)
+        reason = self.exempt_row_reason(found, row) if found is not None else ''
+        if reason:
+            message = (f'{found.title} 第 {row} 列（ID {inventory}）在總表標示「{reason}」，不再檢測，不需要建立前期劣化資料。'
+                       + ('\n改建後網站另建了新 ID，請改用新 ID 重新建立。' if '新ID' in reason else ''))
+            self.log(f'重新建立前期劣化資料：{message}')
+            if ask:
+                QMessageBox.information(self, '重新建立前期劣化資料', message)
             return {}
         sheet, row, name = bridge_list.clear_row(book, inventory)
         if sheet is None:
