@@ -21,7 +21,7 @@ from ..core.prior_sheet_plan import build_prior_plan
 from ..core.storage import atomic_write_json, resolve_county
 from ..site.pages import parse_damage_photos, previous_inspection
 from ..site.pages_basic import parse_basic_data
-from ..site.scan import Stopped, basic_urls, scan_record, validate_prior_scan
+from ..site.scan import RebuiltBridge, Stopped, basic_urls, scan_record, validate_prior_scan
 from .fetcher import FetchError, SessionExpiredError
 
 WAIT, GOING, DONE, PART, FAILED, NONE = 'wait', 'going', 'done', 'part', 'failed', 'none'
@@ -262,8 +262,11 @@ class FeRunner:
         if record is None:
             raise NoData('沒有前期檢測紀錄' if self.source == 'prior' else '沒有定期檢測紀錄')
         if self.source == 'prior':                         # 與「建立前期資料」相同：已建檔的沿用
-            scan, _message = win.cached_scan(record, job.name)
             basic = win.fetch_basic_values(job.inventory_id, job.name, record.agency, date=record.date)
+            try:
+                scan, _message = win.cached_scan(record, job.name, inventory=job.inventory_id)
+            except RebuiltBridge as error:
+                raise NoData(str(error)) from error
         else:
             scan = None
             if not record.date.startswith(win.this_year()):

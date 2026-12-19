@@ -16,7 +16,7 @@ from ..core.local_files import BACKUP_DIR
 from ..core.matching import defects_from_scan
 from ..core.list_loader import load_list_bridges
 from ..site.pages import comment_list_url, group_bridges, parse_comment_list, parse_history, previous_inspection
-from ..site.scan import Stopped
+from ..site.scan import RebuiltBridge, Stopped
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
 from .progress_ui import run_with_progress
@@ -193,21 +193,19 @@ class ListBatchMixin(BatchSyncMixin):
                         if latest and latest.date.startswith(self.this_year()) else latest)
         if prior_record is None:
             return self.new_bridge_sources(inventory, name, latest)
-        name = name or prior_record.bridge
+        basic = self.fetch_basic_values(inventory, name or prior_record.bridge, prior_record.agency)   # 也供改建判斷
         try:
-            prior_scan, message = self.cached_scan(prior_record, name)
-        except FetchError:
-            if not self.rebuilt_after(inventory, prior_record):
-                raise
-            self.log(f'橋梁總表：{name} 前期 {prior_record.date} 是改建前原橋的檢測（本橋為改建後新建的 ID），視為沒有前期')
-            return self.new_bridge_sources(inventory, name, latest if latest is not prior_record else None)
+            prior_scan, message = self.cached_scan(prior_record, name or prior_record.bridge, inventory=inventory)
+        except RebuiltBridge as error:
+            self.log(f'橋梁總表：{name or inventory} {error}')
+            return self.new_bridge_sources(inventory, name, latest if latest is not prior_record else None, basic)
+        name = name or prior_record.bridge
         self.log(f'橋梁總表：{name} 前期 {prior_record.date}：{message}')
         prior_year = roc_year_of(prior_record.date)
         prior_defects = defects_from_scan(prior_scan, '前期')
         items = bridge_list.prior_items(prior_defects, prior_year, self.rules)
         repairs, triggers = self.repair_sources(inventory, name, history, prior_year)
         header = dict(prior_scan.get('header', {}))
-        basic = self.fetch_basic_values(inventory, name, header.get('管理機關', ''))
         sources = bridge_list.Sources(
             str(inventory), header, basic, items, None, [], repairs, [],
             [(prior_year, d) for d in prior_defects], prior_year, triggers,
@@ -221,10 +219,11 @@ class ListBatchMixin(BatchSyncMixin):
         sources.deck = self.read_deck(inventory, name)
         return sources
 
-    def new_bridge_sources(self, inventory, name, latest):
+    def new_bridge_sources(self, inventory, name, latest, basic=None):
         """沒有前期檢測紀錄（新建橋梁）：前期觀測劣化寫「本橋為新建橋梁，未有前期資料」，基本資料照常核對
-        。latest：本年度紀錄（有的話）。"""
-        basic = self.fetch_basic_values(inventory, name, latest.agency if latest else '')
+        。latest：本年度紀錄（有的話）；basic：已讀過的基本資料（沒有就讀一次）。"""
+        if basic is None:
+            basic = self.fetch_basic_values(inventory, name, latest.agency if latest else '')
         header = {'橋梁名稱': name or (latest.bridge if latest else ''), '橋梁編號': latest.code if latest else '',
                   '管理機關': latest.agency if latest else ''}
         sources = bridge_list.Sources(str(inventory), header, basic, new_bridge=True)

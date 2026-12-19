@@ -24,7 +24,7 @@ from ..core.prior_sheet import (
 )
 from ..core.scheduler import display_township
 from ..site.pages import previous_inspection
-from ..site.scan import Stopped
+from ..site.scan import RebuiltBridge, Stopped
 from . import theme
 from .fetcher import FetchError
 from .prior_sheet_text import _extract_clean_township, _short_access_preview
@@ -653,8 +653,12 @@ class PriorSheetDialog(PriorSheetExportMixin, QDialog):
                         if latest and latest.date.startswith(win.this_year()) else latest)
         if prior_record is None:
             return None
-        scan_data, msg = win.cached_scan(prior_record, bridge.name)
         basic = win.fetch_basic_values(bridge.inventory_id, bridge.name, getattr(bridge, 'agency', ''), date=prior_record.date)
+        try:
+            scan_data, msg = win.cached_scan(prior_record, bridge.name, inventory=bridge.inventory_id)
+        except RebuiltBridge as error:                  # 改建後新建的 ID：那筆是原橋的檢測，視為沒有前期
+            win.log(f'建立前期資料（{self.mode_name}）：{bridge.name} — {error}')
+            return None
         return prior_record, scan_data, basic, msg
 
     def fetch_online_bridge(self):
