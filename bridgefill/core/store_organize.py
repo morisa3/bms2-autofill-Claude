@@ -6,7 +6,8 @@
 - scan\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\pre-brigdeFEdata\\{日期}-{橋名}-基本資料.json
 - temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\now-brigdedata\\{日期}-{橋名}-本期.json（若有舊版 *-檢測.json）
 - temp\\{縣市政府}\\{總表名稱}\\{表中鄉鎮市}\\now-check\\{日期}-{橋名}-核對.json（若有舊版 *-審查.json）
-已放在其他總表資料夾內的檔案不搬（屬於另一份總表）。
+已放在其他總表資料夾內的檔案預設不搬（屬於另一份總表）；選錯總表下載、歸類錯的檔案用 plan_other_books 另外列出，
+經使用者確認後連同本期的核對、填寫、完成檔一起移回（二代系統ID 必須相同），本期檔記錄的總表名稱／鄉鎮一併更正。
 
 同名橋以二代系統ID 核對（檔案記錄的 ID 與總表不同不搬）；目標已有同名檔：內容相同刪掉多的那份，不同則保留並列出。
 本模組不依賴 Qt。
@@ -21,7 +22,7 @@ from pathlib import Path
 from .bridge_photos import government
 from .storage import (
     BASIC_FOLDER, NOW_CHECK_FOLDER, NOW_DATA_FOLDER, NOW_OUTPUT_FOLDER, PRIOR_FOLDER, REPAIR_FOLDER,
-    book_segment, repair_bucket, safe_segment as safe, scan_bucket, temp_bucket, temp_root_of,
+    atomic_write_json, book_segment, repair_bucket, safe_segment as safe, scan_bucket, temp_bucket, temp_root_of,
 )
 
 
@@ -219,6 +220,13 @@ def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None, book=''):
                 claimed.add(path)
                 if path != target:
                     moves.append((path, target))
+                    if path.parent.name == NOW_DATA_FOLDER:      # 同一次的填寫、完成檔跟著搬（核對檔見下一步）
+                        prefix = path.name[:-len('本期.json')]
+                        for folder, suffix in ((NOW_CHECK_FOLDER, '填寫.json'), (NOW_OUTPUT_FOLDER, '完成.json')):
+                            sib = path.parent.parent / folder / f'{prefix}{suffix}'
+                            if sib.is_file() and sib not in claimed:
+                                claimed.add(sib)
+                                moves.append((sib, temp_bucket(temp_root, gov, sheet, folder, book) / sib.name))
 
         # 4. 核對審查檔（舊版 *-審查.json 或散落的 *-核對.json）→ temp\{縣市政府}\{表中鄉鎮市}\now-check\{日期}-{橋名}-核對.json
         for pat in (f'*-{safe(name)}-審查.json', f'*-{safe(name)}-核對.json'):
@@ -235,11 +243,45 @@ def plan(bridges, store_dir, scan_dir, fallback='', review_dir=None, book=''):
     return moves, notes
 
 
-def apply(moves):
-    """搬移檔案。回傳 (已搬移數, 說明)。目標已有：內容相同刪來源，不同保留兩份並說明。"""
+def retag_current(path, book='', sheet=''):
+    """本期檔（*-本期.json）記錄的總表名稱／總表鄉鎮改成搬入的位置（歷史紀錄依此判斷屬於哪份總表）。回傳是否有改。"""
+    path = Path(path)
+    if not path.name.endswith('-本期.json') or not path.is_file():
+        return False
+    data = read(path)
+    header = data.get('header') if isinstance(data, dict) else None
+    if not isinstance(header, dict):
+        return False
+    changed = False
+    for key, value in (('總表名稱', book), ('總表鄉鎮', sheet)):
+        value = str(value or '').strip()
+        if value and str(header.get(key) or '').strip() != value:
+            header[key] = value
+            changed = True
+    if changed:
+        atomic_write_json(path, data, indent=2, ensure_ascii=False, default=str)
+    return changed
+
+
+def _now_sheet(target):
+    """temp\\{縣市}\\{總表}\\{鄉鎮}\\now-brigdedata\\檔名 的鄉鎮資料夾名稱。"""
+    target = Path(target)
+    return target.parent.parent.name if target.parent.name == NOW_DATA_FOLDER else ''
+
+
+def apply(moves, book=''):
+    """搬移檔案（移動，不留副本）。回傳 (已搬移數, 說明)。目標已有：內容相同刪來源，不同保留兩份並說明。
+    book：目前的總表名稱；給了就把搬移的本期檔記錄的總表名稱／鄉鎮改成搬入的位置（先改再比對內容）。"""
     moved, notes = 0, []
-    for source, target in moves:
+    for move in moves:
+        source, target = move[0], move[1]
         target.parent.mkdir(parents=True, exist_ok=True)
+        if book and _now_sheet(target):
+            try:
+                retag_current(source, book, _now_sheet(target))
+            except OSError as error:
+                notes.append(f'{source.name}：更正總表名稱失敗（{error}），未搬移')
+                continue
         if target.exists():
             if filecmp.cmp(source, target, shallow=False):
                 source.unlink()
@@ -250,10 +292,73 @@ def apply(moves):
         shutil.move(str(source), str(target))
         moved += 1
     folder_re = '|'.join((PRIOR_FOLDER, BASIC_FOLDER, NOW_DATA_FOLDER, NOW_CHECK_FOLDER, NOW_OUTPUT_FOLDER, REPAIR_FOLDER))
-    for folder in {s.parent for s, _ in moves}:
+    for folder in {m[0].parent for m in moves}:
         try:
             if folder.is_dir() and not any(folder.iterdir()) and re.search(folder_re, str(folder)):
                 folder.rmdir()
         except OSError:
             pass
     return moved, notes
+
+
+def _layout_parts(path, root):
+    """(縣市政府資料夾, 總表資料夾)：檔案在 root\\{縣市}\\{總表}\\{鄉鎮}\\{資料夾}[\\brigde-repair] 的位置；不是這種位置回傳 None。"""
+    if layout_book(path, root) is None:
+        return None
+    parts = Path(path).relative_to(root).parts
+    return parts[0], parts[1]
+
+
+def plan_other_books(bridges, store_dir, scan_dir, book=''):
+    """放在「其他總表」資料夾、但其實是目前總表的橋（例：選錯總表下載）的檔案：[(來源, 目標, 來源總表)]。
+    只認二代系統ID 相同的前期與本期檔；基本資料要同一份其他總表也有這座橋 ID 相符的前期或本期才搬；
+    本期檔的核對、填寫、完成檔（now-check、now-output 同日期同橋名）跟著搬。不會刪除或修改任何檔案。"""
+    seg = book_segment(book)
+    if not seg:
+        return []
+    store_dir, temp_root = Path(store_dir), temp_root_of(scan_dir)
+    moves, claimed = [], set()
+
+    def other(path, root):
+        found = _layout_parts(path, root)
+        return found if found and found[1] != seg else None
+
+    def add(path, target, from_book):
+        if path not in claimed and path != target:
+            claimed.add(path)
+            moves.append((path, target, from_book))
+
+    for bridge in bridges:
+        name, sheet, ident = bridge.get('name', ''), bridge.get('sheet', ''), str(bridge.get('inventory_id') or '')
+        if not name or not sheet or not ident:
+            continue
+        verified = set()                                   # 有 ID 相符檔案的其他總表 (縣市, 總表)
+        for path in candidates([store_dir], f'*-{safe(name)}-前期.json'):
+            where = other(path, store_dir)
+            if not where or path.name.startswith('0000-00-00'):
+                continue
+            data = read(path)
+            if prior_identity(data)[0] != ident:
+                continue
+            verified.add(where)
+            target = (repair_bucket(store_dir, where[0], sheet, book) if data.get('repair_trigger')
+                      else scan_bucket(store_dir, where[0], sheet, PRIOR_FOLDER, book)) / path.name
+            add(path, target, where[1])
+        for path in candidates([temp_root], f'*-{safe(name)}-本期.json'):
+            where = other(path, temp_root)
+            if not where or path.parent.name != NOW_DATA_FOLDER or prior_identity(read(path))[0] != ident:
+                continue
+            verified.add(where)
+            add(path, temp_bucket(temp_root, where[0], sheet, NOW_DATA_FOLDER, book) / path.name, where[1])
+            prefix = path.name[:-len('本期.json')]          # {日期}-{橋名}-
+            for folder in (NOW_CHECK_FOLDER, NOW_OUTPUT_FOLDER):
+                source_dir = path.parent.parent / folder
+                if source_dir.is_dir():
+                    for sib in sorted(source_dir.glob(f'{prefix}*.json')):
+                        if sib.is_file() and sib.name[len(prefix):] in ('核對.json', '填寫.json', '完成.json'):
+                            add(sib, temp_bucket(temp_root, where[0], sheet, folder, book) / sib.name, where[1])
+        for path in candidates([store_dir], f'*-{safe(name)}-基本資料.json'):
+            where = other(path, store_dir)
+            if where and where in verified:
+                add(path, scan_bucket(store_dir, where[0], sheet, BASIC_FOLDER, book) / path.name, where[1])
+    return moves

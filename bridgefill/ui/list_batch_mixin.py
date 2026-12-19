@@ -391,10 +391,17 @@ class ListBatchMixin(BatchSyncMixin):
                 if ask:
                     QMessageBox.warning(self, '依總表歸類', f'無法讀取橋梁總表：{error}')
                 return 0, []
+        book = self.list_book_name()
         moves, notes = store_organize.plan(
             catalog.get('bridges') or [], self.store_dir, self.scan_dir, self.login_agency, review_dir=self.review_dir,
-            book=self.list_book_name(),
+            book=book,
         )
+        others = store_organize.plan_other_books(catalog.get('bridges') or [], self.store_dir, self.scan_dir, book) \
+            if ask else []
+        if others and self.confirm_other_books(others, book):
+            moves = moves + [(source, target) for source, target, _from in others]
+        elif others:
+            notes.append(f'其他總表資料夾內有 {len(others)} 個本總表橋梁的檔案未搬移（未確認）')
         if not moves:
             text = '前期、基本資料與本期暫存檔都已依總表縣市／鄉鎮市歸類，不需搬移。' + ('\n\n' + '\n'.join(notes[:15]) if notes else '')
             if ask:
@@ -414,10 +421,10 @@ class ListBatchMixin(BatchSyncMixin):
         if ask and QMessageBox.question(
                 self, '依總表歸類',
                 f'找到 {len(moves)} 個檔案要依縣市政府／總表名稱／表中鄉鎮市（帶數字）歸類至 scan\\ 與 temp\\：\n'
-                f'{sample}' + ('\n…' if len(moves) > 12 else '') + '\n\n要搬移嗎？（只搬移檔案，內容不變）') \
+                f'{sample}' + ('\n…' if len(moves) > 12 else '') + '\n\n要搬移嗎？（移動檔案、不留副本；本期檔記錄的總表名稱／鄉鎮會改成新位置）') \
                 != QMessageBox.StandardButton.Yes:
             return 0, notes
-        moved, more = store_organize.apply(moves)
+        moved, more = store_organize.apply(moves, book=book)
         if moved:
             try:
                 from ..core.scan_index import get_scan_index
@@ -430,6 +437,23 @@ class ListBatchMixin(BatchSyncMixin):
         if ask:
             QMessageBox.information(self, '依總表歸類', summary + ('\n\n' + '\n'.join(notes[:15]) if notes else ''))
         return moved, notes
+
+    def confirm_other_books(self, others, book):
+        """選錯總表下載而放進其他總表資料夾的檔案（二代系統ID 與目前總表相符）：列出來源總表，確認後才移回目前總表。"""
+        books = sorted({from_book for _s, _t, from_book in others})
+        sample = '\n'.join(f'・{source.name}（{from_book}）' for source, _t, from_book in others[:10])
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle('依總表歸類：其他總表的檔案')
+        box.setText(f'在其他總表（{"、".join(books[:3])}{"…" if len(books) > 3 else ""}）的資料夾找到 {len(others)} 個檔案，'
+                    f'橋名與二代系統ID 都和目前總表「{book}」的橋相同（可能是下載時選錯總表）：\n\n{sample}'
+                    + ('\n…' if len(others) > 10 else '')
+                    + '\n\n要一併移到目前總表的資料夾嗎？（移動、不留副本；本期的核對／填寫／完成檔一起移，'
+                      '歷史紀錄改屬目前總表）\n若這座橋兩份總表都有在做，請選「不要」。')
+        move_btn = box.addButton('移到目前總表', QMessageBox.ButtonRole.AcceptRole)
+        box.addButton('不要', QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is move_btn
 
     def prompt_unorganized_store(self, force=False):
         """啟動自動偵測提醒：發現舊版尚未依『縣市政府／表中鄉鎮市』歸類的前期或暫存檔時，柔和提示一鍵依總表歸類。"""
