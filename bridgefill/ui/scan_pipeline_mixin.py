@@ -17,7 +17,7 @@ from ..core.list_loader import load_list_bridges
 from ..core.scheduler import is_demolished
 from ..core.storage import (
     NOW_DATA_FOLDER, REPAIR_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder,
-    resolve_county, resolve_township_folder, scan_bucket, temp_bucket,
+    resolve_county, resolve_township_folder, scan_bucket, temp_bucket, temp_root_of,
 )
 from ..site.pages import parse_history, parse_inspection
 from ..site.pages_basic import parse_basic_data
@@ -335,7 +335,9 @@ class ScanPipelineMixin:
             prior = self.first_inspection_prior(header) if record is None else \
                 self.prebuilt_prior(record, header.get('橋梁名稱', ''))
             if record is None:
-                self.log('沒有前期檢測紀錄（第一次檢測）：本期缺失全部視為本期新增，依 Excel 規則修正')
+                current.header['首次檢測'] = '是'           # 記在本期檔（接續時直接用空白前期，不另存前期檔）
+                self.save_json(header, '檢測', current.to_dict())
+                self.log('沒有前期檢測紀錄（第一次檢測）：本期缺失全部視為本期新增，依 Excel 規則修正，直接進入檢核')
             elif prior is not None:
                 self.log(f'前期：{record.date}（{record.inspectors}）沿用之前建檔的掃描，不重新掃描')
             else:
@@ -541,13 +543,68 @@ class ScanPipelineMixin:
         return values
 
     def first_inspection_prior(self, header):
-        """第一次檢測（歷史紀錄沒有更早的檢測）：空白前期（沒有缺失），存在 temp\\scan（只供這次操作），
-        不放進 scan\\縣市政府 的前期資料（仍可依規則修正，不跳錯誤）。"""
-        prior = {'header': {'橋梁名稱': header.get('橋梁名稱', ''), '檢測日期': '', '管理機關': header.get('管理機關', ''),
-                            '所在地': header.get('所在地', ''), '首次檢測': '是'}, 'rows': [], 'first_inspection': True}
-        path = self.scan_dir / self.safe_name(f"0000-00-00-{header.get('橋梁名稱', '')}-前期.json")   # 接續時找得到前期檔
-        atomic_write_json(path, prior, indent=2, ensure_ascii=False)
-        return prior
+        """第一次檢測（沒有前期）：只在記憶體建空白前期（沒有缺失），不存檔；本期檔標記「首次檢測」，
+        接續、重新掃描、對照時依標記直接用空白前期，不再產生 0000-00-00-{橋名}-前期.json。"""
+        return first_inspection_prior(header)
+
+    def prior_for_current(self, current_path, current=None):
+        """本期檔對應的前期：同資料夾與前期存放處的 *-{橋名}-前期.json（取日期最新）；沒有前期檔而本期標記首次檢測
+        → 空白前期（不存檔）。舊版留下的 0000-00-00 空白前期：本期補上標記後刪除。找不到回傳 None。"""
+        current_path = Path(current_path)
+        if current is None:
+            try:
+                current = json.loads(current_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                return None
+        head = current.get('header') or {}
+        bridge = head.get('橋梁名稱', '')
+        priors = sorted(list(current_path.parent.glob(f'*-{bridge}-前期.json')) + self.prior_files(bridge),
+                        key=lambda p: p.name)
+        real = [p for p in priors if not p.name.startswith('0000-00-00')]
+        if real:
+            try:
+                return json.loads(real[-1].read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                return None
+        if is_first_inspection(current):
+            return first_inspection_prior(head)
+        if priors:                                        # 舊版空白前期檔：改記在本期檔（舊檔由 retire_blank_priors 清除）
+            mark_first_inspection(current)
+            try:
+                atomic_write_json(current_path, current, indent=2, ensure_ascii=False, default=str)
+            except OSError:
+                pass
+            return first_inspection_prior(head)
+        return None
+
+    def retire_blank_priors(self):
+        """清除舊版留在 temp\\scan 的 0000-00-00-{橋名}-前期.json（第一次檢測的空白前期）：
+        這座橋沒有實際前期檔的本期檔先補「首次檢測」標記，再刪掉空白前期檔。回傳刪除數。"""
+        scan_dir = Path(self.scan_dir)
+        if not scan_dir.is_dir():
+            return 0
+        temp_root = temp_root_of(scan_dir)
+        removed = 0
+        for legacy in sorted(scan_dir.glob('0000-00-00-*-前期.json')):
+            bridge = legacy.name[len('0000-00-00-'):-len('-前期.json')]
+            try:
+                if not json.loads(legacy.read_text(encoding='utf-8')).get('first_inspection'):
+                    continue                              # 不是程式建的空白前期：不動
+            except (OSError, ValueError):
+                continue
+            currents = [p for pattern in (f'*/*/{NOW_DATA_FOLDER}/*-{bridge}-本期.json',
+                                          f'*/*/*/{NOW_DATA_FOLDER}/*-{bridge}-本期.json')
+                        for p in temp_root.glob(pattern)] + list(scan_dir.glob(f'*-{bridge}-檢測.json'))
+            try:
+                for path in currents:
+                    self.prior_for_current(path)        # 沒有實際前期檔的本期：補標記
+                legacy.unlink()
+                removed += 1
+            except OSError as error:
+                self.log(f'清除空白前期檔 {legacy.name} 失敗：{error}')
+        if removed:
+            self.log(f'已清除 {removed} 個第一次檢測的空白前期檔（0000-00-00-…-前期.json），改記在本期檔')
+        return removed
 
     def cached_scan(self, record, bridge, *, repair_trigger: bool = False, inventory=''):
         """一期檢測的唯讀掃描：已建檔且健康檢查通過就沿用，否則掃描並驗證完整後才存檔。回傳 (掃描 dict, 說明)。
@@ -669,13 +726,12 @@ class ScanPipelineMixin:
                     current_path.parent.parent.parent.parent != Path(self.temp_dir):
                 head['總表名稱'] = book
         bridge = head.get('橋梁名稱', '')
-        priors = sorted(list(current_path.parent.glob(f'*-{bridge}-前期.json')) + self.prior_files(bridge),
-                        key=lambda p: p.name)
-        if not priors:
+        prior = self.prior_for_current(current_path, current)
+        if prior is None:
             QMessageBox.information(self, '開啟掃描檔', f'找不到 {bridge} 的前期掃描檔（*-{bridge}-前期.json）。')
             return
-        prior = json.loads(priors[-1].read_text(encoding='utf-8'))
-        self.log(f'開啟掃描檔：{current_path.name}、{priors[-1].name}')
+        self.log(f'開啟掃描檔：{current_path.name}' + ('（第一次檢測，沒有前期）' if prior.get('first_inspection')
+                                                     else f"、前期 {(prior.get('header') or {}).get('檢測日期', '')}"))
         self.load_pairs(prior, current)
 
     def load_pairs(self, prior_scan, current_scan):
@@ -778,3 +834,24 @@ def rebuilt_from(fields, record):
     created = str(fields.get('資料原始紀錄日期') or '').strip()[:10]
     date = str(getattr(record, 'date', '') or '')[:10]
     return bool(str(fields.get('原橋ID') or '').strip()) and bool(created) and bool(date) and created > date
+
+
+def first_inspection_prior(header):
+    """空白前期（第一次檢測，沒有缺失）：只在記憶體使用。"""
+    header = header or {}
+    return {'header': {'橋梁名稱': header.get('橋梁名稱', ''), '檢測日期': '', '管理機關': header.get('管理機關', ''),
+                       '所在地': header.get('所在地', ''), '首次檢測': '是'}, 'rows': [], 'first_inspection': True}
+
+
+def is_first_inspection(current):
+    """本期檔是否標記為第一次檢測（沒有前期）。"""
+    current = current or {}
+    return bool(current.get('first_inspection')) or str((current.get('header') or {}).get('首次檢測') or '') == '是'
+
+
+def mark_first_inspection(current):
+    """本期掃描資料標記第一次檢測（沒有前期）。"""
+    current['first_inspection'] = True
+    if isinstance(current.get('header'), dict):
+        current['header']['首次檢測'] = '是'
+    return current
