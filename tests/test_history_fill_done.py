@@ -115,18 +115,51 @@ class HistoryPanelTests(unittest.TestCase):
         sessions.append(dict(item('斗六9號橋', town='01.斗六'), book='甲表', exempt='重複建檔'))
         panel.load(sessions, '甲表')
         self.assertEqual([panel.towns.item(i).data(256) for i in range(2)],
-                         [('全部鄉鎮', 1, 3), ('01.斗六', 1, 1)])                # 免檢不算分母
+                         [('全部鄉鎮', 1, 3, 0), ('01.斗六', 1, 1, 0)])                # 免檢不算分母
         self.assertIn('斗六9號橋', self.names(panel))                          # 「全部」仍列出（灰色）
-        self.assertIn('另 1 座免檢／異動', panel.count.text())
+        self.assertIn('另 1 筆免檢／異動或較早紀錄', panel.count.text())
         panel.set_mode('open')
         self.assertNotIn('斗六9號橋', self.names(panel))                       # 不列在未完成
+
+    def test_town_total_from_list(self):
+        """鄉鎮分母＝總表橋數扣免檢（同工作進度），另標「尚未掃描 N 座」；總表有但完全沒掃過的鄉鎮也列出。"""
+        rows = [BRIDGES[0], {'sheet': '01.斗六', 'township': '斗六', 'name': '斗六1號橋', 'inventory_id': ''},
+                {'sheet': '01.斗六', 'township': '斗六', 'name': '沒掃橋', 'inventory_id': '555'},
+                {'sheet': '01.斗六', 'township': '斗六', 'name': '重複橋', 'inventory_id': '444', 'special_note': '重複建檔'},
+                {'sheet': '04.土庫', 'township': '土庫', 'name': '土庫橋', 'inventory_id': '666'},
+                {'sheet': '03.虎尾', 'township': '虎尾', 'name': '虎尾2號橋', 'inventory_id': '777'}]
+        index = fill_done.build_index(rows)
+        panel = self.panel()
+        items = [i for i in panel.sessions if i.get('book') == '甲表']
+        totals = fill_done.unscanned_by_town(items, index)
+        self.assertEqual(totals, {'斗六': (3, 2), '土庫': (1, 1), '虎尾': (1, 0)})
+        panel.load([dict(s) for s in panel.sessions], '甲表', totals={'甲表': totals})
+        data = [panel.towns.item(i).data(256) for i in range(panel.towns.count())]
+        self.assertEqual(data, [('全部鄉鎮', 1, 5, 3), ('01.斗六', 1, 3, 2), ('03.虎尾', 0, 1, 0), ('土庫', 0, 1, 1)])
+        self.assertIn('2 座還沒有掃描紀錄', panel.towns.item(1).toolTip())
+        panel.towns.setCurrentRow(3)
+        self.assertEqual(self.names(panel), [])
+        self.assertIn('還沒有掃描紀錄', panel.hint.text())
+
+    def test_same_bridge_counted_once(self):
+        """同一座橋同年兩筆本期（例：2026-02-10 與 2026-12-14）：只算最新那筆，較早的灰色標「較早紀錄」。"""
+        panel = self.panel()
+        sessions = [dict(s) for s in panel.sessions]
+        sessions.append(dict(item('虎尾2號橋', date='2026-02-10', town='03.虎尾', inv='777'), book='甲表', path='/x/old'))
+        panel.load(sessions, '甲表')
+        self.assertEqual([panel.towns.item(i).data(256) for i in range(3)],
+                         [('全部鄉鎮', 1, 3, 0), ('01.斗六', 1, 1, 0), ('03.虎尾', 0, 2, 0)])
+        old = next(i for i in panel.sessions if i['path'] == '/x/old')
+        self.assertEqual(state_of(old), ('exempt', '↺ 較早紀錄（已有 2026-11-20）'))
+        panel.set_mode('open')
+        self.assertEqual(self.names(panel).count('虎尾2號橋'), 1)
 
     def test_pick_by_town_filter_search_recent(self):
         panel = self.panel()
         self.assertEqual(panel.book, '甲表')                                   # 目前同步的總表優先
         self.assertEqual(self.names(panel), ['斗六1號橋', '虎尾2號橋', '虎尾10號橋'])   # 2 號在 10 號前
         self.assertEqual([panel.towns.item(i).data(256) for i in range(3)],
-                         [('全部鄉鎮', 1, 3), ('01.斗六', 1, 1), ('03.虎尾', 0, 2)])
+                         [('全部鄉鎮', 1, 3, 0), ('01.斗六', 1, 1, 0), ('03.虎尾', 0, 2, 0)])
         panel.towns.setCurrentRow(2)
         self.assertEqual(self.names(panel), ['虎尾2號橋', '虎尾10號橋'])
         panel.set_mode('done')

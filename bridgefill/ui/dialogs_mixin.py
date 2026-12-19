@@ -452,8 +452,10 @@ class DialogsMixin:
         sessions = saved_sessions(self.scan_dir, self.review_dir)
         current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
         folder = self._active_schedule_dir() if hasattr(self, '_active_schedule_dir') else None
+        self._history_totals = {}
         for book, items in group_sessions_by_book(sessions, current):
             index = fill_done.load_index(folder, book) if folder is not None else {}
+            self._history_totals[book] = fill_done.unscanned_by_town(items, index)
             for item in items:
                 item['fill_done'] = fill_done.match_done(item, index)
                 item['serial'] = fill_done.match_serial(item, index)
@@ -478,7 +480,8 @@ class DialogsMixin:
         panel = getattr(self, '_history_panel', None)
         if panel is not None:
             sessions, current = self.history_sessions()
-            panel.load(sessions, current, self.layout_ratios().get('recent_bridges') or [])
+            panel.load(sessions, current, self.layout_ratios().get('recent_bridges') or [],
+                       totals=getattr(self, '_history_totals', None))
 
     def open_history_item(self, item):
         if self.busy and not self.sending:
