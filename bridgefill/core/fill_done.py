@@ -38,8 +38,15 @@ def build_index(bridges, schedule_cache=None):
         if inv:
             by_id[inv] = when
         by_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = when
+    from .dashboard_metrics import exempt_reason
     serial_id, serial_name = {}, {}                    # 總表序號（歷史紀錄單一鄉鎮顯示用）：全部橋都收
+    exempt_id, exempt_name = {}, {}                    # 免檢／異動（重複建檔、已拆除…）：歷史紀錄不算進度
     for b in bridges or []:
+        reason = exempt_reason(b) if isinstance(b, dict) and str(b.get('name') or '').strip() else ''
+        if reason:
+            if str(b.get('inventory_id') or b.get('id') or '').strip():
+                exempt_id[str(b.get('inventory_id') or b.get('id')).strip()] = reason
+            exempt_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = reason
         serial = str((b or {}).get('serial') or '').strip() if isinstance(b, dict) else ''
         serial = serial[:-2] if serial.endswith('.0') and serial[:-2].isdigit() else serial   # Excel 數字 6.0 → 6
         if not serial:
@@ -48,7 +55,17 @@ def build_index(bridges, schedule_cache=None):
             serial_id[str(b['inventory_id']).strip()] = serial
         if str(b.get('name') or '').strip():
             serial_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = serial
-    return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name}
+    return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name,
+            'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name}
+
+
+def match_exempt(item, index):
+    """歷史紀錄一筆 → 總表標示的免檢／異動原因（先比二代系統 ID，再比鄉鎮＋橋名）；不是回傳空白。"""
+    if not index:
+        return ''
+    inv = str(item.get('inventory_id') or '').strip()
+    found = (index.get('exempt_by_id') or {}).get(inv, '') if inv else ''
+    return found or (index.get('exempt_by_name') or {}).get(_name_key(item.get('township'), item.get('bridge')), '')
 
 
 def match_serial(item, index):

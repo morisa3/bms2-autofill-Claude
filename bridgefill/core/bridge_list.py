@@ -32,7 +32,7 @@ from .list_fields import (
     take_problems, DONE_HEAD, CHECK_FILL, DONE_FILL, key, COLUMNS, TICKS, roc_year, described, member_lines,
     defect_lines, position_code, repair_text, reappeared, PIER_HEIGHT, HEIGHT_FORMAT, format_height, heights_value,
     height_placeholder, is_height_placeholder, same_value, compute_railing_to_bed, heights_differ, railing_height,
-    corrected, prior_items, railing_low, NEW_BRIDGE_TEXT, Sources, build, u_upgrade_note, entry_of,
+    corrected, prior_items, railing_low, NEW_BRIDGE_TEXT, SPECIAL_NONE, Sources, build, u_upgrade_note, entry_of,
 )
 from .list_layout import (
     LINE_HEIGHT, MAX_WIDTH, MIN_WIDTH, cell_lines, fit_columns, STANDARD_LAYOUT, standard_width,
@@ -348,6 +348,9 @@ def write_row(workbook, sources, only=None):
             continue                                       # 六張基本照片已為「是」不再重複覆寫
         if name == 'height_now' and not value:
             continue                                       # 本期意見沒有淨高：不清掉
+        if name == 'special_note' and str(value).strip() == SPECIAL_NONE and \
+                str(cell.value or '').strip() not in ('', SPECIAL_NONE):
+            continue                                       # 預設「無」不蓋掉總表已有的特殊情形（例：重複建檔）
         if locked and state == 'edited':                    # 前期資料：程式產生後人工修正過，保留修正不覆寫
             report.append(f'{COLUMNS[name]}：已人工修正（與程式產生的內容不同），保留不覆寫')
             continue

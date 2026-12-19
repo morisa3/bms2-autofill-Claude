@@ -22,7 +22,7 @@ SERIAL_COL, NAME_COL, TOWN_COL, STATE_COL = 0, 1, 2, 4     # 選單一鄉鎮：�
 ALL_TOWNS = '全部鄉鎮'
 ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
-COLORS = {'done': ('#dcfce7', '#166534'), 'todo': ('#fef3c7', '#92400e'), 'ready': ('#dbeafe', '#1e40af'), 'new': ('#f1f5f9', '#475569')}
+COLORS = {'exempt': ('#f3f4f6', '#9ca3af'), 'done': ('#dcfce7', '#166534'), 'todo': ('#fef3c7', '#92400e'), 'ready': ('#dbeafe', '#1e40af'), 'new': ('#f1f5f9', '#475569')}
 
 
 def natural(text):
@@ -32,6 +32,8 @@ def natural(text):
 
 def state_of(item):
     """一筆紀錄的狀態（代碼, 顯示文字）；符號不同，不只靠顏色分辨。"""
+    if item.get('exempt'):                                 # 總表標示免檢／異動（重複建檔、已拆除…）：不算進度
+        return 'exempt', f"⊘ 免檢／異動（{item['exempt']}）"
     if item.get('fill_done') == fill_done.MANUAL:          # 工作進度算已填寫，但總表沒有程式填寫日期
         return 'done', '✓ 人工填寫完成'
     if item.get('fill_done'):
@@ -40,6 +42,11 @@ def state_of(item):
     if pending is None:
         return 'new', '○ 未開始'
     return ('todo', f'● 待處理 {pending} 筆') if pending else ('ready', '◐ 已核對，未完成')
+
+
+def counted(items):
+    """算進度的筆數（不含總表標示免檢／異動的橋）。"""
+    return sum(1 for i in items if not i.get('exempt'))
 
 
 class SortItem(QTableWidgetItem):
@@ -174,7 +181,7 @@ class HistoryPanel(QDialog):
                 self.book_group.removeButton(widget)
                 widget.deleteLater()
         for name, items in self.books.items():
-            button = QPushButton(f"{'★ ' if name == current_book else ''}{name}（{len(items)}）")
+            button = QPushButton(f"{'★ ' if name == current_book else ''}{name}（{counted(items)}）")
             button.setCheckable(True)
             button.setAutoDefault(False)
             button.setChecked(name == self.book)
@@ -192,7 +199,8 @@ class HistoryPanel(QDialog):
         rows = [('', items)] + group_sessions_by_township(items)
         for name, group in rows:
             row = QListWidgetItem(name or ALL_TOWNS)
-            row.setData(ITEM, (name or ALL_TOWNS, sum(bool(i.get('fill_done')) for i in group), len(group)))
+            active = [i for i in group if not i.get('exempt')]          # 免檢／異動不算進度
+            row.setData(ITEM, (name or ALL_TOWNS, sum(bool(i.get('fill_done')) for i in active), len(active)))
             self.towns.addItem(row)
             if name == self.town:
                 self.towns.setCurrentItem(row)
@@ -232,7 +240,7 @@ class HistoryPanel(QDialog):
         if self.town:
             items = dict(group_sessions_by_township(items)).get(self.town, [])
         if self.mode != 'all':
-            items = [i for i in items if bool(i.get('fill_done')) == (self.mode == 'done')]
+            items = [i for i in items if not i.get('exempt') and bool(i.get('fill_done')) == (self.mode == 'done')]
         return items
 
     def fill(self, *_):
@@ -252,7 +260,7 @@ class HistoryPanel(QDialog):
             cells = ((serial or '—', (natural(serial) if serial else [(2, 0, '')]) + natural(item['bridge'])),   # 沒序號排後面、依橋名
                      (item['bridge'], natural(item['bridge'])), (item.get('township') or '—', natural(item.get('township'))),
                      (item.get('date') or '—', str(item.get('date') or '')),
-                     (label, (('new', 'todo', 'ready', 'done').index(code), number('pending'))),
+                     (label, (('new', 'todo', 'ready', 'done', 'exempt').index(code), number('pending'))),
                      (str(number('edits') or '—'), number('edits')), (str(number('filled') or '—'), number('filled')),
                      (f"{item['updated']:%m/%d %H:%M}", item['updated'].timestamp()))
             for col, (text, key) in enumerate(cells):
@@ -277,7 +285,8 @@ class HistoryPanel(QDialog):
             table.setSortingEnabled(True)
         table.setUpdatesEnabled(True)
         scope = '搜尋全部總表' if searching else '最近開啟' if self.mode == 'recent' else (self.town or ALL_TOWNS)
-        self.count.setText(f'{scope}：{len(self.shown)} 座')
+        skipped = len(self.shown) - counted(self.shown)
+        self.count.setText(f'{scope}：{counted(self.shown)} 座' + (f'（另 {skipped} 座免檢／異動）' if skipped else ''))
         if not self.sessions:
             hint = '還沒有掃描紀錄。輸入橋名按「開始掃描」，或用「總表／排程掃描」。'
         elif not self.shown:

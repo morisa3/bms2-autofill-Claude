@@ -365,7 +365,7 @@ def sources_from_completed(payload: dict, *, current_only: bool = True):
     )
     sources.access_path = str(acc.get('access_path') or '').strip()
     sources.access_aux = str(acc.get('access_aux') or '').strip()
-    sources.special_note = str(acc.get('special_note') or '').strip()
+    sources.special_note = str(acc.get('special_note') or '').strip() or bl.SPECIAL_NONE   # 沒選沒寫：「無」
     sources.custom_values = {str(k): str(v) for k, v in custom.items() if k and v not in (None, '')}
     sources.current_only = current_only
     return sources

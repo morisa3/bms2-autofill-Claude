@@ -99,6 +99,28 @@ class HistoryPanelTests(unittest.TestCase):
         self.assertEqual(state_of(dict(item('a'), fill_done='manual')), ('done', '✓ 人工填寫完成'))
         self.assertIn('人工填寫完成', history_text(dict(item('a'), fill_done='manual')))
 
+    def test_exempt_not_counted(self):
+        """總表標示免檢／異動（例：其他檢測特殊情形寫「重複建檔」）：歷史紀錄顯示原因，不算進鄉鎮進度、不列在未完成。"""
+        rows = [dict(BRIDGES[0], serial='1'),
+                {'sheet': '01.斗六', 'township': '斗六', 'name': '重複橋', 'inventory_id': '444', 'special_note': '重複建檔'},
+                {'sheet': '01.斗六', 'township': '斗六', 'name': '拆橋', 'inventory_id': '', 'special_note': '資料標示已拆除'}]
+        index = fill_done.build_index(rows)
+        self.assertEqual(fill_done.match_exempt(item('改名', inv='444'), index), '重複建檔')
+        self.assertEqual(fill_done.match_exempt(item('拆橋'), index), '已拆除')
+        self.assertEqual(fill_done.match_exempt(item('王測試橋', inv='111'), index), '')
+        self.assertEqual(state_of(dict(item('重複橋'), exempt='重複建檔')), ('exempt', '⊘ 免檢／異動（重複建檔）'))
+        self.assertIn('不列入進度', history_text(dict(item('重複橋'), exempt='重複建檔')))
+        panel = self.panel()
+        sessions = [dict(s) for s in panel.sessions]
+        sessions.append(dict(item('斗六9號橋', town='01.斗六'), book='甲表', exempt='重複建檔'))
+        panel.load(sessions, '甲表')
+        self.assertEqual([panel.towns.item(i).data(256) for i in range(2)],
+                         [('全部鄉鎮', 1, 3), ('01.斗六', 1, 1)])                # 免檢不算分母
+        self.assertIn('斗六9號橋', self.names(panel))                          # 「全部」仍列出（灰色）
+        self.assertIn('另 1 座免檢／異動', panel.count.text())
+        panel.set_mode('open')
+        self.assertNotIn('斗六9號橋', self.names(panel))                       # 不列在未完成
+
     def test_pick_by_town_filter_search_recent(self):
         panel = self.panel()
         self.assertEqual(panel.book, '甲表')                                   # 目前同步的總表優先

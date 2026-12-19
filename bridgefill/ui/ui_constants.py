@@ -245,6 +245,9 @@ def roc_year_of(date):
     return bridge_list.roc_year(date)
 
 def history_text(item):
+    if item.get('exempt'):                       # 總表標示免檢／異動（重複建檔、已拆除…）
+        return (f"⊘ {item['bridge']}｜本期 {item['date']}｜總表標示免檢／異動（{item['exempt']}），不列入進度"
+                f"｜{item['updated']:%m/%d %H:%M}")
     if item.get('fill_done'):                    # 總表「系統填寫完成」有日期（檢測進度計算比對）：①②③ 都已完成
         county = item.get('county', '')
         return (f"✅ {item['bridge']}" + (f"（{county}）" if county else '') +

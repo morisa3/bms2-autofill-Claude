@@ -23,6 +23,20 @@ from .progress_tracker import (
 )
 
 
+def exempt_reason(b) -> str:
+    """免檢／異動的原因（例：重複建檔、已拆除、刪除線異動）；不是免檢回傳空白。判斷與 bridge_exempt 相同。"""
+    bname = str(b.get('name') or '').strip()
+    reason = find_exempt_reason(b.get('special_note') or '', bname, str(b.get('serial') or '').strip(),
+                                name_strike=bool(b.get('name_strike')))
+    if reason:
+        return reason
+    if is_demolished(bname):
+        return '已拆除'
+    if b.get('exempt') or str(b.get('done_kind') or '').strip() == 'exempt':
+        return str(b.get('exempt_reason') or '').strip() or '免檢'
+    return ''
+
+
 def bridge_exempt(b) -> bool:
     """免檢／已拆除／異動的橋（不列入進度分母）。"""
     bname = str(b.get('name') or '').strip()

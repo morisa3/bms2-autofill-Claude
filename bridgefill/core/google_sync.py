@@ -83,7 +83,9 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
         'column_labels': col_labels,
         'column_keys': col_keys,
         'ticks': list(bl.TICKS),
-        'locked': list(bl.LOCKED),           # 只有前期資料加程式附註鎖定；本期資料每次以最新覆寫
+        # 只有前期資料加程式附註鎖定；本期資料每次以最新覆寫。其他檢測特殊情形是預設「無」時也走鎖定規則：
+        # 雲端那格已有人工內容（例：重複建檔）就保留，空白或「無」才寫入
+        'locked': list(bl.LOCKED) + (['special_note'] if val_map.get('special_note') == bl.SPECIAL_NONE else []),
         'force_update': force_update,        # 本期有前期缺失已維修時，強制更新前期觀測劣化（仍尊重人工標記 edited）
         'append_repairs': append_repairs,    # 追加至「過去維修紀錄」的新增已維修列（保留原本歷史維修）
         'prior_if_blank': prior_if_blank,    # 若 Google 試算表三個前期劣化欄全空白（新增橋），才補填一次

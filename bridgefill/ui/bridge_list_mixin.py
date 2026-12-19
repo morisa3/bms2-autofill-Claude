@@ -682,7 +682,8 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
                 if sources.guard_railing:
                     self.log(f'{name}：本期掃描沒有護欄高度，護欄高度不足改用{rail_from}的 {sources.guard_railing}m 判讀')
             sources.uninspected = bridge_list.uninspected_lines(getattr(self, 'prior_scan', None), prior_year)
-            sources.special_note = self.access_note.text().strip() if hasattr(self, 'access_note') else ''
+            sources.special_note = (self.access_note.text().strip() if hasattr(self, 'access_note') else '') \
+                or bridge_list.SPECIAL_NONE                # 沒選特殊情況、沒寫補充備註：寫「無」（總表已有內容不覆寫）
             sources.custom_values = self.export_custom_values_map() if hasattr(self, 'export_custom_values_map') else {}
             if hasattr(self, 'slab_girder_zero'):
                 sources.custom_values.update(self.slab_girder_zero())

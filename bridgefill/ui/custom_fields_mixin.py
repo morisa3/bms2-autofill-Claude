@@ -11,7 +11,9 @@ from .custom_schema_mixin import CustomSchemaMixin
 from ..core import bridge_list
 from ..core.custom_schema import SheetSchema, load_custom_values, load_schema_store, save_custom_values
 from ..core.google_sync import GoogleSyncError
+from ..core.scheduler import SPECIAL_STATUSES, find_exempt_reason, special_status_of, with_special_status
 from . import theme
+from .review_card import WheelSafeCombo
 from .ui_constants import run_bg
 
 
@@ -74,6 +76,7 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
         top.addWidget(self.custom_schema_badge, 1)
         top.addWidget(btn_write_custom)
         outer.addLayout(top)
+        outer.addLayout(self.build_special_status_row())
 
         # 膠囊按鈕容器（FlowLayout 自動換行，每個自訂欄位一顆按鈕即時顯示已填值）
         self.custom_pills_host = QWidget()
@@ -94,6 +97,53 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
 
         self.apply_active_schema()
         return box
+
+    def build_special_status_row(self):
+        """橋梁特殊情況清單（已拆除、重複建檔、待移交…）：選了寫在「其他檢測特殊情形」（補充備註）最前面，
+        用字與免檢判斷一致，總表、工作進度與歷史紀錄就會把這座橋當免檢／異動、不列入進度。"""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        title = QLabel('橋梁特殊情況')
+        title.setToolTip('寫入「其他檢測特殊情形」；選了已拆除、改建、重複建檔、移交等，這座橋不列入工作進度')
+        self.special_status = WheelSafeCombo()
+        self.special_status.addItem('無', '')            # 沒選：同步時「其他檢測特殊情形」寫「無」（有補充備註就寫備註）
+        for status in SPECIAL_STATUSES:
+            self.special_status.addItem(status, status)
+        self.special_status.setMinimumWidth(120)
+        self.special_status.setToolTip(title.toolTip())
+        self.special_status.activated.connect(lambda _i: self.choose_special_status(self.special_status.currentData()))
+        self.special_status_hint = QLabel('')
+        self.special_status_hint.setStyleSheet('color:#64748b;')
+        row.addWidget(title)
+        row.addWidget(self.special_status)
+        row.addWidget(self.special_status_hint, 1)
+        note = getattr(self, 'access_note', None)
+        if note is not None:
+            note.textChanged.connect(lambda _t: self.sync_special_status())
+        self.sync_special_status()
+        return row
+
+    def choose_special_status(self, status):
+        """使用者選了橋梁特殊情況：放到補充備註（其他檢測特殊情形）最前面，原本的其他備註保留。"""
+        note = getattr(self, 'access_note', None)
+        if note is None:
+            return
+        note.setText(with_special_status(note.text(), status))
+
+    def sync_special_status(self):
+        """補充備註改了（或換橋）：下拉選單跟著顯示目前的橋梁特殊情況。"""
+        combo = getattr(self, 'special_status', None)
+        note = getattr(self, 'access_note', None)
+        if combo is None or note is None:
+            return
+        text = note.text()
+        status = special_status_of(text)
+        combo.blockSignals(True)
+        combo.setCurrentIndex(max(0, combo.findData(status)))
+        combo.blockSignals(False)
+        other = '' if status else find_exempt_reason(text)
+        self.special_status_hint.setText(f'備註已標示「{other}」，不列入進度' if other else
+                                         ('不列入工作進度（免檢／異動）' if status else ''))
 
     def _clear_layout(self, layout):
         while layout.count():
