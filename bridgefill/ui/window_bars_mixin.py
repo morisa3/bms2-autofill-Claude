@@ -143,7 +143,7 @@ class WindowBarsMixin:
                                                                  lambda: self.open_completed_output_dialog())
         dev_menu.addSeparator()
         self.menu_actions['batch_sync'] = dev_menu.addAction('批次同步已掃描的橋…', lambda: self.batch_sync_sessions())
-        self.menu_actions['list_organize'] = dev_menu.addAction('依總表歸類前期與基本資料…', lambda: self.organize_store())
+        self.menu_actions['list_organize'] = dev_menu.addAction('依總表歸類前期、基本資料與本期…', lambda: self.organize_store())
         self.menu_actions['excel_to_google'] = dev_menu.addAction(
             '本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog
         )

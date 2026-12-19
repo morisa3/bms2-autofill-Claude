@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .matching import (KIND_KEEP, KIND_MERGED, defect_id, KIND_LARGER, KIND_MISSING, KIND_NEW, KIND_REPAIRED, KIND_SMALLER, KIND_UNIT)
-from .storage import NOW_DATA_FOLDER, sibling_check_for_current, sibling_output_for_current, temp_root_of
+from .storage import NOW_DATA_FOLDER, book_segment, sibling_check_for_current, sibling_output_for_current, temp_root_of
 
 KIND_GONE = '已消失'                 # 例：河道掛淤被河水沖走，非維修
 KIND_CONFIRMED_MISSING = '確實漏建'   # 前期缺失仍在，但本期沒有建立
@@ -311,16 +311,17 @@ def session_files(item, scan_dir, review_dir, sessions=()):
 
 
 def session_book(path, temp_root, header=None):
-    """歷史紀錄屬於哪一份總表：本期檔記錄的「總表名稱」，否則看資料夾 temp\\{縣市}\\{總表}\\{鄉鎮}\\now-brigdedata；
-    舊版（沒有總表層）回傳空白。"""
+    """歷史紀錄屬於哪一份總表：檔案放在 temp\\{縣市}\\{總表}\\{鄉鎮}\\now-brigdedata 時以資料夾為準
+    （檔案被搬到別份總表後，檔內記錄的總表名稱可能還是舊的）；資料夾與檔內記錄是同一份時回傳檔內的完整名稱。
+    舊版位置（沒有總表層）看檔內記錄的「總表名稱」，沒有就回傳空白。"""
     name = str((header or {}).get('總表名稱') or '').strip()
-    if name:
-        return name
     try:
         parts = Path(path).relative_to(temp_root).parts
     except ValueError:
-        return ''
-    return parts[1] if len(parts) == 5 and parts[3] == NOW_DATA_FOLDER else ''
+        parts = ()
+    if len(parts) == 5 and parts[3] == NOW_DATA_FOLDER:
+        return name if name and book_segment(name) == parts[1] else parts[1]
+    return name
 
 
 NO_BOOK = '未分總表（舊資料）'

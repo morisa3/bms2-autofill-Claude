@@ -332,7 +332,7 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_organize_store_menu(self):
-        """其他功能 →「依總表歸類前期與基本資料…」：舊的 temp\\scan 前期掃描檔搬到 scan\\縣市政府\\pre-brigdedata\\工作表。"""
+        """其他功能 →「依總表歸類前期、基本資料與本期…」：舊的 temp\\scan 前期掃描檔搬到 scan\\縣市政府\\pre-brigdedata\\工作表。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             window.scan_and_match()
