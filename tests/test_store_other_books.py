@@ -95,5 +95,20 @@ class OtherBookTests(unittest.TestCase):
         self.assertFalse(fill.exists() or done.exists())
 
 
+class SessionBookTests(unittest.TestCase):
+    def test_folder_wins_over_recorded_book(self):
+        """本期檔被搬到別份總表的資料夾（手動或舊版歸類）：歷史紀錄依所在資料夾分組，不再依檔內舊的總表名稱。"""
+        from bridgefill.core.review import session_book
+        root = Path('temp')
+        moved = temp_bucket(root, GOV, '03.虎尾', 'now-brigdedata', RIGHT) / '2026-11-05-甲橋-本期.json'
+        self.assertEqual(session_book(moved, root, {'總表名稱': WRONG}), RIGHT)
+        self.assertEqual(session_book(moved, root, {'總表名稱': RIGHT}), RIGHT)
+        self.assertEqual(session_book(moved, root, {}), RIGHT)
+        xlsx = temp_bucket(root, GOV, '03.虎尾', 'now-brigdedata', RIGHT + '.xlsx') / moved.name
+        self.assertEqual(session_book(xlsx, root, {'總表名稱': RIGHT + '.xlsx'}), RIGHT + '.xlsx')   # 同一份：保留完整名稱
+        legacy = root / GOV / '03.虎尾' / 'now-brigdedata' / moved.name        # 舊版沒有總表層：看檔內記錄
+        self.assertEqual(session_book(legacy, root, {'總表名稱': WRONG}), WRONG)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -38,7 +38,7 @@ bridgefill/
 | `output\` | 輸出資料：`reports\` 比對 Excel、`prior_sheets\` 前期資料 Word／PDF／Excel、`exported_lists\` 匯出總表 |
 | `user_data\` | 使用者資料：`layout.json`、`keys\`（Google 總表／規則表 `.json` 金鑰自動讀取區）、`schedule\`（各總表網站檢測日期與開工日可遷移排程快取，不上傳雲端）、`browser-profile\`、`review\`、`backup\`、`log\`（交接分享時可依需求遷移 `keys\` 與 `schedule\`） |
 
-- 總表名稱：Google 試算表用連線名稱（預設為試算表名稱），本機用 Excel 檔名；橋不在總表內時省略這一層。舊位置的檔案照常讀得到，可用「依總表歸類前期與基本資料…」搬進總表資料夾。
+- 總表名稱：Google 試算表用連線名稱（預設為試算表名稱），本機用 Excel 檔名；橋不在總表內時省略這一層。舊位置的檔案照常讀得到，可用「依總表歸類前期、基本資料與本期…」搬進總表資料夾。
 - 鄉鎮資料夾依這座橋在橋梁總表的工作表決定（依二代系統ID 查；查不到時比對既有編號資料夾，再改用網站的所在鄉區）。
 - 帳號密碼與 Google Apps Script 金鑰存在 Windows「認證管理員」；`layout.json` 只存網址與畫面設定。將匯出的 Google 試算表／規則管理表連線 `.json` 放入 `user_data\keys\`，開啟程式時即會自動辨識並匹配載入（換電腦時也會自動補齊認證管理員金鑰）。
 

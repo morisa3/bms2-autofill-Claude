@@ -12,7 +12,8 @@ from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import match_scans
 from ..core.report import record_issue_rows
 from ..core.scan_index import hold_scans
-from ..core.review import Review, county_of, review_path, saved_sessions
+from ..core.review import Review, county_of, review_path, saved_sessions, session_book
+from ..core.store_organize import retag_current
 from ..core.list_loader import load_list_bridges
 from ..core.scheduler import is_demolished
 from ..core.storage import (
@@ -719,11 +720,17 @@ class ScanPipelineMixin:
         current_path = Path(current_path)
         current = json.loads(current_path.read_text(encoding='utf-8'))
         head = current.get('header', {})
-        if current_path.parent.name == NOW_DATA_FOLDER and not head.get('總表鄉鎮'):
-            head['總表鄉鎮'] = current_path.parent.parent.name
-            book = current_path.parent.parent.parent.name     # temp\縣市\總表\鄉鎮\now-brigdedata（舊版沒有總表層）
-            if not head.get('總表名稱') and not book.endswith(('政府', '未分縣市')) and \
-                    current_path.parent.parent.parent.parent != Path(self.temp_dir):
+        if current_path.parent.name == NOW_DATA_FOLDER:     # 以所在資料夾為準（檔案可能被搬到別的總表／鄉鎮）
+            sheet = current_path.parent.parent.name
+            book = session_book(current_path, Path(self.temp_dir), head)
+            if (head.get('總表鄉鎮') and head.get('總表鄉鎮') != sheet) or \
+                    (book and head.get('總表名稱') and head.get('總表名稱') != book):
+                try:
+                    retag_current(current_path, book, sheet)      # 檔內記錄一併更正
+                except OSError:
+                    pass
+            head['總表鄉鎮'] = sheet
+            if book:
                 head['總表名稱'] = book
         bridge = head.get('橋梁名稱', '')
         prior = self.prior_for_current(current_path, current)

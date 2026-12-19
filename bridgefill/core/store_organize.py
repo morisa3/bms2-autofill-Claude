@@ -132,7 +132,7 @@ def find_unorganized_files(store_dir, scan_dir, review_dir=None, book='') -> lis
             if len(parts) >= 3 and parts[-2] == REPAIR_FOLDER and parts[-3] == PRIOR_FOLDER:
                 parts = parts[:-2] + parts[-1:]                 # brigde-repair 視同 pre-brigdedata 內
             # 5.7 以前沒有總表層的 4 層位置仍可照常讀取（遞迴搜尋），不列為未歸類以免每次啟動都提醒；
-            # 要搬進總表資料夾請手動執行「依總表歸類前期與基本資料…」
+            # 要搬進總表資料夾請手動執行「依總表歸類前期、基本資料與本期…」
             if len(parts) not in (4, 5) or parts[-2] != expected_folder:
                 add(p)
 

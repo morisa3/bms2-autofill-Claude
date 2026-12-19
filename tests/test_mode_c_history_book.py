@@ -46,8 +46,11 @@ class HistoryBookTests(unittest.TestCase):
             groups = group_sessions_by_book(sessions, current='別的總表')
             self.assertEqual([g for g, _ in groups], ['別的總表', BOOK, NO_BOOK])     # 目前總表最前、舊資料最後
 
-    def test_session_book_from_header_first(self):
-        self.assertEqual(session_book(Path('t/a/b/c/now-brigdedata/x.json'), Path('t'), {'總表名稱': 'X'}), 'X')
+    def test_session_book_folder_first(self):
+        """8.4：檔案在總表資料夾內以資料夾為準（被搬到別份總表時檔內記錄可能是舊的）；舊版位置才看檔內記錄。"""
+        self.assertEqual(session_book(Path('t/a/b/c/now-brigdedata/x.json'), Path('t'), {'總表名稱': 'X'}), 'b')
+        self.assertEqual(session_book(Path('t/a/X/c/now-brigdedata/x.json'), Path('t'), {'總表名稱': 'X'}), 'X')
+        self.assertEqual(session_book(Path('t/a/c/now-brigdedata/x.json'), Path('t'), {'總表名稱': 'X'}), 'X')
         self.assertEqual(session_book(Path('t/a/c/now-brigdedata/x.json'), Path('t'), {}), '')
 
 
