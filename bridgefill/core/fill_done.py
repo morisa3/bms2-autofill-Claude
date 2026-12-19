@@ -29,8 +29,11 @@ def build_index(bridges, schedule_cache=None):
     判斷與「工作進度」完全相同（dashboard_metrics.bridge_fill_state）：「系統填寫完成」有日期 → 記日期（程式填寫）；
     沒日期但總表已手填完成 → 記 MANUAL（人工填寫完成）；免檢、手填但網站尚無本期檢測紀錄的不算。"""
     from .dashboard_metrics import bridge_fill_states
-    by_id, by_name = {}, {}
+    by_id, by_name, towns = {}, {}, {}
     for b, state in bridge_fill_states(bridges, schedule_cache):
+        town = display_township(str(b.get('township') or b.get('sheet') or '').strip())   # 歷史紀錄鄉鎮分母（免檢已排除）
+        towns.setdefault(town, []).append([str(b.get('inventory_id') or b.get('id') or '').strip(),
+                                           _name_key(b.get('township') or b.get('sheet'), b['name'])])
         if not (state['program'] or state['manual']):
             continue
         when = state['done_date'] if state['program'] and state['done_date'] else MANUAL
@@ -56,7 +59,17 @@ def build_index(bridges, schedule_cache=None):
         if str(b.get('name') or '').strip():
             serial_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = serial
     return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name,
-            'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name}
+            'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name, 'town_bridges': towns}
+
+
+def unscanned_by_town(items, index):
+    """總表各鄉鎮（免檢除外）的橋數與尚未掃描座數：{鄉鎮(去序號): (總數, 尚未掃描)}；索引沒有就回傳空 dict。
+    已掃描＝歷史紀錄有這座橋（先比二代系統 ID，再比鄉鎮＋橋名）。"""
+    towns = (index or {}).get('town_bridges') or {}
+    ids = {str(i.get('inventory_id') or '').strip() for i in items} - {''}
+    names = {_name_key(i.get('township'), i.get('bridge')) for i in items}
+    return {town: (len(rows), sum(1 for inv, key in rows if not (inv and inv in ids) and key not in names))
+            for town, rows in towns.items()}
 
 
 def match_exempt(item, index):

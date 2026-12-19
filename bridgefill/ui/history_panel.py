@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from ..core import fill_done
 from ..core.review import group_sessions_by_book, group_sessions_by_township
+from ..core.scheduler import display_township
 from . import theme
 from .ui_constants import history_text
 
@@ -34,6 +35,8 @@ def state_of(item):
     """一筆紀錄的狀態（代碼, 顯示文字）；符號不同，不只靠顏色分辨。"""
     if item.get('exempt'):                                 # 總表標示免檢／異動（重複建檔、已拆除…）：不算進度
         return 'exempt', f"⊘ 免檢／異動（{item['exempt']}）"
+    if item.get('superseded'):                             # 同一座橋同一份總表有更新的本期紀錄：這筆不算進度
+        return 'exempt', f"↺ 較早紀錄（已有 {item['superseded']}）"
     if item.get('fill_done') == fill_done.MANUAL:          # 工作進度算已填寫，但總表沒有程式填寫日期
         return 'done', '✓ 人工填寫完成'
     if item.get('fill_done'):
@@ -45,8 +48,28 @@ def state_of(item):
 
 
 def counted(items):
-    """算進度的筆數（不含總表標示免檢／異動的橋）。"""
-    return sum(1 for i in items if not i.get('exempt'))
+    """算進度的筆數（不含總表標示免檢／異動的橋、同一座橋較早的本期紀錄）。"""
+    return sum(1 for i in items if not skipped(i))
+
+
+def skipped(item):
+    return bool(item.get('exempt') or item.get('superseded'))
+
+
+def mark_superseded(items):
+    """同一份總表裡同一座橋（二代系統ID，沒有就鄉鎮＋橋名）有多筆本期紀錄（例：同年檢測兩次）：
+    只有日期最新那筆算進度，較早的標 superseded＝最新日期（仍列在「全部」）。"""
+    latest = {}
+    for item in items:
+        item.pop('superseded', None)
+        ident = str(item.get('inventory_id') or '').strip() or f"{item.get('township', '')}|{item['bridge']}"
+        if ident not in latest or str(item.get('date') or '') > str(latest[ident].get('date') or ''):
+            latest[ident] = item
+    for item in items:
+        ident = str(item.get('inventory_id') or '').strip() or f"{item.get('township', '')}|{item['bridge']}"
+        newest = latest[ident]
+        if newest is not item and str(newest.get('date') or '') > str(item.get('date') or ''):
+            item['superseded'] = newest.get('date')
 
 
 class SortItem(QTableWidgetItem):
@@ -58,10 +81,11 @@ class TownDelegate(QStyledItemDelegate):
     """鄉鎮列：名稱、已填寫／總數，下方細進度條。"""
 
     def sizeHint(self, option, index):
-        return QSize(150, option.fontMetrics.height() + 20)
+        extra = option.fontMetrics.height() if index.data(ITEM)[3] else 0
+        return QSize(150, option.fontMetrics.height() + 20 + extra)
 
     def paint(self, painter, option, index):
-        name, done, total = index.data(ITEM)
+        name, done, total, unscanned = index.data(ITEM)
         t, box = theme.tokens(), option.rect.adjusted(2, 2, -2, -2)
         chosen = bool(option.state & option.state.State_Selected)
         painter.save()
@@ -69,9 +93,14 @@ class TownDelegate(QStyledItemDelegate):
         painter.setBrush(QColor(t['accent_soft'] if chosen else t['surface']))
         painter.drawRoundedRect(box, 5, 5)
         painter.setPen(QColor(t['accent_fg'] if chosen else t['text']))
-        line = box.adjusted(8, 3, -8, -9)
+        high = option.fontMetrics.height()
+        line = QRect(box.left() + 8, box.top() + 3, box.width() - 16, high + 4)
         painter.drawText(line, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
         painter.drawText(line, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f'{done}／{total}')
+        if unscanned:
+            painter.setPen(QColor(t['warn_bd']))
+            painter.drawText(line.translated(0, high), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             f'尚未掃描 {unscanned} 座')
         bar = QRect(box.left() + 8, box.bottom() - 7, box.width() - 16, 4)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(t['border']))
@@ -90,7 +119,7 @@ class HistoryPanel(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.on_open = on_open
-        self.sessions, self.recent, self.shown = [], [], []
+        self.sessions, self.recent, self.shown, self.totals = [], [], [], {}
         self.book, self.town, self.mode = '', '', 'all'
         self.search = QLineEdit()
         self.search.setPlaceholderText('輸入橋名或二代系統ID（搜尋全部總表），按 Enter 開啟第一筆')
@@ -169,10 +198,14 @@ class HistoryPanel(QDialog):
         self.resize(1040, 640)
 
     # ── 資料 ──
-    def load(self, sessions, current_book='', recent=()):
-        """換上最新紀錄；上次選的總表、鄉鎮、篩選都保留，連續處理同一鄉鎮不必重選。"""
+    def load(self, sessions, current_book='', recent=(), totals=None):
+        """換上最新紀錄；上次選的總表、鄉鎮、篩選都保留，連續處理同一鄉鎮不必重選。
+        totals＝{總表: {鄉鎮(去序號): (總表橋數扣免檢, 尚未掃描)}}（工作進度計算後才有）：鄉鎮分母改用總表橋數。"""
         self.sessions, self.recent = list(sessions), [str(p) for p in recent]
+        self.totals = dict(totals or {})
         self.books = dict(group_sessions_by_book(self.sessions, current_book))
+        for items in self.books.values():
+            mark_superseded(items)
         if self.book not in self.books:
             self.book, self.town = next(iter(self.books), ''), ''
         while self.book_row.count():
@@ -196,11 +229,23 @@ class HistoryPanel(QDialog):
         self.towns.blockSignals(True)
         self.towns.clear()
         items = self.books.get(self.book, [])
-        rows = [('', items)] + group_sessions_by_township(items)
+        towns = self.totals.get(self.book) or {}
+        rows = group_sessions_by_township(items)
+        seen = {display_township(name) for name, _ in rows}
+        rows += [(town, []) for town in towns if town and town not in seen]   # 總表有、還沒掃過任何一座的鄉鎮
+        rows = [('', items)] + rows
         for name, group in rows:
             row = QListWidgetItem(name or ALL_TOWNS)
-            active = [i for i in group if not i.get('exempt')]          # 免檢／異動不算進度
-            row.setData(ITEM, (name or ALL_TOWNS, sum(bool(i.get('fill_done')) for i in active), len(active)))
+            active = [i for i in group if not skipped(i)]               # 免檢／異動、較早紀錄不算進度
+            if name:
+                total, unscanned = towns.get(display_township(name), (len(active), 0))
+            elif towns:
+                total, unscanned = (sum(v[n] for v in towns.values()) for n in (0, 1))
+            else:
+                total, unscanned = len(active), 0
+            row.setData(ITEM, (name or ALL_TOWNS, sum(bool(i.get('fill_done')) for i in active), total, unscanned))
+            if unscanned:
+                row.setToolTip(f'總表 {total} 座（已扣免檢／異動），其中 {unscanned} 座還沒有掃描紀錄')
             self.towns.addItem(row)
             if name == self.town:
                 self.towns.setCurrentItem(row)
@@ -240,7 +285,7 @@ class HistoryPanel(QDialog):
         if self.town:
             items = dict(group_sessions_by_township(items)).get(self.town, [])
         if self.mode != 'all':
-            items = [i for i in items if not i.get('exempt') and bool(i.get('fill_done')) == (self.mode == 'done')]
+            items = [i for i in items if not skipped(i) and bool(i.get('fill_done')) == (self.mode == 'done')]
         return items
 
     def fill(self, *_):
@@ -285,10 +330,12 @@ class HistoryPanel(QDialog):
             table.setSortingEnabled(True)
         table.setUpdatesEnabled(True)
         scope = '搜尋全部總表' if searching else '最近開啟' if self.mode == 'recent' else (self.town or ALL_TOWNS)
-        skipped = len(self.shown) - counted(self.shown)
-        self.count.setText(f'{scope}：{counted(self.shown)} 座' + (f'（另 {skipped} 座免檢／異動）' if skipped else ''))
+        others = len(self.shown) - counted(self.shown)
+        self.count.setText(f'{scope}：{counted(self.shown)} 座' + (f'（另 {others} 筆免檢／異動或較早紀錄）' if others else ''))
         if not self.sessions:
             hint = '還沒有掃描紀錄。輸入橋名按「開始掃描」，或用「總表／排程掃描」。'
+        elif not self.shown and self.town and not self.search.text().strip() and self.mode == 'all':
+            hint = '這個鄉鎮還沒有掃描紀錄；可用「總表／排程掃描」掃描本期。'
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
