@@ -2,7 +2,6 @@
 
 （由 list_batch_mixin.py 拆出；ListBatchMixin 繼承本類別，方法名稱與用法不變。）
 """
-from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout
 from ..core import bridge_list
@@ -40,7 +39,7 @@ class BatchSyncMixin:
                 idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
                 detail=f"目前同步：{item['bridge']}", completed=processed_count,
             )
-            if not list(Path(item['path']).parent.glob(f"*-{item['bridge']}-前期.json")) and not self.prior_files(item['bridge']):
+            if self.prior_for_current(item['path']) is None:
                 results[item['bridge']] = '失敗：找不到前期掃描檔'
                 failed_count += 1
                 processed_count += 1

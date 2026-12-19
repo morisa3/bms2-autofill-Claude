@@ -179,6 +179,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         from PySide6.QtCore import QTimer
         if self.scan_dir == SCAN_DIR:
             QTimer.singleShot(800, self.prompt_unorganized_store)
+            QTimer.singleShot(700, self.retire_blank_priors)      # 舊版第一次檢測的空白前期檔改記在本期檔
         QTimer.singleShot(1500, self, self.auto_clean_pictures)    # 照片暫存：搬舊照片、清除超過保留天數的照片
         if self.rules_cloud_client() is not None and self.rules_cloud_config().get('auto', True):
             QTimer.singleShot(1200, lambda: self.refresh_cloud_rules_bg(force=False))

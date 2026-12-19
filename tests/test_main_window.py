@@ -539,9 +539,24 @@ class MainWindowTests(unittest.TestCase):
                 window.build_fill_plan()
                 self.assertTrue(window.fill_items)                                 # 依規則產生填寫清單
                 self.assertFalse(list(window.store_dir.rglob('*前期.json')))       # 空白前期不放進 scan 資料夾
+                self.assertFalse(list(window.scan_dir.glob('0000-00-00-*')))       # 也不在 temp\scan 產生假的前期檔
                 count = len(window.pairs)
                 sessions = screen.saved_sessions(window.scan_dir, window.review_dir)
+                current = json.loads(Path(sessions[0]['path']).read_text(encoding='utf-8'))
+                self.assertEqual(current['header'].get('首次檢測'), '是')            # 記在本期檔
                 window.resume(sessions[0]['path'])                                 # 從歷史紀錄接續
+                self.assertEqual(len(window.pairs), count)
+                self.assertTrue(window.prior_scan.get('first_inspection'))
+                # 舊版留下的空白前期檔：啟動時本期補標記後刪除
+                current['header'].pop('首次檢測')
+                Path(sessions[0]['path']).write_text(json.dumps(current, ensure_ascii=False), encoding='utf-8')
+                bridge = current['header']['橋梁名稱']
+                window.scan_dir.mkdir(parents=True, exist_ok=True)
+                legacy = window.scan_dir / f'0000-00-00-{bridge}-前期.json'
+                legacy.write_text(json.dumps({'header': {}, 'rows': [], 'first_inspection': True}), encoding='utf-8')
+                self.assertEqual(window.retire_blank_priors(), 1)
+                self.assertFalse(legacy.exists())
+                window.resume(sessions[0]['path'])
                 self.assertEqual(len(window.pairs), count)
                 self.close(window)
         finally:

@@ -402,14 +402,10 @@ class SideCompareWidget(QWidget):
             current_scan = json.loads(current_path.read_text(encoding='utf-8'))
             head = current_scan.get('header') or {}
             bridge = str(head.get('橋梁名稱') or item.get('bridge') or '').strip()
-            priors = sorted(
-                list(current_path.parent.glob(f'*-{bridge}-前期.json')) + mw.prior_files(bridge),
-                key=lambda p: p.name,
-            )
-            if not priors:
+            prior_scan = mw.prior_for_current(current_path, current_scan)   # 第一次檢測：空白前期（不存檔）
+            if prior_scan is None:
                 QMessageBox.warning(self, '找不到前期檔', f'找不到「{bridge}」的前期掃描檔（*-{bridge}-前期.json）。')
                 return
-            prior_scan = json.loads(priors[-1].read_text(encoding='utf-8'))
             review_obj = None
             rev_path = item.get('review')
             if rev_path and Path(rev_path).is_file():

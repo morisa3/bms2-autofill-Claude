@@ -503,11 +503,12 @@ class FillMixin:
         """填寫後重新掃描本期（前期沿用上次的掃描檔），更新配對、審查與填寫清單。"""
         if self.busy or not self.current_main:
             return False
-        priors = self.prior_files(self.review.bridge)
-        if not priors:
+        priors = [p for p in self.prior_files(self.review.bridge) if not p.name.startswith('0000-00-00')]
+        first = (getattr(self, 'prior_scan', None) or {}).get('first_inspection')
+        if not priors and not first:
             self.log('找不到前期掃描檔，請改用「開始」重新掃描')
             return False
-        prior = json.loads(priors[-1].read_text(encoding='utf-8'))
+        prior = self.prior_scan if first else json.loads(priors[-1].read_text(encoding='utf-8'))
         self.stop_requested = False
         self.set_busy(True)
         try:
@@ -522,6 +523,8 @@ class FillMixin:
             return False
         finally:
             self.set_busy(False)
+        if first:
+            current.header['首次檢測'] = '是'            # 第一次檢測：標記留在本期檔（沒有前期檔）
         self.save_json(current.header, '檢測', current.to_dict())
         failed = [r for r in current.rows if not r.ok]
         for row in failed:
