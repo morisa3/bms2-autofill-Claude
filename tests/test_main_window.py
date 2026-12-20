@@ -139,6 +139,33 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(window.access_note.text(), '資料標示已拆除')
             self.close(window)
 
+    def test_yes_no_text_opens_multiline_dialog(self):
+        """8.4.003：基本資料變動等「是／否＋說明」選「是」跳出多行文字視窗；取消回到原本的選擇，換行保留。"""
+        from PySide6.QtWidgets import QLabel, QPushButton, QRadioButton
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            answers = [None, '橋長改為 12.5 m  \n跨數改為 2 跨']
+            asked = []
+            window._ask_custom_text = lambda label, text, placeholder='': asked.append((label, text)) or answers.pop(0)
+            window.custom_field_values = {'basic_change': '無'}
+            window.toggle_custom_editor('basic_change')
+            card = window.custom_editor_card
+            yes = next(b for b in card.findChildren(QRadioButton) if b.text().startswith('是'))
+            no = next(b for b in card.findChildren(QRadioButton) if b.text().startswith('否'))
+            yes.click()                                                         # 取消：維持「否」
+            self.assertEqual(window.custom_field_values['basic_change'], '無')
+            self.assertTrue(no.isChecked())
+            self.assertFalse(yes.isChecked())
+            yes.click()
+            self.assertEqual(window.custom_field_values['basic_change'], '橋長改為 12.5 m\n跨數改為 2 跨')
+            self.assertEqual(asked, [('基本資料變動', ''), ('基本資料變動', '')])
+            self.assertTrue(any('跨數改為 2 跨' in w.text() for w in card.findChildren(QLabel)))
+            answers.append('只改橋長')
+            next(b for b in card.findChildren(QPushButton) if b.text() == '編輯內容…').click()
+            self.assertEqual(asked[-1], ('基本資料變動', '橋長改為 12.5 m\n跨數改為 2 跨'))   # 帶入原本內容
+            self.assertEqual(window.custom_field_values['basic_change'], '只改橋長')
+            self.close(window)
+
     def test_scan_match_review_save_and_resume(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

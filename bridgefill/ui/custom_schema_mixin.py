@@ -2,9 +2,10 @@
 
 （由 custom_fields_mixin.py 拆出；CustomFieldsMixin 繼承本類別，方法名稱與用法不變。）
 """
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QPushButton, QRadioButton, QSpinBox, QTableWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QTableWidget, QVBoxLayout, QWidget,
 )
 from .custom_schema_actions import CustomSchemaActionsMixin
 from ..core.custom_schema import (
@@ -132,22 +133,53 @@ class CustomSchemaMixin(CustomSchemaActionsMixin):
             row.addStretch()
             self.custom_editor_layout.addLayout(row)
 
-            detail_edit = QLineEdit(cur_val if is_yes else '')
-            detail_edit.setPlaceholderText(str(cf.get('placeholder') or f'請輸入「{label}」內容…'))
-            detail_edit.setVisible(is_yes)
-            self.custom_editor_layout.addWidget(detail_edit)
+            placeholder = str(cf.get('placeholder') or f'請輸入「{label}」內容…')
+            detail_row = QWidget()
+            dr = QHBoxLayout(detail_row)
+            dr.setContentsMargins(0, 0, 0, 0)
+            detail_view = QLabel()
+            detail_view.setWordWrap(True)
+            detail_view.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            detail_view.setStyleSheet('color:#334155; border:1px solid #cbd5e1; border-radius:4px; padding:4px 6px;')
+            btn_edit = QPushButton('編輯內容…')
+            dr.addWidget(detail_view, 1)
+            dr.addWidget(btn_edit, 0, Qt.AlignmentFlag.AlignTop)
+            self.custom_editor_layout.addWidget(detail_row)
+
+            def show_detail():
+                text = str(self.custom_field_values.get(field_key) or '').strip()
+                yes_on = rb_yes.isChecked()
+                detail_row.setVisible(yes_on)
+                detail_view.setText(text if yes_on and text not in ('', '是') else f'（尚未填寫：{placeholder}）')
+
+            def edit_detail(previous):
+                """選「是」或按「編輯內容…」：跳出多行文字視窗；取消時維持原本的選擇與內容。"""
+                current = str(self.custom_field_values.get(field_key) or '').strip()
+                start = current if current not in ('', '是', '否', no_text) else ''
+                text = self._ask_custom_text(label, start, placeholder)
+                if text is None:
+                    if previous is not None:              # 從「否／未填」按「是」後取消：回到原本的選擇
+                        grp.setExclusive(False)
+                        rb_yes.setChecked(False)
+                        rb_no.setChecked(previous in ('否', no_text))
+                        grp.setExclusive(True)
+                else:
+                    text = '\n'.join(line.rstrip() for line in str(text).strip().splitlines() if line.strip())
+                    self._set_custom_value(field_key, text or '是')
+                show_detail()
 
             def sync_ynt(*_):
-                yes_on = rb_yes.isChecked()
-                detail_edit.setVisible(yes_on)
-                if yes_on:
-                    detail_edit.setFocus()
-                    self._set_custom_value(field_key, detail_edit.text().strip() or '是')
+                if rb_yes.isChecked():
+                    before = str(self.custom_field_values.get(field_key) or '').strip()
+                    was_yes = bool(before) and before not in ('否', '無', no_text)
+                    edit_detail(None if was_yes else before)
                 elif rb_no.isChecked():
                     self._set_custom_value(field_key, no_text)
+                    show_detail()
 
             grp.idClicked.connect(sync_ynt)
-            detail_edit.textEdited.connect(lambda t: self._set_custom_value(field_key, t.strip() or '是') if rb_yes.isChecked() else None)
+            btn_edit.clicked.connect(lambda: edit_detail(None))
+            show_detail()
 
         else:
             edit = QLineEdit(cur_val)
@@ -157,6 +189,27 @@ class CustomSchemaMixin(CustomSchemaActionsMixin):
 
         self.custom_editor_card.show()
         self.refresh_custom_pill_labels()
+
+    def _ask_custom_text(self, label, text, placeholder=''):
+        """多行文字填寫視窗（基本資料變動等「是／否＋說明」欄位選「是」時）：回傳文字，取消回傳 None。"""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f'{label}：填寫內容')
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel(f'<b>{label}</b>（可換行；寫入總表時保留換行）'))
+        edit = QPlainTextEdit(text or '')
+        edit.setPlaceholderText(placeholder)
+        lay.addWidget(edit, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('確定')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('取消')
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        dlg.resize(520, 300)
+        edit.setFocus()
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return edit.toPlainText()
 
     def custom_schema_dialog(self):
         """縣市自訂總表結構編輯器：可依縣市自訂年度、是否含 U=1、系統讀取欄位與自訂填寫項目，並產出新總表至 sheet\\ 資料夾。"""

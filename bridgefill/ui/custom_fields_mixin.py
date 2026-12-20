@@ -185,7 +185,7 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
         for key, (btn, cf) in getattr(self, 'custom_pill_buttons', {}).items():
             label = str(cf.get('label') or key)
             short = label if len(label) <= 10 else label[:9] + '…'
-            val = str(self.custom_field_values.get(key) or '').strip()
+            val = ' '.join(str(self.custom_field_values.get(key) or '').split())   # 多行內容：膠囊上併成一行
             active = (key == self._active_custom_key)
             btn.blockSignals(True)
             btn.setChecked(active)
