@@ -146,7 +146,7 @@ class MainWindowTests(unittest.TestCase):
             window = self.open_window(folder)
             answers = [None, '橋長改為 12.5 m  \n跨數改為 2 跨']
             asked = []
-            window._ask_custom_text = lambda label, text, placeholder='': asked.append((label, text)) or answers.pop(0)
+            window._ask_custom_text = lambda label, text, placeholder='', phrases=(): asked.append((label, text)) or answers.pop(0)
             window.custom_field_values = {'basic_change': '無'}
             window.toggle_custom_editor('basic_change')
             card = window.custom_editor_card
@@ -165,6 +165,22 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(asked[-1], ('基本資料變動', '橋長改為 12.5 m\n跨數改為 2 跨'))   # 帶入原本內容
             self.assertEqual(window.custom_field_values['basic_change'], '只改橋長')
             self.close(window)
+
+    def test_custom_text_phrases(self):
+        """8.4.004：基本資料變動填寫視窗的常用句：另起一行插入，選取第一個 ＿ 直接輸入；應維修欄位沒有內建常用句。"""
+        from PySide6.QtWidgets import QPlainTextEdit
+        from bridgefill.ui.custom_schema_mixin import custom_phrases, insert_phrase
+        self.assertIn('橋長', dict(custom_phrases({'key': 'basic_change'})))
+        self.assertEqual(custom_phrases({'key': 'repair_members'}), [])
+        self.assertEqual(custom_phrases({'key': 'x', 'phrases': ['淨高：原 ＿ m']}), [('淨高', '淨高：原 ＿ m')])
+        edit = QPlainTextEdit('既有說明')
+        cursor = edit.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        edit.setTextCursor(cursor)
+        insert_phrase(edit, '橋長：原 ＿ m，實測 ＿ m')
+        edit.textCursor().insertText('10')
+        self.assertEqual(edit.toPlainText(), '既有說明\n橋長：原 10 m，實測 ＿ m')
+        edit.deleteLater()
 
     def test_scan_match_review_save_and_resume(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:

@@ -15,6 +15,44 @@ from ..core.custom_schema import (
 from . import theme
 
 
+# 「是／否＋說明」填寫視窗的常用句（＿ 為待填處，插入後自動選取第一個 ＿ 直接輸入）；欄位設定有 phrases 時優先
+CUSTOM_PHRASES = {
+    'basic_change': (
+        ('橋長', '橋長：原 ＿ m，實測 ＿ m'),
+        ('跨數', '跨數：原 ＿ 跨，實測 ＿ 跨'),
+        ('橋寬', '橋寬：原 ＿ m，實測 ＿ m'),
+        ('構造型式', '構造型式：原 ＿，現況 ＿'),
+        ('管理機關', '管理機關：原 ＿，現為 ＿'),
+        ('橋名', '橋名：原 ＿，橋名牌為 ＿'),
+        ('改建／拓寬', '已於 ＿ 年改建／拓寬，基本資料待更新'),
+    ),
+}
+PLACEHOLDER_MARK = '＿'
+
+
+def custom_phrases(cf):
+    """欄位的常用句 [(按鈕文字, 插入文字)]：欄位設定的 phrases（字串或 [按鈕, 文字]）優先，否則用內建。"""
+    own = cf.get('phrases') if isinstance(cf, dict) else None
+    if own:
+        return [tuple(p) if isinstance(p, (list, tuple)) and len(p) == 2 else (str(p).split('：')[0][:6], str(p))
+                for p in own if p]
+    return list(CUSTOM_PHRASES.get(str((cf or {}).get('key') or ''), ()))
+
+
+def insert_phrase(edit, phrase):
+    """在多行文字框游標處另起一行插入常用句，並選取第一個 ＿（直接打字取代）。"""
+    cursor = edit.textCursor()
+    before = edit.toPlainText()[:cursor.position()]
+    start = cursor.position() + (1 if before and not before.endswith('\n') else 0)
+    cursor.insertText(('\n' if start > cursor.position() else '') + phrase)
+    mark = edit.toPlainText().find(PLACEHOLDER_MARK, start)
+    if mark >= 0:
+        cursor.setPosition(mark)
+        cursor.setPosition(mark + 1, cursor.MoveMode.KeepAnchor)
+    edit.setTextCursor(cursor)
+    edit.setFocus()
+
+
 class CustomSchemaMixin(CustomSchemaActionsMixin):
     def _open_custom_editor(self, field_key):
         pair = self.custom_pill_buttons.get(field_key)
@@ -156,7 +194,7 @@ class CustomSchemaMixin(CustomSchemaActionsMixin):
                 """選「是」或按「編輯內容…」：跳出多行文字視窗；取消時維持原本的選擇與內容。"""
                 current = str(self.custom_field_values.get(field_key) or '').strip()
                 start = current if current not in ('', '是', '否', no_text) else ''
-                text = self._ask_custom_text(label, start, placeholder)
+                text = self._ask_custom_text(label, start, placeholder, phrases=custom_phrases(cf))
                 if text is None:
                     if previous is not None:              # 從「否／未填」按「是」後取消：回到原本的選擇
                         grp.setExclusive(False)
@@ -190,7 +228,7 @@ class CustomSchemaMixin(CustomSchemaActionsMixin):
         self.custom_editor_card.show()
         self.refresh_custom_pill_labels()
 
-    def _ask_custom_text(self, label, text, placeholder=''):
+    def _ask_custom_text(self, label, text, placeholder='', phrases=()):
         """多行文字填寫視窗（基本資料變動等「是／否＋說明」欄位選「是」時）：回傳文字，取消回傳 None。"""
         dlg = QDialog(self)
         dlg.setWindowTitle(f'{label}：填寫內容')
@@ -198,6 +236,17 @@ class CustomSchemaMixin(CustomSchemaActionsMixin):
         lay.addWidget(QLabel(f'<b>{label}</b>（可換行；寫入總表時保留換行）'))
         edit = QPlainTextEdit(text or '')
         edit.setPlaceholderText(placeholder)
+        if phrases:
+            lay.addWidget(QLabel('常用句（按一下插入新的一行，＿ 處直接輸入）：'))
+            host = QWidget()
+            flow = theme.FlowLayout(host, hspacing=6, vspacing=6)
+            for title, phrase in phrases:
+                button = QPushButton(f'＋ {title}')
+                button.setAutoDefault(False)
+                button.setToolTip(phrase)
+                button.clicked.connect(lambda _=False, p=phrase: insert_phrase(edit, p))
+                flow.addWidget(button)
+            lay.addWidget(host)
         lay.addWidget(edit, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText('確定')
