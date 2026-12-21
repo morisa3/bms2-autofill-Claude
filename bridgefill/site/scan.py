@@ -15,6 +15,7 @@ from .pages_basic import check_count, parse_basic_data, parse_girders, parse_sla
 READ_ONLY = (
     r'/inspect/inspect/der_list/',          # 第一級缺失清單
     r'/inspect/damage/view_damage/',        # 第二級檢視
+    r'/inspect/inspect_photo/view/',        # 良好（D=1）／無法檢測（E=0）那筆的照片檢視頁（編輯頁 inspect_photo/list 有刪除連結，不開）
     r'/inspect/damage/edit_damage/',        # 第二級編輯頁（只讀取欄位值，不送出）
     r'/inspect/inspect/result/',            # 歷史定期檢測紀錄、定期檢測查詢結果
     r'/inspect/inspect/search/?$',          # 定期檢測進階查詢頁
@@ -29,7 +30,12 @@ READ_ONLY = (
 )
 FORBIDDEN = re.compile(r'delete|update|_submit|/add/|insert|remove|save', re.I)
 # 允許呼叫的網站列表函式（頁內載入，不修改資料）
-READ_ONLY_AJAX = re.compile(r"^(?:basic|baisc)/(?:span|girder|slab|top_slab)/list/[a-z_]+,\d+/(?:[a-z_]+,\d*/)*$")
+READ_ONLY_AJAX = re.compile(r"^(?:basic|baisc)/(?:span|girder|slab|top_slab|bottom_slab)/list/[a-z_]+,\d+/(?:[a-z_]+,\d*/)*$")
+
+
+def photo_view_link(url):
+    """良好那筆的照片按鈕：編輯頁 inspect_photo/list（有刪除連結）改成唯讀的 inspect_photo/view。"""
+    return str(url or '').replace('/inspect_photo/list/', '/inspect_photo/view/')
 
 
 def is_read_only_url(url):
@@ -144,6 +150,8 @@ def scan_inspection(main_html, fetch, read_forms=True, progress=None, stopped=No
             record = {'deru': summary.deru, 'status': summary.status, 'deterioration': summary.deterioration,
                       'method_id': summary.method_id, 'der_id': summary.der_id, 'repaired': summary.repaired,
                       'fields': {}, 'options': {}}
+            if summary.status != DEFECT and summary.view_url:
+                record['view_url'] = photo_view_link(summary.view_url)   # 良好／無法檢測的照片頁（資料下載 D=1／E=0 照片用）
             item.defects.append(record)
             if read_forms and summary.status == DEFECT:
                 url = summary.view_url if mode == 'view' else summary.edit_url
@@ -342,18 +350,35 @@ def scan_basic(inventory_id, fetch, call, expected_spans=None):
 
 
 def deck_thickness(inventory_id, fetch, call):
-    """橋面板厚（橋梁總表用）：構件／擴建列表 → 各結構的橋孔資料表 → 各孔「橋面板(n)」明細的橋面板厚度。
-    只讀取（網站列表函式）。回傳 {'value': 公尺（兩位小數，各孔不同時取最多孔的值）, 'spans': {孔: 公尺}, 'problems': [],
-    'structures': [{'extended_id', 'spans': [{code, length, net_width, full_width}]}]}（橋孔資料表各孔跨距與全寬，前期資料分跨用）。"""
+    """橋面板厚（橋梁總表用）：構件／擴建列表 → 各結構的橋孔資料表 → 各孔「橋面板(n)」明細的橋面板厚度
+    （箱涵為「頂板(n)」，另讀「底板(n)」的底板厚度）。只讀取（網站列表函式）。
+    回傳 {'value': 公尺（兩位小數，各孔不同時取最多孔的值）, 'spans': {孔: 公尺}, 'bottom': 底板厚公尺, 'bottom_spans': {孔: 公尺},
+    'problems': [], 'structures': [{'extended_id', 'spans': [{code, length, net_width, full_width[, slab, bottom_slab]}]}]}
+    （橋孔資料表各孔跨距與全寬，前期資料分跨用；箱涵各孔頂板／底板厚）。"""
     from collections import Counter
     from decimal import Decimal
-    problems, spans, structures = [], {}, []
+    problems, spans, bottoms, structures = [], {}, {}, []
     try:
         structure_ids = extended_ids(fetch(basic_urls(inventory_id)['extended']))
     except Stopped:
         raise
     except READ_ERRORS as error:
-        return {'value': '', 'spans': {}, 'problems': [f'構件／擴建列表讀取失敗：{error}'], 'structures': []}
+        return {'value': '', 'spans': {}, 'bottom': '', 'bottom_spans': {},
+                'problems': [f'構件／擴建列表讀取失敗：{error}'], 'structures': []}
+
+    def thickness(member, url, ready, label, code):
+        action = re.search(r"'([^']*slab/list/[^']*)'", url or '')
+        if not action or not is_read_only_ajax(action[1]):
+            return ''
+        try:
+            slabs = parse_slabs(call(member, action[1], ready))
+        except Stopped:
+            raise
+        except READ_ERRORS as error:
+            problems.append(f'{label}明細讀取失敗（{code}）：{error}')
+            return ''
+        return f'{(max(v for _, v in slabs) / Decimal(100)):.2f}' if slabs else ''
+
     for ext in structure_ids:
         member = f'https://bms2.iot.gov.tw/bms3/basic/member/list/extended_id,{ext}/'
         try:
@@ -363,24 +388,24 @@ def deck_thickness(inventory_id, fetch, call):
         except READ_ERRORS as error:
             problems.append(f'橋孔資料表讀取失敗（結構 {ext}）：{error}')
             continue
-        structures.append({'extended_id': ext, 'spans': [
-            {'code': span.code, 'length': str(span.length or ''), 'net_width': str(span.net_width or ''),
-             'full_width': str(span.full_width or '')} for span in rows]})
+        listed = []
         for span in rows:
-            action = re.search(r"'([^']*slab/list/[^']*)'", span.slab_url or '')
-            if not action or not is_read_only_ajax(action[1]):
-                continue
-            try:
-                slabs = parse_slabs(call(member, action[1], '頂板厚度' if 'top_slab/' in action[1] else '橋面板編號'))
-            except Stopped:
-                raise
-            except READ_ERRORS as error:
-                problems.append(f'橋面板明細讀取失敗（{span.code}）：{error}')
-                continue
-            if slabs:
-                spans[span.code] = f'{(max(v for _, v in slabs) / Decimal(100)):.2f}'
+            item = {'code': span.code, 'length': str(span.length or ''), 'net_width': str(span.net_width or ''),
+                    'full_width': str(span.full_width or '')}
+            top = 'top_slab/' in (span.slab_url or '')
+            value = thickness(member, span.slab_url, '頂板厚度' if top else '橋面板編號', '頂板' if top else '橋面板', span.code)
+            if value:
+                spans[span.code] = value
+                item['slab'] = value
+            bottom = thickness(member, span.bottom_url, '底板厚度', '底板', span.code)
+            if bottom:
+                bottoms[span.code] = item['bottom_slab'] = bottom
+            listed.append(item)
+        structures.append({'extended_id': ext, 'spans': listed})
     value = Counter(spans.values()).most_common(1)[0][0] if spans else ''
-    return {'value': value, 'spans': spans, 'problems': problems, 'structures': structures}
+    bottom = Counter(bottoms.values()).most_common(1)[0][0] if bottoms else ''
+    return {'value': value, 'spans': spans, 'bottom': bottom, 'bottom_spans': bottoms, 'problems': problems,
+            'structures': structures}
 
 
 def inventory_id(result_or_page):

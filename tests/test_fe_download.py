@@ -14,6 +14,7 @@ from openpyxl import Workbook, load_workbook
 from PIL import Image
 
 from bridgefill.core import fe_basic, fe_docs, fe_store
+from bridgefill.core.prior_sheet import photo_entries
 from bridgefill.site.scan import Stopped
 from bridgefill.ui import fe_runner
 from bridgefill.ui.fe_runner import DONE, FAILED, NONE, PART, WAIT, FeJob, FeRunner
@@ -171,6 +172,22 @@ class StoreTests(unittest.TestCase):
             book.save(path)
             self.assertEqual(fe_store.read_bridge_excel(path), [{'id': '40011', 'name': ''}, {'id': '', 'name': '丁橋'}])
 
+    def test_excel_loose_headers_report_and_template(self):
+        """8.4.005：自建表單的標題寫法（換行、括號說明、橋樑）也讀得到；回報讀了哪一欄；另存範本可直接匯入。"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'b.xlsx'
+            book = Workbook()
+            book.active.title = '東勢'
+            book.active.append(['鄉鎮', '橋樑名稱', '二代 系統\nID（必填）'])
+            book.active.append(['東勢', '甲橋', 92960])
+            book.active.append(['東勢', '乙橋', '待查'])
+            book.save(path)
+            found, notes = fe_store.read_bridge_excel_report(path)
+            self.assertEqual(found, [{'id': '92960', 'name': '甲橋'}, {'id': '', 'name': '乙橋'}])
+            self.assertEqual(notes, ['工作表「東勢」：讀 二代系統ID（C 欄）、橋梁名稱（B 欄），2 座；1 列的 ID 不是數字，改用橋名'])
+            template = fe_store.write_import_template(Path(folder) / '範本.xlsx')
+            self.assertEqual(fe_store.read_bridge_excel(template)[0], {'id': '92960', 'name': '王測試橋'})
+
 
 class SiteWordTests(unittest.TestCase):
     def test_zip_is_extracted_flat_and_sorted(self):
@@ -232,6 +249,50 @@ class RunnerTests(RunnerCase):
         self.assertEqual(len(self.win.fetcher.files), before)                                       # 已完成的沿用
         fe_store.clean_photos(fe_store.fe_root(self.win.store_dir))
         self.assertEqual(self.runner().pending(job), ['basic_photo', 'defect_photo'])               # 照片清掉後要補
+
+    def test_after_each_bridge(self):
+        """8.4.005：每座下載完就呼叫 after（含已下載完的、查無的）；停止的那座不呼叫。"""
+        done = []
+        jobs = [FeJob(inventory_id='100'), FeJob(name='查無橋')]
+        self.assertTrue(self.runner().run(jobs, after=lambda job: done.append((job.inventory_id or job.name,
+                                                                              job.state('new', 'basic')))))
+        self.assertEqual(done, [('100', DONE), ('查無橋', FAILED)])
+        self.win.stop_requested = True
+        done.clear()
+        self.assertFalse(self.runner().run([FeJob(inventory_id='100')], after=done.append))
+        self.assertEqual(done, [])
+
+    def test_good_and_unable_photos(self):
+        """8.4.005：缺失照片可另選 D=1（良好）、E=0（無法檢測）：讀那筆的照片檢視頁（inspect_photo/view，唯讀）下載照片。"""
+        import copy
+        from bridgefill.site.scan import is_read_only_url
+        scan = copy.deepcopy(SCAN)
+        view = 'https://bms2.iot.gov.tw/bms3/inspect/inspect_photo/view/der_id,{}/inspect_id,9/component_form,beam/component_id,5/_popup,1/'
+        scan['rows'] += [
+            {'component': '主梁', 'label': '', 'keys': {'inventory_id': '100'}, 'columns': {'跨': 'S2'}, 'ok': True,
+             'status': '良好', 'deru': '1 _ _ _', 'defects': [{'status': '良好', 'der_id': '77', 'deru': '1___',
+                                                              'view_url': view.format(77)}]},
+            {'component': '主梁', 'label': '', 'keys': {'inventory_id': '100'}, 'columns': {'跨': 'S3'}, 'ok': True,
+             'status': '無法檢測', 'deru': '_ 0 _ _', 'defects': [{'status': '無法檢測', 'der_id': '88', 'deru': '_0__',
+                                                                'view_url': view.format(88)}]}]
+        self.win.prebuilt_prior = lambda *_a: scan
+        self.win.cached_scan = lambda *_a, **_k: (scan, '')
+        page = ('<h1>編輯定檢照片</h1><a href="https://bms2.iot.gov.tw/bms3/upload/g{n}_take.jpg" data-fancybox="images">'
+                '<img src="https://bms2.iot.gov.tw/bms3/upload/g{n}_take.jpg"></a>'
+                '<a href="https://bms2.iot.gov.tw/bms3/inspect/inspect_photo/delete/1/der_id,{n}/">刪除</a>')
+        get = self.win.fetcher.get
+        self.win.fetcher.get = lambda url: page.format(n=url.split('der_id,')[1].split('/')[0]) if 'inspect_photo' in url else get(url)
+        items = ['inspect', 'defect_photo']
+        job = FeJob(inventory_id='100')
+        self.assertTrue(self.runner(items, u=(3, 'D1', 'E0')).run([job]))
+        self.assertEqual(self.states(job, items), [DONE, DONE], job.notes)
+        photos = sorted(Path(u).name for u in self.win.fetcher.files if '/upload/' in u)
+        self.assertEqual(photos, ['d3.jpg', 'g77_take.jpg', 'g88_take.jpg'])
+        self.assertFalse([u for u in self.win.fetcher.gets if 'delete' in u])               # 刪除連結絕不開啟
+        self.assertTrue(is_read_only_url(view.format(77)))
+        self.assertFalse(is_read_only_url(view.format(77).replace('/view/', '/delete/')))
+        bundle = self.runner(items, u=(3, 'D1')).bundle(job)
+        self.assertEqual([(e.status, e.u) for _t, _b, e in photo_entries(bundle.plan, bundle.photo_u)], [('缺失', '3'), ('良好', '')])
 
     def test_failures_do_not_stop_other_items_or_bridges(self):
         self.win.fetcher.fail = {'/0.jpg', '/d3.jpg'}
@@ -358,6 +419,10 @@ class PageTests(unittest.TestCase):
             opened = []
             page._open = opened.append                                      # 不真的開檔案總管
             page.open_after_box.setChecked(True)                            # 8.2.001：輸出完成後自動開啟輸出資料夾
+            self.assertEqual(page.formats, {'docx', 'pdf'})                  # 8.4.005：預設 Word＋PDF、逐座輸出
+            self.assertTrue(page.each_box.isChecked())
+            page.format_boxes['pdf'].click()                                # 測試環境沒有 Word，不轉 PDF
+            self.assertEqual(page.formats, {'docx'})
             self.assertFalse(page.go_btn.isEnabled())
             page.input.setPlainText('100\n100\n查無橋')
             page.add_typed()
@@ -368,7 +433,7 @@ class PageTests(unittest.TestCase):
             page.go_btn.click()
             self.assertFalse(win.busy)
             self.assertEqual(len(list((Path(folder) / 'out').glob('*.docx'))), 1)
-            self.assertIn('已輸出 1 個檔案', page.message.text())
+            self.assertIn('已逐座輸出 1 個檔案', page.message.text())
             self.assertEqual(opened, [Path(folder) / 'out'])
             self.assertEqual(win.settings['fe_options']['out_dir'], str((Path(folder) / 'out').resolve()))   # 程式資料夾外：存原路徑
             self.assertFalse(page.retry_btn.isHidden())
@@ -382,6 +447,8 @@ class PageTests(unittest.TestCase):
             self.assertEqual((other.keep_days(), other.keep_box.value()), (5, 5))
             self.assertEqual(other.chosen()[:2], ['basic_photo', 'basic'])
             self.assertTrue(other.open_after_box.isChecked())
+            other.set_merge('all')
+            self.assertFalse(other.each_box.isEnabled() or other.each_export())   # 全部合併成一份：等全部下載完才輸出
             app.processEvents()
             shiboken6.delete(win)       # 在主執行緒立刻銷毀；交給循環回收可能落在其他測試的伺服器執行緒而閃退
 

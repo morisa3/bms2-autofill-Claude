@@ -19,7 +19,7 @@ from ..core.picture_cache import touch
 from ..core.prior_sheet import detect_multi_span, photo_entries
 from ..core.prior_sheet_plan import build_prior_plan
 from ..core.storage import atomic_write_json, resolve_county
-from ..site.pages import parse_damage_photos, previous_inspection
+from ..site.pages import previous_inspection, record_photos
 from ..site.pages_basic import parse_basic_data
 from ..site.scan import RebuiltBridge, Stopped, basic_urls, scan_record, validate_prior_scan
 from .fetcher import FetchError, SessionExpiredError
@@ -72,7 +72,7 @@ class FeRunner:
     def __init__(self, win, source: str, items, photo_u, mode: str = 'flat', include_mark: bool = True,
                  changed=lambda job, item: None, say=lambda text: None):
         self.win, self.source, self.items = win, source, list(items)
-        self.photo_u, self.mode, self.include_mark = {int(u) for u in photo_u}, mode, include_mark
+        self.photo_u, self.mode, self.include_mark = {int(u) if str(u).isdigit() else str(u) for u in photo_u}, mode, include_mark
         self.changed, self.say = changed, say
         self.expired = ''
         self._fresh = set()                             # 這一輪已讀過檢測資料的橋
@@ -98,45 +98,54 @@ class FeRunner:
             return all(Path(job.files[u]).is_file() for u in urls if u in job.files)
         return True
 
-    def run(self, jobs) -> bool:
-        """回傳是否全部跑完（停止或登入逾時回傳 False）。"""
+    def run(self, jobs, after=None) -> bool:
+        """回傳是否全部跑完（停止或登入逾時回傳 False）。after(job)：每座橋下載完（含原本就已下載完的）就呼叫，
+        供「每座下載完就先輸出」；停止或登入逾時的那座不呼叫。"""
         unattended = len(jobs) > 1
         for number, job in enumerate(jobs, 1):
-            todo = self.pending(job)
-            if not todo:
-                continue
-            self.say(f'第 {number}／{len(jobs)} 座：{job.name or job.inventory_id}，查詢橋梁')
+            if not self._run_job(number, job, jobs, unattended):
+                return False
+            if after is not None:
+                after(job)
+        return True
+
+    def _run_job(self, number, job, jobs, unattended) -> bool:
+        """下載一座橋還沒完成的項目；停止或登入逾時回傳 False。"""
+        todo = self.pending(job)
+        if not todo:
+            return True
+        self.say(f'第 {number}／{len(jobs)} 座：{job.name or job.inventory_id}，查詢橋梁')
+        try:
+            self._check_stop()
+            self._resolve(job, unattended)
+        except Stopped:
+            return False
+        except SessionExpiredError as error:
+            self.expired = str(error)
+            return False
+        except JOB_ERRORS as error:
+            for item in todo:
+                self._mark(job, item, FAILED, str(error))
+            return True
+        for item in todo:
             try:
                 self._check_stop()
-                self._resolve(job, unattended)
+                self._mark(job, item, GOING)
+                self.say(f'第 {number}／{len(jobs)} 座：{job.name}')
+                note = getattr(self, f'_get_{item}')(job)
+                self._mark(job, item, PART if note else DONE, note or '')
             except Stopped:
+                self._mark(job, item, WAIT)
                 return False
             except SessionExpiredError as error:
+                self._mark(job, item, FAILED, str(error))
                 self.expired = str(error)
                 return False
+            except NoData as error:
+                self._mark(job, item, NONE, str(error))
             except JOB_ERRORS as error:
-                for item in todo:
-                    self._mark(job, item, FAILED, str(error))
-                continue
-            for item in todo:
-                try:
-                    self._check_stop()
-                    self._mark(job, item, GOING)
-                    self.say(f'第 {number}／{len(jobs)} 座：{job.name}')
-                    note = getattr(self, f'_get_{item}')(job)
-                    self._mark(job, item, PART if note else DONE, note or '')
-                except Stopped:
-                    self._mark(job, item, WAIT)
-                    return False
-                except SessionExpiredError as error:
-                    self._mark(job, item, FAILED, str(error))
-                    self.expired = str(error)
-                    return False
-                except NoData as error:
-                    self._mark(job, item, NONE, str(error))
-                except JOB_ERRORS as error:
-                    self._mark(job, item, FAILED, str(error))
-                    self.win.log(f'資料下載：{job.name} 的項目失敗：{error}')
+                self._mark(job, item, FAILED, str(error))
+                self.win.log(f'資料下載：{job.name} 的項目失敗：{error}')
         return True
 
     def _mark(self, job, item, state, note=''):
@@ -309,7 +318,7 @@ class FeRunner:
         self._load_scan(job)
         entries = [e for _t, _b, e in photo_entries(self.plan(job), self.photo_u)]
         if not entries:
-            raise NoData('沒有符合 U 值的缺失')
+            raise NoData('沒有符合條件（U 值／D=1／E=0）的項目')
         by_der = {str(d.get('der_id')): d for row in job.scans[self.source][0].get('rows') or []
                   for d in row.get('defects') or [] if d.get('der_id')}
         dest, missing, added = self.folder(job) / fe_store.DEFECT_PIC_DIR, [], False
@@ -317,7 +326,7 @@ class FeRunner:
             self._check_stop()
             try:
                 if not entry.photos and entry.view_url:
-                    entry.photos = parse_damage_photos(self.win.fetcher.get(entry.view_url), entry.view_url)
+                    entry.photos = record_photos(self.win.fetcher.get(entry.view_url), entry.view_url)
                     if entry.der_id in by_der:
                         by_der[entry.der_id]['photos'], added = list(entry.photos), True
                 if not entry.photos:

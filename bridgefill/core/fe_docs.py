@@ -308,7 +308,7 @@ def write_xlsx(bundles, items, path, include_mark: bool = True) -> Path | None:
                 files = [bundle.photo_files[u] for u in e.photos if u in bundle.photo_files
                          and Path(bundle.photo_files[u]).is_file() and (include_mark or '_mark.' not in u.lower())]
                 where = ' / '.join(str(e.columns.get(c)) for c in block.id_columns if e.columns.get(c))
-                rows.append(((title, block.display_name, where, ' '.join((e.d, e.e, e.r, e.u)), e.deterioration, e.remark), files))
+                rows.append(((title, block.display_name, where, ' '.join((e.d, e.e, e.r, e.u)), e.deterioration or ('' if e.is_defect else e.status), e.remark), files))
             _photo_rows_xlsx(wb.create_sheet(name('缺失照片')), ('區段', '構件', '位置／編號', 'D E R U', '劣化類型', '備註'),
                              rows, (16, 16, 14, 10, 20, 30))
     out = Path(path)

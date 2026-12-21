@@ -348,7 +348,8 @@ class DeckThicknessTests(unittest.TestCase):
         found = deck_thickness('8', lambda url: '<a href="/bms3/basic/member/list/extended_id,7/">結構</a>', call)
         structures = found.pop('structures')                               # 橋孔資料表各孔跨距與全寬（前期資料分跨用）
         self.assertEqual([s['code'] for s in structures[0]['spans']], ['S001', 'S002', 'S003'])
-        self.assertEqual(found, {'value': '0.30', 'spans': {'S001': '0.30', 'S002': '0.30', 'S003': '0.25'}, 'problems': []})
+        self.assertEqual(found, {'value': '0.30', 'spans': {'S001': '0.30', 'S002': '0.30', 'S003': '0.25'}, 'bottom': '', 'bottom_spans': {},
+                                 'problems': []})
         self.assertFalse([a for a in calls if 'girder' in a])                 # 只讀橋面板明細
         thickness['3'] = '不詳'
         self.assertEqual(deck_thickness('8', lambda url: '/basic/member/list/extended_id,7/', call)['spans'],
@@ -364,16 +365,22 @@ class DeckThicknessTests(unittest.TestCase):
                  '</td></tr></table>')
         top = ('<table id="main"><tr><th>頂板材質</th><th>頂板厚度(公分)</th><th>保護層厚度(公分)</th><th>動作</th></tr>'
                '<tr><td>鋼筋混凝土</td><td>45</td><td>不詳</td><td></td></tr></table>')
+        bottom = top.replace('頂板', '底板').replace('<td>45</td>', '<td>50</td>')
         calls = []
 
         def call(page, action, ready):
             calls.append((action, ready))
-            return spans if 'span/list' in action else top
+            return spans if 'span/list' in action else bottom if 'bottom_slab' in action else top
         found = deck_thickness('8', lambda url: '/basic/member/list/extended_id,7/', call)
         self.assertEqual(found['spans'], {'S001': '0.45'})
         self.assertEqual(found['value'], '0.45')
         self.assertIn(('basic/top_slab/list/span_id,5/extended_id,7/member_action,/', '頂板厚度'), calls)
-        self.assertFalse([a for a, _ in calls if 'bottom_slab' in a])          # 底板不讀
+        self.assertIn(('basic/bottom_slab/list/span_id,5/extended_id,7/member_action,/', '底板厚度'), calls)
+        self.assertEqual((found['bottom'], found['bottom_spans']), ('0.50', {'S001': '0.50'}))   # 8.4.005：底板厚也讀
+        self.assertEqual({k: found['structures'][0]['spans'][0][k] for k in ('slab', 'bottom_slab')},
+                         {'slab': '0.45', 'bottom_slab': '0.50'})
+        self.assertTrue(is_read_only_ajax('basic/bottom_slab/list/span_id,5/extended_id,7/member_action,/'))
+        self.assertFalse(is_read_only_ajax('basic/bottom_slab/delete/span_id,5/'))
         self.assertTrue(is_read_only_ajax('basic/top_slab/list/span_id,5/extended_id,7/member_action,/'))
         self.assertFalse(is_read_only_ajax('basic/top_slab/delete/span_id,5/'))
 

@@ -817,11 +817,11 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
     def list_sources(self, inventory, name, basic=False):
         return self.basic_only_sources(inventory, name) if basic else self.prior_only_sources(inventory, name)
 
-    def store_span_table(self, inventory, structures, deck=''):
+    def store_span_table(self, inventory, structures, deck='', bottom=''):
         """橋孔資料表（各孔跨距、全寬）與橋面板厚補存到剛存的基本資料檔，供「建立前期資料(分跨)」離線輸出各跨全寬，
         以及 ⑤ 淨高回推回讀橋面板厚。"""
         path = getattr(self, '_last_basic_file', None)
-        if not (structures or deck) or not path or getattr(self, '_last_basic_inventory', '') != str(inventory):
+        if not (structures or deck or bottom) or not path or getattr(self, '_last_basic_inventory', '') != str(inventory):
             return
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
@@ -831,6 +831,9 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
                 if deck:                                   # 與其他基本資料欄放同一層（掃描檔放 values 內）
                     target = data['values'] if isinstance(data.get('values'), dict) else data
                     target['橋面板厚(m)'] = str(deck)
+                if bottom:                                 # 箱涵底板厚（底板(n) 明細）
+                    target = data['values'] if isinstance(data.get('values'), dict) else data
+                    target['底板厚(m)'] = str(bottom)
                 atomic_write_json(path, data, indent=2, ensure_ascii=False)
         except (OSError, ValueError) as error:
             self.log(f'基本資料檔補存橋孔資料表失敗：{error}')
@@ -848,7 +851,9 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             return ''
         for problem in found['problems']:
             self.log(f'橋梁總表：{name or inventory} 橋面板厚：{problem}')
-        self.store_span_table(inventory, found.get('structures') or [], found.get('value') or '')
+        self.store_span_table(inventory, found.get('structures') or [], found.get('value') or '', found.get('bottom') or '')
+        if found.get('bottom'):
+            self.log(f"橋梁總表：{name or inventory} 箱涵底板厚 {found['bottom']} m（存入基本資料檔）")
         values = set(found['spans'].values())
         if len(values) > 1:
             self.log(f"橋梁總表：{name or inventory} 各孔橋面板厚不同（" +

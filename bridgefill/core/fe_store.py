@@ -91,13 +91,39 @@ def parse_tokens(text: str) -> list[str]:
 
 ID_HEADS = ('二代系統ID', '橋梁系統ID', '系統ID', '二代ID', 'ID')
 NAME_HEADS = ('橋梁名稱', '橋名')
+IMPORT_GUIDE = (
+    '資料下載「匯入 Excel」格式說明',
+    '・第一列（或最前面幾列中的一列）放標題，下面一列一座橋。',
+    '・至少要有「二代系統ID」或「橋梁名稱」其中一欄；兩欄都有時以二代系統ID 為準（同名橋不會混淆）。',
+    '・可接受的標題寫法：二代系統ID／系統ID／二代ID／橋梁ID／ID；橋梁名稱／橋樑名稱／橋名／名稱。'
+    '標題可含換行、空白或括號說明（例：「二代系統ID（必填）」）。',
+    '・二代系統ID 只能是數字（例：92960）；寫成 92960.0 也可以。不是數字的列只用橋名查詢。',
+    '・可以有其他欄（鄉鎮、備註…），程式不讀；空白列略過，重複的橋只加一次。',
+    '・整份檔案都沒有上述標題時，改讀每個工作表的第一欄（數字當 ID，其他當橋名）。',
+    '・多個工作表都會讀；檔案在 Excel 開著時請先關閉。',
+)
+
+
+def _head_kind(text):
+    """標題儲存格 → 'id'／'name'／''（容許換行、空白、括號說明、樑／梁）。"""
+    head = re.sub(r'[\s:：*＊]', '', str(text if text is not None else '')).replace('樑', '梁')
+    head = re.sub(r'[（(\[【].*?[）)\]】]', '', head).upper()
+    if head in ID_HEADS or head in ('橋梁ID', '橋ID') or (head.endswith('系統ID') and len(head) <= 8):
+        return 'id'
+    if head in NAME_HEADS or head in ('名稱', '橋梁名', '橋梁名稱(中文)'):
+        return 'name'
+    return ''
 
 
 def read_bridge_excel(path: str | Path) -> list[dict]:
-    """讀 Excel 內的橋：找有「二代系統ID」或「橋梁名稱」欄的工作表；都沒有標題時取每個工作表第一欄。
-    回傳 [{'id': …, 'name': …}]（去重複，保留順序）。"""
+    """讀 Excel 內的橋（格式見 IMPORT_GUIDE）。回傳 [{'id': …, 'name': …}]（去重複，保留順序）。"""
+    return read_bridge_excel_report(path)[0]
+
+
+def read_bridge_excel_report(path: str | Path) -> tuple[list[dict], list[str]]:
+    """同 read_bridge_excel，另回傳讀取說明（各工作表用了哪一欄、略過幾列），讓自建表單的人知道讀到什麼。"""
     from openpyxl import load_workbook
-    norm = lambda v: re.sub(r'\s+', '', str(v if v is not None else ''))
+    from openpyxl.utils import get_column_letter
 
     def value(v):
         if isinstance(v, float) and v.is_integer():
@@ -105,15 +131,16 @@ def read_bridge_excel(path: str | Path) -> list[dict]:
         return str(v if v is not None else '').strip()
 
     book = load_workbook(str(path), read_only=True, data_only=True)
-    found, plain = [], []
+    found, plain, notes = [], [], []
     try:
         for sheet in book.worksheets:
             id_col = name_col = None
-            for n, row in enumerate(sheet.iter_rows(values_only=True)):
+            count = bad_id = 0
+            for row in sheet.iter_rows(values_only=True):
                 if id_col is None and name_col is None:
-                    heads = [norm(c) for c in row]
-                    id_col = next((heads.index(h) for h in ID_HEADS if h in heads), None)
-                    name_col = next((heads.index(h) for h in NAME_HEADS if h in heads), None)
+                    kinds = [_head_kind(c) for c in row]
+                    id_col = kinds.index('id') if 'id' in kinds else None
+                    name_col = kinds.index('name') if 'name' in kinds else None
                     if id_col is not None or name_col is not None:
                         continue
                     first = next((value(c) for c in row if value(c)), '')
@@ -122,16 +149,54 @@ def read_bridge_excel(path: str | Path) -> list[dict]:
                     continue
                 ident = value(row[id_col]) if id_col is not None and id_col < len(row) else ''
                 name = value(row[name_col]) if name_col is not None and name_col < len(row) else ''
-                if not re.fullmatch(r'\d{3,}', ident):
+                if ident and not re.fullmatch(r'\d{3,}', ident):
+                    bad_id += 1
                     ident = ''
                 if ident or name:
                     found.append({'id': ident, 'name': name})
+                    count += 1
+            if id_col is not None or name_col is not None:
+                cols = '、'.join(f'{label}（{get_column_letter(col + 1)} 欄）' for label, col in
+                                (('二代系統ID', id_col), ('橋梁名稱', name_col)) if col is not None)
+                notes.append(f'工作表「{sheet.title}」：讀 {cols}，{count} 座'
+                             + (f'；{bad_id} 列的 ID 不是數字，改用橋名' if bad_id else ''))
     finally:
         book.close()
+    if not found and plain:
+        notes.append('沒有找到「二代系統ID」或「橋梁名稱」標題，改讀各工作表第一欄')
     out, seen = [], set()
     for item in (found or plain):
         key = item['id'] or item['name']
         if key not in seen:
             seen.add(key)
             out.append(item)
-    return out
+    if len(out) < len(found or plain):
+        notes.append(f'重複的 {len(found or plain) - len(out)} 列只加一次')
+    return out, notes
+
+
+def write_import_template(path: str | Path) -> Path:
+    """匯入範本：「橋梁清單」工作表（二代系統ID、橋梁名稱、備註）＋「格式說明」工作表。"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    book = Workbook()
+    sheet = book.active
+    sheet.title = '橋梁清單'
+    sheet.append(['二代系統ID', '橋梁名稱', '備註（程式不讀）'])
+    sheet.append([92960, '王測試橋', '範例列，可刪除'])
+    sheet.append([None, '只有橋名也可以', '沒有 ID 時用橋名查詢'])
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill('solid', fgColor='DDEBF7')
+    for col, width in zip('ABC', (14, 24, 28)):
+        sheet.column_dimensions[col].width = width
+    sheet.column_dimensions['A'].number_format = '0'
+    guide = book.create_sheet('格式說明')
+    for line in IMPORT_GUIDE:
+        guide.append([line])
+        guide.cell(guide.max_row, 1).alignment = Alignment(wrap_text=True, vertical='top')
+    guide['A1'].font = Font(bold=True, size=12)
+    guide.column_dimensions['A'].width = 100
+    path = Path(path)
+    book.save(path)
+    return path

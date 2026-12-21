@@ -161,6 +161,7 @@ class Span:
     span_id: str
     slab_url: str = ''        # 「橋面板(n)」按鈕（橋面板厚度）；箱涵為「頂板(n)」
     net_width: Decimal | None = None   # 淨寬(M)（網站橋孔表有提供時一併擷取）
+    bottom_url: str = ''      # 箱涵「底板(n)」按鈕（底板厚度）
 
 
 def parse_spans(source):
@@ -184,30 +185,32 @@ def parse_spans(source):
                     slab = next(iter(row.xpath('.//a[(starts-with(normalize-space(.),"橋面板") or '
                                                'starts-with(normalize-space(.),"頂板")) and '
                                                'not(contains(., "批次"))]/@href')), '')
+                    bottom = next(iter(row.xpath('.//a[starts-with(normalize-space(.),"底板") and '
+                                                 'not(contains(., "批次"))]/@href')), '')
                     spans.append(Span(code, text(row_cells[col['結構型式']]) if '結構型式' in col else '',
                                       text(row_cells[col['車道數']]) if '車道數' in col else '',
                                       number(text(row_cells[length])),
                                       number(text(row_cells[width])) if width is not None else None,
                                       girder, re.search(r'span_id,(\d+)', girder)[1] if 'span_id,' in girder else '',
                                       slab,
-                                      number(text(row_cells[net_w])) if net_w is not None else None))
+                                      number(text(row_cells[net_w])) if net_w is not None else None, bottom))
                 return spans
     return []
 
 
 def parse_slabs(source):
     """橋面板明細（橋孔資料表點「橋面板(n)」後）：table#main 的
-    「橋面板編號、橋面板材質、橋面板厚度(公分)、保護層厚度(公分)」（箱涵「頂板(n)」頁為頂板厚度(公分)）→ [(橋面板編號, 厚度公分)]（厚度不是數字的略過）。"""
+    「橋面板編號、橋面板材質、橋面板厚度(公分)、保護層厚度(公分)」（箱涵「頂板(n)」「底板(n)」頁為頂板／底板厚度(公分)）→ [(橋面板編號, 厚度公分)]（厚度不是數字的略過）。"""
     doc = tree(source)
     table = next(iter(doc.xpath('//table[@id="main"]')), None)
     if table is None:
         return []
     rows, cells = grid(table)
     heads = [header_key(text(c)) for c in cells[0]] if cells else []
-    col = next((i for i, h in enumerate(heads) if h.startswith(('橋面板厚度', '頂板厚度'))), None)
+    col = next((i for i, h in enumerate(heads) if h.startswith(('橋面板厚度', '頂板厚度', '底板厚度'))), None)
     if col is None:
         return []
-    code = heads.index('橋面板編號') if '橋面板編號' in heads else None
+    code = next((i for i, h in enumerate(heads) if h in ('橋面板編號', '頂板編號', '底板編號')), None)
     found = []
     for row in cells[1:]:
         value = number(text(row[col])) if col < len(row) and row[col] is not None else None

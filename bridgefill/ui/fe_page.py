@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from ..core import fe_store
 from ..core.errors import FILE_ERRORS
+from ..core.prior_sheet import PHOTO_GOOD, PHOTO_UNABLE
 from ..core.fe_docs import ITEMS_NEW, ITEMS_PRIOR, MERGE_MODES, export_files, plan_files
 from ..core.local_files import FE_OUTPUT_DIR, relocated_path, stored_path
 from ..core.picture_cache import human_size
@@ -27,6 +28,8 @@ OPTIONS_KEY = 'fe_options'
 STATE_TEXT = {WAIT: '○ 等待', GOING: '● 下載中', DONE: '✓ 完成', PART: '△ 部分完成', FAILED: '✕ 失敗', NONE: '— 沒有資料'}
 SHORT = {'basic': '基本資料', 'basic_photo': '基本照片', 'member': '構件資料', 'inspect': '檢測資料', 'defect_photo': '缺失照片'}
 FORMATS = (('docx', 'Word'), ('pdf', 'PDF'), ('xlsx', 'Excel'))
+PHOTO_KEYS = (1, 2, 3, 4, PHOTO_GOOD, PHOTO_UNABLE)                 # 缺失照片：U 值，另可輸出良好 D=1／無法檢測 E=0
+PHOTO_TEXT = {PHOTO_GOOD: 'D=1', PHOTO_UNABLE: 'E=0'}
 
 
 class FeDownloadPage(QWidget):
@@ -38,7 +41,8 @@ class FeDownloadPage(QWidget):
         self.running = False
         self.orders = {'new': [[k, True] for k, _n in ITEMS_NEW], 'prior': [['inspect', True], ['defect_photo', False]]}
         self.photo_u = {2, 3, 4}
-        self.mode, self.merge, self.formats = 'flat', 'bridge', {'docx'}
+        self.mode, self.merge, self.formats = 'flat', 'bridge', {'docx', 'pdf'}
+        self.each = True                                   # 每座下載完就先輸出，再下載下一座
         self.out_dir = str(FE_OUTPUT_DIR)
         self.open_after = False
         self._loaded = False
@@ -57,11 +61,12 @@ class FeDownloadPage(QWidget):
             if rows:                                          # 新版新增的項目補在最後
                 self.orders[source] = rows + [r for r in self.orders[source] if r[0] not in [x[0] for x in rows]]
         if isinstance(saved.get('u'), list):
-            self.photo_u = {u for u in saved['u'] if u in (1, 2, 3, 4)}
+            self.photo_u = {u for u in saved['u'] if u in PHOTO_KEYS}
         self.mode = 'span' if saved.get('mode') == 'span' else 'flat'
         self.merge = saved.get('merge') if saved.get('merge') in dict(MERGE_MODES) else 'bridge'
         if isinstance(saved.get('formats'), list):
-            self.formats = {f for f in saved['formats'] if f in dict(FORMATS)} or {'docx'}
+            self.formats = {f for f in saved['formats'] if f in dict(FORMATS)} or {'docx', 'pdf'}
+        self.each = bool(saved.get('each', True))
         # 存相對於程式資料夾的位置（@app/…）；舊版存的絕對路徑若是另一版程式的 output（搬 layout.json 過來），改用這一版的
         self.out_dir = str(relocated_path(saved.get('out_dir'), prefer_current=True) or FE_OUTPUT_DIR)
         self.open_after = bool(saved.get('open_after', False))
@@ -69,8 +74,9 @@ class FeDownloadPage(QWidget):
     def _save_options(self):
         if self._loaded:
             self.win.remember_setting(OPTIONS_KEY, {
-                'orders': self.orders, 'u': sorted(self.photo_u), 'mode': self.mode, 'merge': self.merge,
-                'formats': sorted(self.formats), 'out_dir': stored_path(self.out_dir), 'open_after': self.open_after})
+                'orders': self.orders, 'u': sorted(self.photo_u, key=str), 'mode': self.mode, 'merge': self.merge,
+                'formats': sorted(self.formats), 'out_dir': stored_path(self.out_dir), 'open_after': self.open_after,
+                'each': self.each})
 
     def keep_days(self) -> int:
         try:
@@ -159,12 +165,16 @@ class FeDownloadPage(QWidget):
         lay.addLayout(row)
         more = QHBoxLayout()
         self.excel_btn = QPushButton('匯入 Excel…')
-        self.excel_btn.setToolTip('讀取「二代系統ID」或「橋梁名稱」欄；沒有標題時讀每個工作表的第一欄')
+        self.excel_btn.setToolTip('讀取「二代系統ID」或「橋梁名稱」欄；沒有標題時讀每個工作表的第一欄（格式見「格式說明」）')
         self.excel_btn.clicked.connect(self.add_excel)
+        self.guide_btn = QPushButton('格式說明…')
+        self.guide_btn.setToolTip('匯入 Excel 的欄位格式；可另存一份範本自己填')
+        self.guide_btn.clicked.connect(self.show_import_guide)
         self.list_btn = QPushButton('從總表選橋…')
         self.list_btn.clicked.connect(self.add_from_list)
         self.count_label = QLabel('')
         more.addWidget(self.excel_btn)
+        more.addWidget(self.guide_btn)
         more.addWidget(self.list_btn)
         more.addWidget(self.count_label, 1)
         lay.addLayout(more)
@@ -222,9 +232,11 @@ class FeDownloadPage(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel('缺失照片'))
         self.u_buttons = {}
-        for u in (1, 2, 3, 4):
-            button = QPushButton(f'U={u}')
+        for u in PHOTO_KEYS:
+            button = QPushButton(PHOTO_TEXT.get(u, f'U={u}'))
             button.setCheckable(True)
+            if u in PHOTO_TEXT:
+                button.setToolTip('良好（D=1）那筆的照片紀錄' if u == PHOTO_GOOD else '無法檢測（E=0）那筆的照片')
             button.clicked.connect(lambda _=False, v=u: self.toggle_u(v))
             self.u_buttons[u] = button
             row.addWidget(button)
@@ -265,6 +277,10 @@ class FeDownloadPage(QWidget):
         row.addWidget(self.open_btn)
         row.addStretch(1)
         lay.addLayout(row)
+        self.each_box = QCheckBox('每座橋下載完就先輸出，再下載下一座')
+        self.each_box.setToolTip('中途停止或登入逾時，已下載的橋也已經有輸出檔；「全部橋合併成一份」時會等全部下載完才輸出')
+        self.each_box.toggled.connect(self._toggle_each)
+        lay.addWidget(self.each_box)
         self.open_after_box = QCheckBox('輸出完成後自動開啟輸出資料夾')
         self.open_after_box.toggled.connect(self._toggle_open_after)
         lay.addWidget(self.open_after_box)
@@ -343,6 +359,10 @@ class FeDownloadPage(QWidget):
         self.open_after_box.blockSignals(True)
         self.open_after_box.setChecked(self.open_after)
         self.open_after_box.blockSignals(False)
+        self.each_box.blockSignals(True)
+        self.each_box.setChecked(self.each)
+        self.each_box.blockSignals(False)
+        self.each_box.setEnabled(self.merge != 'all')
         self._draw_items()
         self._draw_table()
         self._draw_state()
@@ -478,7 +498,7 @@ class FeDownloadPage(QWidget):
         if not path:
             return
         try:
-            found = run_bg(fe_store.read_bridge_excel, path)
+            found, notes = run_bg(fe_store.read_bridge_excel_report, path)
         except PermissionError:
             QMessageBox.warning(self, '匯入 Excel', '無法讀取檔案。若正在 Excel 中開啟，請先關閉再匯入。')
             return
@@ -486,9 +506,36 @@ class FeDownloadPage(QWidget):
             QMessageBox.warning(self, '匯入 Excel', f'無法讀取這個檔案：{error}')
             return
         if not found:
-            QMessageBox.information(self, '匯入 Excel', '檔案內沒有找到橋梁。請確認有「二代系統ID」或「橋梁名稱」欄。')
+            box = QMessageBox(QMessageBox.Icon.Information, '匯入 Excel',
+                              '檔案內沒有找到橋梁。請確認有「二代系統ID」或「橋梁名稱」欄。', parent=self)
+            guide = box.addButton('看格式說明…', QMessageBox.ButtonRole.HelpRole)
+            box.addButton('關閉', QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is guide:
+                self.show_import_guide()
             return
         self.add_entries(found)
+        for note in notes:
+            self.win.log(f'資料下載：匯入 Excel：{note}')
+        self.message.setText(f'匯入 {len(found)} 座：' + '；'.join(notes))
+
+    def show_import_guide(self):
+        """匯入 Excel 格式說明；可另存範本（橋梁清單＋格式說明兩個工作表）。"""
+        box = QMessageBox(QMessageBox.Icon.Information, '匯入 Excel 格式說明', '\n'.join(fe_store.IMPORT_GUIDE[1:]), parent=self)
+        save = box.addButton('另存範本…', QMessageBox.ButtonRole.ActionRole)
+        box.addButton('關閉', QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not save:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, '另存匯入範本', str(Path.home() / '資料下載橋梁清單範本.xlsx'), 'Excel 檔 (*.xlsx)')
+        if not path:
+            return
+        try:
+            fe_store.write_import_template(path)
+        except FILE_ERRORS as error:
+            QMessageBox.warning(self, '匯入 Excel', f'範本存檔失敗：{error}')
+            return
+        self.message.setText(f'已存範本：{path}')
 
     def add_from_list(self):
         picked = self.win.pick_from_bridge_list(self, title='從橋梁總表選擇要下載的橋')
@@ -526,6 +573,7 @@ class FeDownloadPage(QWidget):
 
     def set_merge(self, merge):
         self.merge = merge
+        self.each_box.setEnabled(merge != 'all')
         self._changed()
 
     def toggle_u(self, u):
@@ -547,6 +595,14 @@ class FeDownloadPage(QWidget):
         if 0 <= n + step < len(rows):
             rows[n], rows[n + step] = rows[n + step], rows[n]
             self._changed()
+
+    def _toggle_each(self, on):
+        self.each = bool(on)
+        self._save_options()
+
+    def each_export(self):
+        """這次是否逐座輸出（全部合併成一份時不行）。"""
+        return self.each and self.merge != 'all'
 
     def _toggle_open_after(self, on):
         self.open_after = bool(on)
@@ -598,7 +654,7 @@ class FeDownloadPage(QWidget):
             return
         items = self.chosen()
         if 'defect_photo' in items and not self.photo_u:
-            self.message.setText('請至少選一個 U 值，或取消勾選缺失照片')
+            self.message.setText('請至少選一個 U 值（或 D=1／E=0），或取消勾選缺失照片')
             return
         jobs = list(self.jobs)
         self.bar.setRange(0, max(len(jobs) * len(items), 1))
@@ -609,27 +665,69 @@ class FeDownloadPage(QWidget):
             self.bar.setValue(sum(j.state(self.source, i) not in (WAIT, GOING) for j in jobs for i in items))
 
         runner = FeRunner(self.win, self.source, items, self.photo_u, self.mode, changed=changed, say=self.message.setText)
+        each = export and self.each_export()
+        self._each = {'created': [], 'problems': [], 'stamp': f'{datetime.now():%Y-%m-%d}'}
         self.running = True
         self.win.stop_requested = False
         self.win.set_busy(True)
         self._draw_state()
         try:
-            finished = runner.run(jobs)
-            if finished and export:
+            finished = runner.run(jobs, after=(lambda job: self._export_one(runner, job, items)) if each else None)
+            done = len(self._each['created'])
+            if finished and export and not each:
                 self._export(runner, jobs, items)
+            elif finished and each:
+                self._finish_each()
             elif finished:
                 self.message.setText('下載完成' + self._missing_text())
             elif runner.expired:
-                self.message.setText('網站登入已逾時，請在左邊重新登入後再按一次；已完成的都保留')
+                self.message.setText('網站登入已逾時，請在左邊重新登入後再按一次；已完成的都保留'
+                                     + (f'（已輸出 {done} 個檔案）' if done else ''))
                 self.win.show_site(True)
                 self.win.view.open(LOGIN_URL)
             else:
-                self.message.setText('已停止；已完成的都保留，再按一次會接著下載')
+                self.message.setText('已停止；已完成的都保留，再按一次會接著下載' + (f'（已輸出 {done} 個檔案）' if done else ''))
         finally:
             self.running = False
             self.win.set_busy(False)
             self._draw_all()
             self._draw_storage()
+
+    def _write(self, bundles, items, stamp):
+        """依目前格式與合併方式輸出；回傳 (產生的檔案, PDF 問題)。錯誤往上丟。"""
+        return run_bg(export_files, bundles, items, self.merge, set(self.formats), Path(self.out_dir), stamp, self.names())
+
+    def _export_one(self, runner, job, items):
+        """每座下載完就先輸出這一座（失敗只記下來，繼續下載下一座）。"""
+        bundle = runner.bundle(job)
+        if not plan_files([bundle], items, self.merge, self._each['stamp'], self.names()):
+            return
+        self.message.setText(f'{job.name or job.inventory_id}：下載完成，正在輸出…')
+        try:
+            created, problem = self._write([bundle], items, self._each['stamp'])
+        except PermissionError as error:
+            self._each['problems'].append(f'{job.name}：輸出檔正在其他程式中開啟（{Path(error.filename or "").name}）')
+            return
+        except FILE_ERRORS as error:
+            self._each['problems'].append(f'{job.name}：輸出失敗：{error}')
+            return
+        self._each['created'].extend(created)
+        if problem:
+            self._each['problems'].append(f'{job.name}：PDF 沒有產生：{problem}')
+        self.win.log(f'資料下載：{job.name or job.inventory_id} 輸出 {len(created)} 個檔案到 {self.out_dir}')
+
+    def _finish_each(self):
+        created, problems = self._each['created'], self._each['problems']
+        for line in problems:
+            self.win.log(f'資料下載：{line}')
+        if not created and not problems:
+            self.message.setText('沒有可以輸出的內容' + self._missing_text())
+            return
+        self.message.setText(f'已逐座輸出 {len(created)} 個檔案' + (f'；{len(problems)} 個問題（見紀錄）：{problems[0]}' if problems else '')
+                             + self._missing_text())
+        theme.show_toast(self.win, f'已輸出 {len(created)} 個檔案', kind='warn' if problems else 'success')
+        if created and self.open_after:
+            self._open(Path(self.out_dir))
 
     def _missing_text(self):
         bad = len(self._bad_jobs())
@@ -644,7 +742,7 @@ class FeDownloadPage(QWidget):
         self.message.setText('下載完成，正在產生輸出檔…')
         out = Path(self.out_dir)
         try:
-            created, problem = run_bg(export_files, bundles, items, self.merge, set(self.formats), out, stamp, self.names())
+            created, problem = self._write(bundles, items, stamp)
         except PermissionError as error:
             name = Path(error.filename or '').name
             self.message.setText(f'輸出檔正在其他程式中開啟，請關閉後再按一次「下載並輸出」（{name}）')

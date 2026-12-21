@@ -15,7 +15,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from .errors import IMAGE_ERRORS
-from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header, photo_entries
+from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header, photo_entries, photo_label
 
 
 class PdfConvertError(RuntimeError):
@@ -481,11 +481,11 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
         return 0
     if page_break:
         doc.add_page_break()
-    u_txt = '、'.join(str(u) for u in sorted({int(u) for u in photo_u}))
+    u_txt = photo_label(photo_u)
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     title_p.paragraph_format.keep_with_next = True
-    _set_run_font(title_p.add_run(f'{plan.period}缺失照片（U＝{u_txt}）'), size_pt=13, bold=True, color=_BLACK)
+    _set_run_font(title_p.add_run(f'{plan.period}缺失照片（{u_txt}）'), size_pt=13, bold=True, color=_BLACK)
     sub_p = doc.add_paragraph()
     sub_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     sub_p.paragraph_format.keep_with_next = True
@@ -521,7 +521,7 @@ def _render_photo_pages(doc: Document, plan: PriorSheetPlan, photo_u, photo_file
                               (7, 7, 'U'), (8, 9, '損壞位置'), (10, 10, '劣化類型'), (11, 11, '損壞原因')):
             span(r0, a, b, label, head=True)
         for (a, b, value) in ((0, 1, block.display_name), (2, 2, pos), (3, 3, num), (4, 4, e.d), (5, 5, e.e), (6, 6, e.r),
-                              (7, 7, e.u), (8, 9, e.d_location), (10, 10, e.deterioration), (11, 11, e.reason)):
+                              (7, 7, e.u), (8, 9, e.d_location), (10, 10, e.deterioration or ('' if e.is_defect else e.status)), (11, 11, e.reason)):
             span(r1, a, b, value)
         for (a, b, label) in ((0, 7, '建議維修工法'), (8, 8, '數量'), (9, 9, '單位'), (10, 10, '單價'), (11, 11, '備註')):
             span(r2, a, b, label, head=True)

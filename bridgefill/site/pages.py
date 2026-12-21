@@ -481,6 +481,30 @@ def parse_damage_photos(source, base_url=''):
     return urls
 
 
+def parse_inspect_photos(source, base_url=''):
+    """良好（D=1）／無法檢測（E=0）那筆的照片頁（inspect_photo/view）：data-fancybox 原圖連結（依網頁順序）。
+    同頁的「刪除」連結一律排除，也不會開啟。"""
+    doc = tree(source)
+    base = page_base(doc) if doc.xpath('//base/@href') else (base_url or SITE_BASE)
+    urls = []
+    for a in doc.xpath('//a[@data-fancybox]'):
+        url = resolve(a.get('href') or '', base)
+        if url and not url.startswith('http'):
+            url = urljoin(base_url or SITE_BASE, url)
+        if not url or _PHOTO_BAD.search(url) or not re.search(r'\.(jpe?g|png|gif|bmp|webp)(\?|$)', url, re.I):
+            continue
+        if url not in urls:
+            urls.append(url)
+    return urls
+
+
+def record_photos(source, url=''):
+    """依頁面種類讀照片網址：照片檢視頁（inspect_photo）讀全部原圖，缺失檢視頁讀「損壞照片」區（沒有時改讀全部原圖）。"""
+    if '/inspect_photo/' in str(url or ''):
+        return parse_inspect_photos(source, url)
+    return parse_damage_photos(source, url) or parse_inspect_photos(source, url)
+
+
 def photo_kind(url):
     """'mark'（示意圖）或 'real'（實拍照片）。"""
     return 'mark' if re.search(r'_mark\.', str(url or ''), re.I) else 'real'

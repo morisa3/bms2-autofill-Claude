@@ -539,9 +539,38 @@ def defect_view_url(keys: dict, der_id) -> str:
             f'der_id,{der}/inspect_id,{need[0]}/component_form,{need[1]}/component_id,{need[2]}/_popup,1/')
 
 
+PHOTO_GOOD, PHOTO_UNABLE = 'D1', 'E0'          # 缺失照片也輸出良好（D=1）／無法檢測（E=0）那筆的照片
+
+
+def photo_view_url(keys: dict, der_id) -> str:
+    """良好／無法檢測那筆的照片檢視頁（唯讀，舊掃描檔沒記網址時用）。缺資料回傳空白。"""
+    url = defect_view_url(keys, der_id)
+    return url.replace('/inspect/damage/view_damage/', '/inspect/inspect_photo/view/') if url else ''
+
+
+def photo_kind_of(entry) -> str:
+    """'D1'（良好）／'E0'（無法檢測）／''（其他）。"""
+    if entry.is_defect:
+        return ''
+    if _is_unable_entry(entry):
+        return PHOTO_UNABLE
+    return PHOTO_GOOD if entry.status == '良好' or str(entry.d).strip() == '1' else ''
+
+
+def photo_label(u_values) -> str:
+    """照片頁標題的篩選說明：「U＝2、3、4、D＝1、E＝0」。"""
+    wanted = {str(u) for u in (u_values or ())}
+    parts = []
+    us = sorted(u for u in wanted if u.isdigit())
+    if us:
+        parts.append('U＝' + '、'.join(us))
+    parts += [text for key, text in ((PHOTO_GOOD, 'D＝1'), (PHOTO_UNABLE, 'E＝0')) if key in wanted]
+    return '、'.join(parts)
+
+
 def photo_entries(plan, u_values) -> list[tuple[str, 'ComponentBlock', 'SheetEntry']]:
-    """要附照片的缺失（依前期資料表的區段順序：分跨依橋頭→各跨→橋尾），只取 U 在 u_values 的缺失。
-    回傳 [(區段標題, 構件區塊, 缺失)]。"""
+    """要附照片的項目（依前期資料表的區段順序：分跨依橋頭→各跨→橋尾）：U 在 u_values 的缺失；
+    u_values 含 'D1'／'E0' 時也收良好（D=1）／無法檢測（E=0）那筆。回傳 [(區段標題, 構件區塊, 項目)]。"""
     wanted = {str(u) for u in (u_values or ())}
     found = []
     for zone in plan.zones:
@@ -549,7 +578,7 @@ def photo_entries(plan, u_values) -> list[tuple[str, 'ComponentBlock', 'SheetEnt
             title = '｜'.join(t for t in (zone.title, grp.title) if t)
             for block in grp.blocks:
                 for e in block.entries:
-                    if e.is_defect and str(e.u).strip() in wanted:
+                    if (str(e.u).strip() in wanted) if e.is_defect else (photo_kind_of(e) in wanted - {''}):
                         found.append((title, block, e))
     return found
 
@@ -586,12 +615,17 @@ def _row_to_entries(row: dict, defects_only: bool = False) -> list[SheetEntry]:
             ))
     elif not defects_only:
         dv, ev, rv, uv = _split_deru(row.get('deru') or '', row.get('status') or '')
+        record = next((d for d in (row.get('defects') or []) if isinstance(d, dict) and d.get('der_id')), {})
+        der = str(record.get('der_id') or '')
         entries.append(SheetEntry(
             columns=cols,
             d=dv, e=ev, r=rv, u=uv,
             is_defect=False,
             status=str(row.get('status') or ''),
             repair_status='',
+            photos=list(record.get('photos') or []),
+            der_id=der,
+            view_url=str(record.get('view_url') or '') or photo_view_url(keys, der),   # 良好／無法檢測的照片頁
         ))
     return entries
 
