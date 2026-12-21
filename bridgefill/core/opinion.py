@@ -301,7 +301,14 @@ def standard_items(entries, header, everything=(), current_scan=None):
                                         else '：未偵測到，需要時勾選')
         return OpinionItem(text, 'standard', bool(found), [e.key for e in found], note)
     items = []
-    guard = [e for e in entries if '護欄' in e.component and '高度不足' in e.remark]
+    # 護欄高度不足：與總表「護欄高度不足」欄同一判斷——缺失備註寫「高度不足」（不論 U 值，檢測員常記 U=1），
+    # 或掃描的護欄高度低於標準（2026 年起 110cm、之前 80cm）
+    guard = [e for e in (everything or entries) if '護欄' in e.component and '高度不足' in e.remark]
+    if not guard and isinstance(current_scan, dict):
+        from .list_fields import railing_height, railing_low
+        rail = railing_height(current_scan)
+        if railing_low(rail, header.get('檢測日期') or (current_scan.get('header') or {}).get('檢測日期')):
+            guard = [Entry('header', '護欄', {'remark': f'護欄高度 {rail}m 不足'}, 0, 0, 0)]
     grade = header.get('道路等級')
     guard_text = TEMPLATES[0].replace('【道路等級】', grade) if grade else TEMPLATES[0]
     has_sidewalk = detect_sidewalk(entries, everything, current_scan)
