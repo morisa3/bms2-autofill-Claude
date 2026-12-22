@@ -18,6 +18,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
 from ..core import access as access_mod
+from ..core.basic_files import pick_basic
 from ..core.prior_sheet import photo_entries
 from ..core.scan_index import get_scan_index
 from . import theme
@@ -97,18 +98,15 @@ class PriorSheetMixin:
             self.log(f'建立前期資料：基本資料檔讀不到，略過 {path.name}：{error}')
         return {}
 
-    def _find_cached_basic(self, bridge_name: str) -> dict:
+    def _find_cached_basic(self, bridge_name: str, inventory: str = '') -> dict:
         """透過增量索引 O(1) 查找對應橋名的最新 *-基本資料.json（補齊總長／淨寬／路線／跨數等）。"""
         if not bridge_name:
             return {}
         store_dir = getattr(self, 'store_dir', None)
         scan_dir = getattr(self, 'scan_dir', None)
         idx = get_scan_index((store_dir, scan_dir))
-        for p in idx.find_basic_paths(bridge_name, store_dir=store_dir, scan_dir=scan_dir):
-            loaded = self._load_basic_dict(p)
-            if loaded:
-                return loaded
-        return {}
+        path, _ = pick_basic(idx.find_basic_paths(bridge_name, store_dir=store_dir, scan_dir=scan_dir), inventory)
+        return self._load_basic_dict(path) if path else {}
 
     def collect_prior_photos(self, selected, plans, u_set, parent=None):
         """前期缺失照片：找出勾選 U 值的缺失照片，下載到照片暫存「workspace\\picture\\{縣市}\\{總表}\\{鄉鎮}\\
@@ -333,7 +331,7 @@ class PriorSheetMixin:
             bp = entry.get('basic_path')
             basic = self._load_basic_dict(Path(bp)) if (bp and Path(bp).is_file()) else {}
             if not basic and entry.get('bridge'):
-                basic = self._find_cached_basic(entry['bridge'])
+                basic = self._find_cached_basic(entry['bridge'], entry.get('inventory_id') or '')
             entry['basic'] = basic
 
     def prior_sheet_dialog(self, mode: str = 'flat'):

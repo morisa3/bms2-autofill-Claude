@@ -35,7 +35,7 @@ def supervisors(path=None, values=None):
     return {k:v[:] for k,v in DEFAULT_SUPERVISORS.items()}
 
 
-HEADER_ALIASES={'負責機關':'管理機關','近端定義':'近端定義','是否疑似鹽害橋梁':'是否疑似鹽害橋梁','有無沖刷現象':'有無沖刷現象','沖刷位置/備註':'沖刷位置／備註','沖刷位置／備註':'沖刷位置／備註','檢測員意見':'檢測員意見','單位主管':'單位主管','道路等級':'道路等級','總橋孔數':'總橋孔數','橋頭里程':'橋頭里程','橋尾里程':'橋尾里程','管理機關':'管理機關','橋梁名稱':'橋梁名稱','橋梁編號':'橋梁編號','所在地標':'所在地標','所在縣市':'所在縣市','所在鄉區':'所在鄉區','路線':'路線','里程標號':'里程標號','橋梁總長':'橋梁總長','橋梁淨寬':'橋梁淨寬','總橋孔數':'總橋孔數','竣工年月':'竣工年月','橋下有無堆放雜物':'橋下有無堆放雜物','橋頭里程':'橋頭里程','橋尾里程':'橋尾里程','檢測日期':'檢測日期','檢測單位':'檢測單位'}
+HEADER_ALIASES={'負責機關':'管理機關','近端定義':'近端定義','是否疑似鹽害橋梁':'是否疑似鹽害橋梁','有無沖刷現象':'有無沖刷現象','沖刷位置/備註':'沖刷位置／備註','沖刷位置／備註':'沖刷位置／備註','檢測員意見':'檢測員意見','單位主管':'單位主管','道路等級':'道路等級','總橋孔數':'總橋孔數','橋頭里程':'橋頭里程','橋尾里程':'橋尾里程','管理機關':'管理機關','橋梁名稱':'橋梁名稱','橋梁編號':'橋梁編號','所在地標':'所在地標','所在縣市':'所在縣市','所在鄉區':'所在鄉區','路線':'路線','里程標號':'里程標號','橋梁總長':'橋梁總長','橋梁淨寬':'橋梁淨寬','竣工年月':'竣工年月','橋下有無堆放雜物':'橋下有無堆放雜物','檢測日期':'檢測日期','檢測單位':'檢測單位'}
 
 
 def metadata(path):
@@ -60,45 +60,10 @@ def metadata(path):
     return dict(pairs,text=whole,mileage=bool(re.search(r'\d+(?:\.\d+)?\s*[KkＫｋ]\s*[+＋]\s*\d',whole)),sidewalk='緣石或人行道' in whole)
 
 
-def canonical_choice(text):
-    value=re.sub(r'\s+','',str(text or ''))
-    return {'無':'否','沒有':'否','有':'是','里程樁號較小':'里程樁號較小端','竣工圖上之橋頭':'竣工圖上之橋頭端'}.get(value,value)
-
-
 def supervisor_for(agency,settings):
     canonical=lambda value:re.sub(r'\s+','',str(value or '')).replace('臺','台')
     names=[name for name,agencies in settings.items() if canonical(agency) in {canonical(item) for item in agencies}]
     return names[0] if len(names)==1 else ''
-
-
-def initial_values(original,meta,records,settings):
-    values={key:str(original['values'].get(key,'') or '') for key in SELECTORS}
-    for key,label in [('near','近端定義'),('salt','是否疑似鹽害橋梁'),('scour','有無沖刷現象')]:
-        wanted=meta.get(label)
-        if not wanted and key=='near':wanted='里程樁號較小端' if meta.get('mileage') else '其他'
-        options=[o for o in original['choices'].get(key,[]) if canonical_choice(o['text'])==canonical_choice(wanted)]
-        if len(options)==1:values[key]=options[0]['value']
-    if '沖刷位置／備註' in meta:values['site']=meta['沖刷位置／備註']
-    if meta.get('單位主管'):values['chief']=meta['單位主管']
-    chief=supervisor_for(meta.get('管理機關'),settings)
-    if chief:values['chief']=chief
-    values['comment']=renumber(append_heights(values['comment'],records,meta))
-    return values
-
-
-def no_scour(values,choices):
-    return any(option['value']==values.get('scour') and canonical_choice(option['text'])=='否' for option in choices.get('scour',[]))
-
-
-def renumber(text):
-    lines=str(text or '').splitlines();output=[];number=0;heights=False
-    for line in lines:
-        if re.match(r'^\s*(?:梁下|橋下)淨高',line):heights=True
-        if heights or not line.strip():output.append(line);continue
-        number+=1
-        body=re.sub(r'^\s*\d+[.．、](?:\s+|(?=[^\d]))','',line).strip()
-        output.append(f'{number}. {body}')
-    return '\n'.join(output)
 
 
 def record_fields(record):
@@ -244,66 +209,3 @@ def height_slots(records,meta):
     if not 1<=count<=200:return [], '總橋孔數異常，請確認'
     title='梁下淨高' if any(r.get('component')=='主梁' for r in records) else '橋下淨高'
     return ([f'{title}H=【m】'] if count==1 else [f'{title}P{i}=【m】' for i in range(1,count)]),''
-
-
-HEADER_METADATA={'道路等級':'xpath=//*[@id="maincontent"]/form/table/tbody/tr[1]/td/table[2]/tbody/tr[3]/td[1]', '總橋孔數':'xpath=//*[@id="maincontent"]/form/table/tbody/tr[1]/td/table[2]/tbody/tr[2]/th[3]'}
-
-SELECTORS={'chief':'#chief','near':'xpath=//*[@id="maincontent"]/form/table/tbody/tr[2]/td/table/tbody/tr[1]/td[4]/select','salt':'#salt_injury','scour':'#scour_type','site':'#scour_site','comment':'#comment'}
-
-def header_scope(service):
-    service.require_connection()
-    scopes=[s for s in service.scopes() if s.locator('#chief:visible').count()==1 and s.locator('#comment:visible').count()==1]
-    if len(scopes)!=1:raise ValueError('請在專用 Chrome 開啟唯一的檢測基本資料頁，再重新讀取')
-    return scopes[0]
-
-def read_header(service):
-    scope=header_scope(service)
-    values={}
-    choices={}
-    for key,selector in SELECTORS.items():
-        field=scope.locator(selector)
-        if field.count()!=1:raise ValueError('找不到檢測基本資料欄位：'+key)
-        values[key]=field.input_value()
-        options=field.locator('option')
-        if options.count():choices[key]=options.evaluate_all('(items)=>items.map(e=>({value:e.value,text:e.textContent.trim()}))')
-    waste=scope.locator('#waste')
-    values['waste']=waste.locator('option:checked').inner_text().strip()=='是' if waste.count()==1 else False
-    page_meta={}
-    for key,selector in HEADER_METADATA.items():
-        field=scope.locator(selector)
-        if field.count()==1:
-            text=field.inner_text().strip()
-            if text and text not in ('道路等級','總橋孔數'):page_meta[key]=text
-            else:
-                next_cell=field.locator('xpath=following-sibling::*[1]')
-                if next_cell.count()==1:page_meta[key]=next_cell.inner_text().strip()
-    return dict(values=values,choices=choices,url=scope.url,metadata=page_meta)
-
-
-def write_header(service,payload):
-    backup=APP_DIR/'temp'/'inspection-pending.json'
-    if backup.exists():raise ValueError('上次送出結果待確認，請人工核對網站與 temp/inspection-pending.json；不會重送')
-    scope=header_scope(service)
-    before=read_header(service)
-    if before!=payload['original']:raise ValueError('網頁資料已變動，請重新讀取；未送出')
-    values=payload['values']
-    if not values.get('comment','').strip():raise ValueError('請至少填寫檢測員意見')
-    for key,selector in SELECTORS.items():
-        if key=='site' and no_scour(values,before['choices']):continue
-        if values[key]==before['values'][key]:continue
-        service.control.check()
-        field=scope.locator(selector)
-        if key in before['choices']:field.select_option(value=values[key])
-        else:field.fill(values[key])
-    button=scope.locator('xpath=//*[@id="maincontent"]/form/table/tbody/tr[3]/td[1]/input')
-    if button.count()!=1:raise ValueError('找不到唯一送出按鈕；未送出')
-    # 不重試送出；回讀失敗時保留待確認記錄。
-    backup=APP_DIR/'temp'/'inspection-pending.json'
-    backup.parent.mkdir(parents=True,exist_ok=True)
-    backup.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
-    with scope.page.expect_navigation(wait_until='domcontentloaded',timeout=service.timeout):
-        service.control.activate(button)
-    fresh=read_header(service)
-    if any(fresh['values'][k]!=v for k,v in values.items() if not(k=='site' and no_scour(values,before['choices']))):raise ValueError('送出後回讀不一致，請人工確認，不會自動重送')
-    backup.unlink(missing_ok=True)
-    return read_header(service)

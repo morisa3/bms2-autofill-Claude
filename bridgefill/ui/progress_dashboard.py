@@ -25,7 +25,7 @@ from .progress_dashboard_render import _DashboardRenderMixin
 from ..core.progress_tracker import DashboardMetrics
 
 
-from .progress_widgets import THERMO_HEAT_COLORS, WEEK_PAGE_SIZE, ThermometerBarWidget, _SpanBarCell   # noqa: F401（相容舊匯入）
+from .progress_widgets import WEEK_PAGE_SIZE, ThermometerBarWidget  # noqa: F401  相容舊匯入
 
 
 class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin, _DashboardRenderMixin, QWidget):

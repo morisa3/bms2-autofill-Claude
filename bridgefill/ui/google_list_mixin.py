@@ -147,7 +147,7 @@ class GoogleListMixin(GoogleImportActionsMixin):
                 return
             box = QMessageBox(dialog)
             box.setWindowTitle('匯出連線設定')
-            box.setText(f'要匯出哪些連線？\n（檔案含網址與金鑰，請只傳給團隊成員，不要公開分享）')
+            box.setText('要匯出哪些連線？\n（檔案含網址與金鑰，請只傳給團隊成員，不要公開分享）')
             every = box.addButton(f'全部（{len(profiles)} 組）', QMessageBox.ButtonRole.AcceptRole)
             one = box.addButton(f'只有「{current}」', QMessageBox.ButtonRole.AcceptRole) if current in profiles else None
             box.addButton('取消', QMessageBox.ButtonRole.RejectRole)

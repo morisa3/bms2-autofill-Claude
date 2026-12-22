@@ -9,6 +9,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+# 部分名稱本檔沒用到，但測試與其他模組由這裡取用，請保留
+# ruff: noqa: F401
 from PySide6.QtCore import QDateTime, QEvent, QTime, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem,
 )
 
+from ..core.basic_files import pick_basic
 from ..core.errors import brief_trace
 from ..core.editing import RULES_NAME, describe, rules_file
 from ..core.key_loader import load_keys_from_folder
@@ -803,14 +806,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         candidates_list = self.stored_files(name, agency) + [self.scan_dir / name]
         if bridge:
             candidates_list += self.stored_files(self.safe_name(f'*-{bridge}-基本資料.json'), agency)
-        for path in candidates_list:
-            try:
-                data = json.loads(path.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                continue
-            if isinstance(data, dict):
-                return data
-        return {}
+        return pick_basic(candidates_list, getattr(self, 'inventory', ''))[1]     # 同名橋依 ID 取對的那份
 
     def basic_values_saved(self):
         """本期掃描時存下的基本資料欄位（橋下淨高等）；讀不到回傳空 dict。"""

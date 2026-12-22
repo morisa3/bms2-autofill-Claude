@@ -18,13 +18,14 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .basic_files import basic_inventory
 from .bridge_photos import government
 from .local_files import APP_DIR, SCAN_INDEX_FILE
 from .prior_sheet import detect_multi_span
 from .scheduler import display_township
 from .storage import atomic_write_json, safe_segment
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 
 _DATE_PREFIX_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})-(.+)$')
 _TOWNSHIP_RE = re.compile(r'([\u4e00-\u9fff]{1,6}(?:鄉|鎮|市|區))')
@@ -176,7 +177,7 @@ def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | 
             'safe_bridge': safe_segment(bname) if bname else safe_segment(fbridge),
             'file_safe_bridge': safe_segment(fbridge),
             'date': fdate,
-            'inventory_id': str(vals.get('inventory_id') or vals.get('二代系統ID') or '').strip(),
+            'inventory_id': basic_inventory(data) or str(vals.get('二代系統ID') or '').strip(),
             'spans': spans,
         })
         return base
@@ -610,12 +611,16 @@ class ScanIndex:
 
         # 建立 O(1) 基本資料與完成檔下橋路徑字典（單次記憶體彙整）
         basic_by_safe: dict[str, dict] = {}
+        basic_by_id: dict[str, dict] = {}                 # 同名橋依二代系統ID 取對的那份
         for root_p, rec_flag in ((store_dir, True), (scan_dir, False)):
             if not root_p or not Path(root_p).is_dir():
                 continue
             for r in self._records_under(Path(root_p), kind='basic', recursive=rec_flag):
                 if not r.get('ok'):
                     continue
+                rid = r.get('inventory_id')
+                if rid and r.get('mtime_ns', 0) > (basic_by_id.get(rid) or {}).get('mtime_ns', -1):
+                    basic_by_id[rid] = r
                 for k in (r.get('safe_bridge'), r.get('file_safe_bridge')):
                     if not k:
                         continue
@@ -679,7 +684,9 @@ class ScanIndex:
             seen.add(key)
 
             safe_b = rec.get('safe_bridge') or safe_segment(bname)
-            basic_rec = basic_by_safe.get(safe_b)
+            basic_rec = basic_by_id.get(inv_id) or basic_by_safe.get(safe_b)
+            if basic_rec and inv_id and basic_rec.get('inventory_id') not in ('', None, inv_id):
+                basic_rec = None                          # 記錄為另一座同名橋：不用
             basic_spans = int(basic_rec.get('spans') or 0) if basic_rec else 0
             span_cnt = max(int(rec.get('span_count') or 0), basic_spans)
             is_multi = bool(rec.get('is_multi')) or span_cnt >= 2

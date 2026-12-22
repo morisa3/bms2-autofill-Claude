@@ -156,7 +156,6 @@ def compute_dashboard_metrics(
         metrics.total += 1
 
         serial_txt = str(b.get('serial') or '').strip()
-        done_kind = str(b.get('done_kind') or '').strip()
         is_exempt = bridge_exempt(b)
         if is_exempt:
             slot['exempt'] += 1

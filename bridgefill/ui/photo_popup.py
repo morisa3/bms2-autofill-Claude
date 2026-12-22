@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
-from . import theme
 from .review_card import FitView
 from .ui_constants import open_photos
 
@@ -147,9 +146,6 @@ class PhotoPane(QWidget):
         self.btn_both.setEnabled(bool(self._prior_url and self._current_url))
         self.hint.hide()
         self._switch_mode(mode)
-
-    def has_photos(self) -> bool:
-        return bool(self._prior_url or self._current_url)
 
     def clear(self):
         """換到沒有照片網址的缺失：清空並顯示提示（不載入任何網頁）。"""

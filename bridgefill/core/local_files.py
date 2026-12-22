@@ -137,26 +137,6 @@ def resolve_existing(new_path: str | Path, legacy_path: str | Path) -> Path:
     return new_p if new_p.exists() or not old_p.exists() else old_p
 
 
-def repair_files(directory=REFERENCE_DIR):
-    directory = Path(directory)
-    candidates = [directory]
-    if directory == REFERENCE_DIR:
-        legacy = APP_DIR / 'data'
-        if legacy.is_dir():
-            candidates.append(legacy)
-    for folder in candidates:
-        if not folder.is_dir():
-            continue
-        found = sorted(
-            (p for p in folder.iterdir() if p.is_file()
-             and p.suffix.lower() in ('.xlsx', '.xlsm') and not p.name.startswith('~$')),
-            key=lambda p: (p.name != DEFAULT_REPAIR_NAME, p.name.casefold()),
-        )
-        if found:
-            return found
-    return []
-
-
 def ensure_directories(base_dir: str | Path | None = None):
     """建立四大分區必要資料夾。"""
     root = Path(base_dir) if base_dir is not None else APP_DIR

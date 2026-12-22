@@ -162,28 +162,6 @@ class ListBatchMixin(BatchSyncMixin):
             self.batch_label.hide()
             self.batch_bar.hide()
 
-    def sync_prior_only(self):
-        """尚無本期的橋：整理「前期觀測劣化」（前期全部缺失）與過去維修紀錄（不動本期新增欄）。"""
-        path = self.list_ready(True)
-        if path is None:
-            return
-        name, ok = QInputDialog.getText(self, '只整理前期', '橋名（尚無本期紀錄也可以）：', text=self.bridge_name.text())
-        if not ok or not name.strip():
-            return
-        self.set_busy(True)
-        try:
-            bridge = self.find_bridge(name.strip())
-            if bridge is None:
-                return
-            report = self.write_prior_only(path, bridge.inventory_id, bridge.name)
-        except (FetchError, PermissionError, ValueError, bridge_list.ListError, Stopped) as error:
-            self.log(f'橋梁總表同步失敗：{error}')
-            QMessageBox.warning(self, '橋梁總表', str(error))
-            return
-        finally:
-            self.set_busy(False)
-        self.show_list_report(report, True)
-
     def prior_only_sources(self, inventory, name):
         """一座橋只整理前期（尚無本期）的資料：前期掃描（已建檔沿用）、維修紀錄、基本資料。錯誤直接丟出。
         有更早的維修紀錄才往前掃描維修前那次檢測；沒有維修紀錄只讀前期。"""
@@ -263,9 +241,6 @@ class ListBatchMixin(BatchSyncMixin):
         else:
             self.log(f"橋梁總表：{name or inventory} 前期 {rows[0]['date']} 檢測員意見沒有寫淨高，前期梁下淨高不填")
         return height
-
-    def write_prior_only(self, path, inventory, name):
-        return bridge_list.write(path, self.prior_only_sources(inventory, name), BACKUP_DIR)
 
     def list_rows(self, book, sheet_name):
         """總表某工作表的橋：[(二代系統ID, 橋名, 已整理)]（沒有 ID 的用橋名查詢；已整理＝序號綠色）。"""
@@ -527,7 +502,7 @@ class ListBatchMixin(BatchSyncMixin):
             '（歸類前會再次顯示清單供確認，只搬移檔案、不修改內容；不歸類仍可照常沿用）'
         )
         btn_now = box.addButton('立即依總表歸類', QMessageBox.ButtonRole.AcceptRole)
-        btn_later = box.addButton('稍後再說', QMessageBox.ButtonRole.RejectRole)
+        box.addButton('稍後再說', QMessageBox.ButtonRole.RejectRole)
         btn_never = box.addButton('不再提醒', QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(btn_now)
         box.exec()
@@ -609,7 +584,7 @@ class ListBatchMixin(BatchSyncMixin):
                     for line in report:
                         self.log(f'橋梁總表：{line}')
                     self.note_demolished(demolished, book, ident, name, sources, only)
-                except SessionExpiredError as error:
+                except SessionExpiredError:
                     session_expired = True
                     self.log(f'{title}：BMS2 登入已逾時，已暫停於第 {number}／{len(jobs)} 座（已處理進度立即存檔，不將剩餘橋梁標記失敗）')
                     if hasattr(self, 'show_site'):

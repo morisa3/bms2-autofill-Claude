@@ -287,10 +287,6 @@ def normalize_mode(mode) -> str:
     return 'dark' if str(mode or '').strip().lower() == 'dark' else 'light'
 
 
-def current_mode() -> str:
-    return _CURRENT_MODE
-
-
 def is_dark() -> bool:
     return _CURRENT_MODE == 'dark'
 

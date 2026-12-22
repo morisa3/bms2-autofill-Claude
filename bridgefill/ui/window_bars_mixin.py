@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QToolButton, QVBoxLayout, QWidget,
 )
 from ..core.errors import FILE_ERRORS
-from ..core import list_template
 from ..core.bridge_photos import load_custom
 from ..core.editing import RULES_NAME, load_rules_checked, rules_file
 from ..core.local_files import APP_DIR, RULES_DIR, resolve_existing

@@ -17,7 +17,6 @@ from ..core.scheduler import (
     STATUS_AMBIGUOUS, STATUS_DONE, STATUS_DRIFT, STATUS_FAILED, STATUS_SCANNING, STATUS_STABILIZING,
     STATUS_WAITING, display_township, field_pending_bridges,
 )
-from ..site.scan import inventory_id
 from . import theme
 
 

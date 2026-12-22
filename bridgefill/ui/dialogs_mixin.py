@@ -59,13 +59,6 @@ class DialogsMixin:
                 self.summary.show()
             self.mode_stack.setCurrentWidget(self.splitter)
 
-    def open_side_compare(self):
-        """其他功能 → 前後期並排比對檢核：直接滑動主視窗滑軌切入同視窗內嵌並排比對檢核模式。"""
-        self.set_workspace_mode(1)
-        if not (getattr(self, 'prior_scan', None) and getattr(self, 'current_scan', None)):
-            if self.side_compare_view.model is None and saved_sessions(self.scan_dir, self.review_dir):
-                self.side_compare_view.pick_other_bridge()
-
     def show_quick_guide(self):
         """？操作速查（v4.11 視覺卡片版）：六步驟流程卡片、顏色與按鈕圖例、快捷鍵與進階工具一覽。"""
         dlg = QDialog(self)
@@ -643,20 +636,6 @@ class DialogsMixin:
     def clear_history_items(self, items, date_str=''):
         """刪除指定的本機歷史紀錄（同一份總表、同一檢測日期）；只刪本機檔案，不影響網站。"""
         if self.busy or not items or not self.confirm_clear(items):
-            return
-        removed = clear_sessions(items, self.scan_dir, self.review_dir)
-        self.log(f'已清除 {date_str} 的 {len(items)} 筆歷史紀錄（{len(removed)} 個檔案）')
-        current = (self.review.bridge, self.review.current_date)
-        if any((i['bridge'], i['date']) == current for i in items):
-            self.reset_session()
-
-    def clear_history_by_date(self, date_str):
-        """直接刪除指定檢測日期的全部本機歷史紀錄。"""
-        if self.busy:
-            return
-        sessions = saved_sessions(self.scan_dir, self.review_dir)
-        items = sessions_for_dates(sessions, [date_str])
-        if not items or not self.confirm_clear(items):
             return
         removed = clear_sessions(items, self.scan_dir, self.review_dir)
         self.log(f'已清除 {date_str} 的 {len(items)} 筆歷史紀錄（{len(removed)} 個檔案）')

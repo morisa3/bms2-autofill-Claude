@@ -1,20 +1,17 @@
 """② 回填網站：填寫計畫、缺規則補充、送出與回讀核對 Mixin。"""
 import json
 from datetime import datetime
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
 
-from ..core.editing import load_rules, rules_file
 from ..core.fill import (
     DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW, FillLog, build_plan, fill_log_path, plan_item,
 )
-from ..core.opinion import heights
 from ..core.rule_add import NO_RULE, similar_existing_rules, suggest_rule
 from ..core.storage import output_file_path, resolve_county, resolve_township_folder, write_completed_output
-from ..site.scan import Stopped, inventory_id, scan_inspection
+from ..site.scan import Stopped, scan_inspection
 from . import theme
 from .fetcher import FetchError
 from .filler import FILL_STEPS, FillError, SiteFiller
@@ -449,15 +446,6 @@ class FillMixin:
 
     def refresh_send_button(self):
         """① 不再有送出按鈕（送出都在 ② 送出資料）；保留給舊呼叫點。"""
-
-    def send_current(self):
-        """① 送出這一筆（下方工作區顯示的那一筆）。"""
-        self.save_pending_edit()
-        item = self.fill_item_for(self.pairs[self.index]) if 0 <= self.index < len(self.pairs) else None
-        if item is None or item.status not in (READY, FILL_PENDING, FAILED) or not item.changes:
-            QMessageBox.information(self, '送出這一筆', f'這筆是「{item.status if item else "只有前期"}」，沒有要送出的變更。')
-            return
-        self.run_fill([item])
 
     def confirm_fill(self, items):
         """送出前確認（會修改網站資料）。"""

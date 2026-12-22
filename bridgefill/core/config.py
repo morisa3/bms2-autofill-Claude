@@ -1,7 +1,7 @@
 from pathlib import Path
 import os
 import sys
-from .local_files import APP_DIR, RULES_DIR
+from .local_files import RULES_DIR
 
 BASE_URL = "https://bms2.iot.gov.tw/bms3/"
 APP_VERSION = "1.00"

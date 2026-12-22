@@ -1,6 +1,4 @@
 """前後期 U 值與報告顯示，不改寫網站評等。"""
-import re
-from html import escape
 from .deru import deru_records
 
 
@@ -16,18 +14,6 @@ def rating(record,name):
 def u_change(current,previous):
     a,b=rating(current,'U'),rating(previous,'U')
     return None if a is None or b is None else a-b
-
-
-def rich_metadata(record,previous=None,historical=False):
-    from .view_helpers import comparison_metadata
-    text=comparison_metadata(record)
-    if historical:text='前期｜'+'｜'.join(text.split('｜')[1:-1])
-    text=escape(text)
-    change=u_change(record,previous) if previous is not None else None
-    if change:
-        value=rating(record,'U');color='#c62828' if change>0 else '#1565c0'
-        text=re.sub(rf'U:{value}(?!\d)',f'<span style="font-weight:700;color:{color}">U:{value}</span>',text)
-    return text
 
 
 def document_events(records,sections=None):

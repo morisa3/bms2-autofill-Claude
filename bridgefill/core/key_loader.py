@@ -42,13 +42,6 @@ class KeyLoadResult:
     ignored: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
-    @property
-    def matched_any(self) -> bool:
-        return bool(
-            self.google_added or self.google_updated or self.google_tokens_restored
-            or self.rules_updated or self.rules_token_restored
-        )
-
     def summary(self) -> str:
         parts: list[str] = []
         if self.google_added:

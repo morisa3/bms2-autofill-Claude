@@ -15,7 +15,7 @@ from ..core.basic_info import changes as basic_changes, defaults as basic_defaul
 from ..core.fill import DONE, FillLog, fill_log_path
 from ..core.inspection import supervisors
 from ..core.opinion import (
-    HEIGHT_BLANK, OpinionItem, STYLE_COMPACT, STYLE_DETAILED, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
+    HEIGHT_BLANK, OpinionItem, STYLE_COMPACT, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
     heights, numbering_ok, unresolved, upgrade_height, upgrade_saved,
 )
 from . import theme

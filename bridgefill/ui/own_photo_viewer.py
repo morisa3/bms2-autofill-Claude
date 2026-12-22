@@ -497,9 +497,6 @@ class OwnPhotoViewer(QWidget):
         top.setExpanded(True)
 
     # ── 資料夾 → 縮圖 ──
-    def current_folder(self) -> str:
-        return self._folder
-
     def _on_folder(self, item):
         if item is None:
             return

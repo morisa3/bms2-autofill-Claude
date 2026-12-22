@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
 )
 from . import theme
 from .progress_ui import InlineProgressBanner
-from .progress_widgets import THERMO_HEAT_COLORS, WEEK_PAGE_SIZE, ThermometerBarWidget, _SpanBarCell   # noqa: F401（相容舊匯入）
 
 
 class ProgressDashboardBuildMixin:

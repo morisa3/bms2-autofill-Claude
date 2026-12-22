@@ -7,7 +7,6 @@ from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
 from ..core.scheduler import STATUS_DONE, STATUS_FAILED, STATUS_ICON, STATUS_LABEL, display_township
-from ..site.scan import inventory_id
 from .ui_constants import is_bridge_id, split_names
 
 

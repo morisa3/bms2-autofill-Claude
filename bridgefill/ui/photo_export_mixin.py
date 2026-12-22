@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .access_path_mixin import AccessPathMixin
-from .widgets import AutoHideLabel as _AutoHideLabel  # noqa: F401（舊名稱相容）
+from .widgets import AutoHideLabel as _AutoHideLabel  # noqa: F401  舊名稱相容
 from ..core.bridge_photos import (
     BUILT_IN, CUSTOM, CUSTOM_KINDS, VERSIONS, PhotoPlan, government, match_year_photos_to_slots,
     parse_photo_list, photo_list_url, rename_clashes, rename_plan_from_slots, rename_rows, save_custom, title_key,
@@ -26,7 +26,7 @@ from ..core.opinion import height_text, heights
 from ..core.report import report_name, write_report
 from ..core.review import Review
 from ..site.pages_basic import parse_basic_data
-from ..site.scan import basic_urls, inventory_id
+from ..site.scan import basic_urls
 from ..site.session import LOGIN_URL
 from . import theme
 from .fetcher import FetchError, SessionExpiredError

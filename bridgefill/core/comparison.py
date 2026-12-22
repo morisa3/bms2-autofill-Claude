@@ -12,7 +12,7 @@ from .local_files import APP_DIR, TEMP_DIR
 from .progress import digest
 from .alignment import align_records
 from .remarks import prepare_fields, template_incomplete
-from .data import component_repairs,component_name
+from .data import component_repairs
 from .policy import automatic_plan
 from .naming import dated_bridge_name
 from .conditions import rule_deterioration
@@ -153,20 +153,6 @@ class ComparisonSession:
         self.correct(self.index,from_previous=True);self.rebuild_alignment();self.save()
         return self.entries[self.index]['fields']
 
-    def editor_fields(self):
-        entry=self.entries[self.index]
-        return prepare_fields(entry['fields'],component=entry['component'],context=entry['context'],sync_quantity=True)
-
-    def unpaired_history(self,current_index=None):
-        used={hi for i,hi in self.pairs.items() if hi is not None and i!=current_index}
-        available=[(i,h) for i,h in enumerate(self.history) if i not in used and not h.context.get('_inspection_status') and (h.fields.get('deterioration') or h.fields.get('remark'))]
-        component=component_name(self.entries[current_index]['component']) if current_index is not None else ''
-        return sorted(available,key=lambda pair:(component_name(pair[1].component)!=component,self.pairs.get(current_index)==pair[0]))
-
-    def unpaired_current(self,history_index):
-        component=component_name(self.history[history_index].component)
-        return sorted([(i,e) for i,e in enumerate(self.entries) if self.pairs.get(i) is None],key=lambda pair:component_name(pair[1]['component'])!=component)
-
     def rules(self,component=None):return component_repairs(self.repairs,component or self.entries[self.index]['component'])
 
     def select(self,index):
@@ -205,14 +191,8 @@ class ComparisonSession:
 
     def ensure_editable(self):
         if self.locked:raise ValueError('完成資料已鎖定，請先按「解除鎖定並修改」')
-    def lock(self,path):
-        self.locked=True;self.locked_path=Path(path);self.save()
     def unlock(self):
         self.locked=False;self.ratings_reviewed=False;self.save()
-    def rating_conflicts(self):
-        from .rating_review import mixed_ratings
-        return mixed_ratings(self.entries,self.retained_good)
-
     def issues(self):
         from .config import LABELS
         problems=[]

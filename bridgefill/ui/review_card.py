@@ -11,13 +11,13 @@ from ..core.errors import RULE_ERRORS
 from ..core.conditions import aliases
 from ..core.editing import EDIT_FIELDS, best_rule, ranked_rules, replace_pattern, split_remark
 from ..core.fill import (
-    DONE, KEPT, READY, REVIEW, TEXT_FIELDS, adopt_prior_method, proposal_for, shape_remark, standardize,
+    DONE, KEPT, READY, REVIEW, TEXT_FIELDS, adopt_prior_method, shape_remark, standardize,
     tidy_locations,
 )
 from ..core.policy import automatic_plan
 from ..core.prior_merge import COUNT_UNITS, merge_with_prior, normalize_size, only_size, quantity, size_part
 from ..core.remarks import parse as parse_remark
-from ..core.review import KIND_PRIOR_WRONG, PENDING, choices_for, site_value
+from ..core.review import PENDING, choices_for, site_value
 from ..core.rule_add import NO_RULE
 from . import theme
 from .browser import SiteView
@@ -614,7 +614,7 @@ class ReviewCard(QWidget):
         color = theme.adapt_bg(raw_color)
         t = theme.tokens()
         text = {REVIEW: f'需確認：{item.reason}。本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」',
-                KEPT: f'已確認維持網站現值',
+                KEPT: '已確認維持網站現值',
                 READY: f'將修改網站：{item.reason}',
                 DONE: f'已送出：{item.message}'}[item.status]
         self.fill_banner._skip_retheme = True
@@ -753,19 +753,6 @@ class ReviewCard(QWidget):
         values = {**self.values(), **{k: tidy_format(v) for k, v in prior.items()}}
         self.load(values)
         self.edit_status.setText('已沿用前期資料（只修正括號、乘號與空格；DERU 維持本期）')
-
-    def load_proposal(self):
-        if self.pair is None or self.pair.current is None:
-            return
-        try:
-            decision = proposal_for(self.pair, self.rules, self.kind.currentText() == KIND_PRIOR_WRONG) if self.rules else None
-        except RULE_ERRORS as error:
-            decision, reason = None, f'程式建議失敗：{error}'
-        else:
-            reason = decision.reason if decision else '沒有讀到 Excel 規則表'
-        if decision:
-            self.load({**self.values(), **{k: str(v or '').strip() for k, v in decision.fields.items() if k in self.editors}})
-        self.edit_status.setText(('程式建議（需確認）：' if decision is None or decision.review else '程式建議：') + reason)
 
     def restore(self):
         self.load(self.site_values)

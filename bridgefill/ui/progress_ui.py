@@ -12,7 +12,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, Qt
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout,
 )
@@ -125,11 +125,6 @@ class BusyProgressDialog(QDialog):
             self._apply_range(cur_val, cur_max)
         if detail is not None:
             self.detail_label.setText(str(detail))
-        self._tick_elapsed()
-        self._pump()
-
-    def set_detail(self, detail: str):
-        self.detail_label.setText(str(detail or ''))
         self._tick_elapsed()
         self._pump()
 

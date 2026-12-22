@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QPushButton, QTableWidgetItem
 from .progress_dashboard_views import _DashboardViewsMixin
 from ..core.progress_tracker import DashboardMetrics
 from . import theme
-from .progress_widgets import THERMO_HEAT_COLORS, WEEK_PAGE_SIZE, ThermometerBarWidget, _SpanBarCell   # noqa: F401（相容舊匯入）
+from .progress_widgets import WEEK_PAGE_SIZE, _SpanBarCell
 
 
 class _DashboardRenderMixin(_DashboardViewsMixin):

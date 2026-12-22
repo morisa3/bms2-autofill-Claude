@@ -1,12 +1,12 @@
 """掃描流程、暫存／前期資料存放與審查載入 Mixin（掃描→比對→載入核對）。"""
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from ..core.basic_files import basic_inventory, basic_target, older_basics, read_basic
 from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import government
 from ..core.local_files import APP_DIR, BACKUP_DIR
@@ -70,6 +70,8 @@ class ScanPipelineMixin:
             fname = f'{date}-{bridge}-{kind}.json'
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in fname)
+        if kind == '基本資料':
+            path = basic_target(path, data)                 # 同一天的另一座同名橋：檔名加 ID，不覆蓋
         atomic_write_json(path, data, indent=2, ensure_ascii=False, default=str)
         try:
             from ..core.scan_index import get_scan_index
@@ -82,29 +84,20 @@ class ScanPipelineMixin:
 
     def retire_old_basic(self, new_path, bridge):
         """同一座橋重新掃描基本資料、新檔存好後，刪掉同資料夾內這座橋較舊的 {日期}-{橋名}-基本資料.json，
-        讓基本資料檔數等於總表橋數。舊檔記錄的二代系統ID 與新檔不同（同名不同座）就不刪；
+        讓基本資料檔數等於總表橋數。同名不同座（ID 不同）不刪；舊檔認不出是哪一座時也保留並記錄。
         新檔沒有橋孔／主梁結構、舊檔有，先把結構併進新檔再刪。回傳刪除數。"""
         new_path = Path(new_path)
         try:
-            new = json.loads(new_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            new = read_basic(new_path)
+        except OSError:
             return 0
-        if not isinstance(new, dict):
+        if not new:
             return 0
         ident = basic_inventory(new)
-        pattern = re.compile(r'\d{4}-\d{2}-\d{2}-' + re.escape(new_path.name[11:]) + r'$')   # 同橋名、其他日期
+        old_files, unsure = older_basics(new_path, new)
         removed, merged = 0, False
-        for old in sorted(new_path.parent.glob('*-基本資料.json'), reverse=True):
-            if old == new_path or not pattern.match(old.name):
-                continue
-            try:
-                data = json.loads(old.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                data = {}
-            old_id = basic_inventory(data) if isinstance(data, dict) else ''
-            if ident and old_id and old_id != ident:
-                continue                                  # 同名但不同座橋：不刪
-            merge = isinstance(data, dict) and 'values' in data and 'values' not in new and not merged
+        for old, data in old_files:
+            merge = 'values' in data and 'values' not in new and not merged
             try:
                 if merge:                                 # 保留舊檔的橋孔／主梁結構
                     new = {**{k: v for k, v in data.items() if k not in ('values', 'inventory_id')},
@@ -123,6 +116,9 @@ class ScanPipelineMixin:
                 pass
         if removed:
             self.log(f'{bridge}：已刪除 {removed} 個較舊的基本資料檔（保留 {new_path.name}）')
+        if unsure:
+            self.log(f'{bridge}：{len(unsure)} 個舊基本資料檔沒有記錄系統ID，無法確認是否同一座橋，先保留（'
+                     + '、'.join(p.name for p in unsure) + '）')
         return removed
 
     def scan_and_match(self):
@@ -582,12 +578,13 @@ class ScanPipelineMixin:
             stamp = str(date or '').strip() or datetime.now().strftime('%Y-%m-%d')
             label = self.safe_name(f"{stamp}-{values.get('bridge_name') or name}-基本資料.json")
             values.setdefault('inventory_id', str(inventory))   # 刪除舊基本資料檔時用來分辨同名不同座
-            atomic_write_json(folder / label, values, indent=2, ensure_ascii=False)
-            self._last_basic_file, self._last_basic_inventory = folder / label, str(inventory)   # 橋孔資料表讀到後補存
-            self.retire_old_basic(folder / label, values.get('bridge_name') or name)
+            path = basic_target(folder / label, values)     # 同一天的另一座同名橋：檔名加 ID，不覆蓋
+            atomic_write_json(path, values, indent=2, ensure_ascii=False)
+            self._last_basic_file, self._last_basic_inventory = path, str(inventory)   # 橋孔資料表讀到後補存
+            self.retire_old_basic(path, values.get('bridge_name') or name)
             try:
                 from ..core.scan_index import get_scan_index
-                get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None))).record_file(folder / label)
+                get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None))).record_file(path)
             except FILE_ERRORS:
                 pass
         except OSError as error:
@@ -922,10 +919,3 @@ def mark_first_inspection(current):
     if isinstance(current.get('header'), dict):
         current['header']['首次檢測'] = '是'
     return current
-
-
-def basic_inventory(data):
-    """基本資料檔記錄的二代系統ID（8.4 起存檔時記錄；舊檔沒有回傳空白）。"""
-    data = data if isinstance(data, dict) else {}
-    values = data.get('values') if isinstance(data.get('values'), dict) else {}
-    return str(data.get('inventory_id') or values.get('inventory_id') or '').strip()

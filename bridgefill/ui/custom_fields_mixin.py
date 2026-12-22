@@ -3,8 +3,8 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFrame, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from .custom_height_mixin import (  # noqa: F401（淨高欄位鍵沿用舊匯入位置）
-    HEIGHT_KEY_GIRDER, HEIGHT_KEY_RAILING, HEIGHT_KEY_RTB, HEIGHT_KEY_SLAB, HEIGHT_RESERVED_KEYS,
+from .custom_height_mixin import (  # noqa: F401  淨高欄位鍵沿用舊匯入位置
+    HEIGHT_KEY_GIRDER, HEIGHT_KEY_RAILING, HEIGHT_KEY_RTB, HEIGHT_KEY_SLAB,
     CustomHeightMixin,
 )
 from .custom_schema_mixin import CustomSchemaMixin

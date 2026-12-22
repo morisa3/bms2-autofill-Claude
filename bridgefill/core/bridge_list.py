@@ -27,14 +27,14 @@ from pathlib import Path
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 
 from .errors import FILE_ERRORS, PARSE_ERRORS
-from .list_fields import (
+from .list_fields import (  # noqa: F401  供其他模組與測試沿用的匯入位置
     uninspected_lines, with_uninspected,
     take_problems, DONE_HEAD, CHECK_FILL, DONE_FILL, key, COLUMNS, TICKS, roc_year, described, member_lines,
     defect_lines, position_code, repair_text, reappeared, PIER_HEIGHT, HEIGHT_FORMAT, format_height, heights_value,
     height_placeholder, is_height_placeholder, same_value, compute_railing_to_bed, heights_differ, railing_height,
     corrected, prior_items, railing_low, NEW_BRIDGE_TEXT, SPECIAL_NONE, Sources, build, u_upgrade_note, entry_of,
 )
-from .list_layout import (
+from .list_layout import (  # noqa: F401  供其他模組與測試沿用的匯入位置
     LINE_HEIGHT, MAX_WIDTH, MIN_WIDTH, cell_lines, fit_columns, STANDARD_LAYOUT, standard_width,
     keep_columns_visible, FREEZE, fix_freeze, widen, fit_rows,
 )

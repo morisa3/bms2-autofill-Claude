@@ -7,10 +7,10 @@ from ..core.editing import split_remark
 from ..core.errors import BackgroundInterrupted
 from ..core.fill import DONE, FAILED, KEPT, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.local_files import (
-    APP_DIR, REPORTS_DIR, REVIEW_CACHE_DIR, SCAN_STORE_DIR, TEMP_DIR, TEMP_SCAN_DIR,
+    REPORTS_DIR, REVIEW_CACHE_DIR, SCAN_STORE_DIR, TEMP_SCAN_DIR,
 )
 from ..core.review import ACCEPTED, CHANGED, PENDING
-from ..core.storage import BASIC_FOLDER, PRIOR_FOLDER
+from ..core.storage import BASIC_FOLDER, PRIOR_FOLDER  # noqa: F401  供其他模組與測試沿用的匯入位置
 from ..version import VERSION as APP_RELEASE
 VERSION = f'v{APP_RELEASE}'
 SCAN_DIR = TEMP_SCAN_DIR

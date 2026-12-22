@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
 from .widgets import AutoHideLabel
 from ..core import access as access_mod, bridge_list
 from ..core.google_sync import GoogleSyncError
-from ..site.scan import inventory_id
 from . import theme
 from .progress_ui import run_with_progress
 from .review_card import WheelSafeCombo

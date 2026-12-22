@@ -104,7 +104,7 @@ def _other_book(path, roots, book):
     return False
 
 
-def find_unorganized_files(store_dir, scan_dir, review_dir=None, book='') -> list[Path]:  # noqa: ARG001（book 保留給呼叫端）
+def find_unorganized_files(store_dir, scan_dir, review_dir=None, book='') -> list[Path]:  # noqa: ARG001  book 保留給呼叫端
     """快速檢查本機是否有尚未依『縣市政府／表中鄉鎮市』分層歸類的舊版前期、基本資料、本期或審查 JSON（純本機掃描，不連網）。"""
     store_dir, scan_dir = Path(store_dir), Path(scan_dir)
     temp_root = temp_root_of(scan_dir)

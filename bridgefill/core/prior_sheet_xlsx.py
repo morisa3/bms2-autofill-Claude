@@ -30,7 +30,6 @@ def add_prior_sheet(wb, plan: PriorSheetPlan, used_names: set, include_check_col
     f_title = Font(name=_FONT_NAME, size=13, bold=True, color='000000')
     f_head = Font(name=_FONT_NAME, size=9.5, bold=True, color='000000')
     f_body = Font(name=_FONT_NAME, size=9, bold=False, color='000000')
-    f_sub = Font(name=_FONT_NAME, size=10.5, bold=True, color='000000')
     ws = wb.create_sheet(title=sheet_name(sheet or plan.bridge_name or '橋梁', used_names))
     ws.views.sheetView[0].showGridLines = True
 

@@ -11,7 +11,7 @@ from ..core.review import saved_sessions
 from ..core.scheduler import STATUS_DONE, disambiguate_bridge, display_township, page_fingerprint
 from ..core.list_loader import load_list_bridges
 from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspection, previous_inspection
-from ..site.scan import RebuiltBridge, Stopped, history_url, inventory_id
+from ..site.scan import RebuiltBridge, Stopped, history_url
 from ..site.session import LOGIN_URL
 from . import theme
 from .progress_ui import run_with_progress
@@ -94,7 +94,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             self.set_busy(True)
             try:
                 bridge = self.find_bridge(name, unattended)
-            except SessionExpiredError as error:
+            except SessionExpiredError:
                 self.pause_for_session_expired('batch_names', remaining=names[number - 1:], context=f'多橋掃描（剩餘 {len(names) - number + 1} 座）')
                 paused = True
                 break

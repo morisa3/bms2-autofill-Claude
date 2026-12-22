@@ -505,11 +505,6 @@ def record_photos(source, url=''):
     return parse_damage_photos(source, url) or parse_inspect_photos(source, url)
 
 
-def photo_kind(url):
-    """'mark'（示意圖）或 'real'（實拍照片）。"""
-    return 'mark' if re.search(r'_mark\.', str(url or ''), re.I) else 'real'
-
-
 # ---------------------------------------------------------------- 歷史定期檢測紀錄
 
 @dataclass

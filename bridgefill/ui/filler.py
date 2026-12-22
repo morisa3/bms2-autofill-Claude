@@ -534,9 +534,6 @@ class SiteFiller(PageFetcher):
         return '已送出並回讀核對一致'
 
     # ------------------------------------------------------------ 橋梁照片簿
-    def photo_titles(self, list_url):
-        return parse_photo_list(self.get(list_url))
-
     def start_photo_batch(self):
         """開始一批照片上傳：計數歸零（一批最多 PHOTO_BATCH_LIMIT 次送出）；上一批讀到的照片簿不沿用。"""
         self.photo_posts = 0

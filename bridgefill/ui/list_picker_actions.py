@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QTableWidgetItem
 from ..core.errors import FILE_ERRORS
 from ..core.local_files import APP_DIR
 from ..core.scheduler import FILL_DONE, FILL_FIELD_PENDING, FILL_MANUAL, display_township, fill_status
-from ..site.scan import inventory_id
 from . import theme
 
 

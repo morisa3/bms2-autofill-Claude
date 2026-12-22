@@ -19,23 +19,6 @@ def case_job(base,url):
     return digest([base,case_key(url) or url])
 
 
-def read_case_metadata(scope):
-    return scope.evaluate("""() => {
-        const labels=['橋梁名稱','橋梁編號','檢測日期'], result={};
-        for(const label of labels){
-            const values=new Set();
-            for(const cell of document.querySelectorAll('th,td')){
-                if(cell.textContent.replace(/\\s/g,'')!==label)continue;
-                const next=cell.nextElementSibling;if(!next)continue;
-                const field=next.querySelector('input,select,textarea');
-                const value=String(field?field.value:next.textContent).trim();if(value)values.add(value);
-            }
-            if(values.size===1)result[label]=[...values][0];
-        }
-        return result;
-    }""")
-
-
 def matching_metadata(expected,actual):
     clean=lambda v:re.sub(r'\s+','',str(v or ''))
     def date(v):

@@ -236,7 +236,7 @@ def render_side_compare_html(
         )
         tbl = [
             f'<a name="comp-{idx}"></a>',
-            f'<table class="pair-tbl" width="100%" cellspacing="0" cellpadding="4">',
+            '<table class="pair-tbl" width="100%" cellspacing="0" cellpadding="4">',
             f'<tr>'
             f'<th style="{th_lbl_st}">檢測項目</th>'
             f'<th style="{th_name_st}" colspan="9" align="left">{_esc(sec.display_name)}</th>'

@@ -184,11 +184,3 @@ def crack_complete(fields):
     return (len(parts) in (2,3) and sum(bool(re.fullmatch(r'(?:\d+(?:\.\d+)?|\.\d+)mm',x)) for x in parts)==1
         and sum(bool(re.fullmatch(r'(?:\d+(?:\.\d+)?|\.\d+)m',x)) for x in parts)==1
         and (len(parts)==2 or bool(re.fullmatch(r'\d+(?:\.\d+)?',parts[-1]))))
-
-
-def crack_template(fields):
-    location=fields.get('d_location','')
-    text=normalize_remark(fields.get('remark',''))
-    match=re.match(r'^(\S+)\s+',text)
-    if match:location=match[1]
-    return f'{location or "損壞位置"} 混凝土裂縫。(mm*m)*數量'

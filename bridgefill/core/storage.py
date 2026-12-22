@@ -274,7 +274,7 @@ def discover_completed_outputs(temp_dir: str | Path) -> list[dict]:
 def sources_from_completed(payload: dict, *, current_only: bool = True):
     """由 now-output\\*-完成.json 重建可同步至總表的 bridge_list.Sources（不需登入 BMS2，支援離線批次同步）。"""
     from . import bridge_list as bl
-    from .matching import Defect, KIND_REPAIRED
+    from .matching import KIND_REPAIRED
     from .opinion import Entry
 
     hdr_box = payload.get('header') or {}

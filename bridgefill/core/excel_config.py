@@ -92,10 +92,6 @@ def configure(path):
     _path = Path(path) if path else None
 
 
-def clear_cache():
-    _cache.clear()
-
-
 def _words(value):
     return [w.strip() for w in str(value or '').split('、') if w.strip()]
 

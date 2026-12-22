@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import re
 
 
-from .prior_access import (   # noqa: F401（拆出的下橋路徑比對；保留舊匯入路徑）
+from .prior_access import (   # noqa: F401  拆出的下橋路徑比對；保留舊匯入路徑
     _clean_match_id, _display_sheet_township, load_access_lookup_from_excel, load_access_lookup_from_google,
     lookup_access_for_scan, lookup_meta_for_scan,
 )
