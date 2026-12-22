@@ -90,4 +90,4 @@ jobs:
         with:
           name: 公路橋梁填報助手-v${{ env.APP_VERSION }}
           path: release/
-          retention-days: 30
+          retention-days: 3
