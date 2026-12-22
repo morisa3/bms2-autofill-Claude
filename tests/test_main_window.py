@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from bridgefill.core import bridge_list as bl
+from bridgefill.core import bridge_list as bl, supervisors
 from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -1885,6 +1885,7 @@ class MainWindowTests(unittest.TestCase):
 
     def test_basic_info_and_supervisors(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            supervisors.save(Path(folder) / 'supervisors.json', {'李測試': ['南投縣政府']})
             window = self.open_window(folder)
             window.agency = '南投縣政府'
             window.scan_and_match()
@@ -1893,7 +1894,7 @@ class MainWindowTests(unittest.TestCase):
             window.prior_header.update({'近端定義': '里程樁號較小端', '有無沖刷現象': '無', '沖刷位置/備註': 'P1'})
             window.tabs.setCurrentWidget(window.opinion_tab)
             values = window.basic_values()
-            self.assertEqual(values['單位主管'], '李測試')                      # 依管理機關（預設對照）
+            self.assertEqual(values['單位主管'], '李測試')                      # 依管理機關（user_data\keys 的主管設定）
             self.assertEqual(values['近端定義'], '里程樁號較小端')              # 沿用前期
             self.assertEqual(values['沖刷位置/備註'], '')                       # 無沖刷不填
             self.assertFalse(window.basic_inputs['沖刷位置/備註'].isEnabled())
@@ -1904,7 +1905,7 @@ class MainWindowTests(unittest.TestCase):
             table.setItem(0, 1, screen.QTableWidgetItem('南投縣政府、苗栗縣政府'))
             self.assertEqual(window.save_supervisors(table), {'王小明': ['南投縣政府', '苗栗縣政府']})
             saved = json.loads((Path(folder) / 'supervisors.json').read_text(encoding='utf-8'))
-            self.assertEqual(saved, {'王小明': ['南投縣政府', '苗栗縣政府']})
+            self.assertEqual(saved, {'type': 'bridgefill-supervisors', 'supervisors': {'王小明': ['南投縣政府', '苗栗縣政府']}})
             self.assertEqual(window.basic_values()['單位主管'], '王小明')
             self.assertIn('chiefs', window.menu_actions)
             self.close(window)

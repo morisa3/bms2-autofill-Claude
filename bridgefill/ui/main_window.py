@@ -584,7 +584,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                     f'已掃描 {len(result.files_read)} 個金鑰設定檔（{"、".join(result.files_read)}），目前本機設定已是最新。',
                 )
             else:
-                msg = f'資料夾 {folder} 中目前沒有可識別的 Google 總表或規則管理表 JSON 金鑰檔。'
+                msg = f'資料夾 {folder} 中目前沒有可識別的 Google 總表、規則管理表或單位主管 JSON 設定檔。'
                 if result.warnings:
                     msg += '\n\n⚠ 讀取失敗：\n' + '\n'.join(f'・{w}' for w in result.warnings)
                 QMessageBox.information(self, '重新掃描金鑰資料夾', msg)

@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 
+from private_files import private_file
 from bridgefill.site.scan import (Stopped, extended_ids, is_read_only_ajax, is_read_only_url, needs_detail,
                                   scan_basic, scan_inspection, scan_prior)
 from bridgefill.site.pages import parse_inspection
@@ -188,10 +189,10 @@ PRIVATE = Path(__file__).resolve().parent.parent / 'fixtures' / 'private' / 'pag
 @unittest.skipUnless(PRIVATE.is_dir(), '沒有私人網頁檔')
 class RealScanTests(unittest.TestCase):
     def test_large_bridge_protect_row_reads_three_defects_and_form(self):
-        read = lambda name: (PRIVATE / name).read_text(encoding='utf-8')
+        read = lambda name: private_file(name, PRIVATE).read_text(encoding='utf-8')
         site = FakeSite({'component_id,16261/': read('第一級缺失頁面-多筆缺失.html'),
                          'der_id,6386654/': read('第二級缺失頁面-填寫頁.html')})
-        result = scan_inspection(read('菊例大橋-缺失主頁面.html'), site, components={'引道道路堤保護措施'})
+        result = scan_inspection(read('*-缺失主頁面.html'), site, components={'引道道路堤保護措施'})
         row = [r for r in result.rows if r.keys['component_id'] == '16261'][0]
         self.assertEqual([d['method_id'] for d in row.defects], ['2297410', '2297412', '2297627'])
         self.assertEqual(row.defects[0]['fields']['remark'], 'A1-R 混凝土剝落。(2m*6m)')

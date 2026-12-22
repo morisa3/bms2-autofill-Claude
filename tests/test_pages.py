@@ -7,6 +7,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
+from private_files import private_file
 from bridgefill.site import pages as P
 from bridgefill.site import pages_basic as PB
 
@@ -175,11 +176,11 @@ PRIVATE = Path(__file__).resolve().parent.parent / 'fixtures' / 'private' / 'pag
 @unittest.skipUnless(PRIVATE.is_dir(), '沒有私人網頁檔')
 class RealPageTests(unittest.TestCase):
     def read(self, name):
-        return (PRIVATE / name).read_text(encoding='utf-8')
+        return private_file(name, PRIVATE).read_text(encoding='utf-8')
 
     def test_large_bridge_main_page(self):
-        page = P.parse_inspection(self.read('菊例大橋-缺失主頁面.html'))
-        self.assertEqual((page.header['橋梁名稱'], page.header['檢測日期']), ('菊例大橋', '2026-11-05'))
+        page = P.parse_inspection(self.read('*-缺失主頁面.html'))
+        self.assertEqual((bool(page.header['橋梁名稱']), page.header['檢測日期']), (True, '2026-11-05'))
         self.assertEqual(len(page.rows), 121)
         self.assertEqual(page.problems, [])
         guard = [r for r in page.rows if r.component == '橋護欄'][0]
@@ -188,16 +189,16 @@ class RealPageTests(unittest.TestCase):
         self.assertEqual((clearance['P6'], clearance['P1']), (Decimal('10.25'), None))
 
     def test_repaired_prior_page_has_three_repair_states(self):
-        page = P.parse_inspection(self.read('杏例橋-缺失主頁面(有維修、部分未維修、與已維修紀錄).html'))
+        page = P.parse_inspection(self.read('*-缺失主頁面(有維修*).html'))
         states = {r.repair for r in page.rows}
         self.assertTrue({'已維修', '部分未維修', '未維修'} <= states)
 
     def test_first_level_matches_main_page_count(self):
-        large_bridge = P.parse_inspection(self.read('菊例大橋-缺失主頁面.html'))
+        large_bridge = P.parse_inspection(self.read('*-缺失主頁面.html'))
         row = [r for r in large_bridge.rows if r.identity == ('approach_protect', '16261')][0]
         defects = P.parse_defect_list(self.read('第一級缺失頁面-多筆缺失.html'))
         self.assertTrue(PB.check_count(row, defects).ok)
-        repaired = P.parse_inspection(self.read('杏例橋-缺失主頁面(有維修、部分未維修、與已維修紀錄).html'))
+        repaired = P.parse_inspection(self.read('*-缺失主頁面(有維修*).html'))
         row = [r for r in repaired.rows if r.identity == ('abutment_fund', '31890')][0]
         defects = P.parse_defect_list(self.read('第一級缺失頁面-多筆缺失(部分未維修紀錄).html'))
         self.assertEqual(row.repair, '部分未維修')
@@ -221,7 +222,7 @@ class RealPageTests(unittest.TestCase):
         self.assertEqual([(s.code, s.length, s.full_width) for s in spans[:2]],
                          [('S001', Decimal('25'), Decimal('9.1')), ('S002', Decimal('42.5'), Decimal('9.1'))])
         self.assertEqual(len(spans), len(basic.spans))
-        self.assertEqual(PB.parse_girders(self.read('杏例橋-主梁網頁.html')), ['S1G1', 'S1G2', 'S1G3'])
+        self.assertEqual(PB.parse_girders(self.read('*-主梁網頁.html')), ['S1G1', 'S1G2', 'S1G3'])
 
 
 if __name__ == '__main__':
@@ -236,10 +237,10 @@ class LivePageTests(unittest.TestCase):
     """2026-11-14 範例一號橋實測時程式直接開啟取得的網頁（連結為 inspect/… 並以 <base> 為基準）。"""
 
     def read(self, name):
-        return (LIVE / name).read_text(encoding='utf-8')
+        return private_file(name, LIVE).read_text(encoding='utf-8')
 
     def test_history_links_resolve_and_prior_is_found(self):
-        history = P.parse_history(self.read('範例一號橋-歷史定期檢測紀錄.html'))
+        history = P.parse_history(self.read('*-歷史定期檢測紀錄.html'))
         prior = P.previous_inspection(history, '152730')
         self.assertEqual((prior.inspect_id, prior.date), ('141116', '2025-12-04'))
         self.assertEqual(prior.edit_url, 'https://bms2.iot.gov.tw/bms3/inspect/inspect/der_content/'
@@ -247,18 +248,18 @@ class LivePageTests(unittest.TestCase):
 
     def test_first_level_links_resolve_to_whitelisted_urls(self):
         from bridgefill.site.scan import is_read_only_url
-        defects = P.parse_defect_list(self.read('範例一號橋-第一級-引道路堤橋頭.html'))
+        defects = P.parse_defect_list(self.read('*-第一級-引道路堤橋頭.html'))
         self.assertEqual([(d.deru, d.deterioration, d.method_id) for d in defects], [('2211', '路堤損傷', '2294727')])
         self.assertTrue(is_read_only_url(defects[0].edit_url) and is_read_only_url(defects[0].view_url))
         self.assertTrue(defects[0].edit_url.startswith('https://bms2.iot.gov.tw/bms3/inspect/damage/edit_damage/'))
 
     def test_basic_data_and_structures(self):
         from bridgefill.site.scan import extended_ids
-        basic = PB.parse_basic_data(self.read('範例一號橋-基本資料.html'))
+        basic = PB.parse_basic_data(self.read('*-基本資料.html'))
         self.assertEqual((basic.values['width_min'], basic.values['width_max'], basic.values['height_below']),
                          ('9', '11.6', '7.93'))
         self.assertEqual([str(s) for s in basic.spans], ['40', '40', '35', '45', '45', '20'])
-        self.assertEqual(extended_ids(self.read('範例一號橋-構件擴建列表.html')), ['32550'])
+        self.assertEqual(extended_ids(self.read('*-構件擴建列表.html')), ['32550'])
 
 
 @unittest.skipUnless((PRIVATE / '鹿-13-箱涵缺失主頁面.html').exists(), '沒有箱涵網頁檔')

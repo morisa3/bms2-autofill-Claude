@@ -78,7 +78,7 @@ class CoreTests(unittest.TestCase):
             b.mkdir()
             (b / '葵例橋 捷徑.lnk').write_bytes(lnk_bytes(str(target)))
             (b / '壞掉.lnk').write_bytes(b'xx')
-            found = own_photos.find_bridge_folders([str(a), str(b), str(d / '不存在')], name='葵例橋')
+            found = own_photos.find_bridge_folders([str(a), str(b), str(d / '不存在')], name='葵 例橋')
             paths = {str(m.entry.path) for m in found}
             self.assertEqual(paths, {str(a / '北港鎮' / '14. 98-065 葵例橋 1150130'), str(target)})
             via = [m for m in found if m.entry.via_link]

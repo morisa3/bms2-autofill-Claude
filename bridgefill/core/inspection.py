@@ -1,12 +1,8 @@
 """檢測員意見草稿；不推斷未提供的現場安全判斷。"""
-import json
 import re
 from decimal import Decimal
-from pathlib import Path
 from docx import Document
-from .local_files import APP_DIR, RULES_DIR, resolve_existing
 
-DEFAULT_SUPERVISORS={'王測試':['台中市政府','雲林縣政府'],'李測試':['南投縣政府','苗栗縣政府']}
 SUFFIXES=['，建議持續追蹤。','，建議三年內派工修復。','，建議一年內派工修復。']
 TEMPLATES=[
 '本橋道路等級屬【道路等級】，且現況【人行道】，橋護欄高度不足110cm，建議採【加高／重作】方式改善。',
@@ -15,24 +11,6 @@ TEMPLATES=[
 '本橋【AO／PO】伸縮縫【間距過大／密合／具高低落差】，已造成【周邊劣化情形描述】，建議【持續觀測／一年內維修／通知相關單位立即處置】。',
 '本橋橋下發現民眾堆置雜物及垃圾，具火災風險，建議通知權責單位辦理清理。',
 '本橋僅供特定人員使用，其權責及通行條件尚待釐清，建議管理機關協調確認，以利後續檢測、維修及緊急應變作業。']
-
-
-def supervisors(path=None, values=None):
-    path=Path(path) if path else (RULES_DIR/'supervisors.json' if values is not None else resolve_existing(RULES_DIR/'supervisors.json', APP_DIR/'data'/'supervisors.json'))
-    if values is not None:
-        if not isinstance(values,dict):raise ValueError('設定須為姓名對應機關清單')
-        if not values or any(not str(k).strip() or not isinstance(v,list) or not v or not all(isinstance(x,str) and x.strip() for x in v) for k,v in values.items()):
-            raise ValueError('主管姓名與負責機關不可空白')
-        path.parent.mkdir(parents=True,exist_ok=True)
-        temporary=path.with_suffix('.tmp')
-        temporary.write_text(json.dumps(values,ensure_ascii=False,indent=2),encoding='utf-8')
-        temporary.replace(path)
-        return values
-    if path.exists():
-        values=json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(values,dict) or any(not isinstance(v,list) for v in values.values()):raise ValueError('主管設定格式錯誤，請檢查 data/supervisors.json')
-        return values
-    return {k:v[:] for k,v in DEFAULT_SUPERVISORS.items()}
 
 
 HEADER_ALIASES={'負責機關':'管理機關','近端定義':'近端定義','是否疑似鹽害橋梁':'是否疑似鹽害橋梁','有無沖刷現象':'有無沖刷現象','沖刷位置/備註':'沖刷位置／備註','沖刷位置／備註':'沖刷位置／備註','檢測員意見':'檢測員意見','單位主管':'單位主管','道路等級':'道路等級','總橋孔數':'總橋孔數','橋頭里程':'橋頭里程','橋尾里程':'橋尾里程','管理機關':'管理機關','橋梁名稱':'橋梁名稱','橋梁編號':'橋梁編號','所在地標':'所在地標','所在縣市':'所在縣市','所在鄉區':'所在鄉區','路線':'路線','里程標號':'里程標號','橋梁總長':'橋梁總長','橋梁淨寬':'橋梁淨寬','竣工年月':'竣工年月','橋下有無堆放雜物':'橋下有無堆放雜物','檢測日期':'檢測日期','檢測單位':'檢測單位'}

@@ -3,6 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 
+from private_files import private_file
 from bridgefill.core.matching import (KIND_KEEP, KIND_LARGER, KIND_MISSING, KIND_NEW, KIND_REPAIRED, KIND_SMALLER,
                                       KIND_UNIT, Defect, match, match_scans)
 
@@ -136,14 +137,14 @@ class RealMatchingTests(unittest.TestCase):
     def test_first_accuracy_against_confirmed_pairs(self):
         sys.path.insert(0, str(ROOT / 'tools'))
         from evaluate_matching import evaluate
-        right, wrong, _ = evaluate(PRIVATE / 'v1' / '桃例橋-比對未修改.json',
-                                   PRIVATE / 'v1' / '桃例橋-比對修改完成.json', show=False)
+        right, wrong, _ = evaluate(private_file('*-比對未修改.json', PRIVATE / 'v1'),
+                                   private_file('*-比對修改完成.json', PRIVATE / 'v1'), show=False)
         self.assertEqual(wrong, 0)    # 含使用者 2026-11-15 更正的 2 筆答案
 
     def test_second_accuracy_against_confirmed_pairs(self):
         sys.path.insert(0, str(ROOT / 'tools'))
         from evaluate_matching import evaluate
-        found = list((PRIVATE / 'v1' / '李例橋').glob('compare-*.json'))
+        found = list((PRIVATE / 'v1').glob('*/compare-*.json'))
         if not found:
             self.skipTest('沒有李例橋比對檔')
         right, wrong, _ = evaluate(found[0], found[0], show=False)    # 鎖定後的比對檔即使用者確認結果
@@ -160,9 +161,9 @@ class RealMatchingTests(unittest.TestCase):
         self.assertIn('本期備註位置 S4 與所在構件 S3 不符', typo.reasons)       # 本期 S3 那列寫成 S4
 
     def test_real_pairs_confirmed_by_user_stay_the_same(self):
-        """使用者逐筆核對過的結果（fixtures/private/範例一號橋-配對人工判斷.xlsx）當回歸測試。"""
+        """使用者逐筆核對過的結果（fixtures/private/*-配對人工判斷.xlsx）當回歸測試。"""
         from openpyxl import load_workbook
-        book = PRIVATE / '範例一號橋-配對人工判斷.xlsx'
+        book = private_file('*-配對人工判斷.xlsx', PRIVATE)
         if not book.exists():
             self.skipTest('沒有人工判斷檔')
         sheet = load_workbook(book, data_only=True).active

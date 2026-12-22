@@ -11,6 +11,7 @@ from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from private_files import private_file
 from bridgefill.core.bridge_photos import (LAND, WATER, PhotoPlan, add_photo_url, date_choices, exif_date,
                                            parse_photo_list, slot_names)
 from bridgefill.site.pages_basic import parse_basic_data
@@ -79,7 +80,7 @@ class CoreTests(unittest.TestCase):
                          'https://bms2.iot.gov.tw/bms3/basic/inventory_photo/add/inventory_id,8/_popup,1/_close,2/')
 
     def test_real_photo_book(self):
-        path = Path(__file__).resolve().parents[1] / 'fixtures' / 'private' / 'pages' / '範例一號橋-照片簿.html'
+        path = private_file('*-照片簿.html')
         if not path.exists():
             self.skipTest('沒有實際網頁')
         from bridgefill.core.bridge_photos import current_page, same_period
@@ -320,7 +321,7 @@ class UploadTests(unittest.TestCase):
     def test_real_edit_page(self):
         """使用者存下的實際「修改照片頁」：解析出照片 ID、橋梁系統ID、日期、標題與唯一的「確定送出」。"""
         from bridgefill.core.bridge_photos import parse_photo_edit
-        path = Path(__file__).resolve().parents[1] / 'fixtures' / 'private' / 'pages' / '範例一號橋-修改照片頁.html'
+        path = private_file('*-修改照片頁.html')
         if not path.exists():
             self.skipTest('沒有實際網頁')
         form = parse_photo_edit(path.read_text(encoding='utf-8', errors='replace'))
@@ -330,7 +331,7 @@ class UploadTests(unittest.TestCase):
 
     def test_real_add_window(self):
         """使用者存下的實際「新增照片視窗」（3 列、網站腳本不在）：只送出 1 列，欄位名稱正確（送到本機模擬網站）。"""
-        path = Path(__file__).resolve().parents[1] / 'fixtures' / 'private' / 'pages' / '範例一號橋-新增照片視窗.html'
+        path = private_file('*-新增照片視窗.html')
         if not path.exists():
             self.skipTest('沒有實際網頁')
         Site.real_add = path.read_text(encoding='utf-8').replace('https://bms2.iot.gov.tw', '')

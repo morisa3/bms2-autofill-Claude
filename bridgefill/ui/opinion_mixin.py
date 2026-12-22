@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from ..core.basic_info import NAMES as BASIC_NAMES, OPTIONS as BASIC_OPTIONS
 from ..core.basic_info import changes as basic_changes, defaults as basic_defaults, options as basic_options
 from ..core.fill import DONE, FillLog, fill_log_path
-from ..core.inspection import supervisors
+from ..core import supervisors
 from ..core.opinion import (
     HEIGHT_BLANK, OpinionItem, STYLE_COMPACT, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
     heights, numbering_ok, unresolved, upgrade_height, upgrade_saved,
@@ -143,7 +143,7 @@ class OpinionMixin:
         return group
 
     def load_basic(self, saved=None):
-        settings = supervisors(self.supervisor_path)
+        settings = supervisors.load(self.supervisor_path)
         values, sources = basic_defaults(self.current_header, self.prior_header, settings)
         values.update(saved or {})
         choices = basic_options(self.current_header)
@@ -201,7 +201,7 @@ class OpinionMixin:
         table = QTableWidget(0, 2)
         table.setHorizontalHeaderLabels(['主管姓名', '負責機關（以頓號「、」分隔）'])
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        for name, agencies in supervisors(self.supervisor_path).items():
+        for name, agencies in supervisors.load(self.supervisor_path).items():
             row = table.rowCount()
             table.insertRow(row)
             table.setItem(row, 0, QTableWidgetItem(name))
@@ -220,7 +220,8 @@ class OpinionMixin:
         row.addWidget(remove)
         row.addStretch()
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel('依管理機關自動帶入「單位主管」。一位主管可負責多個機關，以頓號分隔（例：南投縣政府、苗栗縣政府）。'))
+        layout.addWidget(QLabel('依管理機關自動帶入「單位主管」。一位主管可負責多個機關，以頓號分隔（例：南投縣政府、苗栗縣政府）。\n'
+                                f'存在 user_data\\keys\\{supervisors.SUPERVISOR_FILE}，換版自動讀取；把這個檔案給同事放進同一資料夾即可共用。'))
         layout.addWidget(table)
         layout.addLayout(row)
         layout.addWidget(buttons)
@@ -237,11 +238,11 @@ class OpinionMixin:
             if name or agencies:
                 values[name] = agencies
         try:
-            saved = supervisors(self.supervisor_path, values)
-        except ValueError as error:
-            QMessageBox.warning(self, '單位主管設定', f'設定格式錯誤：{error}')
+            saved = supervisors.save(self.supervisor_path, values)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, '單位主管設定', f'未儲存：{error}')
             return None
-        self.log('已儲存單位主管設定：' + '；'.join(f"{k}（{'、'.join(v)}）" for k, v in saved.items()))
+        self.log(f'已儲存單位主管設定（{len(saved)} 位）')
         if self.opinion_items:
             self.load_basic()
         return saved

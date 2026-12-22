@@ -7,7 +7,8 @@
 2. Google 規則管理表連線：
    - 標準匯出格式：{"type": "bridgefill_rules_cloud", "url": "...", "token": "...", "auto": true, "sheet_url": "..."}
    - 亦相容無 type 但具 Apps Script 網址且含 auto 欄位（或檔名含「規則」／rule）者
-3. 整合包格式（同時含總表與規則表）：
+3. 單位主管對照：{"type": "bridgefill-supervisors", "supervisors": {"姓名": ["機關", …]}}（內容由 core/supervisors.py 讀取，這裡只辨識）
+4. 整合包格式（同時含總表與規則表）：
    - {"google_profiles": {...}, "rules_cloud": {...}} 或 {"profiles": {...}, "rules_cloud": {...}}
 
 更新策略：
@@ -23,6 +24,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import supervisors
 from .google_sync import PROFILE_TYPE
 
 RULES_CLOUD_TYPE = 'bridgefill_rules_cloud'
@@ -38,6 +40,7 @@ class KeyLoadResult:
     google_tokens_restored: list[str] = field(default_factory=list)
     rules_updated: bool = False
     rules_token_restored: bool = False
+    supervisors: int = 0                    # 新放入或更新的單位主管設定人數
     files_read: list[str] = field(default_factory=list)
     ignored: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -54,6 +57,8 @@ class KeyLoadResult:
             parts.append('載入 Google 規則管理表連線')
         elif self.rules_token_restored:
             parts.append('補齊 Google 規則管理表金鑰')
+        if self.supervisors:
+            parts.append(f'載入單位主管設定（{self.supervisors} 位）')
         return '；'.join(parts)
 
 
@@ -203,7 +208,8 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
             continue
 
         parsed_profiles, parsed_rules = parse_key_payload(raw, filename=fname)
-        if not parsed_profiles and not parsed_rules:
+        chiefs = supervisors.parse(raw)
+        if not parsed_profiles and not parsed_rules and chiefs is None:
             result.ignored.append(fname)
             continue
 
@@ -214,6 +220,8 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
             prev_meta.get('mtime_ns') != mtime_ns or prev_meta.get('size') != size
         )
         new_imported[fname] = meta
+        if chiefs and file_changed:
+            result.supervisors = len(chiefs)
 
         # ── 合併 Google 試算表總表連線 ──
         if parsed_profiles:

@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
 from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import load_custom
 from ..core.editing import RULES_NAME, load_rules_checked, rules_file
-from ..core.local_files import APP_DIR, RULES_DIR, resolve_existing
+from ..core import supervisors
+from ..core.local_files import APP_DIR, KEYS_DIR, RULES_DIR, resolve_existing
 from ..core.rule_add import migrate_auto_rules
 from ..core.scheduler import WatchQueue
 from . import theme
@@ -420,7 +421,9 @@ class WindowBarsMixin:
                     self.migrated_rules += migrate_auto_rules(old, self.rules_path)
                 except FILE_ERRORS as error:  # 規則表開啟中等：不影響啟動，畫面建好後在紀錄提示
                     self.migrate_problems.append(f'{name}：{error}')
-        self.supervisor_path = Path(supervisor_path) if supervisor_path else RULES_DIR / 'supervisors.json'
+        self.supervisor_path = Path(supervisor_path) if supervisor_path else KEYS_DIR / supervisors.SUPERVISOR_FILE
+        if supervisor_path is None:                  # 舊版存在規則資料夾的主管設定搬進 user_data\\keys
+            supervisors.migrate(self.supervisor_path, [RULES_DIR / 'supervisors.json', APP_DIR / 'data' / 'supervisors.json'])
         self.rules, self.rules_error = load_rules_checked(self.rules_path)
         self._local_rules = list(self.rules)
         self._cloud_rules_cache = []
