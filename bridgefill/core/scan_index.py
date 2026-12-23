@@ -26,7 +26,7 @@ from .prior_sheet import detect_multi_span
 from .scheduler import display_township
 from .storage import atomic_write_json, safe_segment
 
-INDEX_VERSION = 4
+INDEX_VERSION = 5
 
 _DATE_PREFIX_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})-(.+)$')
 _TOWNSHIP_RE = re.compile(r'([\u4e00-\u9fff]{1,6}(?:鄉|鎮|市|區))')
