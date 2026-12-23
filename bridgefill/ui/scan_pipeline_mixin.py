@@ -1,11 +1,13 @@
 """掃描流程、暫存／前期資料存放與審查載入 Mixin（掃描→比對→載入核對）。"""
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from ..core.bridge_files import file_label, own_path, pick_prior, scan_inventory, with_ident
 from ..core.basic_files import basic_inventory, basic_target, older_basics, read_basic
 from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import government
@@ -13,12 +15,12 @@ from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.matching import match_scans
 from ..core.report import record_issue_rows
 from ..core.scan_index import hold_scans
-from ..core.review import Review, county_of, review_path, saved_sessions, session_book
+from ..core.review import WORK_YEAR_KEY, Review, county_of, review_path, saved_sessions, session_book, work_year_of
 from ..core.store_organize import retag_current
 from ..core.list_loader import load_list_bridges
 from ..core.scheduler import is_demolished
 from ..core.storage import (
-    NOW_DATA_FOLDER, REPAIR_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder,
+    NOW_DATA_FOLDER, REPAIR_FOLDER, atomic_write_json, check_file_path, match_existing_township_folder, safe_segment,
     resolve_county, resolve_township_folder, scan_bucket, temp_bucket, temp_root_of,
 )
 from ..site.pages import parse_history, parse_inspection
@@ -72,6 +74,8 @@ class ScanPipelineMixin:
         path = folder / ''.join('_' if ch in '\\/:*?"<>|' else ch for ch in fname)
         if kind == '基本資料':
             path = basic_target(path, data)                 # 同一天的另一座同名橋：檔名加 ID，不覆蓋
+        else:
+            path = own_path(path, scan_inventory(data))
         atomic_write_json(path, data, indent=2, ensure_ascii=False, default=str)
         try:
             from ..core.scan_index import get_scan_index
@@ -198,7 +202,7 @@ class ScanPipelineMixin:
         self.view.open(basic_urls(bridge.inventory_id)['basic'])
         latest = bridge.latest.date if bridge.latest else '—'
         note = ''
-        if latest == '—' or not latest.startswith(self.this_year()):
+        if latest == '—' or not self.is_this_period(latest):
             note = (f'\n※ 網站上還沒有 {self.this_year()} 年的檢測紀錄：確認後會先把最新一期（{latest}）當作前期掃描建檔，'
                     '再重新讀取歷史紀錄；有本年度紀錄才掃描本期，沒有就先停在這裡。')
         self.confirm_text.setText(f'請確認左側基本資料是否為要處理的橋：{bridge.name}｜橋梁系統ID {bridge.inventory_id}｜'
@@ -255,7 +259,7 @@ class ScanPipelineMixin:
         try:
             history = parse_history(self.fetcher.get(history_url(bridge.inventory_id))) or bridge.records
             current = history[0]
-            if not current.date.startswith(self.this_year()):
+            if not self.is_this_period(current.date):
                 current = self.prebuild_prior(bridge, history)
                 if current is None:
                     self.log(f'仍沒有 {self.this_year()} 年的檢測紀錄：前期已建檔，本期先不掃描')
@@ -499,7 +503,11 @@ class ScanPipelineMixin:
         expected_id = str(getattr(record, 'inventory_id', '') or '').strip()
         logger = getattr(self, 'log', lambda _m: None)
         seen = set()
-        for path in [self.prebuilt_path(record.date, bridge)] + self.stored_files(name, getattr(record, 'agency', '')):
+        agency = getattr(record, 'agency', '')
+        places = [self.prebuilt_path(record.date, bridge)] + self.stored_files(name, agency)
+        if expected_id:                                  # 同名同日的另一座橋先建檔時，這座的檔名有加 ID
+            places = self.stored_files(with_ident(name, expected_id).name, agency) + places
+        for path in places:
             if not path.is_file() or path in seen:
                 continue
             seen.add(path)
@@ -563,9 +571,10 @@ class ScanPipelineMixin:
     def prior_files(self, bridge):
         """這座橋的前期掃描檔（舊位置 temp\\scan 與新的存放資料夾），依檔名（日期）排序。"""
         pattern = f'*-{self.safe_name(bridge)}-前期.json'
-        found = {p.name: p for p in sorted(self.scan_dir.glob(pattern)) if self.scan_dir.is_dir()}
+        found = {(p.name, ''): p for p in sorted(self.scan_dir.glob(pattern)) if self.scan_dir.is_dir()}
         for path in self.stored_files(pattern):
-            found[path.name] = path
+            found.pop((path.name, ''), None)             # 新位置優先；不同鄉鎮的同名檔都列出，由 ID 分辨
+            found[(path.name, str(path.parent))] = path
         return [found[k] for k in sorted(found)]
 
     def fetch_basic_values(self, inventory, name='', agency='', date=''):
@@ -610,10 +619,11 @@ class ScanPipelineMixin:
         priors = sorted(list(current_path.parent.glob(f'*-{bridge}-前期.json')) + self.prior_files(bridge),
                         key=lambda p: p.name)
         real = [p for p in priors if not p.name.startswith('0000-00-00')]
-        if real:
-            try:
-                return json.loads(real[-1].read_text(encoding='utf-8'))
-            except (OSError, ValueError):
+        if real:                                          # 同名橋（含別的鄉鎮）的前期不拿來用
+            chosen, data = pick_prior(real, scan_inventory(current))
+            if chosen is not None:
+                return data
+            if not is_first_inspection(current):
                 return None
         if is_first_inspection(current):
             return first_inspection_prior(head)
@@ -728,7 +738,22 @@ class ScanPipelineMixin:
         return '、'.join(saved)
 
     def this_year(self):
-        return str(datetime.now().year)
+        """作業年度（西元）：判斷哪一筆檢測是「本期」。有手動設定用設定；否則看目前總表名稱的年度（例：115年度…），
+        總表是去年度的就仍算去年度（跨年後 12 月的檢測不會被當成前期）；名稱沒有年度才用今天的年份。"""
+        today = datetime.now().year
+        settings = self.layout_ratios() if hasattr(self, 'layout_ratios') else {}
+        fixed = str((settings or {}).get(WORK_YEAR_KEY) or '').strip()
+        if re.fullmatch(r'20\d{2}', fixed):
+            return fixed
+        try:
+            name = self._active_book_name() if hasattr(self, '_active_book_name') else ''
+        except FILE_ERRORS:
+            name = ''
+        return str(work_year_of(name, today))
+
+    def is_this_period(self, date):
+        """檢測日期屬於本期（作業年度或之後；去年度的總表做到隔年 1 月也算）。"""
+        return str(date or '')[:4] >= self.this_year()
 
     def prebuild_prior(self, bridge, history):
         """最新一期不是本年度：把最新一期當作前期先掃描建檔，再重新讀取歷史紀錄看有沒有本年度紀錄。
@@ -754,7 +779,7 @@ class ScanPipelineMixin:
             self.log(f"前期建檔完成：{latest.date}，缺失 {sum(len(r.get('defects', [])) for r in prior.get('rows', []))} 筆")
         self.log('重新讀取歷史定期檢測紀錄，確認是否已有本年度紀錄')
         history = parse_history(self.fetcher.get(history_url(bridge.inventory_id)))
-        return next((r for r in history if r.date.startswith(year)), None)
+        return next((r for r in history if self.is_this_period(r.date)), None)
 
     def progress(self, index, total, label):
         msg = f'掃描中 {index}／{total}：{label}'
@@ -823,6 +848,13 @@ class ScanPipelineMixin:
         if load is not None:
             load()
 
+    def session_file_bridge(self, head, inventory):
+        """核對、填寫、完成檔檔名用的橋名：同鄉鎮同名同日的另一座橋先存檔時，前面加上二代系統ID（與本期檔一致）。"""
+        name = head.get('橋梁名稱', '')
+        path = self.temp_folder(NOW_DATA_FOLDER, head.get('管理機關', ''), header=head) / \
+            safe_segment(f"{head.get('檢測日期', '')}-{name}-本期.json")
+        return file_label(own_path(path, inventory), name, inventory)
+
     def _load_pairs_now(self, prior_scan, current_scan):
         self.prior_scan, self.current_scan = prior_scan, current_scan
         result = match_scans(prior_scan, current_scan)
@@ -850,6 +882,7 @@ class ScanPipelineMixin:
         self.list_sheet = head.get('總表鄉鎮', '')      # 開啟的橋沒有記錄工作表時不沿用上一座的
         self._sheet_book = (self.list_sheet, str(head.get('總表名稱') or ''))   # 舊檔沒記錄總表名稱：沿用原本不分總表的位置
         self.current_header, self.prior_header = dict(head), dict(prior_scan.get('header', {}))
+        self.file_bridge = self.session_file_bridge(head, current_keys.get('inventory_id', ''))
         self.current_header.update(self.written_opinion(self.current_header))   # 已寫入網站的意見為準
         if hasattr(self, 'reset_opinion_panel'):
             self.reset_opinion_panel()
@@ -866,9 +899,9 @@ class ScanPipelineMixin:
             self.update_site_headers()
         county = resolve_county(head.get('管理機關', ''), head, fallback=self.login_agency)
         township = resolve_township_folder(self.list_sheet, head)
-        new_check = check_file_path(self.temp_dir, county, township, head.get('檢測日期', ''), head.get('橋梁名稱', ''),
+        new_check = check_file_path(self.temp_dir, county, township, head.get('檢測日期', ''), self.file_bridge,
                                     self.list_book())
-        legacy_check = review_path(self.review_dir, head.get('橋梁名稱', ''), head.get('檢測日期', ''))
+        legacy_check = review_path(self.review_dir, self.file_bridge, head.get('檢測日期', ''))
         self.review_file = new_check
         if new_check.exists():
             self.review = Review.load(new_check)

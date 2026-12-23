@@ -2,6 +2,8 @@
 
 （由 bridge_list_mixin.py 拆出；BridgeListMixin 繼承本類別，方法名稱與用法不變。）
 """
+from datetime import datetime
+
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QMessageBox, QPushButton, QRadioButton, QTableWidget, QVBoxLayout,
@@ -181,7 +183,7 @@ class ListSetupMixin(ListSetupActionsMixin):
         )
         if not ok:
             return
-        year = (schema.year if schema and getattr(schema, 'year', None) else None) or roc_year_of(f'{self.this_year()}-01-01')
+        year = (schema.year if schema and getattr(schema, 'year', None) else None) or datetime.now().year - 1911
         default_name = f'{year}年度{schema.name}.xlsx' if (schema and schema.name) else f'{year}年度橋梁總表.xlsx'
         target, _ = QFileDialog.getSaveFileName(self, '儲存空白總表', str(EXPORTED_LISTS_DIR / default_name), 'Excel 檔 (*.xlsx)')
         if not target:
@@ -212,7 +214,7 @@ class ListSetupMixin(ListSetupActionsMixin):
         from PySide6.QtWidgets import QGridLayout, QLineEdit, QListWidget
         from ..core.custom_schema import schema_columns
 
-        year = roc_year_of(f'{self.this_year()}-01-01')
+        year = datetime.now().year - 1911
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
         schema_heads = [h for h, _w in schema_columns(schema)] if schema is not None else list_template.template_heads(year)
 

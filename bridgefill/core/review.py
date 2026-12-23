@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .bridge_files import file_label, own_path, owner_of
 from .matching import (KIND_KEEP, KIND_MERGED, defect_id, KIND_LARGER, KIND_MISSING, KIND_NEW, KIND_REPAIRED, KIND_SMALLER, KIND_UNIT)
 from .storage import NOW_DATA_FOLDER, book_segment, sibling_check_for_current, sibling_output_for_current, temp_root_of
 
@@ -185,6 +186,17 @@ def review_path(folder, bridge, current_date):
     return Path(folder) / f'{safe}-審查.json'
 
 
+WORK_YEAR_KEY = 'work_year'             # 設定：作業年度（西元）；空白＝依總表名稱自動判斷
+
+
+def work_year_of(book_name, today_year):
+    """總表名稱中的年度（民國 3 碼或西元）→ 西元年；只採用今年或去年，其他（舊總表、名稱沒有年度）用今年。"""
+    found = re.search(r'(?<!\d)(1\d{2}|20\d{2})\s*年', str(book_name or ''))
+    year = int(found[1]) if found else 0
+    year = year + 1911 if 0 < year < 1911 else year
+    return year if year in (today_year, today_year - 1) else today_year
+
+
 def county_of(header):
     """橋梁所屬縣市：查詢結果的所在地（例：雲林縣莿桐鄉 → 雲林縣），沒有時由管理機關判斷（雲林縣政府 → 雲林縣）；
     都判斷不出來時回傳管理機關。避免登入 A 縣市帳號卻開到 B 縣市的橋。"""
@@ -233,7 +245,7 @@ def saved_sessions(scan_dir, review_dir):
         known.add(ident)
 
         sib_check = sibling_check_for_current(path, bridge, date)
-        legacy_review = review_path(review_dir, bridge, date)
+        legacy_review = review_path(review_dir, file_label(path, bridge, ident), date)
         review_file = sib_check if (sib_check is not None and sib_check.exists()) else (
             legacy_review if legacy_review.exists() else (sib_check or legacy_review)
         )
@@ -285,16 +297,18 @@ def session_files(item, scan_dir, review_dir, sessions=()):
     scan_dir = Path(scan_dir)
     review_dir = Path(review_dir)
     cur_path = Path(item['path'])
-    legacy_review = review_path(review_dir, bridge, date)
+    ident = str(item.get('inventory_id') or '').strip()
+    label = file_label(cur_path, bridge, ident)
+    legacy_review = review_path(review_dir, label, date)
     sib_check = sibling_check_for_current(cur_path, bridge, date)
     sib_out = sibling_output_for_current(cur_path, bridge, date)
 
     files = [
         cur_path,
-        scan_dir / safe(f'{date}-{bridge}-基本資料.json'),
+        scan_dir / safe(f'{date}-{label}-基本資料.json'),
         legacy_review,
         legacy_review.with_name(legacy_review.name.replace('-審查.json', '-填寫.json')),
-        custom_values_path(review_dir, bridge, date),
+        own_path(custom_values_path(review_dir, bridge, date), ident),
     ]
     if sib_check is not None:
         files.append(sib_check)
@@ -303,10 +317,11 @@ def session_files(item, scan_dir, review_dir, sessions=()):
     if sib_out is not None:
         files.append(sib_out)
 
-    others = [s for s in sessions if s['bridge'] == bridge and Path(s['path']) != cur_path]
+    others = [s for s in sessions if s['bridge'] == bridge and Path(s['path']) != cur_path
+              and not (ident and s.get('inventory_id') and str(s['inventory_id']).strip() != ident)]
     if not others:
-        files.append(custom_values_path(review_dir, bridge, ''))
-        files += sorted(scan_dir.glob(f'*-{safe(bridge)}-前期.json'))
+        files.append(own_path(custom_values_path(review_dir, bridge, ''), ident))
+        files += [p for p in sorted(scan_dir.glob(f'*-{safe(bridge)}-前期.json')) if not ident or owner_of(p) in ('', ident)]
     return [f for f in dict.fromkeys(files) if f.exists()]
 
 

@@ -650,7 +650,7 @@ class PriorSheetDialog(PriorSheetExportMixin, QDialog):
         history = win.history_records(bridge.inventory_id)
         latest = history[0] if history else None
         prior_record = (previous_inspection(history, latest.inspect_id, latest.date)
-                        if latest and latest.date.startswith(win.this_year()) else latest)
+                        if latest and latest.date[:4] >= win.this_year() else latest)
         if prior_record is None:
             return None
         basic = win.fetch_basic_values(bridge.inventory_id, bridge.name, getattr(bridge, 'agency', ''), date=prior_record.date)
@@ -690,7 +690,7 @@ class PriorSheetDialog(PriorSheetExportMixin, QDialog):
             prior_record, scan_data, basic, msg = found
             win.log(f'建立前期資料（{self.mode_name}）：{bridge.name} — {msg}')
             is_multi, span_cnt = detect_multi_span(scan_data, basic)
-            ap, ax = win._local_saved_access(bridge.name, prior_record.date)
+            ap, ax = win._local_saved_access(bridge.name, prior_record.date, bridge.inventory_id)
             defects = sum(
                 len([d for d in (r.get('defects') or []) if d.get('status') == '缺失' or d.get('deterioration')])
                 for r in (scan_data.get('rows') or [])

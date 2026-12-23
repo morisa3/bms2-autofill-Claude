@@ -428,7 +428,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                                           inventory_id=item.inventory_id, township=item.sheet)
                 history = parse_history(self.fetcher.get(history_url(bridge.inventory_id))) or bridge.records
                 latest = history[0] if history else None
-                has_current = bool(latest and latest.date.startswith(year) and latest.edit_url)
+                has_current = bool(latest and latest.date[:4] >= year and latest.edit_url)
                 html, fp, deru_rows, defect_count = '', '', None, 0
                 if has_current:
                     html = self.fetcher.get(latest.edit_url)
@@ -500,7 +500,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 bridge = self.find_bridge(label, unattended=True, inventory_id=item.inventory_id, township=item.sheet)
                 history = parse_history(self.fetcher.get(history_url(bridge.inventory_id))) or bridge.records
                 latest = history[0] if history else None
-                if latest and latest.date.startswith(year) and latest.edit_url:
+                if latest and latest.date[:4] >= year and latest.edit_url:
                     page = parse_inspection(self.fetcher.get(latest.edit_url))
                     fp, _deru_rows, defect_count = page_fingerprint(page)
                     if self.watch_queue.check_drift(item, fp, defect_count=defect_count):
@@ -588,7 +588,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         if not history:
             raise ValueError('查無歷史定期檢測紀錄')
         latest = history[0]
-        if latest.date.startswith(self.this_year()):
+        if latest.date[:4] >= self.this_year():
             record = previous_inspection(history, latest.inspect_id, latest.date)
             if record is None:
                 return '第一次檢測（沒有前期），本期掃描時依 Excel 規則修正'

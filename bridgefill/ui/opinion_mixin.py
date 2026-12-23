@@ -694,7 +694,7 @@ class OpinionMixin:
             self.watch_loading(self.filler.page, '填寫')
         if self.fill_log is None:
             log_dir = self.review_file.parent if getattr(self, 'review_file', None) is not None else self.review_dir
-            self.fill_log = FillLog(fill_log_path(log_dir, self.review.bridge, self.review.current_date))
+            self.fill_log = FillLog(fill_log_path(log_dir, getattr(self, 'file_bridge', '') or self.review.bridge, self.review.current_date))
         self.set_busy(True)
         try:
             basic = self.basic_values()
@@ -818,7 +818,7 @@ class OpinionMixin:
     def written_opinion(self, header):
         """已寫入網站並回讀一致的檢測員意見與基本資料（填寫紀錄）。掃描檔是寫入前的網站內容，
         重新開啟、批次同步時以此為準，總表的淨高等才會用到寫入後的意見（3.0.001.0，荷例橋淨高沒寫入）。"""
-        bridge, date = header.get('橋梁名稱', ''), header.get('檢測日期', '')
+        bridge, date = getattr(self, 'file_bridge', '') or header.get('橋梁名稱', ''), header.get('檢測日期', '')
         candidates = []
         if getattr(self, 'review_file', None) is not None:
             candidates.append(fill_log_path(self.review_file.parent, bridge, date))

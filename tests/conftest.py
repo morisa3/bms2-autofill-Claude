@@ -4,9 +4,18 @@ Qt 對話框（QMessageBox、QDialog.exec）會等人按按鈕；測試中忘了
 每個測試期間每 0.5 秒檢查一次：同一個對話框開超過 DIALOG_LIMIT 秒就自動關閉，並讓這個測試失敗、列出對話框標題。
 pytest-timeout（requirements-dev）另外限制單項測試最長時間，萬一還是卡住也會印出卡住的位置後結束。
 """
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
+
+from bridgefill.core import local_files
+
+# 測試不寫進使用者的 user_data：其他模組匯入前先換成暫存位置（conftest 最先載入）
+_SANDBOX = tempfile.TemporaryDirectory(prefix='bridgefill-test-', ignore_cleanup_errors=True)
+local_files.BACKUP_DIR = Path(_SANDBOX.name) / 'backup'
+local_files.LOG_DIR = Path(_SANDBOX.name) / 'log'
 
 DIALOG_LIMIT = 20
 

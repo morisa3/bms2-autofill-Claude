@@ -867,6 +867,34 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(window.session_pending(), [])
             self.close(window)
 
+    def test_sync_uses_railing_height_of_current_scan(self):
+        """8.7.001：同步總表用目前開啟的本期掃描的護欄高度，不改用前期或總表舊值判斷「護欄高度不足」。"""
+        from openpyxl import Workbook, load_workbook
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.scan_and_match()
+            window.current_header['檢測日期'] = '2026-11-20'
+            for scan, height in ((window.current_scan, '115'), (window.prior_scan, '82')):
+                for row in scan['rows']:
+                    row['columns'] = {k: v for k, v in (row.get('columns') or {}).items() if '護欄' not in k}
+                scan['rows'][0]['columns']['護欄高度(cm)'] = height
+            window.custom_field_values = {}                      # ⑤ 沒有填護欄高度
+            heads = ['序號', '二代系統ID', '橋梁名稱', '欄杆高度(m)', '護欄高度不足']
+            for listed in (None, 0.82):
+                book = Workbook()
+                book.active.append(heads)
+                book.active.append([1, 8, '測試橋', listed, None])
+                path = Path(folder) / f'清單{listed}.xlsx'
+                book.save(path)
+                window.remember_setting('list_path', str(path))
+                self.assertTrue(window.sync_bridge_list(ask=False))
+                sheet = load_workbook(path).active
+                self.assertEqual(sheet['E2'].value, '否')
+                self.assertEqual(float(sheet['D2'].value), listed or 1.15)      # 空白才補；已有數字不覆寫
+            self.assertEqual(sheet['D2'].fill.fill_type, 'solid')               # 不同：標色提醒
+            self.assertNotIn('本期掃描沒有護欄高度', window.output.toPlainText())
+            self.close(window)
+
     def test_batch_bridge_list(self):
         """批次整理前期（整個工作表）、批次同步已掃描的橋（排程掃描後自動同步已於 2026-11-29 取消）。"""
         from openpyxl import Workbook, load_workbook
@@ -2153,7 +2181,7 @@ class MainWindowTests(unittest.TestCase):
             window = self.open_window(folder)
             self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
-                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'login', 'logout',
+                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'work_year', 'login', 'logout',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',
                                                          'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})

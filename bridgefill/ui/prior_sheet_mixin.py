@@ -17,6 +17,7 @@ from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
+from ..core.bridge_files import own_path
 from ..core import access as access_mod
 from ..core.basic_files import pick_basic
 from ..core.prior_sheet import photo_entries
@@ -30,13 +31,13 @@ from .prior_sheet_text import _extract_clean_township, _short_access_preview   #
 
 
 class PriorSheetMixin:
-    def _local_saved_access(self, bridge_name: str, date: str = '') -> tuple[str, str]:
+    def _local_saved_access(self, bridge_name: str, date: str = '', inventory: str = '') -> tuple[str, str]:
         """若本機曾於 ⑤ 暫存過下橋路徑 JSON 或曾輸出 now-output\\*-完成.json，讀回作為預設備援（支援跨年承接）。"""
         review_dir = getattr(self, 'review_dir', None)
         if review_dir and bridge_name:
             for d in (date, ''):
                 try:
-                    p = access_mod.access_path(review_dir, bridge_name, d)
+                    p = own_path(access_mod.access_path(review_dir, bridge_name, d), inventory)
                     if p.is_file():
                         data = json.loads(p.read_text(encoding='utf-8'))
                         ap = str(data.get('path') or '').strip()
@@ -49,7 +50,7 @@ class PriorSheetMixin:
         temp_dir = getattr(self, 'temp_dir', None)
         if temp_dir and bridge_name:
             idx = get_scan_index((getattr(self, 'store_dir', None), getattr(self, 'scan_dir', None), temp_dir))
-            ap, ax = idx.find_completed_access(bridge_name, temp_dir)
+            ap, ax = idx.find_completed_access(bridge_name, temp_dir, inventory)
             if ap or ax:
                 return ap, ax
         return '', ''

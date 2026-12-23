@@ -320,7 +320,8 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
         info = self._effective_access_bridge()
         if not info or not info.get('name'):
             return
-        save_custom_values(self.review_dir, info['name'], info.get('date', ''), self.custom_field_values)
+        save_custom_values(self.review_dir, info['name'], info.get('date', ''), self.custom_field_values,
+                           info.get('inventory') or '')
 
     def load_custom_for_access(self):
         info = self._effective_access_bridge()
@@ -329,9 +330,9 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
         if not info or not info.get('name'):
             self.custom_field_values = {}
         else:
-            vals = load_custom_values(self.review_dir, info['name'], info.get('date', ''))
+            vals = load_custom_values(self.review_dir, info['name'], info.get('date', ''), info.get('inventory') or '')
             if not vals and info.get('date'):
-                vals = load_custom_values(self.review_dir, info['name'], '')
+                vals = load_custom_values(self.review_dir, info['name'], '', info.get('inventory') or '')
             self.custom_field_values = dict(vals)
             if not info.get('standalone'):
                 self.auto_fill_urgent_custom_fields(force=False)
@@ -362,9 +363,9 @@ class CustomFieldsMixin(CustomHeightMixin, CustomSchemaMixin):
         """回傳 {總表表頭: 填寫值} 供同步總表（本機 Excel／Google 試算表）使用（含板厚、大梁高度、委外欄杆至河床高度）。"""
         schema = self.active_sheet_schema()
         if for_export_bridge and getattr(self, 'access_bridge', None) and self.access_bridge.get('standalone'):
-            vals = load_custom_values(self.review_dir, self.review.bridge, self.review.current_date)
+            vals = load_custom_values(self.review_dir, self.review.bridge, self.review.current_date, self.inventory)
             if not vals:
-                vals = load_custom_values(self.review_dir, self.review.bridge, '')
+                vals = load_custom_values(self.review_dir, self.review.bridge, '', self.inventory)
         else:
             vals = self.custom_field_values
         out = {}

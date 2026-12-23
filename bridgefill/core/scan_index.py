@@ -18,6 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .bridge_files import OWNER_KEY, with_ident
 from .basic_files import basic_inventory
 from .bridge_photos import government
 from .local_files import APP_DIR, SCAN_INDEX_FILE
@@ -215,6 +216,7 @@ def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | 
             'bridge': bname,
             'safe_bridge': safe_segment(bname) if bname else '',
             'date': str(data.get('current_date') or fdate or '').strip(),
+            'inventory_id': str(data.get('inventory_id') or '').strip(),
             'access_path': str(acc.get('access_path') or '').strip(),
             'access_aux': str(acc.get('access_aux') or '').strip(),
         })
@@ -532,7 +534,7 @@ class ScanIndex:
             out = _lookup()
         return out
 
-    def find_completed_access(self, bridge_name: str, temp_dir: Path | None = None) -> tuple[str, str]:
+    def find_completed_access(self, bridge_name: str, temp_dir: Path | None = None, inventory: str = '') -> tuple[str, str]:
         """O(1) 查找 temp 內 *-完成.json 記錄的下橋路徑與輔助設備。"""
         if not bridge_name or not temp_dir or not Path(temp_dir).is_dir():
             return '', ''
@@ -540,6 +542,7 @@ class ScanIndex:
         recs = [
             r for r in self._records_under(Path(temp_dir), kind='completed', recursive=True)
             if r.get('ok') and r.get('bridge') == bridge_name
+            and not (inventory and r.get('inventory_id') and r['inventory_id'] != str(inventory).strip())     # 同名的另一座橋
         ]
         recs.sort(key=lambda r: r.get('mtime_ns', 0), reverse=True)
         for r in recs:
@@ -633,7 +636,7 @@ class ScanIndex:
                     if prev is None or r.get('mtime_ns', 0) > prev.get('mtime_ns', 0):
                         basic_by_safe[k] = r
 
-        completed_access: dict[str, tuple[str, str]] = {}
+        completed_access: dict[tuple[str, str], tuple[str, str]] = {}      # (橋名, ID)；舊完成檔沒有 ID 時為空白
         if temp_dir and Path(temp_dir).is_dir():
             comp_recs = [
                 r for r in self._records_under(Path(temp_dir), kind='completed', recursive=True)
@@ -642,8 +645,9 @@ class ScanIndex:
             comp_recs.sort(key=lambda r: r.get('mtime_ns', 0), reverse=True)
             for r in comp_recs:
                 bn = str(r.get('bridge') or '')
-                if bn and bn not in completed_access:
-                    completed_access[bn] = (str(r.get('access_path') or ''), str(r.get('access_aux') or ''))
+                key = (bn, str(r.get('inventory_id') or ''))
+                if bn and key not in completed_access:
+                    completed_access[key] = (str(r.get('access_path') or ''), str(r.get('access_aux') or ''))
 
         # 預先掃描一次 review_dir 內的 *-下橋路徑.json（如有），避免 500 次 os.path.exists
         review_access_map: dict[str, Path] = {}
@@ -656,21 +660,25 @@ class ScanIndex:
             except OSError:
                 pass
 
-        def _saved_access(bname: str, pdate: str) -> tuple[str, str]:
+        def _saved_access(bname: str, pdate: str, inv: str = '') -> tuple[str, str]:
             if review_access_map and review_dir and bname:
                 for d in (pdate, ''):
-                    cand_name = access_mod.access_path(review_dir, bname, d).name
-                    fp = review_access_map.get(cand_name)
+                    plain = access_mod.access_path(review_dir, bname, d)
+                    fp = review_access_map.get(with_ident(plain, inv).name if inv else '') or review_access_map.get(plain.name)
                     if fp is not None:
                         try:
                             ad = json.loads(fp.read_text(encoding='utf-8'))
+                            if inv and str(ad.get(OWNER_KEY) or inv) != inv:
+                                continue                  # 同名的另一座橋
                             ap = str(ad.get('path') or '').strip()
                             ax = str(ad.get('aux') or '').strip()
                             if ap or ax:
                                 return ap, ax
                         except (OSError, ValueError):
                             pass
-            return completed_access.get(bname, ('', ''))
+            if inv:
+                return completed_access.get((bname, inv)) or completed_access.get((bname, '')) or ('', '')
+            return next((v for (name, _i), v in completed_access.items() if name == bname), ('', ''))
 
         entries: list[dict] = []
         seen: set[tuple[str, str]] = set()
@@ -696,7 +704,7 @@ class ScanIndex:
             span_cnt = max(int(rec.get('span_count') or 0), basic_spans)
             is_multi = bool(rec.get('is_multi')) or span_cnt >= 2
             township = _extract_clean_township({'所在地': rec.get('place', '')}, folder_parts)
-            ap, ax = _saved_access(bname, pdate)
+            ap, ax = _saved_access(bname, pdate, inv_id)
             mtime = (rec.get('mtime_ns') or 0) / 1e9
 
             entries.append({

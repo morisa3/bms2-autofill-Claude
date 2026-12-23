@@ -148,6 +148,9 @@ def _sibling(current_path, folder, bridge, date, suffix) -> Path | None:
     p = Path(current_path)
     if p.parent.name != NOW_DATA_FOLDER:
         return None
+    tail = safe_segment(f'{bridge}-本期.json')
+    if re.fullmatch(re.escape(str(date)) + r'-\d+-' + re.escape(tail), p.name):      # 同名橋加了 ID 的檔名：同組檔案一致
+        return p.parent.parent / folder / (p.name[:-len('本期.json')] + f'{suffix}.json')
     return p.parent.parent / folder / safe_segment(f'{date}-{bridge}-{suffix}.json')
 
 

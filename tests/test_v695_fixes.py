@@ -349,6 +349,26 @@ class TestUiFixes(unittest.TestCase):
                     crash_guard._CRASH_LOG_HANDLE.close()
                     crash_guard._CRASH_LOG_HANDLE = None
 
+    def test_web_messages_are_kept_out_of_the_crash_log(self):
+        from bridgefill.core import crash_guard as cg
+        url = 'https://www.google.com/recaptcha/api2/anchor?cb='
+        cg._WEB_SEEN.clear()
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in ('a', 'b'):                       # 只有網址參數不同：視為同一則
+                cg.record_qt_message('QtCriticalMsg', 'js', url + n, 259, 'Permission denied.', tmp)
+            cg.record_qt_message('QtCriticalMsg', 'js', '', 0, '[Report Only] violates Content Security Policy', tmp)
+            log = Path(tmp) / 'user_data' / 'log'
+            self.assertFalse((log / '崩潰紀錄.txt').exists())
+            web = (log / '網頁訊息.txt').read_text(encoding='utf-8')
+            self.assertEqual((web.count('====='), web.count('Permission denied')), (4, 1))
+            self.assertNotIn('cb=', web)
+            cg.record_qt_message('QtCriticalMsg', 'default', '', 0, 'QThread: Destroyed while running', tmp)
+            cg.record_qt_message('QtFatalMsg', 'js', url, 1, '致命錯誤', tmp)     # 致命訊息一律進崩潰紀錄
+            crash = (log / '崩潰紀錄.txt').read_text(encoding='utf-8')
+            self.assertIn('QThread', crash)
+            self.assertIn('致命錯誤', crash)
+        cg._WEB_SEEN.clear()
+
 
 if __name__ == '__main__':
     unittest.main()

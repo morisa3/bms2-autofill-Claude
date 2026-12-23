@@ -9,6 +9,7 @@
 例：「C 換行 A1下游側架設二截梯下橋 換行 水深需要長筒雨鞋」；「B 換行 需用橋檢車檢測」＋輔助設備「B 換行 橋檢車」。
 本模組不依賴 Qt。
 """
+from .bridge_files import OWNER_KEY, own_path
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -192,27 +193,29 @@ def access_path(folder, bridge, date=''):
     return Path(folder) / safe
 
 
-def load(folder, bridge, date=''):
+def load(folder, bridge, date='', inventory=''):
     try:
-        data = json.loads(access_path(folder, bridge, date).read_text(encoding='utf-8'))
+        data = json.loads(own_path(access_path(folder, bridge, date), inventory).read_text(encoding='utf-8'))
         return Access(**{k: data.get(k, Access().__dict__[k]) for k in Access().__dict__})
     except (OSError, ValueError, TypeError):
         return None
 
 
-def save(folder, bridge, date, access, path_override='', aux_override=''):
+def save(folder, bridge, date, access, path_override='', aux_override='', inventory=''):
     """存檔：選項＋實際輸出的文字（預覽框手動改過時以手動為準；原子寫入防損毀）。"""
     from .storage import atomic_write_json
     data = asdict(access)
     data.update(path=path_override or path_text(access), aux=aux_override if aux_override is not None else aux_text(access))
-    target = access_path(folder, bridge, date)
+    if inventory:
+        data[OWNER_KEY] = str(inventory).strip()       # 同名橋分辨用
+    target = own_path(access_path(folder, bridge, date), inventory)
     return atomic_write_json(target, data, indent=2, ensure_ascii=False)
 
 
-def saved_texts(folder, bridge, date=''):
+def saved_texts(folder, bridge, date='', inventory=''):
     """存檔中實際輸出的兩格文字 (下橋路徑, 輔助設備)；沒有存檔回傳 ('', '')。"""
     try:
-        data = json.loads(access_path(folder, bridge, date).read_text(encoding='utf-8'))
+        data = json.loads(own_path(access_path(folder, bridge, date), inventory).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return '', ''
     return data.get('path', ''), data.get('aux', '')

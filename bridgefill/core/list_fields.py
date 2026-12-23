@@ -793,8 +793,8 @@ def audit_before_sync(pairs, review=None, current_header=None, current_year=None
     date_str = str(head.get('檢測日期') or '').strip()
     if current_year and date_str:
         m_yr = re.match(r'^(\d{4})', date_str)
-        if m_yr and m_yr.group(1) != str(current_year):
-            warnings.append(f'本期檢測日期為 {date_str}，與今年度 {current_year} 不同（請確認未誤開舊年度資料）')
+        if m_yr and m_yr.group(1) < str(current_year):
+            warnings.append(f'本期檢測日期為 {date_str}，早於作業年度 {current_year}（請確認未誤開舊年度資料）')
 
     u3_no_method = []
     u3_zero_price = []

@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
 
+from ..core.bridge_files import pick_prior
 from ..core.fill import (
     DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW, FillLog, build_plan, fill_log_path, plan_item,
 )
@@ -23,7 +24,7 @@ class FillMixin:
         if not self.pairs or (self.busy and not self.sending):    # 背景送出中仍可整理目前開著的橋（不用網站）
             return
         log_dir = self.review_file.parent if self.review_file is not None else self.review_dir
-        self.fill_log = FillLog(fill_log_path(log_dir, self.review.bridge, self.review.current_date))
+        self.fill_log = FillLog(fill_log_path(log_dir, getattr(self, 'file_bridge', '') or self.review.bridge, self.review.current_date))
         self.fill_items = build_plan(self.pairs, self.review, self.rules, self.fill_log)
         if self.add_missing_rules():
             self.fill_items = build_plan(self.pairs, self.review, self.rules, self.fill_log)
@@ -45,7 +46,7 @@ class FillMixin:
         county = resolve_county(head.get('管理機關', ''), head, fallback=self.login_agency)
         township = resolve_township_folder(self.list_sheet, head)
         book = self.list_book() if hasattr(self, 'list_book') else ''
-        out_path = output_file_path(self.temp_dir, county, township, date, bridge, book)
+        out_path = output_file_path(self.temp_dir, county, township, date, getattr(self, 'file_bridge', '') or bridge, book)
 
         comparison = []
         for pair in export_pairs or []:
@@ -496,7 +497,7 @@ class FillMixin:
         if not priors and not first:
             self.log('找不到前期掃描檔，請改用「開始」重新掃描')
             return False
-        prior = self.prior_scan if first else json.loads(priors[-1].read_text(encoding='utf-8'))
+        prior = self.prior_scan if first else pick_prior(priors, self.inventory)[1] or self.prior_scan
         self.stop_requested = False
         self.set_busy(True)
         try:

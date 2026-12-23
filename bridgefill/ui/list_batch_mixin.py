@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from .batch_sync_mixin import BatchSyncMixin
 from ..core.errors import BATCH_ITEM_ERRORS, FILE_ERRORS, brief_trace
 from ..core import bridge_list, list_template, store_organize
+from ..core.bridge_files import owner_of
 from ..core.local_files import BACKUP_DIR
 from ..core.matching import defects_from_scan
 from ..core.list_loader import load_list_bridges
@@ -168,7 +169,7 @@ class ListBatchMixin(BatchSyncMixin):
         history = self.history_records(inventory)
         latest = history[0] if history else None
         prior_record = (previous_inspection(history, latest.inspect_id, latest.date)
-                        if latest and latest.date.startswith(self.this_year()) else latest)
+                        if latest and latest.date[:4] >= self.this_year() else latest)
         if prior_record is None:
             return self.new_bridge_sources(inventory, name, latest)
         basic = self.fetch_basic_values(inventory, name or prior_record.bridge, prior_record.agency)   # 也供改建判斷
@@ -231,7 +232,7 @@ class ListBatchMixin(BatchSyncMixin):
         except (FetchError, PermissionError, ValueError) as error:
             self.log(f'橋梁總表：{name or inventory} 歷年檢測員意見讀取失敗：{error}')
             return ''
-        if rows and rows[0]['date'].startswith(self.this_year()):
+        if rows and rows[0]['date'][:4] >= self.this_year():
             rows = rows[1:]                              # 本年度那筆是本期，不是前期
         if not rows:
             return ''
@@ -370,7 +371,7 @@ class ListBatchMixin(BatchSyncMixin):
                 '會清掉這一列程式整理的資料（前期／本期劣化、維修紀錄、淨高、基本資料核對等；ID、橋名、下橋路徑與輔助設備保留），'
                 '舊的前期掃描檔移到 backup，重新讀取基本資料與前期資料後建檔。要繼續嗎？') != QMessageBox.StandardButton.Yes:
             return {}
-        moved = self.retire_prior_files(name)
+        moved = self.retire_prior_files(name, inventory)
         self.log(f'重新建立前期劣化資料：{sheet.title} {name}（ID {inventory}）已清除舊資料'
                  + (f'，舊前期掃描檔 {moved} 個移到 backup' if moved else ''))
         results = self.run_list_batch([(inventory, name)], f'重新建立前期劣化資料（{name}）', ask, path, book, sheet.title)
@@ -515,9 +516,12 @@ class ListBatchMixin(BatchSyncMixin):
             self.log('已關閉舊版前期資料啟動歸類提醒（隨時仍可從「其他功能 → 開發人員選項 → 依總表歸類前期、基本資料與本期…」手動執行）')
         return False
 
-    def retire_prior_files(self, bridge):
-        """這座橋的前期掃描檔（存放資料夾與舊位置）移到 backup，讓重新建檔時重新掃描。回傳移動的檔數。"""
+    def retire_prior_files(self, bridge, inventory=''):
+        """這座橋的前期掃描檔（存放資料夾與舊位置）移到 backup，讓重新建檔時重新掃描。回傳移動的檔數。
+        給了 ID 時，記錄為另一座同名橋的前期檔不動。"""
         files = self.prior_files(bridge) if bridge else []
+        if inventory:
+            files = [p for p in files if owner_of(p) in ('', str(inventory).strip())]
         if not files:
             return 0
         target = self.store_dir.parent / 'backup' / f'前期重建-{datetime.now():%Y%m%d-%H%M%S}'

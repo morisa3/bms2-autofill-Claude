@@ -26,6 +26,7 @@ from pathlib import Path
 # 欄位整理與版面拆在 list_fields／list_layout；這裡匯出原本的名稱，其他模組照舊用 bridge_list.X
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 
+from .bridge_files import backup_copy, save_workbook
 from .errors import FILE_ERRORS, PARSE_ERRORS
 from .list_fields import (  # noqa: F401  供其他模組與測試沿用的匯入位置
     uninspected_lines, with_uninspected,
@@ -278,10 +279,9 @@ def save_book(workbook, path, backup_dir=None):
         add_guide(workbook)
     path = Path(path)
     if backup_dir:
-        Path(backup_dir).mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, Path(backup_dir) / f'{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}')
+        backup_copy(path, backup_dir)
     try:
-        workbook.save(path)
+        save_workbook(workbook, path)
     except PermissionError as error:
         raise ListError('總表檔正在使用中（Excel 開著？），請關閉後再同步') from error
 

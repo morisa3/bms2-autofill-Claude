@@ -14,7 +14,6 @@ from datetime import datetime
 from pathlib import Path
 
 _CRASH_LOG_HANDLE = None
-_PREV_QT_HANDLER = None
 
 
 def app_dir():
@@ -61,24 +60,12 @@ def install_crash_handlers():
 
 
 def install_qt_crash_handler():
-    """記錄 Qt Critical / Fatal 訊息至崩潰紀錄.txt，避免 QtWebEngine / Shiboken 致命錯誤無聲閃退。"""
-    global _PREV_QT_HANDLER
+    """Qt 嚴重訊息的記錄（與主程式共用同一套，只裝一次；網頁訊息另存「網頁訊息.txt」）。"""
     try:
-        from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+        from bridgefill.core.crash_guard import install_qt_crash_handler as install
+        install()
     except Exception:
-        return
-
-    def qt_handler(mode, context, message):
-        if mode in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
-            loc = f'{context.file}:{context.line}' if context and context.file else ''
-            write_error(f'[Qt {mode.name}] {loc}\n{message}', filename='崩潰紀錄.txt')
-        if _PREV_QT_HANDLER is not None:
-            try:
-                _PREV_QT_HANDLER(mode, context, message)
-            except Exception:
-                pass
-
-    _PREV_QT_HANDLER = qInstallMessageHandler(qt_handler)
+        pass
 
 
 def show_error(text):

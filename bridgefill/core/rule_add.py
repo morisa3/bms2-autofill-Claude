@@ -17,6 +17,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import PatternFill
 from copy import copy
 
+from .bridge_files import backup_copy, save_workbook
 from .data import component_repairs, repair_components
 from .editing import split_remark
 from .local_files import APP_DIR, BACKUP_DIR
@@ -127,8 +128,7 @@ def add_rules(path, additions, note='', backup_dir=None):
     path = Path(path)
     inside = APP_DIR.resolve() in path.resolve().parents
     backup_dir = Path(backup_dir or (BACKUP_DIR if inside else path.parent / 'backup'))
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, backup_dir / f'{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}')
+    backup_copy(path, backup_dir)
     workbook = load_workbook(path)
     unit_col_map = {u: col for col, u in V3_UNIT_COLUMNS}
     added = []
@@ -174,7 +174,7 @@ def add_rules(path, additions, note='', backup_dir=None):
         if sheet.auto_filter.ref:
             sheet.auto_filter.ref = re.sub(r'\d+$', str(row), sheet.auto_filter.ref)
         added.append((rule_id, sheet.title, rule))
-    workbook.save(path)
+    save_workbook(workbook, path)
     return added
 
 
@@ -195,8 +195,7 @@ def sync_sheets(source, target, backup_dir=None):
         return []
     inside = APP_DIR.resolve() in target.resolve().parents
     backup_dir = Path(backup_dir or (BACKUP_DIR if inside else target.parent / 'backup'))
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(target, backup_dir / f'{target.stem}-{datetime.now():%Y%m%d-%H%M%S}{target.suffix}')
+    backup_copy(target, backup_dir)
     position = len(rule_sheets(old))
     for sheet in missing:
         copy_sheet = old.create_sheet(sheet.title, position)
@@ -218,7 +217,7 @@ def sync_sheets(source, target, backup_dir=None):
         copy_sheet.auto_filter.ref = sheet.auto_filter.ref
         for validation in sheet.data_validations.dataValidation:
             copy_sheet.add_data_validation(copy(validation))
-    old.save(target)
+    save_workbook(old, target)
     return [ws.title for ws in missing]
 
 
@@ -269,7 +268,7 @@ def migrate_auto_rules(old, new, backup_dir=None):
             have.add(key)
             moved += 1
     if moved:
-        target.save(new)
+        save_workbook(target, new)
     inside = APP_DIR.resolve() in old.resolve().parents
     backup_dir = Path(backup_dir or (BACKUP_DIR if inside else old.parent / 'backup'))
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -370,8 +369,7 @@ def append_rule_keyword(path, rule_id, keyword, sheet_hint='', note='', backup_d
 
     inside = APP_DIR.resolve() in path.resolve().parents
     backup_dir = Path(backup_dir or (BACKUP_DIR if inside else path.parent / 'backup'))
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, backup_dir / f'{path.stem}-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}')
+    backup_copy(path, backup_dir)
 
     wb = load_workbook(path)
     sheets = rule_sheets(wb)
@@ -402,6 +400,6 @@ def append_rule_keyword(path, rule_id, keyword, sheet_hint='', note='', backup_d
                 ws.cell(r, note_col, (old_note + '；' + add_txt) if old_note else add_txt)
                 ws.cell(r, note_col).fill = CHECK_FILL
             snapshot['任一關鍵字'] = updated
-            wb.save(path)
+            save_workbook(wb, path)
             return rule_id, ws.title, updated, True, snapshot
     raise ValueError(f'規則表中找不到劣化ID「{rule_id}」')

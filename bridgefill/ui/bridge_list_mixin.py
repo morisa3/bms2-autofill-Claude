@@ -661,7 +661,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
                 elif pair.current is None and pair.prior is not None and (pair.kind == KIND_REPAIRED or pair.prior.repaired):
                     line = bridge_list.member_lines([bridge_list.corrected(pair.prior, self.rules)])[0]
                     repaired_now.append((now_year, f'{line}（{now_year}年{repaired_note(pair.prior)}）'))
-            current_scan = self.read_scan(head.get('檢測日期', ''), name, '檢測')
+            current_scan = getattr(self, 'current_scan', None) or {}      # 目前開啟的本期掃描（護欄高度）
             repairs, triggers = (None, {}) if is_cloud else self.repair_sources(self.inventory, name, history, prior_year)
             prog.set_step(f'正在核對「{name}」網站基本資料…', 1, 3, detail='步驟 2/3：比對橋長、淨寬、護欄高度與基本照片')
             self.refresh_site_opinion()                  # ③ 未完成時先唯讀回讀網站意見（逾時後在網站手動貼上的也算完成）
@@ -797,7 +797,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         """判讀結果資料夾有這座橋本年度的比對 Excel（自己或其他人用 ⑤ 輸出的）：一併寫入本期資料——
         前期觀測劣化改為前期有、本期仍存在的，加上本期新增、已維修、本期淨高。"""
         report = next((r for r in map(bridge_list.read_report, bridge_list.report_files(self.output_dir, name))
-                       if r is not None and r.current_date.startswith(self.this_year())), None)
+                       if r is not None and r.current_date[:4] >= self.this_year()), None)
         if report is None:
             return False
         now_year = roc_year_of(report.current_date)
@@ -861,13 +861,6 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         elif not found['value']:
             self.log(f'橋梁總表：{name or inventory} 網站橋面板明細沒有厚度，橋面板厚不填')
         return found['value']
-
-    def read_scan(self, date, bridge, kind):
-        path = self.scan_dir / self.safe_name(f'{date}-{bridge}-{kind}.json')
-        try:
-            return json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {}
 
     def show_list_report(self, report, ask):
         self.refresh_list_status()

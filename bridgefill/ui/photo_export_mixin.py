@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout,
 )
 
+from ..core.bridge_files import OWNER_KEY, own_path
 from .access_path_mixin import AccessPathMixin
 from .widgets import AutoHideLabel as _AutoHideLabel  # noqa: F401  舊名稱相容
 from ..core.bridge_photos import (
@@ -180,7 +181,7 @@ class PhotoExportMixin(AccessPathMixin):
         bridge = bridge or self.photo_bridge or {}
         name = f"{bridge.get('date')}-{bridge.get('name', '')}-照片.json" if bridge.get('date') else \
             f"{bridge.get('name', '')}-照片.json"
-        return self.review_dir / self.safe_name(name)
+        return own_path(self.review_dir / self.safe_name(name), bridge.get('inventory') or '')
 
     def read_photo_plan(self, *bridges):
         for bridge in bridges:
@@ -197,7 +198,7 @@ class PhotoExportMixin(AccessPathMixin):
         agency = head.get('管理機關') or getattr(self, 'agency', '')
         bridge = {'name': head.get('橋梁名稱', ''), 'date': head.get('檢測日期', ''), 'inventory': self.inventory,
                   'agency': agency, 'river_cross': river}
-        plan = self.read_photo_plan(bridge, {'name': bridge['name']})
+        plan = self.read_photo_plan(bridge, {'name': bridge['name'], 'inventory': bridge['inventory']})
         self.set_photo_bridge(bridge, plan)
 
     def set_photo_bridge(self, bridge, plan=None):
@@ -570,7 +571,10 @@ class PhotoExportMixin(AccessPathMixin):
             return
         try:
             from ..core.storage import atomic_write_json
-            atomic_write_json(self.photo_plan_path(), self.photo_panel.plan.to_dict(), indent=2, ensure_ascii=False)
+            data = self.photo_panel.plan.to_dict()
+            if self.photo_bridge.get('inventory'):
+                data[OWNER_KEY] = str(self.photo_bridge['inventory']).strip()     # 同名橋分辨用
+            atomic_write_json(self.photo_plan_path(), data, indent=2, ensure_ascii=False)
         except OSError as error:
             self.log(f'照片安排存檔失敗：{error}')
 

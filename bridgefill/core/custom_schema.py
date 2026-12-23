@@ -9,6 +9,7 @@ from pathlib import Path
 
 from openpyxl import Workbook
 
+from .bridge_files import OWNER_KEY, own_path
 from . import bridge_list as bl
 from .list_template import add_formulas, add_guide, add_notes, style_template
 from .local_files import SHEETS_DIR
@@ -269,15 +270,17 @@ def custom_values_path(folder, bridge, date=''):
     return Path(folder) / safe
 
 
-def load_custom_values(folder, bridge, date=''):
+def load_custom_values(folder, bridge, date='', inventory=''):
     try:
-        data = json.loads(custom_values_path(folder, bridge, date).read_text(encoding='utf-8'))
-        return data if isinstance(data, dict) else {}
+        data = json.loads(own_path(custom_values_path(folder, bridge, date), inventory).read_text(encoding='utf-8'))
+        return {k: v for k, v in data.items() if k != OWNER_KEY} if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def save_custom_values(folder, bridge, date, values):
+def save_custom_values(folder, bridge, date, values, inventory=''):
     from .storage import atomic_write_json
-    target = custom_values_path(folder, bridge, date)
-    return atomic_write_json(target, dict(values or {}), indent=2, ensure_ascii=False)
+    data = dict(values or {})
+    if inventory:
+        data[OWNER_KEY] = str(inventory).strip()          # 同名橋分辨用
+    return atomic_write_json(own_path(custom_values_path(folder, bridge, date), inventory), data, indent=2, ensure_ascii=False)

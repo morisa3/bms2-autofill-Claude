@@ -1,18 +1,19 @@
 """帳密、歷史紀錄、規則表、雙螢幕與操作速查等輔助視窗 Mixin。"""
 import json
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..core import fill_done
 from ..core.local_files import APP_DIR, SHEETS_DIR
 from ..core.review import (
-    Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions,
+    WORK_YEAR_KEY, Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions,
     sessions_before_date, sessions_for_dates,
 )
 from . import credentials, theme
@@ -58,6 +59,21 @@ class DialogsMixin:
             if hasattr(self, 'summary'):
                 self.summary.show()
             self.mode_stack.setCurrentWidget(self.splitter)
+
+    def work_year_dialog(self):
+        """設定作業年度：預設依目前總表名稱自動判斷；跨年後仍在做去年度的橋、總表名稱又沒有年度時手動指定。"""
+        saved = str(self.layout_ratios().get(WORK_YEAR_KEY) or '')
+        self.remember_setting(WORK_YEAR_KEY, '')
+        auto, today = self.this_year(), datetime.now().year
+        self.remember_setting(WORK_YEAR_KEY, saved)
+        choices = [f'自動（依總表名稱，目前是 {int(auto) - 1911} 年）'] + [f'{y - 1911} 年（{y}）' for y in (today + 1, today, today - 1)]
+        years = ['', str(today + 1), str(today), str(today - 1)]
+        now = years.index(saved) if saved in years else 0
+        picked, ok = QInputDialog.getItem(self, '作業年度', '這個年度（含之後）的檢測當作本期，更早的當作前期：', choices, now, False)
+        if not ok:
+            return
+        self.remember_setting(WORK_YEAR_KEY, years[choices.index(picked)])
+        self.log(f'作業年度：{picked}')
 
     def show_quick_guide(self):
         """？操作速查（v4.11 視覺卡片版）：六步驟流程卡片、顏色與按鈕圖例、快捷鍵與進階工具一覽。"""

@@ -110,6 +110,7 @@ class WindowBarsMixin:
         settings_menu.addSeparator()
         self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
         self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
+        self.menu_actions['work_year'] = settings_menu.addAction('作業年度…（判斷哪一筆是本期）', self.work_year_dialog)
         self.menu_actions['pictures'] = settings_menu.addAction('照片暫存管理（前期缺失照片）…', self.picture_cache_dialog)
         settings_menu.addSeparator()
         self.menu_actions['keys_folder'] = settings_menu.addAction('開啟金鑰資料夾（user_data\\keys）', self.open_keys_folder)

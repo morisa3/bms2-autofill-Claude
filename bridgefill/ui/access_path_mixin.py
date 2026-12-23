@@ -240,12 +240,13 @@ class AccessPathMixin:
         self._refresh_access_bridge_label()
         self.access_status.setText('')
         # 依序嘗試：本機暫存 → 總表現有值 → 空白
-        saved = access_mod.load(self.review_dir, name, self.access_bridge['date'])
+        inv = self.access_bridge['inventory']
+        saved = access_mod.load(self.review_dir, name, self.access_bridge['date'], inv)
         if saved is None and self.access_bridge['date']:
-            saved = access_mod.load(self.review_dir, name, '')
+            saved = access_mod.load(self.review_dir, name, '', inv)
         if saved is not None:
-            dt = self.access_bridge['date'] if access_mod.load(self.review_dir, name, self.access_bridge['date']) else ''
-            p_txt, a_txt = access_mod.saved_texts(self.review_dir, name, dt)
+            dt = self.access_bridge['date'] if access_mod.load(self.review_dir, name, self.access_bridge['date'], inv) else ''
+            p_txt, a_txt = access_mod.saved_texts(self.review_dir, name, dt, inv)
             self.show_access(saved, p_txt, a_txt)
             self.access_status.setText(f'已載入本機暫存紀錄：{name}')
             self.access_status.setStyleSheet('color:#00549e;')
@@ -342,7 +343,8 @@ class AccessPathMixin:
         if not info or not info.get('name'):
             return
         access_mod.save(self.review_dir, info['name'], info.get('date', ''), self.access_value(),
-                        self.access_path_edit.toPlainText().strip(), self.access_aux_edit.toPlainText().strip())
+                        self.access_path_edit.toPlainText().strip(), self.access_aux_edit.toPlainText().strip(),
+                        inventory=info.get('inventory') or '')
 
     def show_access(self, value, path='', aux=''):
         """把選項帶入畫面（不存檔）；path、aux 為實際輸出的文字（手動改過的以存檔文字為準）。"""
@@ -375,14 +377,15 @@ class AccessPathMixin:
         if not bridge:
             self.show_access(access_mod.Access())
             return
-        saved = access_mod.load(self.review_dir, bridge, date)
+        inv = getattr(self, 'inventory', '')
+        saved = access_mod.load(self.review_dir, bridge, date, inv)
         if saved is not None:
-            path, aux = access_mod.saved_texts(self.review_dir, bridge, date)
+            path, aux = access_mod.saved_texts(self.review_dir, bridge, date, inv)
             self.show_access(saved, path, aux)
             return
-        standalone_saved = access_mod.load(self.review_dir, bridge, '')
+        standalone_saved = access_mod.load(self.review_dir, bridge, '', inv)
         if standalone_saved is not None:
-            path, aux = access_mod.saved_texts(self.review_dir, bridge, '')
+            path, aux = access_mod.saved_texts(self.review_dir, bridge, '', inv)
             self.show_access(standalone_saved, path, aux)
             return
         if not self.load_access_from_list(ask=False):
@@ -439,12 +442,13 @@ class AccessPathMixin:
 
     @staticmethod
     def _access_in_list(data, inv, code, name):
-        for item in (data or {}).get('bridges') or []:
-            if (inv and bridge_list.same_value(item.get('id', ''), inv)) \
-                    or (code and bridge_list.same_value(item.get('code', ''), code)) \
-                    or (name and bridge_list.same_value(item.get('name', ''), name)):
-                return str(item.get('access_path') or '').strip(), str(item.get('access_aux') or '').strip()
-        return None
+        """ID 相符優先；兩邊都有 ID 而不同時是另一座橋，不因橋名或編號相同就採用。"""
+        items = (data or {}).get('bridges') or []
+        same = bridge_list.same_value
+        found = next((i for i in items if inv and same(i.get('id', ''), inv)), None) or \
+            next((i for i in items if not (inv and str(i.get('id') or '').strip())
+                  and ((code and same(i.get('code', ''), code)) or (name and same(i.get('name', ''), name)))), None)
+        return (str(found.get('access_path') or '').strip(), str(found.get('access_aux') or '').strip()) if found else None
 
     def _fetch_access_later(self, client, inv, code, name, sheet_name):
         """換橋時在背景讀 Google 總表的下橋路徑；回來時已換別座橋、改選別座目標或使用者已自己填，就不套用。"""
@@ -455,7 +459,7 @@ class AccessPathMixin:
             found = self._access_in_list(data, inv, code, name)
             if seq != self._load_seq or self.access_bridge is not None or not found or not any(found):
                 return
-            if access_mod.load(self.review_dir, *target) is not None or self.access_path_edit.toPlainText().strip():
+            if access_mod.load(self.review_dir, *target, inv) is not None or self.access_path_edit.toPlainText().strip():
                 return
             self._apply_list_access(found, name or inv)
 
@@ -565,9 +569,9 @@ class AccessPathMixin:
     def export_access_texts(self):
         """匯出比對 Excel 時使用的 (下橋路徑, 輔助設備)：若上方正在獨立編輯他橋，則取目前掃描橋的存檔文字。"""
         if getattr(self, 'access_bridge', None) and self.access_bridge.get('standalone'):
-            p_txt, a_txt = access_mod.saved_texts(self.review_dir, self.review.bridge, self.review.current_date)
+            p_txt, a_txt = access_mod.saved_texts(self.review_dir, self.review.bridge, self.review.current_date, self.inventory)
             if not p_txt and not a_txt:
-                p_txt, a_txt = access_mod.saved_texts(self.review_dir, self.review.bridge, '')
+                p_txt, a_txt = access_mod.saved_texts(self.review_dir, self.review.bridge, '', self.inventory)
             return p_txt, a_txt
         return self.access_texts()
 

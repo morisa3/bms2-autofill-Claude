@@ -185,7 +185,7 @@ class FeRunner:
         if self.source == 'new' or latest is None:
             return latest
         return previous_inspection(history, latest.inspect_id, latest.date) \
-            if latest.date.startswith(self.win.this_year()) else latest
+            if latest.date[:4] >= self.win.this_year() else latest
 
     def folder(self, job) -> Path:
         return fe_store.bridge_folder(fe_store.fe_root(self.win.store_dir), job.county, job.code, job.name,
@@ -278,7 +278,7 @@ class FeRunner:
                 raise NoData(str(error)) from error
         else:
             scan = None
-            if not record.date.startswith(win.this_year()):
+            if record.date[:4] < win.this_year():
                 scan = win.prebuilt_prior(record, job.name)   # 往年的檢測不會再變動：已掃描過就沿用
             if scan is None:
                 scan = scan_record(record, win.fetcher, progress=win.progress,
@@ -307,7 +307,7 @@ class FeRunner:
             return None
         scan, basic = job.scans[self.source]
         multi, _count = detect_multi_span(scan, basic)
-        path, aux = self.win._local_saved_access(job.name, job.dates.get(self.source, ''))
+        path, aux = self.win._local_saved_access(job.name, job.dates.get(self.source, ''), job.inventory_id)
         plan = build_prior_plan(scan, basic, mode=self.mode if multi else 'flat', access_path=path, access_aux=aux,
                                 inventory_id=job.inventory_id, list_meta={'code': job.code})
         plan.period = '前期' if self.source == 'prior' else '最新'

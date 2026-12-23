@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem,
 )
 
+from ..core.day_log import DayLog
 from ..core.basic_files import pick_basic
 from ..core.errors import brief_trace
 from ..core.editing import RULES_NAME, describe, rules_file
 from ..core.key_loader import load_keys_from_folder
-from ..core.local_files import KEYS_DIR, ensure_directories, migrate_legacy_layout
+from ..core.local_files import KEYS_DIR, LOG_DIR, ensure_directories, migrate_legacy_layout
 from ..core.opinion import STYLE_COMPACT, numbering_ok
 from ..core.review import Review, saved_sessions, site_value
 from ..core.storage import atomic_write_json, temp_root_of
@@ -76,6 +77,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             migrated_layout = migrate_legacy_layout()
             ensure_directories()
         self.temp_dir = temp_root_of(self.scan_dir)
+        self.day_log = DayLog(LOG_DIR if self.scan_dir == SCAN_DIR else self.scan_dir.parent / 'log')    # 操作紀錄存檔（14 天）
         self.store_dir = Path(store_dir) if store_dir else (STORE_DIR if Path(scan_dir) == SCAN_DIR
                                                              else Path(scan_dir).parent / 'store')
         self.login_agency, self.list_sheet = '', ''   # 最近看到的管理機關（存放資料夾）；總表處理中的工作表
@@ -212,6 +214,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         line = f'{datetime.now():%H:%M:%S} {message}'
         self.output.appendPlainText(line)
         self._last_log = line
+        self.day_log.write(line)
         self._update_log_title()
         dash = getattr(self, 'progress_dashboard', None)
         if dash is not None and hasattr(dash, 'append_log'):
