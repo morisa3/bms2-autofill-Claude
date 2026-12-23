@@ -160,7 +160,7 @@ def build_bridge_index(list_bridges: list[dict]) -> dict:
 
 
 def match_search_records_to_bridges(search_records: list, list_bridges_or_index) -> tuple[dict[str, dict], list[dict]]:
-    """將網站定期檢測列表紀錄與總表橋梁比對（優先順序：二代系統ID → 橋名＋所在區鄉 → 唯一橋名）。
+    """將網站定期檢測列表紀錄與總表橋梁比對（優先順序：二代系統ID → 橋名＋所在區鄉 → 唯一橋名；兩邊都有 ID 時只比 ID）。
 
     list_bridges_or_index 可傳入橋梁清單 list[dict] 或預先建好的 build_bridge_index() 字典。
     回傳 (matched_map, unmatched_list)：
@@ -200,6 +200,8 @@ def match_search_records_to_bridges(search_records: list, list_bridges_or_index)
                 target = index['by_name_town'][(cname, ctown)]
             elif cname in index['by_unique_name']:
                 target = index['by_unique_name'][cname]
+            if target is not None and rid and _clean_id(target.get('id') or target.get('inventory_id')):
+                target = None                          # 兩邊都有 ID 且不同：同名的另一座橋（例：原址改建前的舊橋）
 
         if target is None:
             unmatched.append({'inventory_id': rid, 'name': rname, 'township': rtown, 'inspect_date': rdate})

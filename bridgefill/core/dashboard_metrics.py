@@ -62,7 +62,7 @@ def schedule_index(schedule_cache):
         rtown = _clean_township(rec.get('sheet') or rec.get('township'))
         if rid:
             by_id[rid] = rec
-        if rname and rtown:
+        if rname and rtown and not (rid and (rname, rtown) in by_nt):   # 同名多筆：保留沒有 ID 的那筆供橋名比對
             by_nt[(rname, rtown)] = rec
     return by_id, by_nt, records
 
@@ -84,7 +84,11 @@ def bridge_fill_state(b, sched_by_id, sched_by_nt, has_inspect_info) -> dict:
     done_kind = str(b.get('done_kind') or '').strip()
     bid = _clean_id(b.get('id') or b.get('inventory_id'))
     # 找尋該橋的檢測日期（優先取總表末欄 inspect_date，次取 schedule cache，取較新者）
-    srec = (sched_by_id.get(bid) if bid else None) or sched_by_nt.get((_clean_name(bname), _clean_township(sheet)))
+    srec = sched_by_id.get(bid) if bid else None
+    if srec is None:                                   # 同名橋（例：原址改建換新 ID）：兩邊都有 ID 且不同就不是同一座
+        srec = sched_by_nt.get((_clean_name(bname), _clean_township(sheet)))
+        if srec and bid and _clean_id(srec.get('inventory_id')):
+            srec = None
     sheet_idate = str(b.get('inspect_date') or '').strip()[:10]
     cache_idate = str(srec.get('inspect_date') or '').strip()[:10] if srec else ''
     inspect_date = max([d for d in (sheet_idate, cache_idate) if _parse_iso_date(d)], default='')

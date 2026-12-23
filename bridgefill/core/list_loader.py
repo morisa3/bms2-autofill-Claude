@@ -138,7 +138,7 @@ def load_list_bridges(local_path=None, google_client=None):
                 spans_val = (
                     spans_by_row.get((sheet, row_no))
                     or (spans_by_id.get((sheet, inv_id)) if inv_id else '')
-                    or spans_by_name.get((sheet, name))
+                    or ('' if inv_id else spans_by_name.get((sheet, name)))   # 有 ID 不拿同名橋的跨數
                     or ''
                 )
             raw_done = b.get('done') if b.get('done') not in (None, '') else str(b.get(DONE_HEAD) or '').strip()
@@ -166,7 +166,7 @@ def load_list_bridges(local_path=None, google_client=None):
                 extra_st = (
                     status_by_row.get((sheet, row_no))
                     or (status_by_id.get((sheet, inv_id)) if inv_id else None)
-                    or status_by_name.get((sheet, name))
+                    or (None if inv_id else status_by_name.get((sheet, name)))
                 )
                 if extra_st is not None:
                     done_flag = bool(extra_st['done'] or (raw_done and not extra_st['exempt']))

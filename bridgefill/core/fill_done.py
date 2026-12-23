@@ -24,6 +24,15 @@ def _name_key(township, name):
     return f'{display_township(str(township or "").strip())}|{str(name or "").strip()}'
 
 
+def _by_name(item, index, table):
+    """用鄉鎮＋橋名查索引；這筆有二代系統 ID、總表同名的列也都有 ID 時不用橋名（同名的另一座橋，例：原址改建換新 ID）。"""
+    key = _name_key(item.get('township'), item.get('bridge'))
+    ids = (index.get('name_ids') or {}).get(key)
+    if ids and '' not in ids and str(item.get('inventory_id') or '').strip():
+        return ''
+    return (index.get(table) or {}).get(key, '')
+
+
 def build_index(bridges, schedule_cache=None):
     """總表橋梁清單（load_list_bridges 的 bridges）→ {'by_id': {二代ID: 日期}, 'by_name': {'鄉鎮|橋名': 日期}, ...}。
     判斷與「工作進度」完全相同（dashboard_metrics.bridge_fill_state）：「系統填寫完成」有日期 → 記日期（程式填寫）；
@@ -44,12 +53,18 @@ def build_index(bridges, schedule_cache=None):
     from .dashboard_metrics import exempt_reason
     serial_id, serial_name = {}, {}                    # 總表序號（歷史紀錄單一鄉鎮顯示用）：全部橋都收
     exempt_id, exempt_name = {}, {}                    # 免檢／異動（重複建檔、已拆除…）：歷史紀錄不算進度
+    name_ids, active = {}, set()                       # 鄉鎮＋橋名 → 總表各列的 ID（缺 ID 記空白）；仍要檢測的橋名
     for b in bridges or []:
         reason = exempt_reason(b) if isinstance(b, dict) and str(b.get('name') or '').strip() else ''
         if reason:
             if str(b.get('inventory_id') or b.get('id') or '').strip():
                 exempt_id[str(b.get('inventory_id') or b.get('id')).strip()] = reason
             exempt_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = reason
+        if isinstance(b, dict) and str(b.get('name') or '').strip():
+            key = _name_key(b.get('township') or b.get('sheet'), b['name'])
+            name_ids.setdefault(key, []).append(str(b.get('inventory_id') or b.get('id') or '').strip())
+            if not reason:
+                active.add(key)
         serial = str((b or {}).get('serial') or '').strip() if isinstance(b, dict) else ''
         serial = serial[:-2] if serial.endswith('.0') and serial[:-2].isdigit() else serial   # Excel 數字 6.0 → 6
         if not serial:
@@ -58,17 +73,20 @@ def build_index(bridges, schedule_cache=None):
             serial_id[str(b['inventory_id']).strip()] = serial
         if str(b.get('name') or '').strip():
             serial_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = serial
+    exempt_name = {k: v for k, v in exempt_name.items() if k not in active}   # 同名還有要檢測的橋：只憑橋名分不出，不標免檢
     return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name,
-            'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name, 'town_bridges': towns}
+            'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name, 'town_bridges': towns,
+            'name_ids': name_ids}
 
 
 def unscanned_by_town(items, index):
     """總表各鄉鎮（免檢除外）的橋數與尚未掃描座數：{鄉鎮(去序號): (總數, 尚未掃描)}；索引沒有就回傳空 dict。
-    已掃描＝歷史紀錄有這座橋（先比二代系統 ID，再比鄉鎮＋橋名）。"""
+    已掃描＝歷史紀錄有這座橋（先比二代系統 ID；任一邊缺 ID 才比鄉鎮＋橋名）。"""
     towns = (index or {}).get('town_bridges') or {}
     ids = {str(i.get('inventory_id') or '').strip() for i in items} - {''}
     names = {_name_key(i.get('township'), i.get('bridge')) for i in items}
-    return {town: (len(rows), sum(1 for inv, key in rows if not (inv and inv in ids) and key not in names))
+    no_id = {_name_key(i.get('township'), i.get('bridge')) for i in items if not str(i.get('inventory_id') or '').strip()}
+    return {town: (len(rows), sum(1 for inv, key in rows if inv not in ids and key not in (no_id if inv else names)))
             for town, rows in towns.items()}
 
 
@@ -78,7 +96,7 @@ def match_exempt(item, index):
         return ''
     inv = str(item.get('inventory_id') or '').strip()
     found = (index.get('exempt_by_id') or {}).get(inv, '') if inv else ''
-    return found or (index.get('exempt_by_name') or {}).get(_name_key(item.get('township'), item.get('bridge')), '')
+    return found or _by_name(item, index, 'exempt_by_name')
 
 
 def match_serial(item, index):
@@ -87,7 +105,7 @@ def match_serial(item, index):
         return ''
     inv = str(item.get('inventory_id') or '').strip()
     found = (index.get('serial_by_id') or {}).get(inv, '') if inv else ''
-    return found or (index.get('serial_by_name') or {}).get(_name_key(item.get('township'), item.get('bridge')), '')
+    return found or _by_name(item, index, 'serial_by_name')
 
 
 def save_index(folder, book, bridges, schedule_cache=None):
@@ -129,7 +147,7 @@ def match_done(item, index):
     inv = str(item.get('inventory_id') or '').strip()
     when = (index.get('by_id') or {}).get(inv, '') if inv else ''
     if not when:
-        when = (index.get('by_name') or {}).get(_name_key(item.get('township'), item.get('bridge')), '')
+        when = _by_name(item, index, 'by_name')
     date = str(item.get('date') or '').strip()[:10]
     if when and when != MANUAL and re.fullmatch(r'\d{4}-\d{2}-\d{2}', date) and when < date:
         return ''

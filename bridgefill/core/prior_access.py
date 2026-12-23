@@ -273,6 +273,8 @@ def lookup_access_for_scan(access_lookup: dict | None, scan: dict, basic: dict |
         return access_lookup['by_id'][inv_id]
     if code and code in (access_lookup.get('by_code') or {}):
         return access_lookup['by_code'][code]
+    if inv_id and inv_id in (access_lookup.get('meta_by_id') or {}):
+        return '', ''                                  # 總表有這座橋自己的列、只是沒填路徑：不拿同名橋（例：改建前舊橋）的
     if name and name in (access_lookup.get('by_name') or {}):
         return access_lookup['by_name'][name]
     return '', ''
