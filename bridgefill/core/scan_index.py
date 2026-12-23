@@ -25,7 +25,7 @@ from .prior_sheet import detect_multi_span
 from .scheduler import display_township
 from .storage import atomic_write_json, safe_segment
 
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 
 _DATE_PREFIX_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})-(.+)$')
 _TOWNSHIP_RE = re.compile(r'([\u4e00-\u9fff]{1,6}(?:鄉|鎮|市|區))')
@@ -111,6 +111,14 @@ def _cached(rec, kind: str, mtime_ns: int, size: int) -> bool:
         and rec.get('read_ns', 0) - mtime_ns > RACY_NS
 
 
+def _inventory_of(data) -> str:
+    """掃描檔的二代系統ID：缺失列的 inventory_id，沒有就看表頭。"""
+    rows = data.get('rows') if isinstance(data.get('rows'), list) else []
+    return next((str((r.get('keys') or {}).get('inventory_id') or '').strip()
+                 for r in rows if isinstance(r, dict) and (r.get('keys') or {}).get('inventory_id')),
+                str((data.get('header') or {}).get('二代系統ID') or '').strip())
+
+
 def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | None:
     """讀取單份 JSON 並擷取輕量索引摘要；檔案損毀或格式不符時回傳含 error 標記的紀錄避免反覆重讀。"""
     base = {
@@ -140,11 +148,7 @@ def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | 
         bname = str(header.get('橋梁名稱') or fbridge or '').strip()
         pdate = str(header.get('檢測日期') or fdate or '').strip()
         rows = data.get('rows') or []
-        inv_id = next(
-            (str((r.get('keys') or {}).get('inventory_id') or '').strip()
-             for r in rows if isinstance(r, dict) and (r.get('keys') or {}).get('inventory_id')),
-            str(header.get('二代系統ID') or '').strip(),
-        )
+        inv_id = _inventory_of(data)
         is_multi, span_cnt = detect_multi_span(data, None)
         defects = sum(
             len([d for d in (r.get('defects') or []) if isinstance(d, dict) and (d.get('status') == '缺失' or d.get('deterioration'))])
@@ -194,6 +198,7 @@ def _extract_summary(path: Path, kind: str, mtime_ns: int, size: int) -> dict | 
             'bridge': bname,
             'safe_bridge': safe_segment(bname) if bname else '',
             'date': cdate,
+            'inventory_id': _inventory_of(data),       # 歷史紀錄用 ID 分辨同名橋（例：原址改建）
             'county': county,
             'book': str(header.get('總表名稱') or '').strip(),
             'township_hdr': str(header.get('總表鄉鎮') or '').strip(),

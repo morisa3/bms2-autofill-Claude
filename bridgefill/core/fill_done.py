@@ -53,6 +53,7 @@ def build_index(bridges, schedule_cache=None):
     from .dashboard_metrics import exempt_reason
     serial_id, serial_name = {}, {}                    # 總表序號（歷史紀錄單一鄉鎮顯示用）：全部橋都收
     exempt_id, exempt_name = {}, {}                    # 免檢／異動（重複建檔、已拆除…）：歷史紀錄不算進度
+    listed = []                                        # 總表全部橋（歷史紀錄列出未掃描的橋）
     name_ids, active = {}, set()                       # 鄉鎮＋橋名 → 總表各列的 ID（缺 ID 記空白）；仍要檢測的橋名
     for b in bridges or []:
         reason = exempt_reason(b) if isinstance(b, dict) and str(b.get('name') or '').strip() else ''
@@ -62,6 +63,9 @@ def build_index(bridges, schedule_cache=None):
             exempt_name[_name_key(b.get('township') or b.get('sheet'), b['name'])] = reason
         if isinstance(b, dict) and str(b.get('name') or '').strip():
             key = _name_key(b.get('township') or b.get('sheet'), b['name'])
+            listed.append({'id': str(b.get('inventory_id') or b.get('id') or '').strip(), 'name': str(b['name']).strip(),
+                           'sheet': str(b.get('sheet') or b.get('township') or '').strip(),
+                           'date': str(b.get('inspect_date') or '').strip()[:10]})
             name_ids.setdefault(key, []).append(str(b.get('inventory_id') or b.get('id') or '').strip())
             if not reason:
                 active.add(key)
@@ -76,18 +80,52 @@ def build_index(bridges, schedule_cache=None):
     exempt_name = {k: v for k, v in exempt_name.items() if k not in active}   # 同名還有要檢測的橋：只憑橋名分不出，不標免檢
     return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name,
             'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name, 'town_bridges': towns,
-            'name_ids': name_ids}
+            'name_ids': name_ids, 'bridges': listed}
 
 
 def unscanned_by_town(items, index):
     """總表各鄉鎮（免檢除外）的橋數與尚未掃描座數：{鄉鎮(去序號): (總數, 尚未掃描)}；索引沒有就回傳空 dict。
     已掃描＝歷史紀錄有這座橋（先比二代系統 ID；任一邊缺 ID 才比鄉鎮＋橋名）。"""
     towns = (index or {}).get('town_bridges') or {}
+    scanned = _scanned_check(items)
+    return {town: (len(rows), sum(1 for inv, key in rows if not scanned(inv, key))) for town, rows in towns.items()}
+
+
+def _scanned_check(items):
+    """→ 函式(二代ID, 鄉鎮|橋名)：歷史紀錄有沒有這座橋。"""
     ids = {str(i.get('inventory_id') or '').strip() for i in items} - {''}
     names = {_name_key(i.get('township'), i.get('bridge')) for i in items}
     no_id = {_name_key(i.get('township'), i.get('bridge')) for i in items if not str(i.get('inventory_id') or '').strip()}
-    return {town: (len(rows), sum(1 for inv, key in rows if inv not in ids and key not in (no_id if inv else names)))
-            for town, rows in towns.items()}
+    return lambda inv, key: inv in ids or key in (no_id if inv else names)
+
+
+def unscanned_items(items, index, book=''):
+    """總表有、歷史紀錄沒有的橋 → 歷史紀錄格式的項目（unscanned=True、沒有檔案；本期日期＝總表的系統檢測完成日期）。
+    鄉鎮名稱沿用歷史紀錄裡同一鄉鎮的寫法，才會歸在同一組。"""
+    index = index or {}
+    rows = index.get('bridges')
+    if rows is None:                                   # 舊索引只有免檢以外的橋
+        rows = [{'id': inv, 'name': key.partition('|')[2], 'sheet': town}
+                for town, group in (index.get('town_bridges') or {}).items() for inv, key in group]
+    towns = {display_township(str(i.get('township') or '')): i.get('township') for i in items}
+    scanned, found = _scanned_check(items), []
+    for row in rows:
+        inv, name, sheet = (str(row.get(k) or '').strip() for k in ('id', 'name', 'sheet'))
+        if scanned(inv, _name_key(sheet, name)):
+            continue
+        item = {'bridge': name, 'inventory_id': inv, 'date': row.get('date') or '', 'book': book, 'county': '',
+                'township': towns.get(display_township(sheet)) or sheet, 'path': '', 'pending': None, 'edits': None,
+                'filled': None, 'unsure': None, 'updated': None, 'completed': False, 'unscanned': True}
+        found.append(mark(item, index))
+    return found
+
+
+def mark(item, index):
+    """歷史紀錄一筆補上總表資訊：填寫完成、序號、免檢原因。"""
+    item['fill_done'], item['serial'], item['exempt'] = match_done(item, index), match_serial(item, index), match_exempt(item, index)
+    ids = (index.get('name_ids') or {}).get(_name_key(item.get('township'), item.get('bridge'))) or []
+    item['list_id'] = ids[0] if len(ids) == 1 else ''  # 紀錄本身沒有 ID 時顯示總表的（同名多座分不出，不顯示）
+    return item
 
 
 def match_exempt(item, index):

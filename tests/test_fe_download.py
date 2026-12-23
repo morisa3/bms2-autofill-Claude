@@ -445,6 +445,11 @@ class PageTests(unittest.TestCase):
             other = FeDownloadPage(win)                                     # 選項會記住
             other.activate()
             self.assertEqual((other.keep_days(), other.keep_box.value()), (5, 5))
+            self.assertEqual(other.formats, {'docx'})                       # 使用者取消 PDF：照記住的
+            win.settings['fe_options'].pop('pdf_default')                   # PDF 列入預設前存的舊設定：補勾一次
+            old = FeDownloadPage(win)
+            old.activate()
+            self.assertEqual(old.formats, {'docx', 'pdf'})
             self.assertEqual(other.chosen()[:2], ['basic_photo', 'basic'])
             self.assertTrue(other.open_after_box.isChecked())
             other.set_merge('all')

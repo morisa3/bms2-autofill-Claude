@@ -129,6 +129,9 @@ class SideCompareCoreTests(unittest.TestCase):
         self.assertIn('[已維修]', html_all)
         self.assertIn('橋台基礎', html_all)
 
+        self.assertNotIn('圖例：', html_all)                                  # 畫面圖例在表格上方；匯出檔才寫進內容
+        self.assertIn('圖例：', render_side_compare_html(model, with_photo_links=False))
+
         html_diff_only = render_side_compare_html(model, only_diff=True, show_good_unable=False, dark=True)
         self.assertNotIn('橋台基礎', html_diff_only)
         self.assertIn('引道路堤', html_diff_only)

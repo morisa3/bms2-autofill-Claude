@@ -220,17 +220,17 @@ def saved_sessions(scan_dir, review_dir):
     idx = get_scan_index((temp_root, scan_dir, review_dir))
 
     found = []
-    seen = set()
+    seen = {}
     for _prio, path in sorted(candidates, key=lambda x: (x[0], -x[1].stat().st_mtime)):
         meta = idx.get_file_meta(path)
         if not meta or not meta.get('ok'):
             continue
         bridge, date = meta.get('bridge', ''), meta.get('date', '')
         header = {'橋梁名稱': bridge, '檢測日期': date, '總表名稱': meta.get('book', ''), '總表鄉鎮': meta.get('township_hdr', '')}
-        dedup_key = (bridge, date)
-        if bridge and date and dedup_key in seen:
+        ident, known = str(meta.get('inventory_id') or '').strip(), seen.setdefault((bridge, date), set())
+        if bridge and date and known and (not ident or ident in known or '' in known):   # 新舊位置的同一份；ID 不同是同名的另一座橋
             continue
-        seen.add(dedup_key)
+        known.add(ident)
 
         sib_check = sibling_check_for_current(path, bridge, date)
         legacy_review = review_path(review_dir, bridge, date)
@@ -340,7 +340,7 @@ NO_TOWNSHIP = '未分鄉鎮'
 
 def group_sessions_by_township(sessions):
     """歷史紀錄依總表鄉鎮分組（鄉鎮依序號自然排序，例 2.西螺 在 13.莿桐 前；未分鄉鎮排最後）；
-    組內依本期日期新到舊、同日最近更新在前。回傳 [(鄉鎮, [紀錄…])]。"""
+    組內依本期日期新到舊、同日最近更新在前（未掃描的橋沒有處理時間，排最後）。回傳 [(鄉鎮, [紀錄…])]。"""
     import re
     groups = {}
     for item in sessions:
@@ -352,7 +352,7 @@ def group_sessions_by_township(sessions):
 
     out = []
     for name in sorted(groups, key=town_key):
-        items = sorted(groups[name], key=lambda i: i['updated'], reverse=True)
+        items = sorted(groups[name], key=lambda i: i['updated'] or datetime.min, reverse=True)
         items.sort(key=lambda i: str(i.get('date') or ''), reverse=True)     # 穩定排序：日期新到舊，同日保留更新順序
         out.append((name, items))
     return out

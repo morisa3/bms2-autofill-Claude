@@ -445,14 +445,16 @@ class DialogsMixin:
         sessions = saved_sessions(self.scan_dir, self.review_dir)
         current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
         folder = self._active_schedule_dir() if hasattr(self, '_active_schedule_dir') else None
-        self._history_totals = {}
-        for book, items in group_sessions_by_book(sessions, current):
+        self._history_totals, self._history_unscanned = {}, []
+        groups = group_sessions_by_book(sessions, current)
+        if current and current not in dict(groups):          # 目前總表還沒掃過任何一座：仍列出全部未掃描的橋
+            groups.append((current, []))
+        for book, items in groups:
             index = fill_done.load_index(folder, book) if folder is not None else {}
             self._history_totals[book] = fill_done.unscanned_by_town(items, index)
             for item in items:
-                item['fill_done'] = fill_done.match_done(item, index)
-                item['serial'] = fill_done.match_serial(item, index)
-                item['exempt'] = fill_done.match_exempt(item, index)
+                fill_done.mark(item, index)
+            self._history_unscanned += fill_done.unscanned_items(items, index, book)
         return sessions, current
 
     def open_history(self):
@@ -474,7 +476,7 @@ class DialogsMixin:
         if panel is not None:
             sessions, current = self.history_sessions()
             panel.load(sessions, current, self.layout_ratios().get('recent_bridges') or [],
-                       totals=getattr(self, '_history_totals', None))
+                       totals=getattr(self, '_history_totals', None), unscanned=getattr(self, '_history_unscanned', ()))
 
     def open_history_item(self, item):
         if self.busy and not self.sending:
@@ -482,8 +484,20 @@ class DialogsMixin:
             return
         if not self.switch_list_for_book(item.get('book'), self._history_panel):
             return
+        if item.get('unscanned'):
+            self.scan_unscanned(item)
+            return
         self._history_panel.hide()
         self.resume(item['path'])
+
+    def scan_unscanned(self, item):
+        """歷史紀錄點未掃描的橋：確認後依二代系統ID（沒有就橋名）開始掃描（唯讀）。"""
+        ident = item.get('inventory_id') or ''
+        if QMessageBox.question(self._history_panel, '歷史紀錄', f"「{item['bridge']}」（ID {ident or '總表未填'}）還沒有掃描紀錄，"
+                                '要現在掃描嗎？\n（需已登入網站；只讀取資料，不修改網站）') != QMessageBox.StandardButton.Yes:
+            return
+        self._history_panel.hide()
+        self.run_by_name(ident or item['bridge'])
 
     def switch_list_for_book(self, book, parent=None):
         """開啟歷史紀錄前：這座橋屬於另一份總表時，自動改用同名的 Google 連線或本機 Excel（templates\\sheets、

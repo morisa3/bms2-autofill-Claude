@@ -28,6 +28,21 @@ def _aligned_matches_search(ar: AlignedCompareRow, q: str) -> bool:
     return _row_matches_search(ar.left, q) or _row_matches_search(ar.right, q)
 
 
+LEGEND = (('變', '新增／變動', 'cell'), ('▲', 'U 值上升', 'up'), ('▼', 'U 值下降', 'down'), ('✔', '已維修／已消失', 'ok'), ('前', '前期獨有', 'old'))
+LEGEND_COLORS = {'cell': (('#fef08a', '#713f12'), ('#453110', '#fde68a')), 'up': (('#fecaca', '#991b1b'), ('#5c1f24', '#fecaca')),
+                 'down': (('#dbeafe', '#1e40af'), ('#163554', '#bae6fd')), 'ok': (('#dcfce7', '#166534'), ('#173624', '#86efac')),
+                 'old': (('#ffedd5', '#9a3412'), ('#432018', '#fdba74'))}
+
+
+def legend_html(dark=False, note=''):
+    """圖例：與表格相同底色的小色塊＋說明（畫面與匯出報表共用）。"""
+    chips = []
+    for mark, text, kind in LEGEND:
+        bg, fg = LEGEND_COLORS[kind][1 if dark else 0]
+        chips.append(f'<span style="background:{bg}; color:{fg}; font-weight:bold;">&nbsp;{mark}&nbsp;</span>&nbsp;{text}')
+    return '圖例：' + '&nbsp;&nbsp;&nbsp;'.join(chips) + (f'&nbsp;&nbsp;&nbsp;（{note}）' if note else '')
+
+
 def render_side_compare_html(
     model: SideCompareModel,
     *,
@@ -175,13 +190,17 @@ def render_side_compare_html(
             href = _photo_href(side, p_row, c_row, section_name)
             photo_html = f' <a href="{html.escape(href, quote=True)}" style="color:{link_fg}; text-decoration:none;">[照片]</a>'
 
+        arrow = ''
+        if highlight_diff and r.diff_status == 'changed' and 'u' in r.diff_fields and r.u_delta:
+            arrow = '<br>▲' if r.u_delta > 0 else '<br>▼'
+        pos_txt = f'<b>{_esc(r.position)}</b>' if r.is_defect else _esc(r.position)      # 良好／無法檢測列不加粗，缺失較醒目
         pos_bg = row_bg or f'background:{surface};'
         return (
-            f'<td style="{cell_bd} text-align:center; {pos_bg} {base_fg}"><b>{_esc(r.position)}</b></td>'
+            f'<td style="{cell_bd} text-align:center; {pos_bg} {base_fg}">{pos_txt}</td>'
             f'<td style="{_cell_style("d", "center")}">{_esc(r.d)}</td>'
             f'<td style="{_cell_style("e", "center")}">{_esc(r.e)}</td>'
             f'<td style="{_cell_style("r", "center")}">{_esc(r.r)}</td>'
-            f'<td style="{_cell_style("u", "center")}">{_esc(r.u)}</td>'
+            f'<td style="{_cell_style("u", "center")}">{_esc(r.u)}{arrow}</td>'
             f'<td style="{_cell_style("deterioration", "center")}">{_esc(r.deterioration)}</td>'
             f'<td style="{_cell_style("method", "left")}">{_esc(r.method)}</td>'
             f'<td style="{_cell_style("amount", "center")}">{_esc(r.amount)}</td>'
@@ -299,11 +318,12 @@ def render_side_compare_html(
         f'</tr></table>'
     )
 
+    legend = '' if with_photo_links or not highlight_diff else f'<p>{legend_html(dark)}</p>'      # 匯出報表：圖例寫進檔案
     return (
         f'<!DOCTYPE html><html><head><meta charset="utf-8">'
         f'<title>{_esc(model.bridge)} 前後期並排比對檢核</title>'
         f'<style>{css}</style></head><body>'
-        f'{top_header}'
+        f'{legend}{top_header}'
         f'{"".join(blocks)}'
         f'</body></html>'
     )

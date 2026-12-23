@@ -245,6 +245,9 @@ def roc_year_of(date):
     return bridge_list.roc_year(date)
 
 def history_text(item):
+    if item.get('unscanned'):                    # 總表有、還沒有掃描紀錄
+        return (f"{item['bridge']}｜還沒有掃描紀錄" + (f"｜網站檢測日期 {item['date']}" if item.get('date') else '｜網站還沒有本期檢測日期') +
+                (f"｜總表標示免檢／異動（{item['exempt']}）" if item.get('exempt') else '｜選取後按「掃描這座橋」'))
     if item.get('exempt'):                       # 總表標示免檢／異動（重複建檔、已拆除…）
         return (f"⊘ {item['bridge']}｜本期 {item['date']}｜總表標示免檢／異動（{item['exempt']}），不列入進度"
                 f"｜{item['updated']:%m/%d %H:%M}")

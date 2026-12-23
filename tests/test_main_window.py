@@ -1320,9 +1320,9 @@ class MainWindowTests(unittest.TestCase):
             window = self.open_window(folder)
             panel = window.open_history()
             self.assertEqual(panel.table.rowCount(), 1)
-            self.assertEqual((panel.table.item(0, 1).text(), panel.table.item(0, 3).text()), ('測試橋', '2026-11-05'))
-            self.assertIn('已核對', panel.table.item(0, 4).text())
-            self.assertEqual(panel.table.item(0, 5).text(), '1')                      # 已修改 1
+            self.assertEqual(tuple(panel.table.item(0, c).text() for c in (1, 2, 4)), ('8', '測試橋', '2026-11-05'))
+            self.assertIn('已核對', panel.table.item(0, 5).text())
+            self.assertEqual(panel.sessions[0]['edits'], 1)
             panel.search.setText('沒有這座')
             self.assertEqual(panel.table.rowCount(), 0)
             self.assertIn('沒有符合', panel.hint.text())
@@ -1759,7 +1759,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertTrue(window.fill_items)
             self.assertIs(window.tabs.currentWidget(), window.fill_tab)
             window.fill_log.mark(window.fill_items[0].key, '已完成', window.fill_items[0].target)
-            self.assertEqual(window.open_history().table.item(0, 6).text(), '1')          # 已寫入網站 1
+            self.assertEqual(window.open_history().sessions[0]['filled'], 1)
             self.close(window)
 
     def test_typing_height_keeps_panel_open_until_leaving(self):

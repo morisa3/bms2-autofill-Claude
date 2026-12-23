@@ -18,12 +18,14 @@ from . import theme
 from .ui_constants import history_text
 
 FILTERS = (('all', '全部'), ('open', '未完成'), ('done', '已填寫'), ('recent', '最近開啟'))
-COLUMNS = ('序號', '橋名', '鄉鎮', '本期日期', '狀態', '已修改', '已寫入網站', '最後處理')
-SERIAL_COL, NAME_COL, TOWN_COL, STATE_COL = 0, 1, 2, 4     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
+COLUMNS = ('序號', '橋梁ID', '橋名', '鄉鎮', '本期日期', '狀態', '填寫完成日期', '最後處理')
+SERIAL_COL, NAME_COL, TOWN_COL, STATE_COL, DONE_COL = 0, 2, 3, 5, 6     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
 ALL_TOWNS = '全部鄉鎮'
 ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
-COLORS = {'exempt': ('#f3f4f6', '#9ca3af'), 'done': ('#dcfce7', '#166534'), 'todo': ('#fef3c7', '#92400e'), 'ready': ('#dbeafe', '#1e40af'), 'new': ('#f1f5f9', '#475569')}
+COLORS = {'exempt': ('#f3f4f6', '#9ca3af'), 'done': ('#dcfce7', '#166534'), 'todo': ('#fef3c7', '#92400e'), 'ready': ('#dbeafe', '#1e40af'), 'new': ('#f1f5f9', '#475569'),
+          'unscanned': ('#ffedd5', '#9a3412')}
+ORDER = ('unscanned', 'new', 'todo', 'ready', 'done', 'exempt')            # 狀態欄排序
 
 
 def natural(text):
@@ -37,10 +39,13 @@ def state_of(item):
         return 'exempt', f"⊘ 免檢／異動（{item['exempt']}）"
     if item.get('superseded'):                             # 同一座橋同一份總表有更新的本期紀錄：這筆不算進度
         return 'exempt', f"↺ 較早紀錄（已有 {item['superseded']}）"
+    late = '（未掃描）' if item.get('unscanned') else ''
     if item.get('fill_done') == fill_done.MANUAL:          # 工作進度算已填寫，但總表沒有程式填寫日期
-        return 'done', '✓ 人工填寫完成'
+        return 'done', '✓ 人工填寫完成' + late
     if item.get('fill_done'):
-        return 'done', '✓ 已填寫'
+        return 'done', '✓ 已填寫' + late
+    if late:
+        return 'unscanned', '✕ 未掃描'
     pending = item.get('pending')
     if pending is None:
         return 'new', '○ 未開始'
@@ -60,6 +65,7 @@ def mark_superseded(items):
     """同一份總表裡同一座橋（二代系統ID，沒有就鄉鎮＋橋名）有多筆本期紀錄（例：同年檢測兩次）：
     只有日期最新那筆算進度，較早的標 superseded＝最新日期（仍列在「全部」）。"""
     latest = {}
+    items = [i for i in items if not i.get('unscanned')]
     for item in items:
         item.pop('superseded', None)
         ident = str(item.get('inventory_id') or '').strip() or f"{item.get('township', '')}|{item['bridge']}"
@@ -118,7 +124,7 @@ class HistoryPanel(QDialog):
     def __init__(self, parent, on_open, on_clear=None, on_clear_dates=None, title='歷史紀錄', open_text='開啟'):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.on_open = on_open
+        self.on_open, self.open_text = on_open, open_text
         self.sessions, self.recent, self.shown, self.totals = [], [], [], {}
         self.book, self.town, self.mode = '', '', 'all'
         self.search = QLineEdit()
@@ -150,7 +156,7 @@ class HistoryPanel(QDialog):
         self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 14)
         head = self.table.horizontalHeader()
         head.setSectionResizeMode(NAME_COL, QHeaderView.ResizeMode.Stretch)
-        for col, width in enumerate((56, 0, 110, 100, 150, 70, 90, 105)):
+        for col, width in enumerate((56, 76, 0, 110, 100, 170, 110, 105)):
             if width:
                 self.table.setColumnWidth(col, width)
         head.setSortIndicator(NAME_COL, Qt.SortOrder.AscendingOrder)
@@ -177,7 +183,7 @@ class HistoryPanel(QDialog):
             self.clear_button = QPushButton('清除選取的紀錄…')
             self.clear_button.setToolTip('可用 Ctrl／Shift 選多筆；只刪本機紀錄，不影響網站')
             theme.danger(self.clear_button)
-            self.clear_button.clicked.connect(lambda: on_clear(self.selected()))
+            self.clear_button.clicked.connect(lambda: on_clear(self.clearable()))
             bottom.addWidget(self.clear_button)
         else:
             self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -198,10 +204,11 @@ class HistoryPanel(QDialog):
         self.resize(1040, 640)
 
     # ── 資料 ──
-    def load(self, sessions, current_book='', recent=(), totals=None):
+    def load(self, sessions, current_book='', recent=(), totals=None, unscanned=()):
         """換上最新紀錄；上次選的總表、鄉鎮、篩選都保留，連續處理同一鄉鎮不必重選。
-        totals＝{總表: {鄉鎮(去序號): (總表橋數扣免檢, 尚未掃描)}}（工作進度計算後才有）：鄉鎮分母改用總表橋數。"""
-        self.sessions, self.recent = list(sessions), [str(p) for p in recent]
+        totals＝{總表: {鄉鎮(去序號): (總表橋數扣免檢, 尚未掃描)}}（工作進度計算後才有）：鄉鎮分母改用總表橋數。
+        unscanned：總表有、還沒掃描的橋（fill_done.unscanned_items），一起列在清單、狀態寫「未掃描」。"""
+        self.sessions, self.recent = list(sessions) + list(unscanned), [str(p) for p in recent]
         self.totals = dict(totals or {})
         self.books = dict(group_sessions_by_book(self.sessions, current_book))
         for items in self.books.values():
@@ -277,10 +284,10 @@ class HistoryPanel(QDialog):
     def matching(self):
         text = self.search.text().strip().casefold()
         if text:
-            return [i for i in self.sessions if text in i['bridge'].casefold() or text in str(i.get('inventory_id') or '')]
+            return [i for i in self.sessions if text in i['bridge'].casefold() or text in str(i.get('inventory_id') or i.get('list_id') or '')]
         if self.mode == 'recent':
             order = {p: n for n, p in enumerate(self.recent)}
-            return sorted((i for i in self.sessions if str(i['path']) in order), key=lambda i: order[str(i['path'])])
+            return sorted((i for i in self.sessions if i['path'] and str(i['path']) in order), key=lambda i: order[str(i['path'])])
         items = self.books.get(self.book, [])
         if self.town:
             items = dict(group_sessions_by_township(items)).get(self.town, [])
@@ -300,14 +307,17 @@ class HistoryPanel(QDialog):
         table.setRowCount(len(self.shown))
         for row, item in enumerate(self.shown):
             code, label = state_of(item)
-            number = lambda key: item.get(key) or 0  # noqa: E731
             serial = str(item.get('serial') or '').strip()
+            ident = str(item.get('inventory_id') or item.get('list_id') or '').strip()
+            done = str(item.get('fill_done') or '')
+            done = '' if done == fill_done.MANUAL else done      # 人工填寫：總表沒有日期
+            updated = item.get('updated')
             cells = ((serial or '—', (natural(serial) if serial else [(2, 0, '')]) + natural(item['bridge'])),   # 沒序號排後面、依橋名
-                     (item['bridge'], natural(item['bridge'])), (item.get('township') or '—', natural(item.get('township'))),
+                     (ident or '—', natural(ident)), (item['bridge'], natural(item['bridge'])),
+                     (item.get('township') or '—', natural(item.get('township'))),
                      (item.get('date') or '—', str(item.get('date') or '')),
-                     (label, (('new', 'todo', 'ready', 'done', 'exempt').index(code), number('pending'))),
-                     (str(number('edits') or '—'), number('edits')), (str(number('filled') or '—'), number('filled')),
-                     (f"{item['updated']:%m/%d %H:%M}", item['updated'].timestamp()))
+                     (label, (ORDER.index(code), item.get('pending') or 0)),
+                     (done or '—', done), (f'{updated:%m/%d %H:%M}' if updated else '—', updated.timestamp() if updated else 0))
             for col, (text, key) in enumerate(cells):
                 cell = SortItem(text)
                 cell.setData(SORT, key)
@@ -316,6 +326,8 @@ class HistoryPanel(QDialog):
                     cell.setData(ITEM, item)
                 if col == SERIAL_COL:
                     cell.setToolTip('總表序號（到「工作進度」做一次檢測進度計算後才會顯示）')
+                if col == DONE_COL:
+                    cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
                 if col == STATE_COL:
                     cell.setBackground(QColor(theme.adapt_bg(COLORS[code][0])))
                     cell.setForeground(QColor(theme.adapt_fg(COLORS[code][1])))
@@ -351,9 +363,15 @@ class HistoryPanel(QDialog):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         return [self.table.item(r, NAME_COL).data(ITEM) for r in rows]
 
+    def clearable(self):
+        """選取中有本機紀錄的（未掃描的橋沒有檔案可清）。"""
+        return [i for i in self.selected() if not i.get('unscanned')]
+
     def _selection_changed(self):
-        number = len(self.selected())
-        self.open_button.setEnabled(number == 1)
+        chosen = self.selected()
+        self.open_button.setEnabled(len(chosen) == 1)
+        self.open_button.setText('掃描這座橋' if len(chosen) == 1 and chosen[0].get('unscanned') else self.open_text)
+        number = len(self.clearable())
         if self.clear_button is not None:
             self.clear_button.setEnabled(number > 0)
             self.clear_button.setText(f'清除選取的紀錄（{number}）…' if number > 1 else '清除選取的紀錄…')

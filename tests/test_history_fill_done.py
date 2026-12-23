@@ -88,7 +88,7 @@ class HistoryPanelTests(unittest.TestCase):
 
     @staticmethod
     def names(panel):
-        return [panel.table.item(r, 1).text() for r in range(panel.table.rowCount())]
+        return [panel.table.item(r, 2).text() for r in range(panel.table.rowCount())]
 
     def test_state_uses_symbol_and_text(self):
         self.assertEqual(state_of(item('a')), ('ready', '◐ 已核對，未完成'))
@@ -141,6 +141,49 @@ class HistoryPanelTests(unittest.TestCase):
         self.assertEqual(self.names(panel), [])
         self.assertIn('還沒有掃描紀錄', panel.hint.text())
 
+    def test_unscanned_bridges_listed(self):
+        """8.6：總表有、還沒掃描的橋也列在清單（狀態「未掃描」），含改建後換橋名與 ID 的新橋；點開改為詢問是否掃描。"""
+        rows = [{'sheet': '03.虎尾', 'name': '虎尾2號橋', 'inventory_id': '777', 'serial': '1'},
+                {'sheet': '03.虎尾', 'name': '虎尾10號橋', 'inventory_id': '', 'serial': '2'},
+                {'sheet': '03.虎尾', 'name': '舊橋', 'inventory_id': '801', 'serial': '3', 'special_note': '已改建\n新橋802'},
+                {'sheet': '03.虎尾', 'name': '新橋', 'inventory_id': '802', 'serial': '3', 'inspect_date': '2026-12-02'},
+                {'sheet': '03.虎尾', 'name': '同事填的橋', 'inventory_id': '803', 'serial': '4', 'done_manual': True,
+                 'inspect_date': '2026-12-03'},
+                {'sheet': '04.土庫', 'name': '土庫橋', 'inventory_id': '666', 'serial': '1'}]
+        index = fill_done.build_index(rows)
+        panel = self.panel(on_clear=lambda items: None)
+        sessions = [fill_done.mark(dict(s), index) for s in panel.sessions]
+        items = [i for i in sessions if i.get('book') == '甲表']
+        missing = fill_done.unscanned_items(items, index, '甲表')
+        self.assertEqual([i['bridge'] for i in missing], ['舊橋', '新橋', '同事填的橋', '土庫橋'])
+        panel.load(sessions, '甲表', totals={'甲表': fill_done.unscanned_by_town(items, index)}, unscanned=missing)
+        town = next(i for i in range(panel.towns.count()) if panel.towns.item(i).text() == '03.虎尾')
+        panel.towns.setCurrentRow(town)
+        table = [[panel.table.item(r, c).text() for c in (0, 1, 2, 4, 5, 6, 7)] for r in range(panel.table.rowCount())]
+        self.assertEqual(table[2:], [['3', '802', '新橋', '2026-12-02', '✕ 未掃描', '—', '—'],      # 同序號依橋名
+                                     ['3', '801', '舊橋', '—', '⊘ 免檢／異動（已改建）', '—', '—'],
+                                     ['4', '803', '同事填的橋', '2026-12-03', '✓ 人工填寫完成（未掃描）', '—', '—']])
+        self.assertEqual(panel.towns.item(town).data(256), ('03.虎尾', 1, 4, 2))
+        self.assertTrue(any(panel.towns.item(i).text() == '04.土庫' for i in range(panel.towns.count())))
+        panel.table.selectRow(2)
+        self.assertEqual((panel.open_button.text(), panel.clear_button.isEnabled()), ('掃描這座橋', False))
+        panel.table.selectRow(0)
+        self.assertEqual((panel.open_button.text(), panel.clear_button.isEnabled()), ('開啟', True))
+        panel.set_mode('open')
+        self.assertIn('新橋', self.names(panel))
+        self.assertNotIn('舊橋', self.names(panel))
+        panel.search.setText('802')
+        self.assertEqual(self.names(panel), ['新橋'])
+        panel.set_mode('recent')
+        self.assertNotIn('新橋', self.names(panel))
+        old = {k: v for k, v in index.items() if k != 'bridges'}                # 更新前存的索引：免檢以外的也列得出來
+        self.assertEqual({i['bridge'] for i in fill_done.unscanned_items(items, old)}, {'新橋', '同事填的橋', '土庫橋'})
+
+    def test_done_date_column(self):
+        panel = self.panel()
+        panel.search.setText('斗六1號橋')
+        self.assertEqual(panel.table.item(0, 6).text(), '2026-11-25')             # 總表系統填寫完成日期
+
     def test_same_bridge_counted_once(self):
         """同一座橋同年兩筆本期（例：2026-02-10 與 2026-12-14）：只算最新那筆，較早的灰色標「較早紀錄」。"""
         panel = self.panel()
@@ -179,10 +222,10 @@ class HistoryPanelTests(unittest.TestCase):
             row['serial'] = {'虎尾10號橋': '2', '虎尾2號橋': '11'}.get(row['bridge'], '')
         panel.load(panel.sessions, '甲表')
         self.assertTrue(panel.table.isColumnHidden(0))                        # 全部鄉鎮：顯示鄉鎮、不顯示序號
-        self.assertFalse(panel.table.isColumnHidden(2))
+        self.assertFalse(panel.table.isColumnHidden(3))
         panel.towns.setCurrentRow(2)
         self.assertFalse(panel.table.isColumnHidden(0))                       # 單一鄉鎮：序號在橋名前、鄉鎮隱藏
-        self.assertTrue(panel.table.isColumnHidden(2))
+        self.assertTrue(panel.table.isColumnHidden(3))
         self.assertEqual(self.names(panel), ['虎尾10號橋', '虎尾2號橋'])          # 依序號排序（2 在 11 前）
         self.assertEqual(panel.table.item(0, 0).text(), '2')
         panel.table.selectRow(0)
@@ -194,7 +237,7 @@ class HistoryPanelTests(unittest.TestCase):
 
     def test_open_after_sort_and_keep_place_on_reload(self):
         panel = self.panel()
-        panel.table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        panel.table.sortItems(2, Qt.SortOrder.DescendingOrder)
         panel.table.selectRow(0)
         panel.open_selected()                                                # 排序後開的仍是點選的那座
         self.assertEqual(self.opened[0]['path'], '/x/虎尾10號橋')

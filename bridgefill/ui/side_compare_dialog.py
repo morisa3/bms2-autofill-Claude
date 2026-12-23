@@ -9,13 +9,14 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
     QPushButton, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -24,7 +25,7 @@ from ..core.local_files import REPORTS_DIR
 from ..core.matching import match_scans
 from ..core.review import Review, saved_sessions
 from ..core.side_compare import SideCompareModel, build_side_compare
-from ..core.side_compare_html import render_side_compare_html
+from ..core.side_compare_html import legend_html, render_side_compare_html
 from . import theme
 from .history_panel import HistoryPanel
 from .ui_constants import open_photos
@@ -272,10 +273,9 @@ class SideCompareWidget(QWidget):
             filter_row.addWidget(cb)
         root.addLayout(filter_row)
 
-        self.legend_label = QLabel(
-            '圖例：黃底＝本期新增或欄位實質變動（數量一致僅規則修正寫法／補句號／括號／長寬對調不計變動）｜紅底＝U 值上升｜藍底＝U 值下降｜綠底＝已維修／已消失｜橘底＝前期獨有'
-            '　｜　點擊列尾 [照片] 直接彈出照片檢視小窗'
-        )
+        self.legend_label = QLabel()
+        self.legend_label.setTextFormat(Qt.TextFormat.RichText)
+        self.legend_label.setToolTip('數量一致、只依規則修正寫法（補句號、括號、長寬對調）不算變動')
         self.legend_label.setWordWrap(True)
         self.legend_label.setStyleSheet('color:#475569; font-size:8.6pt;')
         root.addWidget(self.legend_label)
@@ -285,6 +285,8 @@ class SideCompareWidget(QWidget):
         self.browser.setOpenLinks(False)
         self.browser.setOpenExternalLinks(False)
         self.browser.anchorClicked.connect(self._on_anchor_clicked)
+        self.browser.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.browser.customContextMenuRequested.connect(self._cell_menu)
         root.addWidget(self.browser, 1)
 
         self._sync_header_and_combo()
@@ -337,7 +339,31 @@ class SideCompareWidget(QWidget):
             return
         self.browser.scrollToAnchor(str(anchor))
 
+    def cell_text(self, pos):
+        """滑鼠位置那一格的文字（不含「[新增]」標記、▲▼ 與「[照片]」連結）；不在表格內回傳空白。"""
+        cursor = self.browser.cursorForPosition(pos)
+        table = cursor.currentTable()
+        if table is None:
+            return ''
+        cell = table.cellAt(cursor)
+        picked = cell.firstCursorPosition()
+        picked.setPosition(cell.lastCursorPosition().position(), picked.MoveMode.KeepAnchor)
+        text = re.sub(r'^\[(?:新增|已維修|已消失|前期獨有)\]\s*|\s*\[照片\]$|[\u2028\u2029\n]+[▲▼]$', '', picked.selectedText().strip())
+        return re.sub(r'[\u2028\u2029]', '\n', text).strip()
+
+    def _cell_menu(self, pos):
+        """儲存格右鍵：複製這一格、或目前選取的文字。"""
+        menu = QMenu(self)
+        text = self.cell_text(pos)
+        if text:
+            menu.addAction('複製儲存格', lambda: QApplication.clipboard().setText(text))
+        if self.browser.textCursor().hasSelection():
+            menu.addAction('複製選取文字', self.browser.copy)
+        if menu.actions():
+            menu.exec(self.browser.viewport().mapToGlobal(pos))
+
     def render_view(self):
+        self.legend_label.setText(legend_html(theme.is_dark(), '儲存格右鍵可複製；點 [照片] 開啟詳情'))
         if self.model is None:
             t = theme.tokens()
             self.browser.setHtml(

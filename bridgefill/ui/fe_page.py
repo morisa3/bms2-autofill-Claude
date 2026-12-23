@@ -66,6 +66,8 @@ class FeDownloadPage(QWidget):
         self.merge = saved.get('merge') if saved.get('merge') in dict(MERGE_MODES) else 'bridge'
         if isinstance(saved.get('formats'), list):
             self.formats = {f for f in saved['formats'] if f in dict(FORMATS)} or {'docx', 'pdf'}
+            if not saved.get('pdf_default'):                  # PDF 列入預設之前存的設定：補勾一次，之後依使用者選擇
+                self.formats.add('pdf')
         self.each = bool(saved.get('each', True))
         # 存相對於程式資料夾的位置（@app/…）；舊版存的絕對路徑若是另一版程式的 output（搬 layout.json 過來），改用這一版的
         self.out_dir = str(relocated_path(saved.get('out_dir'), prefer_current=True) or FE_OUTPUT_DIR)
@@ -76,7 +78,7 @@ class FeDownloadPage(QWidget):
             self.win.remember_setting(OPTIONS_KEY, {
                 'orders': self.orders, 'u': sorted(self.photo_u, key=str), 'mode': self.mode, 'merge': self.merge,
                 'formats': sorted(self.formats), 'out_dir': stored_path(self.out_dir), 'open_after': self.open_after,
-                'each': self.each})
+                'each': self.each, 'pdf_default': True})
 
     def keep_days(self) -> int:
         try:
