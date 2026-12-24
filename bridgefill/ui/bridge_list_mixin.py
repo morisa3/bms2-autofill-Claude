@@ -104,6 +104,26 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         self.thermo_table = dash.town_table
         return dash
 
+    def fill_list_tools(self, menu):
+        """「工作進度 → 總表工具」：總表相關的低頻批次工具（8.11 由「其他功能」移來）。"""
+        actions = self.menu_actions
+        actions['batch_sync'] = menu.addAction('批次同步已掃描的橋…', lambda: self.batch_sync_sessions())
+        actions['list_organize'] = menu.addAction('依總表歸類前期、基本資料與本期…', lambda: self.organize_store())
+        actions['excel_to_google'] = menu.addAction('本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog)
+        menu.addSeparator()
+        actions['list_rebuild'] = menu.addAction('單筆資料修正（重建前期）…', lambda: self.rebuild_prior())
+        steps = menu.addMenu('建立新橋梁總表的各步驟')
+        actions['new_list_workflow'] = steps.addAction('📋 開啟建立新橋梁總表作業頁…', self.open_new_list_workflow_dialog)
+        steps.addSeparator()
+        actions['custom_schema'] = steps.addAction('步驟一-1. 編輯縣市總表與自訂欄位…', self.custom_schema_dialog)
+        actions['list_template'] = steps.addAction('步驟一-2. 建立空白總表範本…', self.create_list_template)
+        actions['list_import'] = steps.addAction('步驟一-3. 導入前期總表資料…', self.import_prior_list)
+        steps.addSeparator()
+        actions['list_ids'] = steps.addAction('步驟二-1. 比對橋梁ID與基本資料', lambda: self.batch_basic_ids())
+        actions['list_prior'] = steps.addAction('步驟二-2. 建立前期劣化資料', lambda: self.batch_prior_only())
+        menu.addSeparator()
+        actions['schedule_dir'] = menu.addAction('開啟排程快取資料夾（user_data\\schedule）', self.open_schedule_dir)
+
     def _active_schedule_dir(self) -> Path:
         custom = getattr(self, 'schedule_dir', None)
         path = Path(custom) if custom else SCHEDULE_DIR

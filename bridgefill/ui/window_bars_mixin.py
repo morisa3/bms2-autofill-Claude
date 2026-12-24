@@ -95,7 +95,7 @@ class WindowBarsMixin:
         self.buttons['stop'] = stop_btn
         self._top_right = (site, hide, screens_btn, stop_btn)
 
-        # 其他功能：進階查詢直接置頂，系統設定與年度建檔分組，除錯工具收入「開發人員選項」
+        # 其他功能：進階查詢直接置頂，系統設定一組，除錯工具收入「開發人員選項」；總表相關工具在「工作進度 → 總表工具」（fill_list_tools）
         self.more = QMenu(self)
         self.menu_actions = {}
         for text, target in SHORTCUTS.items():
@@ -123,35 +123,11 @@ class WindowBarsMixin:
         self.site_window = None                              # 副螢幕獨立網站視窗
         self.more.addSeparator()
 
-        list_tools_menu = self.more.addMenu('建立新橋梁總表作業')
-        self.menu_actions['new_list_workflow'] = list_tools_menu.addAction(
-            '📋 開啟建立新橋梁總表作業頁…', self.open_new_list_workflow_dialog
-        )
-        list_tools_menu.addSeparator()
-        self.menu_actions['custom_schema'] = list_tools_menu.addAction(
-            '步驟一-1. 編輯縣市總表與自訂欄位…', self.custom_schema_dialog
-        )
-        self.menu_actions['list_template'] = list_tools_menu.addAction('步驟一-2. 建立空白總表範本…', self.create_list_template)
-        self.menu_actions['list_import'] = list_tools_menu.addAction('步驟一-3. 導入前期總表資料…', self.import_prior_list)
-        list_tools_menu.addSeparator()
-        self.menu_actions['list_ids'] = list_tools_menu.addAction('步驟二-1. 比對橋梁ID與基本資料', lambda: self.batch_basic_ids())
-        self.menu_actions['list_prior'] = list_tools_menu.addAction('步驟二-2. 建立前期劣化資料', lambda: self.batch_prior_only())
-        self.menu_actions['list_rebuild'] = list_tools_menu.addAction('步驟二-3. 單筆資料修正…', lambda: self.rebuild_prior())
-
         dev_menu = self.more.addMenu('開發人員選項')
         self.menu_actions['open'] = dev_menu.addAction('開啟掃描檔…', self.open_saved)
         self.menu_actions['open_completed'] = dev_menu.addAction('開啟核對完成檔（now-output 離線檢視／同步）…',
                                                                  lambda: self.open_completed_output_dialog())
         dev_menu.addSeparator()
-        self.menu_actions['batch_sync'] = dev_menu.addAction('批次同步已掃描的橋…', lambda: self.batch_sync_sessions())
-        self.menu_actions['list_organize'] = dev_menu.addAction('依總表歸類前期、基本資料與本期…', lambda: self.organize_store())
-        self.menu_actions['excel_to_google'] = dev_menu.addAction(
-            '本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog
-        )
-        dev_menu.addSeparator()
-        self.menu_actions['schedule_dir'] = dev_menu.addAction(
-            '開啟排程快取資料夾（user_data\\schedule）', self.open_schedule_dir
-        )
         self.menu_actions['temp'] = dev_menu.addAction('開啟暫存資料夾', self.open_folder)
         self.more.addSeparator()
         self.menu_actions['theme_toggle'] = self.more.addAction('🌙 切換為夜間模式（目前日間）', self.toggle_theme_mode)

@@ -401,6 +401,7 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.tabs.setObjectName('StepTabs')               # 方案 A：①～⑤ 以步驟列（圓角膠囊）呈現
         self.tabs.setDocumentMode(True)
         self.progress_dashboard = self.build_list_tab()
+        self.fill_list_tools(self.progress_dashboard.list_tools_menu)
         self.list_tab = self.progress_dashboard
         for widget, text in zip((self.check_page, fill, self.opinion_tab, self.photo_panel, export_scroll), STEPS):
             self.tabs.addTab(widget, text)

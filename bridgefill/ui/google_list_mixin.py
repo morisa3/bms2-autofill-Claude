@@ -270,7 +270,7 @@ class GoogleListMixin(GoogleImportActionsMixin):
         QMessageBox.information(self, '從雲端匯出 Excel', f'已匯出正式排版總表：\n{target}\n\n' + '\n'.join(summary))
 
     def import_excel_to_google_dialog(self):
-        """其他功能 → 年度總表初始化與前期建檔 → 本機 Excel 比對導入 Google 試算表（v4.10）：
+        """工作進度 → 總表工具 → 本機 Excel 比對導入 Google 試算表（v4.10）：
         將原本寫在本機 Excel 總表的已完成檢測橋梁資料，與雲端 Google 試算表逐橋逐欄比對差異，預覽確認後批次寫入雲端。"""
 
         profiles = self.google_profiles()

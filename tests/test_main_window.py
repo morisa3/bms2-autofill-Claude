@@ -2270,6 +2270,13 @@ class MainWindowTests(unittest.TestCase):
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'custom_schema', 'rules', 'theme_toggle',
                                                          'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})
+            # 8.11：總表相關的低頻工具移到「工作進度 → 總表工具」
+            def texts(menu):
+                return [t for a in menu.actions() for t in ([a.text()] + (texts(a.menu()) if a.menu() else []))]
+            tools, more = texts(window.progress_dashboard.list_tools_menu), texts(window.more)
+            for key in ('batch_sync', 'list_organize', 'excel_to_google', 'schedule_dir', 'list_rebuild', 'list_prior', 'new_list_workflow'):
+                self.assertIn(window.menu_actions[key].text(), tools)
+                self.assertNotIn(window.menu_actions[key].text(), more)
             # v6.4.001：夜間模式收進「其他功能」選單，頂部工具列原位置改放「登出網站」按鈕
             self.assertNotIn('theme', window.buttons)
             self.assertIn('logout', window.buttons)

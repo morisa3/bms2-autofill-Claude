@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QProgressBar, QPushButton, QRadioButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
@@ -57,7 +57,7 @@ class ProgressDashboardBuildMixin:
         target_row.addWidget(self.google_pick)
         s_lay.addLayout(target_row)
 
-        # 精簡動作按鈕列（排程快取資料夾已移入「其他功能 → 開發人員選項」）
+        # 精簡動作按鈕列（批次同步、歸類、導入等低頻工具收在「總表工具」選單）
         btn_host = QWidget()
         btn_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         btn_flow = theme.FlowLayout(btn_host, hspacing=6, vspacing=5)
@@ -111,6 +111,11 @@ class ProgressDashboardBuildMixin:
         self.new_list_workflow_btn.clicked.connect(self.owner.open_new_list_workflow_dialog)
         theme.rule(self.new_list_workflow_btn)
 
+        self.btn_list_tools = QPushButton('總表工具')
+        self.btn_list_tools.setToolTip('批次同步、依總表歸類檔案、本機 Excel 導入 Google 試算表、建立新總表的各步驟')
+        self.list_tools_menu = QMenu(self.btn_list_tools)      # 內容由主視窗 fill_list_tools 填入
+        self.btn_list_tools.setMenu(self.list_tools_menu)
+
         self.btn_rules_help = QPushButton('？規則與顏色說明')
         self.btn_rules_help.setToolTip('檢視總表黃／綠／橘底色意義、動態末欄「系統檢測完成日期」與增量快取規則')
         self.btn_rules_help.clicked.connect(self.show_rules_help_dialog)
@@ -118,7 +123,7 @@ class ProgressDashboardBuildMixin:
         for w in (
             self.btn_scan_dates, self.chk_full_rescan, self.btn_calc_progress, self.chk_auto_refresh, self.auto_minutes,
             self.btn_open_target, self.btn_choose_local, self.btn_cloud_cfg,
-            self.btn_cloud_export, self.new_list_workflow_btn, self.btn_rules_help,
+            self.btn_cloud_export, self.new_list_workflow_btn, self.btn_list_tools, self.btn_rules_help,
         ):
             w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             btn_flow.addWidget(w)
