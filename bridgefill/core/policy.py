@@ -39,6 +39,19 @@ def fixed_first(rule):
     return first and rule['unit'] == '式' and '/' not in str(rule.get('rule_id') or '')
 
 
+def already_chosen(parsed, draft):
+    """本期已填的工法（或單位＋單價）正好是其中一個方案：沿用填寫者的選擇，每座橋狀況不同，不改成優先方案。"""
+    def text(value):
+        return re.sub(r'\s', '', str(value or ''))
+    method = text(draft.get('method'))
+    kept = [entry for entry in parsed if method and text(entry[0]['method']) == method]
+    if not kept and draft.get('unit') and numeric(draft.get('price', '')) is not None:
+        kept = [entry for entry in parsed if entry[0]['unit'] == draft['unit'] and
+                numeric(entry[0]['price']) is not None and
+                Decimal(numeric(entry[0]['price'])) == Decimal(numeric(draft['price']))]
+    return kept
+
+
 def automatic_plan(current, component, history, repairs, context=None, apply_rules=True):
     matches = scoped_history(history, component, context, current.get('deterioration',''), current.get('remark',''))
     # 同一構件／編號／劣化樣態只有一筆，才可還原摘要或修正誤填單位。
@@ -95,7 +108,10 @@ def automatic_plan(current, component, history, repairs, context=None, apply_rul
     if unknown:
         ids='、'.join(r.get('rule_id','未編號') for r in rules)
         return Decision(draft, f'候選規則 {ids}：使用條件缺少主頁資料或無法確認，尚未套用單價', True)
-    preferred = [entry for entry in parsed if any(word in entry[0].get('note', '') for word in ('優先選擇', '優先使用')) or fixed_first(entry[0])]
+    preferred = [entry for entry in parsed if any(word in entry[0].get('note', '') for word in ('優先選擇', '優先使用'))]
+    if not preferred:
+        first = [entry for entry in parsed if fixed_first(entry[0])]
+        preferred = first and (already_chosen(parsed, draft) or first)
     if preferred:
         parsed = preferred
     parsed = same_outcome(parsed, draft.get('deterioration', ''))
