@@ -27,6 +27,17 @@ from .ui_constants import ADVICE, FILL_BUTTONS, FILL_COLUMNS, STEPS
 
 class WindowLayoutMixin(WindowBarsMixin):
 
+    def free_site(self):
+        """停掉畫面上還在載入的網頁，讓背景讀寫排得到連線：瀏覽器對同一網站最多同時 6 條連線，
+        照片簿、缺失照片的大圖會把連線占滿，背景頁面就一直等到逾時（已顯示的內容不受影響）。回傳停了幾個。"""
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        busy = [v for v in self.findChildren(QWebEngineView) if v.page().isLoading()]
+        for view in busy:
+            view.stop()
+        if busy:
+            self.log(f'已暫停畫面上 {len(busy)} 個網頁的載入，讓寫入／讀取優先使用連線')
+        return len(busy)
+
     def _build_fill_tab(self):
         """② 回填網站分頁：篩選膠囊、填寫清單與送出按鈕。"""
         # ② 回填網站：人性化逐行色標差異（原值 ➜ 新值）、區分「✓ 已確認可送出」與「⏳ 未確認」、雙擊跳回 ① 修改

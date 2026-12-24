@@ -98,6 +98,7 @@ class PageFetcher:
         self.pages = {}          # 網址 → (實際網址, HTML)，供讀不到資料時存檔診斷
         self._in_use = False     # 防止巢狀 QEventLoop 重入搶用同一個隱藏 QWebEnginePage
         self._active_loops = set()
+        self.on_retry = getattr(parent, 'free_site', None)   # 重試前先讓出連線（見 WindowLayoutMixin.free_site）
         self.stopping = False    # 使用者要求立即停止（只有寫入動作進行中才會設定，見 SiteFiller.stop_now）
 
     def _check_stop(self):
@@ -225,6 +226,8 @@ class PageFetcher:
                     if '已關閉' in msg or attempt >= max(0, int(retries)):
                         raise
                     wait_ms = min(2000 * (attempt + 1), max(self.delay_ms * 4, 1000))
+                    if self.on_retry is not None:
+                        self.on_retry()
                     self.pause(wait_ms)
             raise last_error
         finally:

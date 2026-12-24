@@ -316,6 +316,7 @@ FILL_STEPS = ('開啟編輯頁', '填入並核對', '送出', '回讀確認')
 class SiteFiller(PageFetcher):
     on_step = None               # 寫入時回報目前步驟：on_step(第幾步 1～4, 說明)
     _step = 0
+    on_retry = None              # 重試前先讓出連線
     running = False              # 正在執行可立即停止的寫入動作
 
     def __init__(self, profile, parent=None, delay_ms=500, timeout_ms=30000, rewrite=None):
@@ -366,6 +367,8 @@ class SiteFiller(PageFetcher):
                 if attempt == RETRY_TIMES:
                     raise
                 self.retries += 1
+                if self.on_retry is not None:
+                    self.on_retry()
                 self.step(self._step, f'連線不穩，等 {RETRY_WAIT_MS * (attempt + 1) // 1000} 秒後重試 {attempt + 1}／{RETRY_TIMES}')
                 self.pause(RETRY_WAIT_MS * (attempt + 1))
             finally:

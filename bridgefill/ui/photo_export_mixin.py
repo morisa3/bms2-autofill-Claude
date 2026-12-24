@@ -603,6 +603,7 @@ class PhotoExportMixin(AccessPathMixin):
         log = FillLog(fill_log_path(self.review_dir, bridge.get('name', ''), bridge.get('date') or '照片'))
         self.set_busy(True)
         url = photo_list_url(inventory)
+        self.free_site()
         self.filler.start_photo_batch()
         halted = []
 
@@ -677,6 +678,7 @@ class PhotoExportMixin(AccessPathMixin):
         url = photo_list_url(inventory)
         results = {}
         self.set_busy(True)
+        self.free_site()
         try:
             for number, item in enumerate(items, 1):
                 self.statusBar().showMessage(f"修正照片標題 {number}／{len(items)}：{item['old']} → {item['new']}")

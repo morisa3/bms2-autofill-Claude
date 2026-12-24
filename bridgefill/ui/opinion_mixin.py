@@ -696,6 +696,11 @@ class OpinionMixin:
             log_dir = self.review_file.parent if getattr(self, 'review_file', None) is not None else self.review_dir
             self.fill_log = FillLog(fill_log_path(log_dir, getattr(self, 'file_bridge', '') or self.review.bridge, self.review.current_date))
         self.set_busy(True)
+        self.free_site()
+
+        def show_step(progress, number, note):
+            progress.set_step(f'「{owner[0]}」步驟 {number}／4：{note}', number - 1, 4)
+            self.log(f'寫入檢測員意見（{owner[0]}）步驟 {number}／4：{note}')      # 卡住後強制關閉程式也查得到停在哪一步
         try:
             basic = self.basic_values()
             if basic.get('有無沖刷現象') == '無':
@@ -711,7 +716,7 @@ class OpinionMixin:
                         detail='寫入完成後會自動回讀核對；網站沒有回應時可按「停止」',
                         on_cancel=lambda: self.filler.stop_now(force=True),
                     ) as progress:
-                        self.filler.on_step = lambda n, text: progress.set_step(f'「{owner[0]}」步驟 {n}／4：{text}', n - 1, 4)
+                        self.filler.on_step = lambda n, note: show_step(progress, n, note)
                         message = self.filler.write_opinion(
                             self.current_main, self.current_header.get('檢測員意見', ''), text,
                             self.fill_log, basic,

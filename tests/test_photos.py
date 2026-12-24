@@ -488,6 +488,9 @@ class PullCurrentPhotosTests(unittest.TestCase):
                     return '已修正'
 
             class DummyHost(QWidget, PhotoExportMixin):
+                def free_site(self):
+                    return 0
+
                 def __init__(self):
                     super().__init__()
                     self.busy = False

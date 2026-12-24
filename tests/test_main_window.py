@@ -1887,6 +1887,7 @@ class MainWindowTests(unittest.TestCase):
             finally:
                 screen.QMessageBox.information = staticmethod(self._no_dialog)
             self.assertIn('還沒送出', shown[0])
+            self.assertIn('步驟 1／4：開啟編輯頁', window.output.toPlainText())    # 卡在哪一步留有紀錄
             self.assertFalse(window.busy)
             window.opinion_edit.setPlainText(draft)
             self.wait(200)
