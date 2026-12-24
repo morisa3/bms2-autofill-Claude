@@ -604,12 +604,21 @@ class PhotoExportMixin(AccessPathMixin):
         self.set_busy(True)
         url = photo_list_url(inventory)
         self.filler.start_photo_batch()
+        halted = []
+
+        def stop():
+            halted.append(True)
+            self.filler.stop_now(force=True)
         prog = BusyProgressDialog(
             self, '上傳基本照片', f'準備上傳 {len(todo)} 張照片至網站照片簿…',
             total=len(todo), detail='逐張上傳並核對標題，請勿關閉視窗',
+            on_cancel=stop,
         ).start()
         try:
             for number, slot in enumerate(todo, 1):
+                if halted:                               # 停止時剛好在兩張之間
+                    self.log(f'上傳照片已停止：完成 {number - 1}／{len(todo)} 張')
+                    return False
                 self.statusBar().showMessage(f'上傳照片 {number}／{len(todo)}：{slot.title}')
                 prog.set_step(
                     f'正在上傳第 {number}／{len(todo)} 張：{slot.title}',

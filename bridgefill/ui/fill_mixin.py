@@ -567,6 +567,7 @@ class FillMixin:
         if self.filler is None:
             self.filler = SiteFiller(self.profile, self, delay_ms=self.fetcher.delay_ms, rewrite=self.fetcher.rewrite)
             self.watch_loading(self.filler.page, '填寫')
+        self.stop_requested = False
         self.set_busy(True)
         results = {}
         try:
@@ -577,6 +578,9 @@ class FillMixin:
                     message = self.filler.verify(item, self.fill_log)
                 except FillError as error:
                     message = str(error)
+                    if self.stop_requested:
+                        self.log('核對待確認：已停止')
+                        break
                     if error.network:
                         self.log(f'核對待確認：{label}：{message}；網路可能仍不穩，已停止')
                         break
@@ -660,6 +664,8 @@ class FillMixin:
                 except FillError as error:
                     offline = offline + 1 if error.network else 0
                     self.log(f'{bridge[0]} 填寫失敗：{label}：{error}')
+                    if error.kind == 'stopped' and item.status != FILL_PENDING:
+                        break
                     if item.status == FILL_PENDING:          # 結果不明：整批停止，等人工確認
                         QMessageBox.warning(self, '填寫網站', f'{bridge[0]}：{label}\n{error}\n\n已停止後續填寫。')
                         break

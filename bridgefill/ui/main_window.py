@@ -248,7 +248,12 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.buttons['stop'].setVisible(busy)            # 停止只在執行中出現，平時不佔工具列
 
     def stop(self):
-        self.stop_requested = True
+        """停止：回填還沒按下送出的那一筆立即停；已送出的先讓它核對完，再按一次才強制停止（那一筆記「待確認」）。"""
+        again, self.stop_requested = self.stop_requested, True
+        if getattr(self.filler, 'running', False):
+            stopped = self.filler.stop_now(force=again)
+            self.log('已停止寫入' if stopped else '停止中：這一筆已送出，正在核對結果；網站沒有回應時再按一次上方的「停止」可強制停止')
+            return
         self.log('停止中，完成目前這一頁後停止…')
 
     def show_zoom(self):
@@ -820,7 +825,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
     def closeEvent(self, event):
         if self.busy and not getattr(self, '_force_close', False):
             # 掃描／讀取途中關閉：外層事件迴圈返回後還會用到頁面與元件，先停止，停好再關（避免已釋放物件被存取而閃退）
-            self.stop_requested = True
+            self.stop()
             event.ignore()
             writing = f'正在把「{self.sending["bridge"]}」寫入網站，會等目前這一筆寫完並核對後停止。\n' if self.sending else ''
             QMessageBox.information(self, '作業進行中', writing or '目前有掃描或讀取作業進行中，已要求停止。\n'

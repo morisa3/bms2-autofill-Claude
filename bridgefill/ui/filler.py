@@ -10,6 +10,7 @@
 - 網頁內容一律以 toHtml 讀回（不靠腳本回傳值）。
 """
 import base64
+import functools
 import json
 import mimetypes
 import re
@@ -26,7 +27,7 @@ from ..core.basic_info import FIELDS as BASIC_FIELDS
 from ..core.bridge_photos import add_photo_url, current_page, iso, parse_photo_edit, parse_photo_list, same_period
 from ..site.pages import parse_defect_form, parse_inspection
 from .browser import SitePage
-from .fetcher import FetchError, PageFetcher, SessionExpiredError, no_images
+from .fetcher import FetchError, PageFetcher, SessionExpiredError, StoppedError, no_images
 
 EDIT_PAGE = re.compile(r'/inspect/damage/edit_damage/der_id,\d+/')
 MAIN_PAGE = re.compile(r'/inspect/inspect/der_content/inspect_id,\d+/')
@@ -225,6 +226,9 @@ SUBMIT_JS = r"""(() => {
 
 
 RETRY_TIMES = 2           # 只讀取的步驟（開編輯頁、回讀、照片簿）連線失敗時再試幾次
+STOPPED_UNSENT = '已停止：還沒送出，網站內容沒有改變，可以再寫入'
+STOPPED_SENT = ('已停止：停止前已按下送出，網站可能已收到，也可能沒有，先記為「待確認」，不會自動重送。'
+                '再寫入一次時會先讀網站核對，已寫入就直接完成')
 RETRY_WAIT_MS = 3000      # 第 n 次重試前等 n × 3 秒
 
 
@@ -294,12 +298,25 @@ class FillPage(SitePage):
         return super().javaScriptConfirm(origin, message)
 
 
+def stoppable(action):
+    """寫入動作：進行中可用 stop_now() 立即停止；結束後一律清掉停止旗標，不影響下一次。"""
+    @functools.wraps(action)
+    def run(self, *args, **kwargs):
+        self.running, self.stopping = True, False
+        try:
+            return action(self, *args, **kwargs)
+        finally:
+            self.running = self.stopping = False
+    return run
+
+
 FILL_STEPS = ('開啟編輯頁', '填入並核對', '送出', '回讀確認')
 
 
 class SiteFiller(PageFetcher):
     on_step = None               # 寫入時回報目前步驟：on_step(第幾步 1～4, 說明)
     _step = 0
+    running = False              # 正在執行可立即停止的寫入動作
 
     def __init__(self, profile, parent=None, delay_ms=500, timeout_ms=30000, rewrite=None):
         super().__init__(profile, parent, delay_ms, timeout_ms, rewrite)
@@ -314,13 +331,36 @@ class SiteFiller(PageFetcher):
         if self.on_step is not None and number:
             self.on_step(number, FILL_STEPS[number - 1] + (f'（{note}）' if note else ''))
 
+    def stop_now(self, force=False):
+        """立即停止目前的寫入動作，不等逾時。force=False：已經送出（步驟 3、4）時不打斷，讓它核對完，避免留下「待確認」。
+        回傳是否已停止。送出後才停的一律記「待確認」，不會重送。"""
+        if not self.running or (self._step >= 3 and not force):
+            return False
+        self.stopping = True
+        for loop in list(self._active_loops):
+            loop.quit()
+        return True
+
+    def wait_submit(self):
+        """按下送出後等網站回應；收回送出許可。回傳 (有沒有完整回應, 是否被使用者停止)。"""
+        try:
+            finished, args = self.wait(self.page.loadFinished)
+            return bool(finished and args and args[0]), False
+        except StoppedError:
+            return False, True
+        finally:
+            self.page.armed = None
+
     def patient(self, action, *args):
         """只讀取的動作：連線失敗（逾時、開啟失敗）時等幾秒再試，最多 RETRY_TIMES 次。
-        若偵測到 BMS2 登入逾時（SessionExpiredError）立即中止不重試；送出表單絕不經過這裡。"""
+        每次多等一半時間（30、45、60 秒），網站很慢時比一直重開有用。
+        若偵測到 BMS2 登入逾時（SessionExpiredError）或使用者停止，立即中止不重試；送出表單絕不經過這裡。"""
+        base = self.timeout_ms
         for attempt in range(RETRY_TIMES + 1):
+            self.timeout_ms = base * (2 + attempt) // 2
             try:
                 return action(*args)
-            except SessionExpiredError:
+            except (SessionExpiredError, StoppedError):
                 raise
             except FetchError:
                 if attempt == RETRY_TIMES:
@@ -328,17 +368,29 @@ class SiteFiller(PageFetcher):
                 self.retries += 1
                 self.step(self._step, f'連線不穩，等 {RETRY_WAIT_MS * (attempt + 1) // 1000} 秒後重試 {attempt + 1}／{RETRY_TIMES}')
                 self.pause(RETRY_WAIT_MS * (attempt + 1))
+            finally:
+                self.timeout_ms = base
+
+    def get_once(self, url):
+        """只開一次，重試交給 patient（get 自己也會重試，兩層相乘會變成 9 次、將近 5 分鐘）。"""
+        return self.get(url, retries=0)
 
     def read(self, url):
-        form = parse_defect_form(self.get(url))
+        form = parse_defect_form(self.get_once(url))
         return form, {k: str(form.fields.get(k, '') or '').strip() for k in FILL_FIELDS if k in form.fields}
 
+    @stoppable
     def fill(self, item, log):
         """填寫一筆；回傳結果說明。失敗時丟出 FillError（已記入 log）。"""
         def fail(message, status=FAILED, network=False):
+            if self.stopping:
+                sent = status == PENDING
+                if log.get(item.key).get('status') == PENDING:
+                    status = PENDING                     # 之前就是待確認：停止不能把它變成可重送
+                message = STOPPED_SENT if sent else STOPPED_UNSENT
             log.mark(item.key, status, item.target, message)
             item.status, item.message = status, message
-            raise FillError(message, network)
+            raise FillError(message, network and not self.stopping, kind='stopped' if self.stopping else '')
 
         if not item.url or not EDIT_PAGE.search(item.url):
             fail('沒有第二級編輯頁網址，請重新掃描')
@@ -375,8 +427,11 @@ class SiteFiller(PageFetcher):
         self.page.submitted.clear()
         self.page.runJavaScript(FILL_JS % json.dumps({k: str(item.target[k]) for k in fields_to_write},
                                                      ensure_ascii=False))
-        self.pause(300)
-        snapshot = parse_defect_form(self.html())
+        try:
+            self.pause(300)
+            snapshot = parse_defect_form(self.html())
+        except FetchError as error:
+            fail(f'填入時網頁沒有回應：{error}；未送出，可再送出', network=True)
         applied = {k: str(snapshot.fields.get(k, '') or '').strip() for k in present}
         wrong = compare(applied, item.target, present)
         if wrong:
@@ -385,22 +440,26 @@ class SiteFiller(PageFetcher):
             fail('填寫期間頁面 ID 改變，未送出')
 
         self.step(3)
+        if self.stopping:
+            fail(STOPPED_UNSENT)
         log.mark(item.key, PENDING, item.target, '已送出，等待回讀核對')
         self.page.armed = SUBMIT_TARGET
         self.page.runJavaScript(SUBMIT_JS)
-        finished, args = self.wait(self.page.loadFinished)
-        self.page.armed = None
+        answered, _ = self.wait_submit()
         notes = '；'.join(f'{kind}：{text}' for kind, text in self.page.dialogs)
         if not self.page.submitted:
+            if self.stopping:
+                log.mark(item.key, FAILED, item.target, STOPPED_UNSENT)
+                fail(STOPPED_UNSENT)
             log.mark(item.key, FAILED, item.target, '沒有送出：' + (notes or '找不到唯一的「送出更新」按鈕或網站檢查未通過'))
             item.status = FAILED
             item.message = '沒有送出：' + (notes or '找不到唯一的「送出更新」按鈕或網站檢查未通過')
             raise FillError(item.message)
         # 送出後沒收到完整回應（網路不穩）：不直接判定，先重新開啟回讀（只讀取、可重試）；一致就算完成
-        unclear = '' if finished and args and args[0] else '（送出後沒有收到完整回應，以回讀確認）'
-        self.pause(self.delay_ms)
+        unclear = '' if answered else '（送出後沒有收到完整回應，以回讀確認）'
         self.step(4)
         try:
+            self.pause(self.delay_ms)
             _, saved = self.patient(self.read, item.url)
         except (FetchError, PermissionError) as error:
             fail(f'送出後重新開啟失敗：{error}{unclear}；保留「待確認」，不會重送（網路恢復後可按「核對待確認」）',
@@ -413,6 +472,7 @@ class SiteFiller(PageFetcher):
         item.status, item.message = DONE, '已送出並回讀核對一致' + unclear
         return item.message
 
+    @stoppable
     def verify(self, item, log):
         """核對「待確認」（方案 C，只讀取不送出）：重新開啟編輯頁——
         網站已是預定值 → 已完成；仍是掃描時的值（上次沒寫入）→ 改為可再送出；兩者都不是 → 維持待確認，請人工確認。"""
@@ -448,6 +508,7 @@ class SiteFiller(PageFetcher):
             state['檢測員意見'] = page_comment(html)
         return state
 
+    @stoppable
     def write_opinion(self, main_url, expected, text, log, basic=None, expected_basic=None, expected_bridge='',
                       force=False):
         """把檢測員意見（及基本資料）寫入本期缺失主頁面並送出；送出後回讀核對。
@@ -458,15 +519,21 @@ class SiteFiller(PageFetcher):
         keys = tuple(target)
 
         def fail(message, status=FAILED, network=False, kind='', live_map=None, fields=None, live_opts=None):
+            if self.stopping:
+                sent, kind = status == PENDING, 'stopped'
+                if log.get(OPINION_KEY).get('status') == PENDING:
+                    status = PENDING                     # 之前就是待確認：停止不能把它變成可重送
+                message = STOPPED_SENT if sent else STOPPED_UNSENT
             log.mark(OPINION_KEY, status, target, message)
             raise FillError(message, network, kind=kind, live=live_map, fields=fields, live_options=live_opts)
         if not MAIN_PAGE.search(main_url or ''):
             fail('沒有本期缺失主頁面網址，請重新掃描')
         self.step(1)
         try:
-            html = self.patient(self.get, main_url)
+            html = self.patient(self.get_once, main_url)
         except (FetchError, PermissionError) as error:
-            fail(f'開啟缺失主頁面失敗：{error}', network=isinstance(error, FetchError))
+            tried = '' if isinstance(error, (SessionExpiredError, PermissionError)) else f'（已重試 {RETRY_TIMES} 次）'
+            fail(f'開啟缺失主頁面失敗{tried}：{error}；未送出，可再寫入', network=isinstance(error, FetchError))
         live_header = parse_inspection(html).header
         live_opts = live_header.get('選項') or {}
         if expected_bridge:
@@ -497,8 +564,11 @@ class SiteFiller(PageFetcher):
                   if name in target and target[name] != live.get(name)}
         if fields:
             self.page.runJavaScript(BASIC_JS % json.dumps(fields, ensure_ascii=False))
-        self.pause(300)
-        after_fill = self.main_state(self.html(), keys)
+        try:
+            self.pause(300)
+            after_fill = self.main_state(self.html(), keys)
+        except FetchError as error:
+            fail(f'填入時網頁沒有回應：{error}；未送出，可再寫入', network=True)
         wrong = [k for k, v in after_fill.items() if v != target[k]]
         if wrong:
             detail_parts = []
@@ -509,20 +579,24 @@ class SiteFiller(PageFetcher):
             fail('填入後讀回的' + '、'.join(wrong) + '與預定不同（下拉選單可能沒有該選項），未送出\n' + '\n'.join(detail_parts),
                  kind='mismatch', live_map=after_fill, fields=wrong, live_opts=live_opts)
         self.step(3)
+        if self.stopping:
+            fail(STOPPED_UNSENT)
         log.mark(OPINION_KEY, PENDING, target, '已送出，等待回讀核對')
         self.page.armed = MAIN_SUBMIT
         self.page.runJavaScript(OPINION_SUBMIT_JS)
-        finished, args = self.wait(self.page.loadFinished)
-        self.page.armed = None
+        answered, _ = self.wait_submit()
         notes = '；'.join(f'{kind}：{message}' for kind, message in self.page.dialogs)
         if not self.page.submitted:
+            if self.stopping:
+                log.mark(OPINION_KEY, FAILED, target, STOPPED_UNSENT)
+                fail(STOPPED_UNSENT)
             log.mark(OPINION_KEY, FAILED, target, '沒有送出：' + (notes or '找不到唯一的「送出修改內容」按鈕或網站檢查未通過'))
             raise FillError('沒有送出：' + (notes or '找不到唯一的「送出修改內容」按鈕或網站檢查未通過'))
-        unclear = '' if finished and args and args[0] else '（送出後沒有收到完整回應，以回讀確認）'
-        self.pause(self.delay_ms)
+        unclear = '' if answered else '（送出後沒有收到完整回應，以回讀確認）'
         self.step(4)
         try:
-            saved = self.main_state(self.patient(self.get, main_url), keys)
+            self.pause(self.delay_ms)
+            saved = self.main_state(self.patient(self.get_once, main_url), keys)
         except (FetchError, PermissionError) as error:
             fail(f'送出後重新開啟失敗：{error}{unclear}；保留「待確認」，不會重送', PENDING, isinstance(error, FetchError))
         wrong = [k for k in keys if saved.get(k) != target[k]]
@@ -563,7 +637,7 @@ class SiteFiller(PageFetcher):
         if not edit or edit[1] != item['id'] or PHOTO_DELETE.search(item.get('edit_url') or ''):
             fail('照片修改頁網址不正確，未修改')
         try:
-            photos = parse_photo_list(self.patient(self.get, list_url))
+            photos = parse_photo_list(self.patient(self.get_once, list_url))
         except (FetchError, PermissionError) as error:
             fail(f'開啟照片簿失敗：{error}')
         photo = find(photos)
@@ -608,7 +682,7 @@ class SiteFiller(PageFetcher):
             fail('沒有送出：' + (notes or '找不到唯一的「確定送出」或網站檢查未通過'))
         self.pause(self.delay_ms)
         try:
-            photo = find(parse_photo_list(self.patient(self.get, list_url)))
+            photo = find(parse_photo_list(self.patient(self.get_once, list_url)))
         except (FetchError, PermissionError) as error:
             fail(f'送出後重新開啟照片簿失敗：{error}；保留「待確認」，不會重送', PENDING)
         if photo is None or photo['title'] != item['new'] or photo['date'] != item['date']:
@@ -634,7 +708,7 @@ class SiteFiller(PageFetcher):
         if not str(item.get('id') or '').isdigit():
             fail('照片 ID 不正確，未刪除')
         try:
-            photos = parse_photo_list(self.patient(self.get, list_url))
+            photos = parse_photo_list(self.patient(self.get_once, list_url))
         except (FetchError, PermissionError) as error:
             fail(f'開啟照片簿失敗：{error}')
         photo = find(photos)
@@ -669,7 +743,7 @@ class SiteFiller(PageFetcher):
             fail('沒有開啟刪除網址，未刪除' + (f'（{notes}）' if notes else ''))
         self.pause(self.delay_ms)
         try:
-            photos = parse_photo_list(self.patient(self.get, list_url))
+            photos = parse_photo_list(self.patient(self.get_once, list_url))
         except (FetchError, PermissionError) as error:
             fail(f'刪除後重新開啟照片簿失敗：{error}；保留「待確認」，請重新讀取照片簿確認', PENDING)
         if find(photos) is not None:
@@ -677,6 +751,7 @@ class SiteFiller(PageFetcher):
         log.mark(key, DONE, target, f"已刪除「{item['title']}」（{item['date']}），照片簿已核對不到")
         return '已刪除'
 
+    @stoppable
     def upload_photo(self, list_url, slot, log, key=None):
         """上傳一張照片到照片簿：先核對照片簿第 1 頁沒有同標題同日期的照片（往年同標題的照片不算） → 開新增頁填入日期、標題、說明與照片 → 回讀 →
         記錄「待確認」→ 送出 → 重新讀照片簿，出現這張才記為「已完成」。不會刪除或修改既有照片，結果不明不重送。"""
@@ -684,9 +759,14 @@ class SiteFiller(PageFetcher):
         target = {'title': slot.title, 'date': iso(slot.date), 'path': slot.path}
 
         def fail(message, status=FAILED):
+            if self.stopping:
+                sent = status == PENDING
+                if log.get(key).get('status') == PENDING:
+                    status = PENDING
+                message = STOPPED_SENT if sent else STOPPED_UNSENT
             log.mark(key, status, target, message)
             slot.status = message
-            raise FillError(message)
+            raise FillError(message, kind='stopped' if self.stopping else '')
 
         def uploaded(photos):
             return any(p['title'] == slot.title and (not target['date'] or p['date'] == target['date']) for p in photos)
@@ -705,7 +785,7 @@ class SiteFiller(PageFetcher):
             html = cached[1]                                     # 連續上傳：沿用上一張上傳後剛讀到的照片簿
         else:
             try:
-                html = self.patient(self.get, list_url)
+                html = self.patient(self.get_once, list_url)
             except (FetchError, PermissionError) as error:
                 fail(f'開啟照片簿失敗：{error}')
         if current_page(html) != 1:
@@ -740,8 +820,11 @@ class SiteFiller(PageFetcher):
                 'content': base64.b64encode(path.read_bytes()).decode('ascii'), 'name': path.name,
                 'mime': mimetypes.guess_type(path.name)[0] or 'image/jpeg'}
         self.page.runJavaScript(PHOTO_JS % json.dumps(data, ensure_ascii=False))
-        self.pause(500)
-        form = photo_form(self.html())
+        try:
+            self.pause(500)
+            form = photo_form(self.html())
+        except FetchError as error:
+            fail(f'新增圖片頁沒有回應：{error}；未上傳')
         if form is None:
             fail('新增圖片頁找不到唯一的上傳表單（含選擇檔案），未上傳；請把新增圖片頁存成 HTML 提供給我調整')
         action, values, marker = form
@@ -763,12 +846,22 @@ class SiteFiller(PageFetcher):
         if posts >= PHOTO_BATCH_LIMIT:
             fail(f'這一批已送出 {posts} 次，達上限 {PHOTO_BATCH_LIMIT} 張，停止上傳')
         log.mark(key, PENDING, target, '已送出，等待回讀核對')
+        if self.stopping:
+            log.mark(key, FAILED, target, STOPPED_UNSENT)
+            fail(STOPPED_UNSENT)
         self.page.armed = re.compile(re.escape(path_only.split('?')[0]))
         self.page.runJavaScript(PHOTO_SUBMIT_JS)
-        finished, args = self.wait(self.page.loadFinished)
-        self.page.armed = None
+        answered, stopped = self.wait_submit()
         if self.page.submitted:
             self.photo_posts = posts + 1
+        if stopped:
+            if not self.page.submitted:
+                log.mark(key, FAILED, target, STOPPED_UNSENT)
+                fail(STOPPED_UNSENT)
+            self.stopping = False                        # 換成空白頁一定要做：避免網站回應頁自動重新整理造成重複上傳
+            self.park()
+            self.stopping = True
+            fail(STOPPED_SENT, PENDING)
         self.pause(300)
         reloads = [u for u in self.page.blocked if PHOTO_SUBMIT.search(u)]
         self.park()
@@ -778,10 +871,10 @@ class SiteFiller(PageFetcher):
             slot.status = '沒有送出：' + (notes or '找不到唯一的送出按鈕或網站檢查未通過')
             raise FillError(slot.status)
         # 網站回應頁的腳本會重新整理（已擋下），載入狀態不可靠：一律以照片簿回讀判斷是否成功
-        unclear = '' if finished and args and args[0] else '（送出後頁面沒有正常載入完成）'
-        self.pause(self.delay_ms)
+        unclear = '' if answered else '（送出後頁面沒有正常載入完成）'
         try:
-            listing = self.patient(self.get, list_url)
+            self.pause(self.delay_ms)
+            listing = self.patient(self.get_once, list_url)
             photos = parse_photo_list(listing)
         except (FetchError, PermissionError) as error:
             fail(f'送出後重新開啟照片簿失敗：{error}；保留「待確認」，不會重傳', PENDING)

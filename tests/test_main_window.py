@@ -1872,6 +1872,24 @@ class MainWindowTests(unittest.TestCase):
                 self.assertEqual(sum(i.checked for i in window.opinion_items), before - 1)
                 self.assertTrue(screen.numbering_ok(window.opinion_edit.toPlainText()))
                 self.assertTrue(window.opinion_edit.toPlainText().startswith('1. 手動修改的第一條'))
+            # 8.9.002：網站沒有回應時，寫入視窗的「停止」可立即中止，且說明還沒送出
+            from unittest import mock
+            from bridgefill.ui.filler import SiteFiller
+            from bridgefill.ui.progress_ui import BusyProgressDialog
+            draft, shown = window.opinion_edit.toPlainText(), []
+            window.opinion_edit.setPlainText('1. 測試意見。')
+            screen.QMessageBox.information = staticmethod(lambda _p, _t, text, *a: shown.append(text))
+            QTimer.singleShot(800, lambda: window.findChildren(BusyProgressDialog)[-1].cancel_btn.click())
+            try:
+                with mock.patch.object(SiteFiller, 'load', lambda self, url: self.wait(window.windowTitleChanged)), \
+                        mock.patch.object(window, 'confirm_opinion', lambda text: True):
+                    self.assertFalse(window.write_opinion())
+            finally:
+                screen.QMessageBox.information = staticmethod(self._no_dialog)
+            self.assertIn('還沒送出', shown[0])
+            self.assertFalse(window.busy)
+            window.opinion_edit.setPlainText(draft)
+            self.wait(200)
             # 有【…】未選定時不能寫入
             window.opinion_edit.setPlainText(window.opinion_edit.toPlainText() + '\n9. 待填【＿m】')
             asked = []

@@ -233,7 +233,7 @@ class FillerNetworkTests(unittest.TestCase):
     def filler(self):
         from bridgefill.ui.filler import SiteFiller
         filler = SiteFiller.__new__(SiteFiller)
-        filler.retries, filler.waits = 0, []
+        filler.retries, filler.waits, filler.timeout_ms = 0, [], 30000
         filler.pause = filler.waits.append
         return filler
 

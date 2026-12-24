@@ -4,11 +4,13 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from email.parser import BytesParser
 from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -16,8 +18,11 @@ if sys.platform.startswith('linux') and hasattr(os, 'geteuid') and os.geteuid() 
     os.environ.setdefault('QTWEBENGINE_CHROMIUM_FLAGS', '--no-sandbox')
 
 try:
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
     from bridgefill.ui.browser import make_profile
+    from bridgefill.ui import filler as filler_module
+    from bridgefill.ui.fetcher import FetchError
     from bridgefill.ui.filler import FillError, SiteFiller
 except ImportError as error:
     raise unittest.SkipTest(f'QtWebEngine 無法載入：{error}')
@@ -71,7 +76,16 @@ action="/bms3/inspect/damage/update_damage/_popup,1/" onsubmit="return true;">
 <div align="center"><input type="submit" name="_submit" value="送出更新"></div></form>
 <a href="/bms3/inspect/der/delete/1/">刪除</a></body></html>"""
 
+    hang = 0                       # 接下來幾次讀取不回應
+    hang_post = False              # 送出後不回應（資料仍依 save 存入）
+    gets = 0
+
     def do_GET(self):
+        Site.gets += 1
+        if Site.hang:
+            Site.hang -= 1
+            time.sleep(4)
+            return
         body = (self.page() if re.search(r'edit_damage/der_id,501/', self.path) else
                 self.main() if 'der_content/inspect_id,9/' in self.path else 'not found')
         self.send_response(200 if 'form1' in body else 404)
@@ -88,6 +102,9 @@ action="/bms3/inspect/damage/update_damage/_popup,1/" onsubmit="return true;">
                 Site.comment = fields.get('comment', '')
                 Site.basic = {k: fields.get(k, '') for k in ('chief', 'frontside', 'salt_injury', 'scour_type',
                                                              'scour_site', 'waste')}
+            if Site.hang_post:
+                time.sleep(4)
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
@@ -193,6 +210,71 @@ class FillerTests(unittest.TestCase):
         self.assertEqual(Site.posts, [])
         self.assertTrue(any('delete' in u for u in self.filler.page.blocked))
         self.assertTrue(any('update_damage' in u for u in self.filler.page.blocked))
+
+    def stopping(self, ms, force=True):
+        """ms 毫秒後按停止；回傳記錄停止結果的清單。"""
+        results = []
+        QTimer.singleShot(ms, lambda: results.append(self.filler.stop_now(force=force)))
+        self.addCleanup(setattr, Site, 'hang', 0)
+        self.addCleanup(setattr, Site, 'hang_post', False)
+        return results
+
+    def test_opinion_stop_while_site_hangs(self):
+        """8.9.002：網站沒有回應時可立即停止，不必等逾時；沒送出，之後可再寫入。"""
+        Site.hang = 1
+        results, start = self.stopping(500), time.time()
+        with self.assertRaises(FillError) as caught:
+            self.filler.write_opinion(MAIN_URL, Site.comment, '1. 新意見', self.log)
+        self.assertLess(time.time() - start, 2.5)
+        self.assertEqual((results, caught.exception.kind, Site.posts), ([True], 'stopped', []))
+        self.assertIn('還沒送出', str(caught.exception))
+        self.assertFalse(self.filler.stop_now())                          # 沒有寫入進行中：停止不影響下一次
+        self.assertEqual(self.filler.write_opinion(MAIN_URL, Site.comment, '1. 新意見', self.log), '已送出並回讀核對一致')
+
+    def test_opinion_stop_after_submit_is_pending_then_verified(self):
+        """送出後才停：記「待確認」不重送；再寫入時先核對，網站已收到就直接完成。"""
+        Site.hang_post = True
+        self.stopping(1500)
+        with self.assertRaises(FillError) as caught:
+            self.filler.write_opinion(MAIN_URL, Site.comment, '1. 新意見', self.log)
+        self.assertEqual((caught.exception.kind, self.log.get('檢測員意見')['status']), ('stopped', PENDING))
+        self.assertEqual(len(Site.posts), 1)
+        Site.hang = 1                                                      # 待確認時又在讀取途中停止：仍是待確認
+        self.stopping(300)
+        with self.assertRaises(FillError):
+            self.filler.write_opinion(MAIN_URL, '1. 舊意見', '1. 新意見', self.log)
+        self.assertEqual(self.log.get('檢測員意見')['status'], PENDING)
+        self.assertIn('未送出', self.filler.write_opinion(MAIN_URL, '1. 舊意見', '1. 新意見', self.log))
+        self.assertEqual((len(Site.posts), self.log.get('檢測員意見')['status']), (1, DONE))
+
+    def test_hanging_page_tried_three_times_only(self):
+        """先前兩層重試相乘：一頁沒回應會開 9 次、將近 5 分鐘。"""
+        waits = []
+        with mock.patch.object(filler_module, 'RETRY_WAIT_MS', 10), \
+                mock.patch.object(self.filler, 'load', lambda url: (waits.append(self.filler.timeout_ms),
+                                                                    (_ for _ in ()).throw(FetchError('開啟逾時')))):
+            with self.assertRaises(FillError) as caught:
+                self.filler.write_opinion(MAIN_URL, Site.comment, '1. 新意見', self.log)
+        self.assertEqual(waits, [8000, 12000, 16000])
+        self.assertEqual(self.filler.timeout_ms, 8000)
+        self.assertIn('已重試 2 次', str(caught.exception))
+
+    def test_page_silent_while_filling_reports_not_sent(self):
+        """填入時網頁沒有回應：要說明未送出，不能變成沒處理的錯誤。"""
+        with mock.patch.object(self.filler, 'main_state', side_effect=[{'檢測員意見': Site.comment}, FetchError('讀取網頁內容逾時')]):
+            with self.assertRaises(FillError) as caught:
+                self.filler.write_opinion(MAIN_URL, Site.comment, '1. 新意見', self.log)
+        self.assertIn('未送出', str(caught.exception))
+        self.assertEqual(Site.posts, [])
+
+    def test_fill_soft_stop_lets_submitted_item_finish(self):
+        """② 回填按一次停止：已送出的那一筆先核對完；強制停止才中斷並記待確認。"""
+        self.filler.running, self.filler._step = True, 3
+        self.assertFalse(self.filler.stop_now())
+        self.assertFalse(self.filler.stopping)
+        self.filler._step = 1
+        self.assertTrue(self.filler.stop_now())
+        self.filler.running = self.filler.stopping = False
 
     def test_write_opinion(self):
         new = '1. A1橋台混凝土剝落鋼筋外露，建議持續追蹤。\n橋下淨高：H=3.2m'

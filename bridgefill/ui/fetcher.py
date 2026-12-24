@@ -28,6 +28,10 @@ class FetchError(RuntimeError):
     pass
 
 
+class StoppedError(FetchError):
+    """使用者按了停止：立即放棄等待，不重試。"""
+
+
 class SessionExpiredError(FetchError):
     """BMS2 網站 Session 過期被導向登入頁時拋出，讓批次與監看排程能立即暫停並等待重新登入後續跑。"""
     abort_scan = True
@@ -94,9 +98,15 @@ class PageFetcher:
         self.pages = {}          # 網址 → (實際網址, HTML)，供讀不到資料時存檔診斷
         self._in_use = False     # 防止巢狀 QEventLoop 重入搶用同一個隱藏 QWebEnginePage
         self._active_loops = set()
+        self.stopping = False    # 使用者要求立即停止（只有寫入動作進行中才會設定，見 SiteFiller.stop_now）
+
+    def _check_stop(self):
+        if self.stopping:
+            raise StoppedError('已按停止')
 
     def _run_loop(self, loop, timer=None, timeout_ms=None):
         """安全執行局部 QEventLoop：一律追蹤生命週期並在 finally 停止計時器，防止懸空 QTimer 閃退。"""
+        self._check_stop()
         self._active_loops.add(loop)
         try:
             if timer is not None and timeout_ms is not None:
@@ -110,6 +120,7 @@ class PageFetcher:
                     timer.deleteLater()
                 except RuntimeError:
                     pass
+        self._check_stop()
 
     # ------------------------------------------------------------ 等待工具
     def wait(self, signal, timeout=None):
@@ -205,7 +216,7 @@ class PageFetcher:
                         raise SessionExpiredError('BMS2 網站登入已逾時（已導向登入頁），請重新登入後再繼續')
                     self.pause(self.delay_ms)
                     return content
-                except SessionExpiredError:
+                except (SessionExpiredError, StoppedError):
                     raise
                 except FetchError as err:
                     last_error = err
@@ -313,6 +324,9 @@ class PageFetcher:
     def load(self, url):
         if self.page is None or not shiboken6.isValid(self.page):
             raise FetchError(f'讀取中途頁面已關閉：{url}')
+        if self.page.isLoading():             # 上一次逾時的頁面還在載入：先停掉，免得它的「載入失敗」被當成這一次的結果
+            self.page.triggerAction(SitePage.WebAction.Stop)
+            self.pause(200)
         self.page.load(QUrl(self.rewrite(url)))
         finished, args = self.wait(self.page.loadFinished)
         if self.page is None or not shiboken6.isValid(self.page):

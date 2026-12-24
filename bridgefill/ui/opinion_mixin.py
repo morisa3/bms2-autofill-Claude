@@ -708,7 +708,8 @@ class OpinionMixin:
                     with BusyProgressDialog(
                         self, '寫入檢測員意見與基本資料',
                         f'正在將「{owner[0]}」的意見與檢測基本資料寫入網站…',
-                        detail='寫入完成後將自動回讀頁面核對，請稍候',
+                        detail='寫入完成後會自動回讀核對；網站沒有回應時可按「停止」',
+                        on_cancel=lambda: self.filler.stop_now(force=True),
                     ) as progress:
                         self.filler.on_step = lambda n, text: progress.set_step(f'「{owner[0]}」步驟 {n}／4：{text}', n - 1, 4)
                         message = self.filler.write_opinion(
@@ -725,6 +726,10 @@ class OpinionMixin:
                         self.current_header['選項'] = dict(error.live_options)
                         self._sync_basic_dropdown_options(error.live_options)
                     kind = getattr(error, 'kind', '')
+                    if kind == 'stopped':
+                        self.log(f'寫入檢測員意見：{error}')
+                        QMessageBox.information(self, '寫入檢測員意見', str(error))
+                        return False
                     live_map = getattr(error, 'live', None) or {}
                     bad_fields = list(getattr(error, 'fields', None) or [])
                     if force_submit or kind not in ('changed', 'pending', 'mismatch', 'readback'):
