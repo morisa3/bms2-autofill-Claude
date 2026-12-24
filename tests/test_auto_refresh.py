@@ -110,12 +110,12 @@ class AutoRefreshTests(unittest.TestCase):
     def test_checkbox_and_interval_remembered(self):
         host = self.host()
         dash = host.progress_dashboard
-        self.assertEqual(dash.auto_minutes.currentData(), 10)
+        self.assertEqual(dash.auto_minutes.currentData(), 20)
         self.assertFalse(dash.auto_minutes.isEnabled())
         dash.chk_auto_refresh.setChecked(True)
         self.settle(host)
         self.assertEqual(self.read, ['a'])                                  # 只讀目前這一份
-        self.assertEqual(host._auto_timer.interval(), 600_000)
+        self.assertEqual(host._auto_timer.interval(), 1_200_000)
         dash.auto_minutes.setCurrentIndex(dash.auto_minutes.findData(30))
         self.assertEqual(host._auto_timer.interval(), 1_800_000)
         again = self.host(**host.settings)

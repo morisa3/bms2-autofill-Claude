@@ -15,7 +15,7 @@ from ..core.google_sync import GoogleSheetClient, GoogleSyncError
 from ..core.list_loader import load_list_bridges
 
 ON_KEY, MINUTES_KEY = 'auto_progress', 'auto_progress_minutes'
-CHOICES, DEFAULT_MINUTES = (5, 10, 15, 30, 60), 10
+CHOICES, DEFAULT_MINUTES = (5, 10, 15, 20, 30, 60), 20
 START_DELAY, POLL, BUSY_RETRY = 3000, 200, 60_000        # 毫秒
 
 
