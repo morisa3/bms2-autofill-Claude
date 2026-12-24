@@ -31,6 +31,14 @@ def same_outcome(parsed, deterioration):
     return list(kept.values()) if len(kept) < len(parsed) else parsed
 
 
+def fixed_first(rule):
+    """規則表「優先序」填 1、且只有「式」一種單價的方案（例：伸縮縫漏水→持續追蹤）。
+
+    同一條規則另有處、平方公尺單價時（rule_id 帶「/單位」）仍依備註的單位選，不算在內。"""
+    first = str((rule.get('structured') or {}).get('優先序') or '').strip() in ('1', '1.0')
+    return first and rule['unit'] == '式' and '/' not in str(rule.get('rule_id') or '')
+
+
 def automatic_plan(current, component, history, repairs, context=None, apply_rules=True):
     matches = scoped_history(history, component, context, current.get('deterioration',''), current.get('remark',''))
     # 同一構件／編號／劣化樣態只有一筆，才可還原摘要或修正誤填單位。
@@ -76,6 +84,9 @@ def automatic_plan(current, component, history, repairs, context=None, apply_rul
             elif not plant and rule['unit']=='式' and draft.get('unit')=='式' and count is not None and Decimal(count)>0:
                 # 固定「式」沿用本期明填的式數，尺寸僅描述範圍，不換算成式。
                 info=replace(info,unit='式',amount=count)
+            elif not plant and fixed_first(rule) and info.unit!='式':
+                # 優先序 1 的固定「式」（例：伸縮縫漏水→持續追蹤）：尺寸只描述範圍，不因單位不同而改選其他方案。
+                info=replace(info,unit='式',amount='1')
             if '裂縫' in info.description:info=replace(info,text=crack_count(info.text))
             if info.unit == rule['unit'].replace('／', '/'):
                 parsed.append((rule, info, manual))
@@ -84,7 +95,7 @@ def automatic_plan(current, component, history, repairs, context=None, apply_rul
     if unknown:
         ids='、'.join(r.get('rule_id','未編號') for r in rules)
         return Decision(draft, f'候選規則 {ids}：使用條件缺少主頁資料或無法確認，尚未套用單價', True)
-    preferred = [entry for entry in parsed if any(word in entry[0].get('note', '') for word in ('優先選擇', '優先使用'))]
+    preferred = [entry for entry in parsed if any(word in entry[0].get('note', '') for word in ('優先選擇', '優先使用')) or fixed_first(entry[0])]
     if preferred:
         parsed = preferred
     parsed = same_outcome(parsed, draft.get('deterioration', ''))
