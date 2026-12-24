@@ -1,4 +1,4 @@
-"""工作進度溫度計資料：本機／雲端總表進度計算、掃描網站檢測日期並寫回總表末欄。
+"""工作進度資料：本機／雲端總表進度計算、掃描網站檢測日期並寫回總表末欄。
 
 （由 bridge_list_mixin.py 拆出；BridgeListMixin 繼承本類別，方法名稱與用法不變。）
 """
@@ -51,7 +51,7 @@ class ListProgressMixin:
         }
 
     def render_progress_thermometer(self, stats_or_metrics, *, source_label: str = ''):
-        """將 DashboardMetrics（或相容之 stats dict）渲染至「工作進度溫度計」共用介面。"""
+        """將 DashboardMetrics（或相容之 stats dict）渲染至「工作進度」共用介面。"""
         dash = getattr(self, 'progress_dashboard', None)
         if dash is None:
             return
@@ -107,7 +107,7 @@ class ListProgressMixin:
         dash.render_metrics(None, source_label=source_label)
 
     def _compute_local_excel_stats(self, path: Path) -> dict:
-        """從本機橋梁總表 Excel＋user_data\\schedule\\ 快取計算完整工作進度溫度計統計。"""
+        """從本機橋梁總表 Excel＋user_data\\schedule\\ 快取計算完整工作進度統計。"""
         catalog = load_list_bridges(local_path=path)
         cache = progress_tracker.load_schedule_cache(self._active_schedule_dir(), path.stem)
         fill_done.save_index(self._active_schedule_dir(), path.stem, catalog.get('bridges') or [], cache)   # 歷史紀錄標示已填寫用
@@ -155,7 +155,7 @@ class ListProgressMixin:
         return '☁ 多人共用模式：直接更新 Google 試算表單列，不鎖檔、不破壞版型；按「檢測進度計算」可繪製總體與各鄉鎮進度表。'
 
     def refresh_cloud_progress(self, force=False):
-        """計算目前總表（Google 試算表或本機 Excel）的總體與各鄉鎮檢測進度並更新工作溫度計（Google 附 5 分鐘快取）。"""
+        """計算目前總表（Google 試算表或本機 Excel）的總體與各鄉鎮檢測進度並更新工作進度（Google 附 5 分鐘快取）。"""
         if not self.list_is_google():
             path = self.list_path()
             if not path or not path.is_file():
@@ -195,9 +195,9 @@ class ListProgressMixin:
             self.render_progress_thermometer(entry, source_label=self.google_active())
             return entry
         if hasattr(self, 'list_status'):
-            self.list_status.setText('☁ 正在背景讀取 Google 試算表並計算工作進度溫度計…')
+            self.list_status.setText('☁ 正在背景讀取 Google 試算表並計算工作進度…')
         if hasattr(self, 'cloud_stats_banner'):
-            self.cloud_stats_banner.start('☁ 正在讀取 Google 試算表並計算工作進度溫度計…')
+            self.cloud_stats_banner.start('☁ 正在讀取 Google 試算表並計算工作進度…')
         book_name = self._active_book_name()
         sched_dir = self._active_schedule_dir()
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
@@ -300,6 +300,8 @@ class ListProgressMixin:
         is_initial_scan = bool(full_rescan or not str(cache.get('last_scan_date') or '').strip())
         index = progress_tracker.build_bridge_index(bridges)
 
+        if dash is not None and hasattr(dash, 'open_log'):
+            dash.open_log()                              # 掃描中展開紀錄，順利完成後自動收回
         self.set_busy(True)
         self.stop_requested = False
         mode_note = '完整掃描並自動偵測開工第一天' if is_initial_scan else '增量掃描'
@@ -416,7 +418,7 @@ class ListProgressMixin:
                 except GoogleSyncError as gerr:
                     if 'batch_inspect_dates' in str(gerr):
                         write_warn = (
-                            '遠端 Google 試算表的 Code.gs 尚未升級至 v6.0.0，因此本次僅更新本機 user_data\\schedule\\ 快取與溫度計，'
+                            '遠端 Google 試算表的 Code.gs 尚未升級至 v6.0.0，因此本次僅更新本機 user_data\\schedule\\ 快取與進度表，'
                             '尚未寫入雲端末欄「系統檢測完成日期」。\n'
                             '請將 templates\\scripts\\Code.gs（v6.0.0）重新貼入 Apps Script 並部署新版本後再掃描即可寫回雲端。'
                         )
@@ -430,7 +432,7 @@ class ListProgressMixin:
                 self.cloud_stats_banner.finish()
             self.set_busy(False)
 
-        # 4. 立即以最新 schedule 快取重算工作進度溫度計
+        # 4. 立即以最新 schedule 快取重算工作進度
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
         metrics = compute_dashboard_metrics(bridges, updated_cache, schema=schema)
         saved = self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))
@@ -464,12 +466,12 @@ class ListProgressMixin:
             if dash is not None and hasattr(dash, 'show_scan_feedback'):
                 dash.show_scan_feedback(
                     f'✓ 已完成掃描（{start_date} ～ {end_date}，共 {scan_res.get("pages_scanned", 0)} 頁），'
-                    f'命中 {len(matched_updates)} 座並更新工作進度溫度計（開工日 {first_d}）',
+                    f'命中 {len(matched_updates)} 座並更新工作進度（開工日 {first_d}）',
                     kind='ok',
                 )
             theme.show_toast(
                 self,
-                f'✓ 已更新 {len(matched_updates)} 座檢測日期並重繪工作進度溫度計（開工日 {first_d}）',
+                f'✓ 已更新 {len(matched_updates)} 座檢測日期並重繪工作進度（開工日 {first_d}）',
                 kind='success',
             )
             QMessageBox.information(self, '掃描網站檢測日期完成', '\n'.join(summary_lines))

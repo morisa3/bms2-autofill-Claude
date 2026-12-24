@@ -25,7 +25,8 @@ STEPS = ('① 核對缺失', '② 回填網站', '③ 填寫意見', '④ 基本
 TODO, SENDABLE, SENT, SEND_ISSUE, NOTHING = '待處理', '可送出', '已送出', '送出異常', '無需修改'
 CONFIRMED_SENDABLE, GOOD_UNABLE = '已確認可送出', '良好無法檢測'
 RECORD_ISSUE = '漏檢重複'               # 網站上的檢測紀錄本身有問題（漏檢、同一構件重複紀錄），與「送出異常」無關
-OVERALL_CARDS = (TODO, SENDABLE, CONFIRMED_SENDABLE, SENT, SEND_ISSUE, NOTHING, '全部', RECORD_ISSUE, GOOD_UNABLE)
+U_CHANGE = 'U值異動'                    # 跨狀態的篩選：本期將填的 U 與前期不同（升等或降等）；沒有時膠囊不顯示
+OVERALL_CARDS = (TODO, SENDABLE, CONFIRMED_SENDABLE, SENT, SEND_ISSUE, NOTHING, '全部', U_CHANGE, RECORD_ISSUE, GOOD_UNABLE)
 OVERALL_LABELS = {
     TODO: '需人工判讀',
     SENDABLE: '程式建議(待確認)',
@@ -34,6 +35,7 @@ OVERALL_LABELS = {
     SEND_ISSUE: '送出異常',
     NOTHING: '無需修改',
     '全部': '全部',
+    U_CHANGE: '⚠ U值異動',
     RECORD_ISSUE: '漏檢／重複紀錄',
     GOOD_UNABLE: '良好／無法檢測照片',
 }
@@ -45,6 +47,7 @@ OVERALL_SHORT_LABELS = {
     SEND_ISSUE: '送出異常',
     NOTHING: '無需修改',
     '全部': '全部',
+    U_CHANGE: '⚠ U值異動',
     RECORD_ISSUE: '漏檢／重複',
     GOOD_UNABLE: '良好／無法檢測',
 }
@@ -56,6 +59,7 @@ OVERALL_TIPS = {
     SEND_ISSUE: '送出結果不明（待確認）或沒有送出（失敗）',
     NOTHING: '網站已符合、不需填寫，或只有前期（漏建、已維修等）',
     '全部': '全部配對缺失（不含良好／無法檢測）',
+    U_CHANGE: '本期將填的 U 值與前期不同（▲升等／▼降等）：請對照兩期照片確認',
     RECORD_ISSUE: '網站上沒有檢測紀錄（漏檢），或同一構件有互相矛盾／重複的紀錄：請到網站補登或刪除多餘的一筆，'
                   '處理後按「重新掃描本期」更新（程式不會補登或刪除；與「送出異常」無關）',
     GOOD_UNABLE: '僅列出本期狀態為「良好」或「無法檢測」的構件，點選即可在左側開啟照片頁刪除多餘照片（不參與送出判斷）',
@@ -66,6 +70,7 @@ OVERALL_COLORS = {
     CONFIRMED_SENDABLE: '#d4edda',
     SENT: '#ddebf7',
     SEND_ISSUE: '#f8cbad',
+    U_CHANGE: '#fee2e2',
     RECORD_ISSUE: '#ede7f6',
     GOOD_UNABLE: '#e8f4f8',
 }
@@ -148,7 +153,7 @@ ADVICE = ('建議持續追蹤', '建議三年內派工修復', '建議一年內�
 FILL_BUTTONS = ('send_one', 'send_component', 'send_all', 'verify_pending', 'fill_rescan', 'fill_plan', 'opinion_build',
                 'opinion_write', 'skip_fix', 'skip_fix2', 'skip_opinion')
 SKIP_TEXT = {'fix': ('認可已完成（跳過①②）', '取消認可（①②）'), 'opinion': ('認可已完成（跳過③）', '取消認可（③）')}
-FILTERS = ('全部', '待審查', '填寫需確認', '需確認', '已改判', '人工配對', '位置變更', '已修改', '前期選擇或填寫錯誤', '與其他缺失重複合併', '新增', '疑似漏建', '單位數量變更', '範圍加大', '範圍縮小', '沿用', '已維修')
+FILTERS = ('全部', '待審查', '填寫需確認', '需確認', '已改判', '人工配對', '位置變更', '已修改', 'U值異動', '只看 U 升等', '只看 U 降等', '前期選擇或填寫錯誤', '與其他缺失重複合併', '新增', '疑似漏建', '單位數量變更', '範圍加大', '範圍縮小', '沿用', '已維修')
 STATUS_COLORS = {PENDING: '#fff2cc', CHANGED: '#ddebf7', ACCEPTED: None}
 DIFFERENT = '#fce4d6'
 EDITED = '#ddebf7'

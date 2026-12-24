@@ -24,7 +24,7 @@ from .ui_constants import VERSION, history_text
 
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
-        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝照片核對，4＝資料下載），共用同一個主視窗不另開新視窗。"""
+        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度，3＝照片核對，4＝資料下載），共用同一個主視窗不另開新視窗。"""
         idx = max(0, min(4, int(mode_index)))
         moved = next((key for key, mode in MODES.items() if mode == idx and self.on_second(key)), None)
         if moved:                                         # 內容在副螢幕：叫出該視窗，主視窗維持目前頁面
@@ -132,8 +132,8 @@ class DialogsMixin:
              '不需先掃描：左上直接「選擇橋梁…」（支援純數字 ID）或「從總表選橋…」，拖曳六張照片入格上傳；內建「修正照片標題」與「各縣市標題設定」。'),
             ('⑤ 下橋路徑／匯出', '#4338ca', '#f5f3ff',
              '上方「下橋路徑與輔助設備」內嵌 ABCD 說明，可獨立選橋並單獨寫入本機／Google 總表；下方一鍵匯出 6 張工作表前後期比對 Excel。'),
-            ('🌡 工作進度（滑軌第 3 頁）', '#0f766e', '#f0fdfa',
-             '主視窗頂部滑軌第 3 頁：管理本機 Excel／Google 試算表目標、增量掃描 BMS2 網站檢測日期並寫入總表末欄，即時呈現雙軌 10 格升溫溫度計、週橋孔產能與預估完工日。'),
+            ('📊 工作進度（滑軌第 3 頁）', '#0f766e', '#f0fdfa',
+             '主視窗頂部滑軌第 3 頁：管理本機 Excel／Google 試算表目標、增量掃描 BMS2 網站檢測日期並寫入總表末欄，即時呈現各鄉鎮檢測與填寫進度、週橋孔產能與預估完工日；點上方卡片或表格內紅色「落差」可直接看清單。'),
         )
         for idx, (title, accent, bg, desc) in enumerate(step_cards):
             card = QFrame()

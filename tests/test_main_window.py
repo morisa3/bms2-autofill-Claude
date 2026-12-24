@@ -1464,6 +1464,35 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(len(json.loads(window.review_file.read_text(encoding='utf-8'))['splits']), 1)
             self.close(window)
 
+    def test_u_change_chip_filter_and_tag(self):
+        from dataclasses import replace
+        from bridgefill.ui.u_alert import TAG_ROLE
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.scan_and_match()
+            chip = window.status_buttons['U值異動']
+            window.set_overall_filter('全部')
+            self.assertTrue(chip.isHidden())                             # 沒有異動時不佔位
+            pair = next(p for p in window.pairs if p.current and screen.site_value(p.current, 'u') in ('1', '2', '3'))
+            prior_u = str(int(screen.site_value(pair.current, 'u')) + 1)
+            pair.prior = replace(pair.current, fields={**pair.current.fields, 'u': prior_u})
+            window.set_overall_filter('U值異動')
+            self.assertEqual(window.visible, [pair])
+            self.assertEqual((chip.isHidden(), chip.text()), (False, '⚠ U值異動 1'))
+            self.assertEqual(window.table.item(0, 1).data(TAG_ROLE).kind, 'down')
+            window.table.grab()
+            window.set_overall_filter('全部')
+            window.filter.setCurrentText('只看 U 升等')
+            self.assertEqual(window.visible, [])
+            window.filter.setCurrentText('只看 U 降等')
+            self.assertEqual(window.visible, [pair])
+            window.open_card(0)
+            window.card.u_alert.banner_button.click()                   # 改回前期後確認：以前期的 U 存檔
+            window.card.accept_button.click()
+            self.assertEqual(window.review.edit_of(pair)['u'], prior_u)
+            self.assertFalse(window.u_change_of(pair).changed)
+            self.close(window)
+
     def test_edit_photos_and_finish(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

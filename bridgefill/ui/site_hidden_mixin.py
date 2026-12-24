@@ -9,7 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from .ui_constants import NOTHING, OVERALL_CARDS, SEND_ISSUE, SENT
+from .ui_constants import NOTHING, OVERALL_CARDS, SEND_ISSUE, SENT, U_CHANGE
 
 
 class SiteHiddenLayoutMixin:
@@ -56,7 +56,8 @@ class SiteHiddenLayoutMixin:
             line = getattr(self, '_chips_corner', None)
             for b in buttons:
                 self.status_cards_layout.addWidget(b)
-                b.show()
+                if b is not self.status_buttons[U_CHANGE]:       # 這一顆有異動才顯示（refresh_table 決定）
+                    b.show()
             self.chips_row.addWidget(self.confirm_all_button, 0, Qt.AlignmentFlag.AlignTop)
             self.confirm_all_button.show()
             if line is not None:

@@ -437,7 +437,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         client = self.google_client() if use_cloud else None
         local_path = None if use_cloud else self.list_path()
         if (use_cloud and client is None) or (not use_cloud and (not local_path or not Path(local_path).is_file())):
-            QMessageBox.information(parent, '模式 C', '請先到「工作進度溫度計」設定橋梁總表（本機 Excel 或 Google 試算表）。')
+            QMessageBox.information(parent, '模式 C', '請先到「工作進度」設定橋梁總表（本機 Excel 或 Google 試算表）。')
             return None
         try:
             return self._read_bridge_catalog(use_cloud, client, local_path, force_refresh=True, parent=parent)
@@ -576,7 +576,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             sheet_box.blockSignals(False)
             dated = sum(1 for b in bridges if str(b.get('inspect_date') or '').strip())
             if not dated:
-                info.setText('總表還沒有「系統檢測完成日期」：請先在工作進度溫度計按「掃描網站檢測日期並更新總表」')
+                info.setText('總表還沒有「系統檢測完成日期」：請先在工作進度按「掃描網站檢測日期並更新總表」')
             else:
                 info.setText(f'{book or "目前總表"}：已外業待填 {len(entries)} 座，分 {len(sheets)} 個工作表'
                              f'（總表有系統檢測完成日期 {dated} 座）')

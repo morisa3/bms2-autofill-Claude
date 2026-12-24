@@ -23,8 +23,9 @@ from .layout_widgets import (
     KindBadgeDelegate, SiteRail, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
 )
 from .review_card import ReviewCard
+from .u_alert import UTagDelegate
 from .ui_constants import (
-    FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES, TABLE_COLUMNS, VERSION,
+    FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES, TABLE_COLUMNS, U_CHANGE, VERSION,
 )
 
 
@@ -191,6 +192,7 @@ class WindowBarsMixin:
             button.clicked.connect(lambda _=False, k=key: self.set_overall_filter(k))
             cards.addWidget(button)
             self.status_buttons[key] = button
+        self.status_buttons[U_CHANGE].hide()          # 有 U 值異動才顯示
 
         # 下一步／待確認引導橫幅（有未確認程式建議顯示橘色提醒；全數核對完顯示綠色一鍵跳轉）
         self.next_step_banner = QFrame()
@@ -225,6 +227,7 @@ class WindowBarsMixin:
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerItem)        # 捲動一次一列（分段）
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setItemDelegateForColumn(4, KindBadgeDelegate(self.table))
+        self.table.setItemDelegateForColumn(1, UTagDelegate(self.table))
         # 工具列：照片選項收進下拉、次要動作收進「⋯」，方案 A 與方案 B 皆維持清爽單行
         toolbar_widget = QWidget()
         toolbar_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)

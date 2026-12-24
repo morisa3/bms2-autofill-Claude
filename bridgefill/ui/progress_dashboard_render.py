@@ -1,4 +1,4 @@
-"""工作進度溫度計：各區塊繪製（預估完工、週進度、已填／未填清單、總體與月份檢視）。
+"""工作進度：各區塊繪製（預估完工、週進度、已填／未填清單、總體與月份檢視）。
 
 （由 progress_dashboard.py 拆出；ProgressDashboardWidget 繼承本類別，方法名稱與用法不變。）
 """
@@ -36,32 +36,35 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
         if metrics.remaining_spans <= 0 and metrics.active_total > 0:
             self.kpi_eta_remain_badge.setText('已全數完成')
             self.kpi_eta_work_date.setText('已完工')
-            self.kpi_eta_work_meta.setText('全案外業檢測橋孔已 100% 完成')
+            self.kpi_eta_work_meta.setText('')
             self.kpi_eta_cal_date.setText('已完工')
-            self.kpi_eta_cal_meta.setText(f'全期累計 {act_w} 有效週・{work_d} 出勤天')
-            self.kpi_eta_foot.setText('恭喜！所有需檢橋梁皆已完成外業檢測')
+            self.kpi_eta_cal_meta.setText('')
+            self.kpi_eta_foot.setText(f'所有需檢橋梁皆已完成外業檢測（{act_w} 有效週・{work_d} 出勤天）')
             return
 
-        self.kpi_eta_remain_badge.setText(f'剩 {metrics.remaining_spans} 孔 / {metrics.remaining_bridges} 座')
+        self.kpi_eta_remain_badge.setText(f'剩 {metrics.remaining_bridges} 座 / {metrics.remaining_spans} 孔 →')
         if cal_date or work_date:
             self.kpi_eta_work_date.setText(work_date or '—')
             if work_date and est_workdays is not None:
                 span_txt = f'跨 {work_span} 天' if work_span is not None else ''
                 hol_txt = f'含扣國定假 {hol_skipped} 天' if hol_skipped > 0 else '期間無平日國定假'
                 detail = '・'.join(p for p in (span_txt, hol_txt) if p)
-                self.kpi_eta_work_meta.setText(f'需 {est_workdays} 工作日（{detail}）')
+                self.kpi_eta_work_meta.setText(f'需 {est_workdays} 工作日')
+                self.kpi_eta_work_meta.setToolTip(f'需 {est_workdays} 工作日（{detail}）' if detail else '')
             else:
                 self.kpi_eta_work_meta.setText('尚無工作天速率資料')
 
             self.kpi_eta_cal_date.setText(cal_date or '—')
             if cal_date and est_days is not None:
                 wk_txt = f' / {est_wks:.1f} 週' if est_wks is not None else ''
-                self.kpi_eta_cal_meta.setText(f'需 {est_days} 天{wk_txt}（{daily_rate:.1f} 孔/出勤日・最新週 {lw} 孔）')
+                self.kpi_eta_cal_meta.setText(f'需 {est_days} 天')
+                self.kpi_eta_cal_meta.setToolTip(f'需 {est_days} 天{wk_txt}（{daily_rate:.1f} 孔/出勤日・最新週 {lw} 孔）')
             else:
                 self.kpi_eta_cal_meta.setText('尚無出勤速率資料')
 
+            ab = metrics.ab_remaining_count
             self.kpi_eta_foot.setText(
-                f'近 4 有效週均速 {daily_rate:.1f} 孔/出勤日｜全期 {act_w} 週 {work_d} 出勤天（週均 {o_wk:.1f} 孔/週）'
+                (f'A/B 裝備待檢 {ab} 座｜' if ab else '') + f'近 4 週 {daily_rate:.1f} 孔/日｜全期週均 {o_wk:.1f} 孔（{act_w} 週 {work_d} 出勤天）'
             )
         else:
             self.kpi_eta_work_date.setText('待掃描')
@@ -69,22 +72,6 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
             self.kpi_eta_cal_date.setText('待掃描')
             self.kpi_eta_cal_meta.setText('每日連續推估（按「更新最新檢測進度」產生）')
             self.kpi_eta_foot.setText('尚無有效週檢測紀錄')
-
-    def _build_overall_forecast_html(self, metrics: DashboardMetrics) -> str:
-        fc = metrics.forecast or {}
-        if metrics.remaining_spans <= 0 and metrics.active_total > 0:
-            return '<b>🎉 全案外業檢測橋孔已全部完成！</b>'
-        work_date = str(fc.get('estimated_finish_date_workday') or '')
-        cal_date = str(fc.get('estimated_finish_date') or '')
-        if not cal_date and not work_date:
-            return str(fc.get('status_text') or '尚未取得網站檢測日期（請先按「🔍 更新最新檢測進度」）')
-        rate = float(fc.get('recent_workday_rate') or fc.get('overall_workday_rate') or 0.0)
-        act_w = int(fc.get('active_weeks') or 0)
-        work_d = int(fc.get('work_days') or 0)
-        return (
-            f'<b>均速 {rate:.1f} 孔／出勤日</b>（全期 {act_w} 有效週 {work_d} 出勤天）｜'
-            f'工作日版 <b>{work_date}</b>・日曆天版 <b>{cal_date}</b>'
-        )
 
     # ── 右表：週橋孔進度（超過 6 週自動分頁） ──
     def _render_weekly_table(self, metrics: DashboardMetrics):
@@ -330,9 +317,14 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
         sheet_order = [str(s.get('sheet') or '') for s in (metrics.by_sheet or [])]
         inc_total = sum(1 for item in flist if not item.get('complete'))
         if inc_total > 0:
-            self.btn_view_filled.setText(f'✅ 已填寫橋梁清單（{len(flist)} 座｜缺 {inc_total}）')
+            self.btn_view_filled.setText(f'✅ 已填寫橋梁清單（{len(flist)} 座｜缺項 {inc_total}）')
         else:
             self.btn_view_filled.setText(f'✅ 已填寫橋梁清單（{len(flist)} 座）')
+
+        known = bool(inc_total and metrics.completeness_available)      # 雲端程式太舊時不知道缺項，不顯示
+        self.kpi_missing_btn.setText(f"⚠ {'全案' if self._stats_mode == 'monthly' else ''}表單缺項 {inc_total} 座")
+        self.kpi_missing_btn.setVisible(known)
+        self.kpi_fill_hint.setVisible(not known)
 
         # 鄉鎮市膠囊按鈕（每鄉鎮同步顯示缺漏座數）
         while self.filled_town_flow.count():
@@ -481,23 +473,25 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
         self._last_source_label = source_label
         self._last_updated_at = updated_at
         self._populate_month_combo(metrics)
+        self.list_status.set_quiet(metrics is not None and metrics.total > 0)
 
         if metrics is None or metrics.total <= 0:
-            self.scope_hint_lbl.setText('目前檢視：尚未載入統計資料')
             self.kpi_insp_title.setText('外業檢測完成（網站上傳）')
-            self.kpi_insp_big.setText('—')
-            self.kpi_insp_thermo.set_pct(0.0)
-            self.kpi_insp_sub.setText('尚未計算（按「檢測進度計算」或「更新最新檢測進度」）')
-            self.kpi_insp_foot.setText('')
             self.kpi_fill_title.setText('系統填寫完成（總表登錄）')
-            self.kpi_fill_big.setText('—')
-            self.kpi_fill_thermo.set_pct(0.0)
-            self.kpi_fill_sub.setText('尚未計算')
-            self.kpi_fill_foot.setText('')
             self.kpi_gap_title.setText('檢測與填寫落差（已檢未填）')
-            self.kpi_gap_big.setText('—')
-            self.kpi_gap_sub.setText('已外業檢測上傳但尚未完成系統填寫')
-            self.kpi_gap_foot.setText('')
+            for big, bar, sub, foot, foot2 in (
+                (self.kpi_insp_big, self.kpi_insp_bar, self.kpi_insp_sub, self.kpi_insp_foot, self.kpi_insp_foot2),
+                (self.kpi_fill_big, self.kpi_fill_bar, self.kpi_fill_sub, self.kpi_fill_foot, self.kpi_fill_foot2),
+                (self.kpi_gap_big, self.kpi_gap_bar, self.kpi_gap_sub, self.kpi_gap_foot, self.kpi_gap_foot2),
+            ):
+                big.setText('—')
+                bar.set_pct(0.0)
+                sub.setText('尚未計算')
+                foot.setText('')
+                foot2.setText('')
+            self.kpi_insp_foot.setText('按「檢測進度計算」或「更新最新檢測進度」')
+            self.kpi_missing_btn.hide()
+            self.kpi_fill_hint.show()
             self.kpi_eta_title.setText('預估檢測完成時間')
             self.kpi_eta_remain_badge.setText('待計算')
             self.kpi_eta_work_date.setText('—')
@@ -513,7 +507,6 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
             self.week_table.setRowCount(0)
             self.week_table.hide()
             self.week_empty_lbl.show()
-            self.forecast_banner.setText('尚未取得網站檢測日期（請先按「🔍 更新最新檢測進度」）')
             self.btn_view_filled.setText('✅ 已填寫橋梁清單（0 座）')
             self.btn_view_backlog.setText('📝 已檢測未填寫清單（0 座）')
             self.btn_view_uninspected.setText('🚧 尚未檢測橋梁清單（0 座）')
@@ -526,15 +519,14 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
             return
 
         meta_parts = []
-        if source_label:
-            meta_parts.append(source_label)
         if metrics.first_inspect_date:
-            meta_parts.append(f'開工日 {metrics.first_inspect_date}')
+            meta_parts.append(f'開工 {metrics.first_inspect_date}')
         if metrics.last_scan_date:
             meta_parts.append(f'上次掃描 {metrics.last_scan_date}')
         if updated_at:
             meta_parts.append(f'更新 {updated_at}')
         self.scan_meta_badge.setText('｜'.join(meta_parts) if meta_parts else '已計算總表統計')
+        self.scan_meta_badge.setToolTip(source_label)
 
         if self._stats_mode == 'monthly' and self._selected_month in metrics.by_month:
             self._render_monthly_view(metrics, self._selected_month)

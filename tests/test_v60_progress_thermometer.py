@@ -248,8 +248,8 @@ class V60UITests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_three_segment_mode_slider_and_thermometer_blocks(self):
-        from bridgefill.ui.progress_dashboard import ThermometerBarWidget
+    def test_three_segment_mode_slider_and_progress_bar(self):
+        from bridgefill.ui.progress_widgets import SmoothBar
         from bridgefill.ui.side_compare_dialog import ModeSliderSwitch
 
         sw = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度溫度計'))
@@ -263,15 +263,12 @@ class V60UITests(unittest.TestCase):
         sw.grab()
         sw.deleteLater()
 
-        t0 = ThermometerBarWidget(0.0)
-        t50 = ThermometerBarWidget(50.0)
-        t90 = ThermometerBarWidget(90.0)
-        t100 = ThermometerBarWidget(100.0)
-        self.assertEqual(t0.filled_blocks(), 0)
-        self.assertEqual(t50.filled_blocks(), 5)
-        self.assertEqual(t90.filled_blocks(), 9)
-        self.assertEqual(t100.filled_blocks(), 10)
-        for w in (t0, t50, t90, t100):
+        bars = [SmoothBar(p, tone='status', show_pct=True) for p in (0.0, 50.7, 66.7, 80.0, 120.0)]
+        self.assertEqual([b.pct() for b in bars], [0.0, 50.7, 66.7, 80.0, 100.0])
+        red, amber, green = bars[1].color(), bars[2].color(), bars[3].color()
+        self.assertEqual(len({red, amber, green}), 3)               # <60 紅、60～80 橘、≥80 綠
+        self.assertEqual((bars[0].color(), bars[4].color()), (red, green))
+        for w in bars:
             w.grab()
             w.deleteLater()
 

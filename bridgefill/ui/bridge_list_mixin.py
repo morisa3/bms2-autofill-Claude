@@ -73,7 +73,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             )
 
     def build_list_tab(self):
-        """建置「工作進度溫度計」共用頁（主視窗頂部第 3 段滑軌：寫入總表設定＋雙軌溫度計＋週橋孔預估＋年度建表入口）。"""
+        """建置「工作進度」共用頁（主視窗頂部第 3 段滑軌：寫入總表設定＋雙軌進度條＋週橋孔預估＋年度建表入口）。"""
         dash = ProgressDashboardWidget(self)
         self.progress_dashboard = dash
         self.list_buttons = {}
@@ -100,7 +100,6 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         self.list_batch_bar = dash.list_batch_bar
         self.list_batch_meta = dash.list_batch_meta
         self.list_batch_detail = dash.list_batch_detail
-        self.new_list_workflow_btn = dash.new_list_workflow_btn
         self.thermo_table = dash.town_table
         return dash
 
@@ -271,7 +270,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         return total, with_id, built
 
     def refresh_list_status(self):
-        """更新 ⑥ 寫入總表設定狀態、工作溫度計快取顯示與 ⑤ 條件按鈕「輸出到總表」啟用狀態。"""
+        """更新 ⑥ 寫入總表設定狀態、工作進度快取顯示與 ⑤ 條件按鈕「輸出到總表」啟用狀態。"""
         if not hasattr(self, 'list_buttons'):
             return
         is_cloud = self.list_is_google()
@@ -304,11 +303,12 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             self.google_pick.addItems(names)
             self.google_pick.setCurrentText(self.google_active())
             self.google_pick.blockSignals(False)
-            self.google_pick.setVisible(is_cloud and len(names) > 1)
+            self.google_pick.setVisible(is_cloud and bool(names))
+            self.list_label.setVisible(not (is_cloud and ready_target))      # 雲端已設定好：左邊的選單就是目前的試算表
         if is_cloud:
             client = self.google_client()
             ready = client is not None
-            self.list_label.setText(f'Google 試算表：{self.google_active()}' if ready else '尚未設定 Google Apps Script 連線（請按「設定 Google 試算表連線…」）')
+            self.list_label.setText(f'Google 試算表：{self.google_active()}' if ready else '尚未設定 Google Apps Script 連線（請按「同步設定」）')
             self.list_status.setText(self._format_cloud_status_text(client) if ready else '⚠ 尚未設定雲端網址與金鑰')
             cache = self.__dict__.get('_cloud_stats_cache') or {}
             cached_entry = cache.get(getattr(client, 'url', '')) if client else None
@@ -316,14 +316,14 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             self._update_manual_sync_button()
             return
         path = self.list_path()
-        self.list_label.setText(str(path) if path else '尚未選擇本機總表檔（請按「選擇本機 Excel 總表…」或「建立新橋梁總表作業…」）')
+        self.list_label.setText(str(path) if path else '尚未選擇本機總表檔（請按「選擇本機 Excel…」，或從「總表工具」建立新總表）')
         counts = self.list_status_counts() if not self.busy else None
         ready = counts is not None
         if path and not ready and not self.busy:
             self.list_status.setText('⚠ 總表檔讀不到（被移動、刪除或正在 Excel 中開啟），請關閉 Excel 或重新選擇')
         elif ready:
             total, with_id, built = counts
-            self.list_status.setText(f'共 {total} 座｜已有二代系統ID {with_id} 座｜前期已建檔（序號綠色）{built} 座（按「檢測進度計算」查看各鄉鎮工作溫度計）')
+            self.list_status.setText(f'共 {total} 座｜已有二代系統ID {with_id} 座｜前期已建檔（序號綠色）{built} 座（按「檢測進度計算」查看各鄉鎮進度）')
         else:
             self.list_status.setText('')
         local_cache = self.__dict__.get('_local_stats_cache') or {}

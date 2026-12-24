@@ -13,48 +13,45 @@ from PySide6.QtWidgets import (
 from .auto_refresh_mixin import CHOICES
 from . import theme
 from .progress_ui import InlineProgressBanner
+from .progress_widgets import BarTable, ElidedLabel, GapDelegate, NoticeLabel
 
 
 class ProgressDashboardBuildMixin:
     def _build_ui_top_bar(self, page, root):
-        # ── 1. 頂部：寫入總表設定條（按鈕精簡化＋整合建立新總表＋規則說明彈窗） ──
-        source_box = QGroupBox('寫入總表設定（本機 Excel ／ Google 試算表）')
+        # ── 1. 頂部兩列工具列：第一列選總表與統計範圍，第二列是動作按鈕 ──
+        source_box = QFrame()
+        source_box.setObjectName('ToolbarCard')
         s_lay = QVBoxLayout(source_box)
-        s_lay.setContentsMargins(10, 6, 10, 6)
-        s_lay.setSpacing(5)
+        s_lay.setContentsMargins(12, 7, 12, 7)
+        s_lay.setSpacing(6)
 
-        self.list_mode_local = QRadioButton('寫入本機 Excel 檔（.xlsx）')
-        self.list_mode_google = QRadioButton('寫入 Google 試算表（多人共用不鎖檔）')
+        self.list_mode_google = QRadioButton('☁ Google 試算表')
+        self.list_mode_google.setToolTip('寫入 Google 試算表（多人共用不鎖檔）')
+        self.list_mode_local = QRadioButton('📄 本機 Excel')
+        self.list_mode_local.setToolTip('寫入本機 Excel 檔（.xlsx）')
         self.list_mode_group = QButtonGroup(page)
         self.list_mode_group.addButton(self.list_mode_local)
         self.list_mode_group.addButton(self.list_mode_google)
         self.list_mode_local.setChecked(True)
         self.list_mode_local.toggled.connect(self.owner.list_mode_changed)
 
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(12)
-        mode_row.addWidget(self.list_mode_local)
-        mode_row.addWidget(self.list_mode_google)
-        mode_row.addStretch()
-        self.scan_meta_badge = QLabel('尚無網站檢測日期快取')
-        self.scan_meta_badge.setObjectName('Muted')
-        self.scan_meta_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        mode_row.addWidget(self.scan_meta_badge)
-        s_lay.addLayout(mode_row)
-
-        self.list_label = QLabel('尚未選擇總表檔')
-        self.list_label.setWordWrap(True)
+        self.list_label = ElidedLabel('尚未選擇總表檔')
         self.google_pick = QComboBox()
-        self.google_pick.setMinimumWidth(220)
+        self.google_pick.setMinimumWidth(180)
+        self.google_pick.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.google_pick.setToolTip('切換要寫入的 Google 試算表（在「同步設定」新增多組）')
         self.google_pick.activated.connect(lambda _i: self.owner.use_google_profile(self.google_pick.currentText()))
+        self.scan_meta_badge = QLabel('尚無網站檢測日期快取')
+        self.scan_meta_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
         target_row = QHBoxLayout()
         target_row.setSpacing(8)
-        self._target_prefix = QLabel('目前目標：')
-        target_row.addWidget(self._target_prefix)
-        target_row.addWidget(self.list_label, 1)
+        target_row.addWidget(self._segment(self.list_mode_google, self.list_mode_local))
         target_row.addWidget(self.google_pick)
+        target_row.addWidget(self.list_label, 1)
+        target_row.addWidget(self.scan_meta_badge)
+        target_row.addStretch()
+        self._build_scope_controls(page, target_row)
         s_lay.addLayout(target_row)
 
         # 精簡動作按鈕列（批次同步、歸類、導入等低頻工具收在「總表工具」選單）
@@ -76,7 +73,7 @@ class ProgressDashboardBuildMixin:
         self.chk_full_rescan.setToolTip('預設採增量掃描（從上次最後掃描日～今日）；勾選此項則由今年 01-01 重新完整掃描')
 
         self.btn_calc_progress = QPushButton('📊 檢測進度計算')
-        self.btn_calc_progress.setToolTip('依目前總表與既有掃描快取即時重算工作進度溫度計（不查詢網站）')
+        self.btn_calc_progress.setToolTip('依目前總表與既有掃描快取即時重算工作進度（不查詢網站）')
         self.btn_calc_progress.clicked.connect(lambda: self.owner.refresh_cloud_progress(force=True))
 
         self.chk_auto_refresh = QCheckBox('自動更新，每')
@@ -104,13 +101,6 @@ class ProgressDashboardBuildMixin:
         self.btn_cloud_export.setToolTip('從 Google 試算表讀取最新資料，套用標準版型產出不跑版 .xlsx')
         self.btn_cloud_export.clicked.connect(self.owner.export_cloud_xlsx)
 
-        self.new_list_workflow_btn = QPushButton('📋 建立新橋梁總表作業…')
-        self.new_list_workflow_btn.setToolTip(
-            '換年度或新專案建立總表、導入前期欄位匹配與批次建檔用（開啟獨立導引視窗）'
-        )
-        self.new_list_workflow_btn.clicked.connect(self.owner.open_new_list_workflow_dialog)
-        theme.rule(self.new_list_workflow_btn)
-
         self.btn_list_tools = QPushButton('總表工具')
         self.btn_list_tools.setToolTip('批次同步、依總表歸類檔案、本機 Excel 導入 Google 試算表、建立新總表的各步驟')
         self.list_tools_menu = QMenu(self.btn_list_tools)      # 內容由主視窗 fill_list_tools 填入
@@ -122,16 +112,15 @@ class ProgressDashboardBuildMixin:
 
         for w in (
             self.btn_scan_dates, self.chk_full_rescan, self.btn_calc_progress, self.chk_auto_refresh, self.auto_minutes,
-            self.btn_open_target, self.btn_choose_local, self.btn_cloud_cfg,
-            self.btn_cloud_export, self.new_list_workflow_btn, self.btn_list_tools, self.btn_rules_help,
+            self.btn_open_target, self.btn_choose_local,
+            self.btn_cloud_export, self.btn_list_tools, self.btn_cloud_cfg, self.btn_rules_help,
         ):
             w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             btn_flow.addWidget(w)
 
         s_lay.addWidget(btn_host)
 
-        self.list_status = QLabel('')
-        self.list_status.setWordWrap(True)
+        self.list_status = NoticeLabel()
         s_lay.addWidget(self.list_status)
 
         self.cloud_stats_banner = InlineProgressBanner(source_box, compact=True)
@@ -188,74 +177,87 @@ class ProgressDashboardBuildMixin:
         self.list_batch_frame.hide()
         root.addWidget(self.list_batch_frame)
 
-    def _build_ui_scope_bar(self, page, root):
-        # ── 2.5 統計範圍切換條（總體統計 ⇄ 月份統計＋鄉鎮單月明細） ──
-        self.scope_bar = QFrame()
-        self.scope_bar.setObjectName('BasicBar')
-        sc_lay = QHBoxLayout(self.scope_bar)
-        sc_lay.setContentsMargins(12, 6, 12, 6)
-        sc_lay.setSpacing(12)
-        self._scope_prefix = QLabel('📅 統計範圍：')
-        self.scope_overall_rb = QRadioButton('總體統計（全案累計）')
-        self.scope_monthly_rb = QRadioButton('月份統計（單月＋各鄉鎮完成數）')
+    def _segment(self, *buttons):
+        """兩段式切換（外觀像分段按鈕，仍是單選鈕）；樣式在 apply_theme。"""
+        box = QFrame()
+        box.setObjectName('Segment')
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        for button in buttons:
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            lay.addWidget(button)
+        box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._segments.append(box)
+        return box
+
+    def _build_scope_controls(self, page, row):
+        # ── 統計範圍（全案累計 ⇄ 單月明細）：放在第一列右側 ──
+        self._scope_prefix = QLabel('統計範圍')
+        self.scope_overall_rb = QRadioButton('全案累計')
+        self.scope_monthly_rb = QRadioButton('單月明細')
+        self.scope_monthly_rb.setToolTip('單月的外業與填寫完成數，以及各鄉鎮當月明細')
         self.scope_group = QButtonGroup(page)
         self.scope_group.addButton(self.scope_overall_rb)
         self.scope_group.addButton(self.scope_monthly_rb)
         self.scope_overall_rb.setChecked(True)
 
         self.month_combo = QComboBox()
-        self.month_combo.setMinimumWidth(195)
+        self.month_combo.setMinimumWidth(170)
         self.month_combo.setEnabled(False)
         self.month_combo.setToolTip('選擇要檢視的檢測月份（自動依各鄉鎮統計該月外業檢測與系統填寫完成數量）')
         self.month_combo.addItem('尚無月份資料', '')
-
-        self.scope_hint_lbl = QLabel('目前檢視：全案總體統計')
-        sc_lay.addWidget(self._scope_prefix)
-        sc_lay.addWidget(self.scope_overall_rb)
-        sc_lay.addWidget(self.scope_monthly_rb)
-        sc_lay.addWidget(self.month_combo)
-        sc_lay.addStretch()
-        sc_lay.addWidget(self.scope_hint_lbl)
-        root.addWidget(self.scope_bar)
+        self.month_combo.hide()                      # 選「單月明細」才顯示
+        row.addWidget(self._scope_prefix)
+        row.addWidget(self._segment(self.scope_overall_rb, self.scope_monthly_rb))
+        row.addWidget(self.month_combo)
 
         self.scope_overall_rb.toggled.connect(self._on_scope_toggled)
         self.month_combo.activated.connect(self._on_month_selected)
 
     def _build_ui_kpi_cards(self, root):
-        # ── 3. 四張主管級 KPI 溫度計卡片 ──
-        kpi_grid = QGridLayout()
+        # ── 3. 四張 KPI 卡：點卡片直接切換下方檢視 ──
+        host = QWidget()
+        host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)      # 不隨視窗高度拉長
+        kpi_grid = QGridLayout(host)
+        kpi_grid.setContentsMargins(0, 0, 0, 0)
         kpi_grid.setHorizontalSpacing(10)
         kpi_grid.setVerticalSpacing(8)
-        self._kpi_cards: list[QFrame] = []
+        self._kpi_cards = {}
 
-        c1, self.kpi_insp_title, self.kpi_insp_big, self.kpi_insp_sub, self.kpi_insp_foot, self.kpi_insp_thermo = self._make_kpi_card(
-            '外業檢測完成（網站上傳）', with_thermo=True
-        )
-        c2, self.kpi_fill_title, self.kpi_fill_big, self.kpi_fill_sub, self.kpi_fill_foot, self.kpi_fill_thermo = self._make_kpi_card(
-            '系統填寫完成（總表登錄）', with_thermo=True
-        )
-        c3, self.kpi_gap_title, self.kpi_gap_big, self.kpi_gap_sub, self.kpi_gap_foot, _ = self._make_kpi_card(
-            '檢測與填寫落差（已檢未填）', with_thermo=False
-        )
+        c1, self.kpi_insp_title, self.kpi_insp_big, self.kpi_insp_sub, self.kpi_insp_foot, self.kpi_insp_foot2, \
+            self.kpi_insp_bar, self.kpi_insp_hint = self._make_kpi_card('外業檢測完成（網站上傳）', 'blue', '看總覽 →')
+        c2, self.kpi_fill_title, self.kpi_fill_big, self.kpi_fill_sub, self.kpi_fill_foot, self.kpi_fill_foot2, \
+            self.kpi_fill_bar, self.kpi_fill_hint = self._make_kpi_card('系統填寫完成（總表登錄）', 'status', '看清單 →')
+        c3, self.kpi_gap_title, self.kpi_gap_big, self.kpi_gap_sub, self.kpi_gap_foot, self.kpi_gap_foot2, \
+            self.kpi_gap_bar, self.kpi_gap_hint = self._make_kpi_card('檢測與填寫落差（已檢未填）', 'red', '看清單 →')
+        self.kpi_missing_btn = QPushButton('')          # 已填寫但表單有缺項：點了直接看有缺漏的橋
+        self.kpi_missing_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.kpi_missing_btn.setToolTip('已填寫的橋中，表單仍有缺漏的座數；點一下只看有缺漏的橋')
+        self.kpi_missing_btn.clicked.connect(self.show_incomplete)
+        self.kpi_missing_btn.hide()
+        head = c2.layout().itemAt(0).layout()
+        head.insertWidget(head.count() - 1, self.kpi_missing_btn)
         c4 = self._make_eta_card()
-        for idx, card in enumerate((c1, c2, c3, c4)):
-            self._kpi_cards.append(card)
+        for idx, (card, view, stretch) in enumerate((
+            (c1, 'overview', 10), (c2, 'filled', 10), (c3, 'backlog', 10), (c4, 'uninspected', 12),
+        )):
+            self._kpi_cards[view] = card
+            card.clicked.connect(lambda v=view: self.set_center_view(v))
             kpi_grid.addWidget(card, 0, idx)
-        kpi_grid.setColumnStretch(0, 10)
-        kpi_grid.setColumnStretch(1, 10)
-        kpi_grid.setColumnStretch(2, 9)
-        kpi_grid.setColumnStretch(3, 14)
-        root.addLayout(kpi_grid)
+            kpi_grid.setColumnStretch(idx, stretch)
+        root.addWidget(host)
 
     def _build_ui_center_switch(self, page, root):
         # ── 4. 中央主視圖切換條（免捲動即可在畫面正中央切換 進度總覽 ／ 已檢測未填寫 ／ 尚未檢測清單，並可收合） ──
         self.center_nav_bar = QFrame()
-        self.center_nav_bar.setObjectName('BasicBar')
+        self.center_nav_bar.setObjectName('TabLine')
         nav_lay = QHBoxLayout(self.center_nav_bar)
-        nav_lay.setContentsMargins(10, 6, 10, 6)
-        nav_lay.setSpacing(8)
+        nav_lay.setContentsMargins(4, 0, 4, 0)
+        nav_lay.setSpacing(4)
 
-        self._center_nav_prefix = QLabel('📌 檢視視圖：')
+        self._gap_hint = ElidedLabel('💡 點表格內紅色的「落差」座數，可直接看該鄉鎮的待填清單')
+        self._gap_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.btn_view_overview = QPushButton('📊 各鄉鎮進度與週產能')
         self.btn_view_filled = QPushButton('✅ 已填寫橋梁清單（0 座）')
         self.btn_view_backlog = QPushButton('📝 已檢測未填寫清單（0 座）')
@@ -273,8 +275,6 @@ class ProgressDashboardBuildMixin:
             self._center_view_group.addButton(btn)
             btn.clicked.connect(lambda _chk=False, k=key: self.set_center_view(k, expand=True))
         self.btn_view_overview.setChecked(True)
-        # 向下相容舊屬性名稱
-        self.backlog_toggle = self.btn_view_backlog
 
         self.center_collapse_btn = QToolButton()
         self.center_collapse_btn.setText('收合資料區')
@@ -286,12 +286,11 @@ class ProgressDashboardBuildMixin:
         self.center_collapse_btn.setToolTip('收合／展開中央明細區塊')
         self.center_collapse_btn.toggled.connect(self._on_center_expand_toggled)
 
-        nav_lay.addWidget(self._center_nav_prefix)
         nav_lay.addWidget(self.btn_view_overview)
         nav_lay.addWidget(self.btn_view_filled)
         nav_lay.addWidget(self.btn_view_backlog)
         nav_lay.addWidget(self.btn_view_uninspected)
-        nav_lay.addStretch()
+        nav_lay.addWidget(self._gap_hint, 1)
         nav_lay.addWidget(self.center_collapse_btn)
         root.addWidget(self.center_nav_bar)
 
@@ -301,7 +300,7 @@ class ProgressDashboardBuildMixin:
         self.center_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         root.addWidget(self.center_stack)
 
-        # [視圖 0] 雙欄進度總覽（左：各鄉鎮市溫度計 63%｜右：週／月橋孔產能 37%）
+        # [視圖 0] 雙欄進度總覽（左：各鄉鎮市進度 63%｜右：週／月橋孔產能 37%）
         overview_page = QWidget()
         ov_lay = QVBoxLayout(overview_page)
         ov_lay.setContentsMargins(0, 0, 0, 0)
@@ -311,16 +310,16 @@ class ProgressDashboardBuildMixin:
         split.setChildrenCollapsible(False)
 
         # 左欄：各鄉鎮市進度表
-        self.town_box = QGroupBox('各鄉鎮市工作進度溫度計（外業檢測 vs 系統填寫）')
+        self.town_box = QGroupBox('各鄉鎮市工作進度（外業檢測／系統填寫）')
         self.town_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         tb_lay = QVBoxLayout(self.town_box)
         tb_lay.setContentsMargins(10, 8, 10, 8)
         tb_lay.setSpacing(4)
 
-        self.town_table = QTableWidget(0, 8)
+        self.town_table = BarTable(0, 8)
         self.town_table.setHorizontalHeaderLabels([
-            '鄉鎮市', '外業檢測溫度計', '檢測(座/孔)',
-            '系統填寫溫度計', '填寫(座)', '落差', '免檢', '路徑',
+            '鄉鎮市', '外業檢測進度', '檢測(座/孔)',
+            '系統填寫進度', '填寫(座)', '落差', '免檢', '路徑',
         ])
         self.town_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.town_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
@@ -329,22 +328,12 @@ class ProgressDashboardBuildMixin:
         self.town_table.verticalHeader().setDefaultSectionSize(28)
         self.town_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.town_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        th = self.town_table.horizontalHeader()
-        th.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        th.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        th.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        th.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        th.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        th.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        th.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        th.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
-        self.town_table.setColumnWidth(1, 158)
-        self.town_table.setColumnWidth(3, 158)
-        self.town_table.setColumnWidth(5, 50)
-        self.town_table.setColumnWidth(6, 42)
+        self.town_table.setItemDelegate(GapDelegate(self.town_table))
+        self.town_table.cellClicked.connect(self._on_town_table_clicked)
+        self.town_table.height_changed.connect(self._refit_overview, Qt.ConnectionType.QueuedConnection)
         tb_lay.addWidget(self.town_table)
 
-        self.town_empty_lbl = QLabel('點擊上方「📊 檢測進度計算」或「🔍 更新最新檢測進度」，即可繪製總體與各鄉鎮市溫度計進度表。')
+        self.town_empty_lbl = QLabel('點擊上方「📊 檢測進度計算」或「🔍 更新最新檢測進度」，即可繪製總體與各鄉鎮市進度表。')
         self.town_empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.town_empty_lbl.setWordWrap(True)
         tb_lay.addWidget(self.town_empty_lbl)
@@ -358,11 +347,6 @@ class ProgressDashboardBuildMixin:
         wb_lay = QVBoxLayout(self.week_box)
         wb_lay.setContentsMargins(10, 8, 10, 8)
         wb_lay.setSpacing(6)
-
-        self.forecast_banner = QLabel('尚未取得網站檢測日期（請先按「🔍 更新最新檢測進度」）')
-        self.forecast_banner.setWordWrap(True)
-        self.forecast_banner.setTextFormat(Qt.TextFormat.RichText)
-        wb_lay.addWidget(self.forecast_banner)
 
         # 超過 6 週時的精簡分頁切換列（平時隱藏）
         self.week_pager_bar = QFrame()

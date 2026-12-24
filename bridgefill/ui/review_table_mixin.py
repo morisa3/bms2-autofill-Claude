@@ -12,12 +12,14 @@ from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.manual import apply_manual, candidates
 from ..core.matching import defect_id
 from ..core.review import ACCEPTED, CHANGED, PENDING, site_value
+from ..core.u_change import banner_text, u_change
 from . import theme
 from .fetcher import FetchError
+from .u_alert import TAG_ROLE, U_FILTERS, matches, warning_lines, widen_tag_column
 from .ui_constants import (
     CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, RECORD_ISSUE, SENDABLE,
-    SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TABLE_WIDTHS, TODO, component_label, fit_columns, open_photos,
-    remark_lines, row_detail_url,
+    SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TABLE_WIDTHS, TODO, U_CHANGE, component_label, fit_columns,
+    open_photos, remark_lines, row_detail_url,
 )
 
 
@@ -280,8 +282,9 @@ class ReviewTableMixin:
         pairs = self.unconfirmed_sendable()
         if not pairs:
             return 0
+        changed = [(f'{component_label(p)} {p.code or ""}'.strip(), c) for p in pairs if (c := self.u_change_of(p)).changed]
         if ask and QMessageBox.question(self, '確認全部', f'將確認「可送出」中 {len(pairs)} 筆程式高信心判定（判定與將填寫的值不變）。'
-                                        '\n確認後即可在「② 送出資料」送出。確定？') != QMessageBox.StandardButton.Yes:
+                                        '\n確認後即可在「② 送出資料」送出。' + warning_lines(changed) + '\n\n確定？') != QMessageBox.StandardButton.Yes:
             return 0
         for pair in pairs:
             self.review.decide(pair, self.review.decision(pair).kind, self.review.decision(pair).note)
@@ -340,9 +343,16 @@ class ReviewTableMixin:
             f'共 {len(self.pairs)} 組：' + '、'.join(full_parts) + f'；已修改 {edited}。'
         )
 
+    def u_change_of(self, pair):
+        """這一筆將填寫的 U 與前期的差異（升等、降等、已改回）。"""
+        planned = self.planned_values(pair) or {}
+        return u_change(pair, planned.get('u') or None)
+
     def matches_filter(self, pair):
         chosen = self.filter.currentText()
         decision = self.review.decision(pair)
+        if chosen in U_FILTERS:
+            return matches(chosen, self.u_change_of(pair))
         if chosen == '全部':
             return True
         if chosen in (PENDING, CHANGED):
@@ -377,7 +387,9 @@ class ReviewTableMixin:
                     unconfirmed_send += 1
         good_rows = getattr(self, 'good_unable_rows', []) or []
         issue_rows = getattr(self, 'record_issue_rows', []) or []
+        u_changes = {id(p): self.u_change_of(p) for p in self.pairs}
         pill_counts = {
+            U_CHANGE: sum(1 for c in u_changes.values() if c.changed),
             TODO: counts.get(TODO, 0),
             SENDABLE: unconfirmed_send,
             CONFIRMED_SENDABLE: confirmed_send,
@@ -395,6 +407,8 @@ class ReviewTableMixin:
             checked = key == self.overall_filter
             button.setText(f'{label} {number}')
             button.setChecked(checked)
+            if key == U_CHANGE:                           # 沒有 U 值異動時不佔位
+                button.setVisible(bool(number) or checked)
             muted = (number == 0 and not checked and key != '全部')
             if muted:
                 color = 'transparent'
@@ -403,8 +417,8 @@ class ReviewTableMixin:
                 weight = 'normal'
             else:
                 color = theme.adapt_bg(OVERALL_COLORS.get(key, '#f3f5f8'))
-                border = '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else t['border_strong'])
-                fg = theme.adapt_fg('#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328'))
+                border = '#ef4444' if key == U_CHANGE else '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else t['border_strong'])
+                fg = theme.adapt_fg('#c42b1c' if key == U_CHANGE else '#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328'))
                 weight = 'bold'
             checked_bd = t['accent']
             checked_fg = t['accent_fg']
@@ -457,6 +471,8 @@ class ReviewTableMixin:
                 st = statuses[id(p)][0]
                 if self.overall_filter == '全部':
                     return True
+                if self.overall_filter == U_CHANGE:
+                    return u_changes[id(p)].changed
                 if self.overall_filter == SENDABLE:
                     return st == SENDABLE and not self.confirmed(p)
                 if self.overall_filter == CONFIRMED_SENDABLE:
@@ -483,6 +499,9 @@ class ReviewTableMixin:
                         item.setBackground(QColor(color))
                     item.setForeground(QColor(theme.tokens()['text']))
                     item.setToolTip(f'{status}：{detail}' if col == 0 else f'{status}\n{value}')
+                    if col == 1 and u_changes[id(pair)].changed:
+                        item.setData(TAG_ROLE, u_changes[id(pair)])
+                        item.setToolTip(f'{value}\n{banner_text(u_changes[id(pair)])}')
                     self.table.setItem(row, col, item)
             current = self.pairs[self.index] if 0 <= self.index < len(self.pairs) else None
             if current in self.visible:
@@ -490,6 +509,7 @@ class ReviewTableMixin:
             self.table.blockSignals(False)
             self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().lineSpacing() * 2 + 10)  # 依實際字型
             fit_columns(self.table, TABLE_WIDTHS)
+            widen_tag_column(self.table, 1)
         waiting = len(self.unconfirmed_sendable())
         self.confirm_all_button.setText(f'確認全部（{waiting}）')
         self.confirm_all_button.setEnabled(waiting > 0 and not self.busy)
@@ -841,7 +861,7 @@ class ReviewTableMixin:
             if not pending_only:
                 return True
             pair = self.pairs[i]
-            if not self.needs_attention(pair):
+            if not self.needs_attention(pair) or (scope == U_CHANGE and not self.u_change_of(pair).changed):
                 return False
             return scope not in (TODO, SENDABLE) or self.overall(pair)[0] == scope
         index = self.index + step

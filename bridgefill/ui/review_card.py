@@ -19,8 +19,10 @@ from ..core.prior_merge import COUNT_UNITS, merge_with_prior, normalize_size, on
 from ..core.remarks import parse as parse_remark
 from ..core.review import PENDING, choices_for, site_value
 from ..core.rule_add import NO_RULE
+from ..core.u_change import banner_text
 from . import theme
 from .browser import SiteView
+from .u_alert import UAlert, colors as u_colors
 from .ui_constants import DIFFERENT, EDITED, FIELDS, component_label, field_value, fit_zoom, tidy_format
 
 
@@ -161,7 +163,7 @@ class ReviewCard(QWidget):
         self.edit_widgets = []
         self.heads = {}
         for col, text in ((1, '前期'), (2, '本期（網站）')):
-            head = QLabel(text)
+            head = OneLineLabel(text)
             head.setStyleSheet('font-weight:bold;')
             head.setFixedHeight(22)
             grid.addWidget(head, 0, col)
@@ -195,9 +197,12 @@ class ReviewCard(QWidget):
             combo.addItems(['_', '0', '1', '2', '3', '4'])
             combo.setToolTip(letter)
             combo.setFixedHeight(row_height)
-            deru_row.addWidget(QLabel(letter))
+            self.u_label = QLabel(letter)               # 迴圈結束後是 U 的標籤（升降等時加 ▲▼）
+            deru_row.addWidget(self.u_label)
             deru_row.addWidget(combo)
             self.deru.append(combo)
+        self.u_alert = UAlert(self)
+        deru_row.addWidget(self.u_alert.row_button)
         deru_row.addStretch()
         self.editors = {'deterioration': WheelSafeCombo(editable=True), 'd_location': QLineEdit(),
                         'method': QLineEdit(), 'amount': QLineEdit(), 'unit': WheelSafeCombo(editable=True),
@@ -295,6 +300,7 @@ class ReviewCard(QWidget):
         self.fill_text = QLabel('')
         self.fill_text.setWordWrap(True)
         banner.addWidget(self.fill_text, 1)          # 只說明情況；要填的值直接顯示在本期欄
+        banner.addWidget(self.u_alert.banner_button)
         self.fill_banner.hide()
         grid.setVerticalSpacing(2)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -331,7 +337,17 @@ class ReviewCard(QWidget):
                 policy = QSizePolicy.Policy.Preferred if index == stack.currentIndex() else QSizePolicy.Policy.Ignored
                 stack.widget(index).setSizePolicy(QSizePolicy.Policy.Preferred, policy)
             stack.updateGeometry()
-        self.heads[2].setText('本期（修改中：藍底＝與網站不同）' if on else '本期（將填寫；藍底＝會修改網站）')
+        self.head_note(self.u_alert.change.changed)
+
+    def head_note(self, u_changed):
+        """本期欄標題：說明底色與外框的意思。"""
+        if self.pair is None:
+            return
+        editing = self.edit_toggle.isChecked()
+        text = '修改中：藍底＝與網站不同' if editing else '將填寫；藍底＝會修改網站'
+        if editing and u_changed:
+            text += '｜紅、紫框＝U 值異動'
+        self.heads[2].setText(f'本期（{text}）' if self.pair.current is not None else '本期')
 
     def show_loading(self, name):
         """換橋載入中：立即清掉上一座橋的內容，避免看著 A 橋按下 B 橋的確認。"""
@@ -341,6 +357,8 @@ class ReviewCard(QWidget):
     def show_done(self, message):
         """核對完成：前期、本期兩欄清空，標題顯示完成訊息（避免停在最後一筆，誤以為還沒處理完）。"""
         self.pair, self.site_values = None, {}
+        self._last_fill_item = None
+        self.u_alert.clear()
         self.set_editing(False)
         self.title.setText(f'✔ {message}')
         self.reasons.setText('')
@@ -362,16 +380,16 @@ class ReviewCard(QWidget):
     def show_pair(self, pair, decision, position, edits=None, planned=None):
         """planned：這一筆將填寫的值（程式依規則修正的結果＋人工修改）；本期欄直接顯示，不另外用文字說明。"""
         from html import escape
-        self.pair = pair
+        self.pair, self._last_fill_item = pair, None
         component = component_label(pair)
         t = theme.tokens()
         pill_bg = theme.adapt_bg('#e0f2fe' if pair.confidence == '高' else '#fef3c7')
         pill_fg = theme.adapt_fg('#0369a1' if pair.confidence == '高' else '#92400e')
-        self.title.setText(
+        self.u_alert.set_title(
             f'<b>{escape(component)}</b>'
             f' <span style="color:{t["text_muted"]};">｜</span> <b>{escape(pair.code or "—")}</b>'
             f'　<span style="background:{pill_bg}; color:{pill_fg}; padding:1px 7px; border-radius:9px;'
-            f' font-size:8.8pt; font-weight:bold;">程式判定：{escape(pair.kind)}（{escape(pair.confidence)}）</span>'
+            f' font-size:8.8pt; font-weight:bold;">程式判定：{escape(pair.kind)}（{escape(pair.confidence)}）</span>',
             f'　<span style="color:{t["text_muted"]}; font-size:9pt; font-weight:normal;">{escape(position)}</span>'
         )
         reason_text = ('理由：' + '；'.join(pair.reasons)) if pair.reasons else ''
@@ -416,7 +434,7 @@ class ReviewCard(QWidget):
             )
             if filled:
                 current_cell.setToolTip(f'{after}\n網站現值：{site or "（空白）"}')
-        self.heads[2].setText('本期（將填寫；藍底＝會修改網站）' if pair.current is not None else '本期')
+        self.head_note(False)
         self.kind.clear()
         self.kind.addItems(choices_for(pair))
         self.kind.setCurrentText(decision.kind)
@@ -453,6 +471,10 @@ class ReviewCard(QWidget):
         self.planned = self.values()
         self.refresh_choices()
         self.set_editing(self.edit_toggle.isChecked())
+        change = self.u_alert.change
+        if change.kind:                          # 前期 U 加底線，一眼看出是哪一格不同
+            letters = field_value(pair.prior, None).split()
+            self.cells[('DERU', 1)].setText(' '.join(letters[:3]) + f' <b><u>U:{change.prior}</u></b>')
 
     def type_rules(self):
         """與「修改後」劣化類型相同的規則（依樣態相似度排序）；這個類型沒有規則時用全部。"""
@@ -607,21 +629,32 @@ class ReviewCard(QWidget):
     def set_fill_status(self, item):
         """說明這一筆的填寫情況（不放按鈕）：需確認（黃）、會修改網站（綠）、已送出（藍）。要填的值在本期欄。"""
         self._last_fill_item = item
-        if item is None or item.status not in (REVIEW, KEPT, READY, DONE):
+        self.render_banner()
+
+    def render_banner(self):
+        """狀態橫幅：U 值升降等優先（紅／紫，附改回按鈕），原本的填寫說明接在後面；沒有異動時照舊。"""
+        item, change = getattr(self, '_last_fill_item', None), self.u_alert.change
+        t = theme.tokens()
+        text, tip, color, fg, edge = '', '', '', t['text'], ''
+        if item is not None and item.status in (REVIEW, KEPT, READY, DONE):
+            color = theme.adapt_bg({REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status])
+            text = {REVIEW: f'需確認：{item.reason}。本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」',
+                    KEPT: '已確認維持網站現值',
+                    READY: f'將修改網站：{item.reason}',
+                    DONE: f'已送出：{item.message}'}[item.status]
+        if change.changed:
+            fg, color, border, _solid = u_colors(change)
+            edge = f' border-left:4px solid {border};'
+            tip, text = text, banner_text(change) + (f'\n{text}' if item is not None and item.status == REVIEW else '')
+        if not text:
             self.fill_banner.hide()
             return
-        raw_color = {REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status]
-        color = theme.adapt_bg(raw_color)
-        t = theme.tokens()
-        text = {REVIEW: f'需確認：{item.reason}。本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」',
-                KEPT: '已確認維持網站現值',
-                READY: f'將修改網站：{item.reason}',
-                DONE: f'已送出：{item.message}'}[item.status]
         self.fill_banner._skip_retheme = True
-        self.fill_banner.setStyleSheet(f"QFrame{{background:{color}; border-radius:4px;}}")
+        self.fill_banner.setStyleSheet(f"QFrame{{background:{color}; border-radius:4px;{edge}}}")
         self.fill_text._skip_retheme = True
-        self.fill_text.setStyleSheet(f"color:{t['text']}; border:none;")
+        self.fill_text.setStyleSheet(f"color:{fg}; border:none;")
         self.fill_text.setText(text)
+        self.fill_text.setToolTip(tip)
         self.fill_banner.show()
 
     def refresh_theme(self):
@@ -643,8 +676,7 @@ class ReviewCard(QWidget):
             cell.setStyleSheet(
                 f"QLabel{{background:{bg}; color:{fg}; border:{bd}; border-radius:4px; padding:0 6px;}}"
             )
-        if getattr(self, '_last_fill_item', None) is not None and not self.fill_banner.isHidden():
-            self.set_fill_status(self._last_fill_item)
+        self.u_alert.update()
         if getattr(self, 'site_values', None):
             self.mark()
 
@@ -677,7 +709,10 @@ class ReviewCard(QWidget):
             diff = values[key] != self.site_values.get(key, '')
             editor.setStyleSheet(f'background:{edited_bg}; color:{fg};' if diff else '')
             changed += diff
-        self.edit_status.setText(f'與網站不同 {changed} 欄' if changed else '與網站相同')
+        self.u_alert.update()
+        change = self.u_alert.change
+        note = f'　｜注意：網站 U={change.site} 與前期 U={change.prior} 不同' if change.kind and change.site != change.prior else ''
+        self.edit_status.setText((f'與網站不同 {changed} 欄' if changed else '與網站相同') + note)
 
     def apply_rule(self, rule):
         prev_unit = self.editors['unit'].currentText().strip()

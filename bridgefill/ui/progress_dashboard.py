@@ -1,14 +1,9 @@
-"""v6.5 工作進度溫度計共用介面（主視窗頂部第三個滑軌頁）。
+"""工作進度共用介面（主視窗頂部滑軌的「工作進度」頁）。
 
-整合「寫入總表設定」與主管級「工作進度溫度計」儀表板：
-1. 頂部寫入總表設定條（本機 Excel ／ Google 試算表切換、更新最新檢測進度、重新掃描、檢測進度計算、開啟試算表、同步設定、輸出Excel檔、建立新橋梁總表作業、規則與顏色說明彈窗）。
-2. 統計範圍切換條（總體統計 ⇄ 月份統計＋各鄉鎮單月完成數）。
-3. 四張主管 KPI 儀表卡（外業檢測完成、系統填寫完成、檢測與填寫落差、預估檢測完成時間附工作日／日曆天說明彈窗）。
-4. 中央主視圖切換區（免向下捲動即於畫面正中央直接切換檢視，並支援收合）：
-   - 進度總覽：左欄各鄉鎮市工作進度溫度計＋右欄週／月橋梁檢測進度（依內容精準自動貼合高度、超過 6 週自動啟用 6 週分頁切換）。
-   - 已檢測未填寫清單：可依鄉鎮市膠囊即時切換篩選。
-   - 尚未檢測橋梁清單：可依鄉鎮市膠囊及 A/B 裝備／缺 ID 即時切換篩選。
-5. 底部可拖拉、可收合「紀錄（掃描過程與錯誤提示）」面板。
+1. 頂部兩列工具列：選總表（Google 試算表／本機 Excel）、統計範圍（全案累計／單月明細）；掃描、計算、輸出等動作。
+2. 四張 KPI 卡：外業檢測、系統填寫、落差、預估完成；點卡片直接切換下方檢視。
+3. 底線分頁：各鄉鎮進度與週產能／已填寫／已檢測未填寫／尚未檢測。鄉鎮表紅色的「落差」可直接看該鄉鎮的待填清單。
+4. 底部「紀錄」：平時收成一行（顯示最新一則），掃描中或出錯時自動展開。
 """
 from __future__ import annotations
 
@@ -25,11 +20,11 @@ from .progress_dashboard_render import _DashboardRenderMixin
 from ..core.progress_tracker import DashboardMetrics
 
 
-from .progress_widgets import WEEK_PAGE_SIZE, ThermometerBarWidget  # noqa: F401  相容舊匯入
+from .progress_widgets import GAP_ROLE, WEEK_PAGE_SIZE, ElidedLabel
 
 
 class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin, _DashboardRenderMixin, QWidget):
-    """主視窗第三段滑軌共用介面：「工作進度溫度計」。"""
+    """主視窗第三段滑軌共用介面：「工作進度」。"""
 
     def __init__(self, owner, parent=None):
         super().__init__(parent)
@@ -51,6 +46,8 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         self._filled_issue_btns: list[QPushButton] = []
         self._backlog_filter_btns: list[QPushButton] = []
         self._uninsp_filter_btns: list[QPushButton] = []
+        self._segments: list[QFrame] = []
+        self._log_auto_opened = False             # 掃描或出錯自動展開的紀錄：成功結束後自動收回
         self._build_ui()
         self.apply_theme()
 
@@ -74,18 +71,18 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         log_head.setContentsMargins(0, 0, 0, 0)
         log_head.setSpacing(6)
         self.log_toggle = QToolButton()
-        self.log_toggle.setText('紀錄（掃描過程與錯誤提示）')
+        self.log_toggle.setText('紀錄')
         self.log_toggle.setCheckable(True)
-        self.log_toggle.setChecked(True)
-        self.log_toggle.setArrowType(Qt.ArrowType.DownArrow)
+        self.log_toggle.setArrowType(Qt.ArrowType.RightArrow)
         self.log_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.log_toggle.setAutoRaise(True)
-        self.log_toggle.setToolTip('收合／展開下方掃描紀錄面板')
+        self.log_toggle.setToolTip('收合／展開掃描過程與錯誤訊息（平時收成一行；掃描中或出錯時自動展開）')
         self.log_clear_btn = QPushButton('清空紀錄')
         self.log_clear_btn.setFixedHeight(22)
-        self.log_clear_btn.clicked.connect(lambda: self.log_output.clear())
+        self.log_clear_btn.clicked.connect(self._clear_log)
+        self.log_latest = ElidedLabel('')
         log_head.addWidget(self.log_toggle)
-        log_head.addStretch()
+        log_head.addWidget(self.log_latest, 1)
         log_head.addWidget(self.log_clear_btn)
         self.log_output = QPlainTextEdit(readOnly=True)
         self.log_output.setFont(QFont('Consolas', 9))
@@ -98,15 +95,11 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         self.v_splitter.addWidget(log_box)
         self.v_splitter.setStretchFactor(0, 9)
         self.v_splitter.setStretchFactor(1, 1)
-        self.v_splitter.setSizes([770, 90])
+        self._log_box = log_box
         outer.addWidget(self.v_splitter, 1)
 
-        def _toggle_log(visible: bool):
-            self.log_output.setVisible(visible)
-            self.log_clear_btn.setVisible(visible)
-            self.log_toggle.setArrowType(Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow)
-            self.v_splitter.setSizes([700, 125] if visible else [820, 28])
-        self.log_toggle.toggled.connect(_toggle_log)
+        self.log_toggle.toggled.connect(self._show_log)
+        self._show_log(False)
 
         page = QWidget()
         self.scroll.setWidget(page)
@@ -116,13 +109,39 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
 
         self._build_ui_top_bar(page, root)
         self._build_ui_batch_panel(root)
-        self._build_ui_scope_bar(page, root)
         self._build_ui_kpi_cards(root)
         self._build_ui_center_switch(page, root)
         self._build_ui_overview_view(root)
         self._build_ui_backlog_view()
         self._build_ui_uninspected_view()
         self._build_ui_filled_view(root)
+
+    # ── 底部紀錄：平時一行，掃描中或出錯時自動展開 ──
+    def _show_log(self, visible: bool):
+        self.log_output.setVisible(visible)
+        self.log_clear_btn.setVisible(visible)
+        self.log_latest.setVisible(not visible)
+        self.log_toggle.setArrowType(Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow)
+        self._log_box.setMaximumHeight(16777215 if visible else self.log_toggle.sizeHint().height() + 8)
+        if visible:
+            self.v_splitter.setSizes([700, 140])
+        else:
+            self._log_auto_opened = False
+
+    def _clear_log(self):
+        self.log_output.clear()
+        self.log_latest.setText('')
+
+    def open_log(self):
+        """掃描開始或出錯：展開紀錄。"""
+        if not self.log_toggle.isChecked():
+            self.log_toggle.setChecked(True)
+            self._log_auto_opened = True
+
+    def close_auto_log(self):
+        """順利結束：收回自動展開的紀錄（使用者自己展開的不動）。"""
+        if self._log_auto_opened:
+            self.log_toggle.setChecked(False)
 
     # ── 中央視圖與收合控制 ──
     def current_center_view(self) -> str:
@@ -140,6 +159,12 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         target = max(120, th, wh)
         split.setMinimumHeight(target)
         split.setMaximumHeight(target)
+
+    def _refit_overview(self):
+        """視窗變寬或變窄後，鄉鎮表多了或少了左右捲軸：重算總覽高度（不用 adjustSize，以免把寬度也縮掉）。"""
+        height = max(120, self.town_box.sizeHint().height(), self.week_box.sizeHint().height())
+        self._overview_split.setMinimumHeight(height)
+        self._overview_split.setMaximumHeight(height)
 
     def _sync_stack_size_policies(self, active_idx: int):
         """讓 QStackedWidget 只依目前顯示頁自動調整高度，避免受其他隱藏頁影響產生多餘留白。"""
@@ -176,6 +201,8 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
             target_btn.blockSignals(True)
             target_btn.setChecked(True)
             target_btn.blockSignals(False)
+        for key, card in self._kpi_cards.items():
+            card.set_active(key == view)
         if expand and not self._center_expanded:
             self.center_collapse_btn.setChecked(True)
         # 確保切換後捲動條停在最上方（直接看到中央資料）
@@ -246,6 +273,7 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         self.scope_overall_rb.blockSignals(False)
         self.scope_monthly_rb.blockSignals(False)
 
+        self.month_combo.setVisible(self._stats_mode == 'monthly')
         has_months = bool(self._last_metrics and self._last_metrics.available_months)
         self.month_combo.setEnabled(self._stats_mode == 'monthly' and has_months)
         if self._selected_month:
@@ -316,6 +344,21 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
                 self.month_combo.setCurrentIndex(idx)
             self.month_combo.setEnabled(self._stats_mode == 'monthly')
         self.month_combo.blockSignals(False)
+        self.month_combo.setVisible(self._stats_mode == 'monthly')
+
+    def _on_town_table_clicked(self, row: int, col: int):
+        """點「落差」：切到已檢測未填寫清單，只看該鄉鎮（合計列看全部）。"""
+        item = self.town_table.item(row, col)
+        sheet = item.data(GAP_ROLE) if item is not None else None
+        if sheet is not None:
+            self.set_backlog_sheet_filter(sheet)
+            self.set_center_view('backlog')
+
+    def show_incomplete(self):
+        """「表單缺項」標籤：已填寫清單只看有缺漏的橋。"""
+        self._filled_sheet_filter = ''
+        self.set_filled_issue_filter('incomplete')
+        self.set_center_view('filled')
 
     def set_backlog_sheet_filter(self, sheet: str):
         self._backlog_sheet_filter = str(sheet or '')
@@ -345,6 +388,10 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         self._style_feedback_bar(kind)
         self.scan_feedback_label.setText(text)
         self.scan_feedback_frame.show()
+        if kind == 'ok':
+            self.close_auto_log()
+        else:
+            self.open_log()
 
     def clear_scan_feedback(self):
         self._feedback_kind = ''
@@ -354,6 +401,7 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
     def append_log(self, line: str):
         if hasattr(self, 'log_output') and self.log_output is not None:
             self.log_output.appendPlainText(str(line))
+            self.log_latest.setText('最新：' + str(line).strip().split('\n')[0])
             sb = self.log_output.verticalScrollBar()
             if sb is not None:
                 sb.setValue(sb.maximum())
