@@ -28,6 +28,7 @@ from ..core.side_compare import SideCompareModel, build_side_compare
 from ..core.side_compare_html import legend_html, render_side_compare_html
 from . import theme
 from .history_panel import HistoryPanel
+from .second_screen import COMPARE, detach_button, show_detached
 from .ui_constants import open_photos
 
 
@@ -58,11 +59,23 @@ class ModeSliderSwitch(QWidget):
         # 依各段文字長度配寬（四字左右緊貼不外擴，較長標籤依字數等比加寬）
         pad_x = 9 if len(labels) >= 5 else 18 if len(labels) >= 3 else 22     # 五段時收緊，視窗最小寬度不增加
         raw_widths = [max(len(s) * 13 + pad_x, 60) for s in labels]
-        self._seg_weights = raw_widths
-        width = 160 if len(labels) == 2 else int(sum(raw_widths) + 8)
-        self.setFixedSize(width, 30)
+        self._raw_widths, self._hidden = raw_widths, set()
+        self._apply_widths()
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setToolTip(f'滑軌切換：{" ⇄ ".join(labels)}（共用同一個主視窗，不另開新視窗）')
+
+    def _apply_widths(self):
+        self._seg_weights = [0 if i in self._hidden else w for i, w in enumerate(self._raw_widths)]
+        self.setFixedSize(160 if len(self._labels) == 2 else int(sum(self._seg_weights) + 8), 30)
+        self.setToolTip(f'滑軌切換：{" ⇄ ".join(self.visible_labels())}（共用同一個主視窗，不另開新視窗）')
+        self.update()
+
+    def set_segment_visible(self, index, visible):
+        """隱藏／恢復一段（內容移到副螢幕時）；其他各段的編號不變。"""
+        (self._hidden.discard if visible else self._hidden.add)(index)
+        self._apply_widths()
+
+    def visible_labels(self):
+        return tuple(s for i, s in enumerate(self._labels) if i not in self._hidden)
 
     def _segment_bounds(self, left: float, usable_w: float) -> list[tuple[float, float]]:
         """回傳每段的 (x, width)，依各段字數比例配置。"""
@@ -155,7 +168,8 @@ class ModeSliderSwitch(QWidget):
             div_color = QColor('#334155' if dark else '#cbd5e1')
             p.setPen(QPen(div_color, 1.0))
             for i in range(1, n):
-                if abs(self._offset - (i - 1)) < 0.6 or abs(self._offset - i) < 0.6:
+                before = max((k for k in range(i) if k not in self._hidden), default=0)
+                if i in self._hidden or abs(self._offset - before) < 0.6 or abs(self._offset - i) < 0.6:
                     continue
                 dx = bounds[i][0]
                 p.drawLine(int(dx), int(rect.top() + 7), int(dx), int(rect.bottom() - 7))
@@ -177,6 +191,8 @@ class ModeSliderSwitch(QWidget):
         inactive_fg = QColor('#cbd5e1' if dark else '#334155')
 
         for i, lbl in enumerate(self._labels):
+            if i in self._hidden:
+                continue
             sx, sw = bounds[i]
             seg_rect = QRectF(sx, rect.top(), sw, rect.height())
             is_active = abs(self._offset - i) < 0.5
@@ -220,7 +236,7 @@ class SideCompareWidget(QWidget):
             top_lay.addWidget(self.back_btn)
             if hasattr(main_window, 'open_own_photos'):
                 self.own_photos_btn = QPushButton('📂 本橋照片核對')
-                self.own_photos_btn.setToolTip('切到「照片核對」並定位本橋資料夾，對照委外掃描檔（可分離到副螢幕與並排檢核同時看）')
+                self.own_photos_btn.setToolTip('切到「照片核對」並定位本橋資料夾，對照委外掃描檔（兩者都可移到副螢幕）')
                 self.own_photos_btn.clicked.connect(main_window.open_own_photos)
                 top_lay.addWidget(self.own_photos_btn)
         else:
@@ -241,6 +257,10 @@ class SideCompareWidget(QWidget):
 
         for btn in (self.refresh_btn, self.load_other_btn, self.export_btn):
             top_lay.addWidget(btn)
+        self.detach_btn = None
+        if embedded and hasattr(main_window, 'move_to_second'):
+            self.detach_btn = detach_button(lambda on: main_window.move_to_second(COMPARE, on))
+            top_lay.addWidget(self.detach_btn)
         root.addWidget(top_card)
 
         # ── 篩選、跳轉與圖例列 ──
@@ -295,6 +315,10 @@ class SideCompareWidget(QWidget):
     def _go_back(self):
         if self.main_window is not None and hasattr(self.main_window, 'set_workspace_mode'):
             self.main_window.set_workspace_mode(0)
+
+    def set_detached_state(self, detached):
+        show_detached(self.detach_btn, detached)
+        self.back_btn.setVisible(not detached)            # 在副螢幕時主視窗本來就能繼續填報
 
     def set_model(self, model: SideCompareModel | None, *, source_mode: str = 'live'):
         self.model = model
@@ -400,12 +424,13 @@ class SideCompareWidget(QWidget):
             review=getattr(mw, 'review', None),
             planned=planned,
         )
-        self.set_model(model, source_mode='live')
+        if not quiet or model != self.model or self.source_mode != 'live':   # 內容沒變就不重畫，保留選取與捲動位置
+            self.set_model(model, source_mode='live')
         return True
 
     def reload_from_main(self):
         if self.sync_from_main(quiet=False):
-            theme.show_toast(self.main_window or self, '✓ 已同步主視窗最新填寫成果', kind='info')
+            theme.show_toast(self.window(), '✓ 已同步主視窗最新填寫成果', kind='info')
 
     def pick_other_bridge(self):
         mw = self.main_window

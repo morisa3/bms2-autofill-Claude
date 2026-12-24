@@ -17,6 +17,7 @@ from .site_veil import SiteVeil
 from .fe_page import FeDownloadPage
 from .photo_panel import PhotoPanel
 from .progress_ui import InlineProgressBanner
+from .second_screen import COMPARE
 from .side_compare_dialog import SideCompareWidget
 from .layout_widgets import (
     KindBadgeDelegate, SiteRail, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
@@ -552,7 +553,8 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.mode_stack = QStackedWidget()
         self.mode_stack.addWidget(self.splitter)
         self.side_compare_view = SideCompareWidget(self, embedded=True)
-        self.mode_stack.addWidget(self.side_compare_view)
+        self.side_compare_page = self.make_second_page(COMPARE, self.side_compare_view)
+        self.mode_stack.addWidget(self.side_compare_page)
         self.mode_stack.addWidget(self.progress_dashboard)
         self.mode_stack.addWidget(self.build_own_photo_page())
         body_lay.addWidget(self.mode_stack, 1)

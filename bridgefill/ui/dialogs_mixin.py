@@ -19,12 +19,18 @@ from ..core.review import (
 from . import credentials, theme
 from .history_panel import HistoryPanel
 from .review_card import SiteWindow
+from .second_screen import MODES
 from .ui_constants import VERSION, history_text
 
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
         """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度溫度計，3＝照片核對，4＝資料下載），共用同一個主視窗不另開新視窗。"""
         idx = max(0, min(4, int(mode_index)))
+        moved = next((key for key, mode in MODES.items() if mode == idx and self.on_second(key)), None)
+        if moved:                                         # 內容在副螢幕：叫出該視窗，主視窗維持目前頁面
+            self.raise_second(moved)
+            self.sync_second_screen()
+            return
         if hasattr(self, 'mode_switch') and self.mode_switch.current_index() != idx:
             self.mode_switch.set_index(idx, animate=True, emit=False)
         if not hasattr(self, 'mode_stack'):
@@ -43,7 +49,7 @@ class DialogsMixin:
                 self.side_compare_view.render_view()
             if hasattr(self, 'summary'):
                 self.summary.hide()
-            self.mode_stack.setCurrentWidget(self.side_compare_view)
+            self.mode_stack.setCurrentWidget(self.side_compare_page)
         elif idx == 2 and hasattr(self, 'progress_dashboard'):
             if hasattr(self, 'summary'):
                 self.summary.hide()
@@ -276,6 +282,7 @@ class DialogsMixin:
         tips = (
             '<b>• 頂部「總表／排程掃描」</b>：模式 A 從總表勾選多座橋立即批次掃描；模式 B 出外檢設定監看時段自動輪詢（四層防半成品保護）。',
             '<b>• 頂部「網站移至副螢幕」</b>：接上雙螢幕時一鍵把左側網站彈出到副螢幕最大化，主視窗專注核對工作區。',
+            '<b>• 並排檢核、照片核對的「⇱ 移到副螢幕」</b>：兩項都移過去時共用一個視窗、以上方分頁切換；移走的功能在頂部滑軌先隱藏，收回或關閉該視窗後恢復。',
             '<b>• 劣化規則與維修單價管理</b>（其他功能 → ⚙ 設定）：可直接在程式新增規則並自動同步團隊 Google 規則管理表；遇未命中規則劣化時也會智慧推薦既有規則「補充關鍵字」。',
             '<b>• 本機 Excel 比對導入 Google 試算表</b>（其他功能 → 年度總表初始化）：一鍵比對並將本機已完成橋梁導入雲端 Google 試算表。',
         )

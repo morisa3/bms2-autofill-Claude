@@ -2162,6 +2162,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertTrue(dlg.photo_btn.isEnabled())
             window.detach_own_photos(True)
             self.assertFalse(dlg.photo_btn.isEnabled())
+            self.assertNotIn('照片核對', window.mode_switch.visible_labels())      # 8.8 移到副螢幕：滑軌該段隱藏
             window.detach_own_photos(False)
             self.assertTrue(dlg.photo_btn.isEnabled())
             dlg.inputs[0][1].setText('5.80')

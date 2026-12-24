@@ -1,4 +1,4 @@
-"""📷 照片核對檢視器：多個捷徑根資料夾 → 資料夾樹＋縮圖＋大圖預覽（可分離到副螢幕）。
+"""📷 照片核對檢視器：多個捷徑根資料夾 → 資料夾樹＋縮圖＋大圖預覽（可移到副螢幕）。
 
 用途：檢核委外橋梁時，開啟委外廠商的掃描檔／拍攝照片，確認淨高與其他資料是否更改。
 僅供檢視：不複製、不改名、不刪除、不修改任何檔案；讀取（列目錄、產生縮圖）都在背景執行緒，網路磁碟慢也不卡畫面。
@@ -12,13 +12,12 @@ from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Q
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
-    QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core import own_photos
 from ..core.errors import FILE_ERRORS
-from . import theme
+from .second_screen import detach_button, show_detached
 
 THUMB = 148
 CACHE_LIMIT = 800
@@ -288,10 +287,7 @@ class OwnPhotoViewer(QWidget):
         self.explorer_btn = QPushButton('📂 檔案總管')
         self.explorer_btn.setToolTip('在 Windows 檔案總管開啟目前資料夾')
         self.explorer_btn.clicked.connect(self.open_in_explorer)
-        self.detach_btn = QPushButton('⇱ 分離到副螢幕')
-        self.detach_btn.setCheckable(True)
-        self.detach_btn.setToolTip('把照片檢視器移到另一個螢幕獨立顯示（關閉該視窗或再按一次即收回）')
-        self.detach_btn.toggled.connect(self.detach_toggled.emit)
+        self.detach_btn = detach_button(self.detach_toggled.emit)
         for b in (self.roots_btn, self.locate_btn, self.explorer_btn, self.detach_btn):
             bl.addWidget(b)
         root.addWidget(bar)
@@ -607,12 +603,9 @@ class OwnPhotoViewer(QWidget):
             b.setEnabled(has)
         self.explorer_btn.setEnabled(bool(self._folder))
 
-    # ── 分離到副螢幕 ──
+    # ── 移到副螢幕 ──
     def set_detached_state(self, detached):
-        self.detach_btn.blockSignals(True)
-        self.detach_btn.setChecked(bool(detached))
-        self.detach_btn.setText('⇲ 收回主視窗' if detached else '⇱ 分離到副螢幕')
-        self.detach_btn.blockSignals(False)
+        show_detached(self.detach_btn, detached)
 
     def shutdown(self):
         """關閉程式前：取消排隊中的讀取並等背景工作結束（避免執行緒回呼已釋放的元件）。"""
@@ -620,50 +613,3 @@ class OwnPhotoViewer(QWidget):
         self._preview_gen += 1
         self._pool.clear()
         self._pool.waitForDone(3000)
-
-
-class DetachedPhotoWindow(QWidget):
-    """分離到副螢幕的獨立視窗：按 × 自動收回主視窗分頁，不遺失瀏覽狀態。"""
-
-    reattach_requested = Signal()
-
-    def __init__(self, title):
-        super().__init__(None, Qt.WindowType.Window)
-        self.closing_for_exit = False
-        self.setWindowTitle(title)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(0)
-        self.content_layout = lay
-
-    def closeEvent(self, event):
-        if not self.closing_for_exit:
-            self.reattach_requested.emit()
-        super().closeEvent(event)
-
-
-class OwnPhotoPage(QStackedWidget):
-    """主視窗第 4 段頁面：平常放檢視器；分離到副螢幕時顯示提示頁。"""
-
-    def __init__(self, viewer: OwnPhotoViewer, parent=None):
-        super().__init__(parent)
-        self.viewer = viewer
-        self.addWidget(viewer)
-        self.placeholder = QWidget()
-        pl = QVBoxLayout(self.placeholder)
-        pl.addStretch(1)
-        msg = QLabel('📷 照片核對已分離到副螢幕顯示\n關閉該視窗或按下方按鈕即可收回')
-        msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        msg.setStyleSheet('font-size:11pt; color:#475569;')
-        pl.addWidget(msg)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        self.show_btn = QPushButton('顯示副螢幕視窗')
-        self.reattach_btn = QPushButton('⇲ 收回主視窗')
-        theme.primary(self.reattach_btn)
-        row.addWidget(self.show_btn)
-        row.addWidget(self.reattach_btn)
-        row.addStretch(1)
-        pl.addLayout(row)
-        pl.addStretch(1)
-        self.addWidget(self.placeholder)

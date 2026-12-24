@@ -362,6 +362,7 @@ class ReviewTableMixin:
 
     def refresh_table(self, *_):
         """① 缺失清單：依狀態膠囊與進階篩選列出；選「良好／無法檢測照片」時顯示本期良好／無法檢測構件供單獨管理照片。"""
+        self.queue_second_sync()
         statuses = {id(p): self.overall(p) for p in self.pairs}
         counts = {}
         unconfirmed_send = 0

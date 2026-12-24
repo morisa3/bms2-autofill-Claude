@@ -255,7 +255,6 @@ class ViewerTests(unittest.TestCase):
             v.thumbs.setCurrentRow(2)
             v.detach_btn.setChecked(True)                    # 分離
             self.assertIsNotNone(host.own_photo_window)
-            self.assertIs(host.own_photo_page.currentWidget(), host.own_photo_page.placeholder)
             self.assertIs(v.window(), host.own_photo_window)
             self.assertEqual(v.detach_btn.text(), '⇲ 收回主視窗')
             host.own_photo_window.close()                    # 按 × 自動收回
