@@ -11,7 +11,7 @@ from PySide6.QtCore import QTimer
 from ..core import fill_done, progress_tracker
 from ..core.dashboard_metrics import compute_dashboard_metrics
 from ..core.errors import FILE_ERRORS
-from ..core.google_sync import GoogleSheetClient, GoogleSyncError
+from ..core.google_sync import GoogleSheetClient, GoogleSyncError, write_seq
 from ..core.list_loader import load_list_bridges
 
 ON_KEY, MINUTES_KEY = 'auto_progress', 'auto_progress_minutes'
@@ -32,7 +32,7 @@ class AutoRefreshMixin:
 
     def load_auto_refresh(self):
         """帶入上次的勾選與間隔（不連線）。"""
-        self._auto_queue, self._auto_failed = [], set()
+        self._auto_queue, self._auto_failed, self._auto_again = [], set(), set()
         self._auto_timer = QTimer(self)
         self._auto_timer.timeout.connect(self._auto_tick)
         self._auto_poll = QTimer(self)
@@ -98,7 +98,7 @@ class AutoRefreshMixin:
             self._auto_next()
             return
         client, folder = GoogleSheetClient(url, (profile.get('token') or '').strip()), self._active_schedule_dir()
-        job = self._auto_job = {'name': name, 'url': url, 'folder': folder, 'done': threading.Event(),
+        job = self._auto_job = {'name': name, 'url': url, 'folder': folder, 'done': threading.Event(), 'seq': write_seq(url),
                                 'stamp': _stamp(fill_done.index_path(folder, name))}
         schema = self.active_sheet_schema()
 
@@ -140,8 +140,14 @@ class AutoRefreshMixin:
             self._auto_failed.discard(name)
             dash.clear_scan_feedback()
             self.log(f'自動更新檢測進度已恢復（{name}）')
-        if _stamp(fill_done.index_path(job['folder'], name)) != job['stamp']:
-            return                                       # 讀取期間程式剛寫入這份總表：讀到的可能是舊的，下次再更新
+        if _stamp(fill_done.index_path(job['folder'], name)) != job['stamp'] or write_seq(job['url']) != job['seq']:
+            if name not in self._auto_again:             # 讀取期間程式寫入過這份總表：讀到的可能是舊的，丟掉重讀一次
+                self._auto_again.add(name)
+                self._auto_queue.append(name)
+            else:
+                self._auto_again.discard(name)           # 又遇到寫入：等下一次定時更新
+            return
+        self._auto_again.discard(name)
         changed = job['index'] != fill_done.load_index(job['folder'], name)
         if changed:
             fill_done.write_index(job['folder'], name, job['index'])

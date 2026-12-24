@@ -505,6 +505,8 @@ class DialogsMixin:
         if self.busy and not self.sending:
             QMessageBox.information(self._history_panel, '歷史紀錄', '目前正在掃描、上傳照片或寫入意見，完成或按「停止」後才能開啟其他橋。')
             return
+        if not self.unsent.allow('換橋', self._history_panel):
+            return
         if not self.switch_list_for_book(item.get('book'), self._history_panel):
             return
         if item.get('unscanned'):

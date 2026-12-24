@@ -7,13 +7,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout,
 )
 
+from ..core import opinion_state
 from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.manual import apply_manual, candidates
 from ..core.matching import defect_id
 from ..core.review import ACCEPTED, CHANGED, PENDING, site_value
 from . import theme
 from .fetcher import FetchError
-from .filler import OPINION_KEY
 from .ui_constants import (
     CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, RECORD_ISSUE, SENDABLE,
     SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TABLE_WIDTHS, TODO, component_label, fit_columns, open_photos,
@@ -640,6 +640,12 @@ class ReviewTableMixin:
         else:
             self.tabs.setTabText(3, STEPS[3])
 
+    def update_opinion_badge(self):
+        left = self.opinion_left()
+        skipped = 'opinion' in (getattr(self.review, 'skipped', {}) or {})
+        mark = ' ✓' if not left else ' ✓認可' if skipped else ' (未送)' if left == opinion_state.UNSENT else ''
+        self.tabs.setTabText(2, STEPS[2] + mark)
+
     def update_step_badges(self, counts=None):
         """依目前進度更新分頁標籤上的完成徽章（✓／剩餘筆數；1080p 精簡使用「✓認可」不截斷分頁）。"""
         if not getattr(self, 'tabs', None):
@@ -680,10 +686,7 @@ class ReviewTableMixin:
             self.tabs.setTabText(1, f'{STEPS[1]} ✓')
         else:
             self.tabs.setTabText(1, STEPS[1])
-        opinion_done = bool(self.fill_log and self.fill_log.get(OPINION_KEY).get('status') == DONE) or bool(
-            str(self.current_header.get('檢測員意見', '') or '').strip())
-        self.tabs.setTabText(2, f'{STEPS[2]} ✓認可' if 'opinion' in skipped and not opinion_done else
-                             (f'{STEPS[2]} ✓' if opinion_done else STEPS[2]))
+        self.update_opinion_badge()
         self.update_photo_badge()
         if hasattr(self, 'export_skip_banner'):
             self.export_skip_banner.setVisible('fix' in skipped)

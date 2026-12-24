@@ -13,9 +13,9 @@ from PySide6.QtWidgets import (
 from .list_progress_mixin import ListProgressMixin
 from .list_setup_mixin import ListSetupMixin
 from ..core.errors import READ_ERRORS
-from ..core import bridge_list, fill_done, list_template
+from ..core import bridge_list, fill_done, list_template, opinion_state
 from ..core.bridge_photos import parse_photo_list, photo_list_url, six_uploaded
-from ..core.fill import DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW
+from ..core.fill import FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.google_sync import GoogleSyncError, script_version_warning
 from ..core.local_files import BACKUP_DIR, SCHEDULE_DIR, SHEETS_DIR, relocated_path
 from ..core.matching import KIND_REPAIRED, audit_current_defects, defects_from_scan
@@ -32,7 +32,7 @@ from .fetcher import FetchError
 from .filler import OPINION_KEY
 from .ui_constants import SKIP_TEXT, repaired_note, roc_year_of, run_bg
 
-OPINION_PENDING = '③ 檢測員意見尚未寫入網站'
+OPINION_PENDING = opinion_state.MISSING
 
 
 class BridgeListMixin(ListProgressMixin, ListSetupMixin):
@@ -405,10 +405,13 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         for status, text in ((READY, '可送出未送出'), (FILL_PENDING, '送出待確認'), (FAILED, '送出失敗'), (REVIEW, '需確認')):
             if counts.get(status):
                 pending.append(f'② 還有 {counts[status]} 筆{text}')
-        written = bool(self.fill_log) and self.fill_log.get(OPINION_KEY).get('status') == DONE
-        if not written and 'opinion' not in skipped and not str(self.current_header.get('檢測員意見', '') or '').strip():
-            pending.append(OPINION_PENDING)                            # 網站已有意見（手動寫入）也算完成
-        return pending
+        left = '' if 'opinion' in skipped else self.opinion_left()
+        return pending + ([left] if left else [])
+
+    def opinion_left(self):
+        """③ 還沒完成的原因（空白＝完成）：網站沒有意見，或草稿改過／按過寫入但網站內容不同。"""
+        entry = self.fill_log.get(OPINION_KEY) if self.fill_log else {}
+        return opinion_state.opinion_left(self.current_header.get('檢測員意見', ''), entry, self.review.opinion)
 
     def skip_button(self, step):
         button = QPushButton(SKIP_TEXT[step][0])
@@ -731,7 +734,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
     def refresh_site_opinion(self):
         """同步總表前：③ 檢測員意見仍判為未完成時，唯讀重新讀取本期主頁面的檢測員意見（不送出、不改網站）。
         網站已有意見（例：寫入逾時後在網站手動貼上）→ 更新目前資料，③ 改判完成，「系統填寫完成」才能填入日期。"""
-        if OPINION_PENDING not in self.session_pending() or not getattr(self, 'current_main', ''):
+        if not {OPINION_PENDING, opinion_state.UNSENT} & set(self.session_pending()) or not getattr(self, 'current_main', ''):
             return False
         try:
             html = self.fetcher.get(self.current_main)
@@ -748,6 +751,9 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         if not text:
             return False
         self.current_header['檢測員意見'] = text
+        if opinion_state.UNSENT in self.session_pending():
+            self.log(f'{name}：網站上的檢測員意見和 ③ 的草稿不同，③ 還沒完成（請到 ③ 寫入網站，或按「認可已完成」）')
+            return True
         self.log(f'{name}：網站上已有檢測員意見（回讀確認），③ 視為已完成')
         if hasattr(self, 'update_step_badges'):
             self.update_step_badges()

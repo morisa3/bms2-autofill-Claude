@@ -414,6 +414,42 @@ class MainWindowTests(unittest.TestCase):
                 {'sheet': '鹿谷', 'name': '測試橋', 'inventory_id': '8'}]})[0], 0)
             self.close(window)
 
+    def test_second_screen_follows_theme(self):
+        """8.10：移到副螢幕的視窗也跟著日間／夜間切換。"""
+        from PySide6.QtWidgets import QLabel
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.apply_theme_mode('light', save=False)
+            for name in ('second_window', 'site_window'):
+                outside = QLabel('副螢幕')
+                outside.setStyleSheet('background:#eef4fb;')
+                setattr(window, name, outside)
+                window.apply_theme_mode('dark', save=False)
+                self.assertNotIn('#eef4fb', outside.styleSheet())
+                window.apply_theme_mode('light', save=False)
+                self.assertIn('#eef4fb', outside.styleSheet())
+                setattr(window, name, None)
+                outside.deleteLater()
+            self.close(window)
+
+    def test_unsent_opinion_is_not_done(self):
+        """8.10：網站已有舊意見、③ 草稿不同還沒寫入：不算完成，分頁標示未送；與網站一致才算完成。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.scan_and_match()
+            window.skip_step('fix', ask=False)
+            window.current_header['檢測員意見'] = '1.舊的意見。'
+            window.review.opinion = {}
+            self.assertEqual(window.session_pending(), [])
+            window.build_opinion(force=True)
+            self.assertTrue(window.session_pending())
+            self.assertIn('未送', window.tabs.tabText(2))
+            window.current_header['檢測員意見'] = window.opinion_edit.toPlainText()
+            window.update_step_badges()
+            self.assertEqual(window.session_pending(), [])
+            self.assertIn('✓', window.tabs.tabText(2))
+            self.close(window)
+
     def test_skip_steps(self):
         """跳過流程：認可已完成（①②、③）後完成判斷為已完成，分頁顯示 ✓（認可），重新開啟仍有效；可取消（2026-11-28）。"""
         from bridgefill.core.review import Review

@@ -361,13 +361,13 @@ class WindowLayoutMixin(WindowBarsMixin):
         ec_row = theme.FlowLayout(hspacing=8, vspacing=5)
         self.buttons['export'] = QPushButton('▶ 輸出 Excel')
         self.buttons['export'].setToolTip('將前後期比對結果輸出為 Excel 報表並存至「判讀結果」資料夾')
-        self.buttons['export'].clicked.connect(lambda: self.export_report())
+        self.buttons['export'].clicked.connect(lambda: self.unsent.allow('輸出') and self.export_report())
         self.buttons['export'].setEnabled(False)
         self.list_auto = QCheckBox('同步輸出到總表')
         self.list_auto.setToolTip('勾選時於「輸出 Excel」後自動依「工作進度」寫入總表設定同步至本機 Excel 或 Google 試算表；取消勾選時可按右側「輸出到總表」手動寫入')
         self.buttons['list_sync'] = QPushButton('輸出到總表')
         self.buttons['list_sync'].setToolTip('依「工作進度」寫入總表設定，將目前開啟橋梁的本期資料手動寫入總表（勾選「同步輸出到總表」時停用）')
-        self.buttons['list_sync'].clicked.connect(lambda: self.sync_bridge_list())
+        self.buttons['list_sync'].clicked.connect(lambda: self.unsent.allow('同步總表') and self.sync_bridge_list())
         theme.send(self.buttons['list_sync'])
         self.buttons['results'] = QPushButton('開啟判讀結果資料夾')
         self.buttons['results'].setToolTip('開啟「判讀結果」資料夾查看輸出的前後期比對 Excel')
@@ -501,7 +501,7 @@ class WindowLayoutMixin(WindowBarsMixin):
             app.screenAdded.connect(lambda *_: self.refresh_screens())
             app.screenRemoved.connect(lambda *_: self.refresh_screens())
         if self.layout_ratios().get('split_screens') and len(QGuiApplication.screens()) > 1:
-            QTimer.singleShot(0, lambda: self.buttons['screens'].setChecked(True))   # 上次使用副螢幕：啟動後沿用
+            QTimer.singleShot(0, self, lambda: self.buttons['screens'].setChecked(True))   # 上次使用副螢幕：啟動後沿用
         self.splitter.splitterMoved.connect(self.remember_layout)
 
     def _site_banner_row(self, banner):

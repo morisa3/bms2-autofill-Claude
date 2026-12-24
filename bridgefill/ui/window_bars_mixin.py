@@ -38,9 +38,9 @@ class WindowBarsMixin:
         self.bridge_name.setToolTip('輸入橋名（例：範例一號橋）或二代系統ID（同名橋請用 ID 區分），按 Enter 或「▶ 開始掃描」')
         self.bridge_name.setMinimumWidth(220)
         self.bridge_name.setMaximumWidth(340)
-        self.bridge_name.returnPressed.connect(lambda: self.run_by_name())
+        self.bridge_name.returnPressed.connect(lambda: self.unsent.allow('換橋') and self.run_by_name())
         self.start_button = QPushButton('▶ 開始掃描')
-        self.start_button.clicked.connect(lambda: self.run_by_name())
+        self.start_button.clicked.connect(lambda: self.unsent.allow('換橋') and self.run_by_name())
         # 歷史紀錄：之前掃描過的橋，選了直接接續審查，不必重新掃描
         history = QPushButton('歷史紀錄')
         history.setToolTip('之前掃描過的橋：依總表、鄉鎮挑選或搜尋橋名，直接接續審查與修改，不必重新掃描')

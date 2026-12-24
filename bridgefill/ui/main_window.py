@@ -23,7 +23,7 @@ from ..core.basic_files import pick_basic
 from ..core.errors import brief_trace
 from ..core.editing import RULES_NAME, describe, rules_file
 from ..core.key_loader import load_keys_from_folder
-from ..core.local_files import KEYS_DIR, LOG_DIR, ensure_directories, migrate_legacy_layout
+from ..core.local_files import KEYS_DIR, LOG_DIR, USER_DATA_DIR, ensure_directories, migrate_legacy_layout
 from ..core.opinion import STYLE_COMPACT, numbering_ok
 from ..core.review import Review, saved_sessions, site_value
 from ..core.storage import atomic_write_json, temp_root_of
@@ -48,6 +48,8 @@ from .rules_mixin import RulesMixin
 from .scan_pipeline_mixin import ScanPipelineMixin
 from .review_card import FitView, ReviewCard, WheelSafeCombo
 from .schedule_mixin import ScheduleMixin
+from .single_instance import SingleInstance, raise_window
+from .unsent_guard import UnsentGuard
 from .window_layout_mixin import WindowLayoutMixin
 from .ui_constants import (
     APP_RELEASE, BASIC_FOLDER, COMPARE_SHARE, FILL_BUTTONS, OUTPUT_DIR, PRIOR_FOLDER, REVIEW_DIR, SCAN_DIR,
@@ -88,6 +90,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.current_header, self.prior_header = {}, {}
         self.index = -1
         self.busy = self.stop_requested = False
+        self.unsent = UnsentGuard(self)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站
         self.prior_view = FitView(self.profile, self)       # 前期網站（照片比對、查看前期資料）
@@ -184,11 +187,11 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.log(f'⚠ 舊規則表的自動新增規則沒有搬入（請關閉 Excel 後重開程式）：{problem}')
         from PySide6.QtCore import QTimer
         if self.scan_dir == SCAN_DIR:
-            QTimer.singleShot(800, self.prompt_unorganized_store)
-            QTimer.singleShot(700, self.retire_blank_priors)      # 舊版第一次檢測的空白前期檔改記在本期檔
+            QTimer.singleShot(800, self, self.prompt_unorganized_store)
+            QTimer.singleShot(700, self, self.retire_blank_priors)      # 舊版第一次檢測的空白前期檔改記在本期檔
         QTimer.singleShot(1500, self, self.auto_clean_pictures)    # 照片暫存：搬舊照片、清除超過保留天數的照片
         if self.rules_cloud_client() is not None and self.rules_cloud_config().get('auto', True):
-            QTimer.singleShot(1200, lambda: self.refresh_cloud_rules_bg(force=False))
+            QTimer.singleShot(1200, self, lambda: self.refresh_cloud_rules_bg(force=False))
         if self.rules:
             self.log(f'規則表：{Path(self.rules_path).name}（{len(self.rules)} 條規則）')
         else:                                          # 沒讀到規則：明白提示，避免無法導入規則卻不知道
@@ -385,7 +388,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 '☀ 切換為日間模式（目前夜間）' if actual == 'dark' else '🌙 切換為夜間模式（目前日間）'
             )
         # 1) 全視窗靜態局部 QSS 自動轉譯（保留原日間樣式以便切回）
-        theme.retheme_tree(self)
+        for window in (self, self.second_window, self.site_window):      # 副螢幕視窗不是主視窗的子元件，要另外轉換
+            theme.retheme_tree(window)
         # 2) 動態橫幅與標籤改用明確語意色票
         if hasattr(self, 'summary'):                  # 方案 A：本橋資訊與摘要同在一條資訊列（底色由 #InfoStrip 提供）
             self.summary._skip_retheme = True
@@ -877,7 +881,18 @@ def main(argv=None):
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from .app_icon import apply_app_icon
     apply_app_icon(app)
+    single = SingleInstance(USER_DATA_DIR)
+    while (state := single.acquire()) != 'ok':
+        if state == 'shown':        # 已經開著：叫出原本的視窗，這一個直接結束
+            return 0
+        if QMessageBox.warning(None, '公路橋梁填報助手', '程式已經開著，但沒有回應（可能卡住，或上一次還沒完全關閉）。\n\n'
+                               '同時開兩個會弄壞登入資料、互相覆蓋核對結果，所以先不開啟。\n請稍候再按「重試」；一直不行時，'
+                               '請在工作管理員結束「公路橋梁填報助手」後重試。',
+                               QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close) \
+                != QMessageBox.StandardButton.Retry:
+            return 1
     window = MainWindow()
+    single.activated.connect(lambda: raise_window(window))
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）
     window.start_auto_refresh()
     names = split_names(args.bridges)
@@ -886,7 +901,11 @@ def main(argv=None):
         if when.isValid():
             window.set_schedule(names, when)
             window.summary.setText(window.schedule_label.text() + '。請先在左側登入網站，程式會保持登入並在時間到時掃描。')
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        single.stop_listening()
+        app._single_instance = single      # 鎖定保留到行程結束
 
 
 if __name__ == '__main__':

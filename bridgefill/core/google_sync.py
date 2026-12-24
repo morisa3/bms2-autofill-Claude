@@ -93,6 +93,15 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
     }
 
 
+READ_ACTIONS = {'ping', 'stats', 'list_bridges', 'export_all'}
+_writes = {}                    # 網址 → 這次執行中寫入的次數（開始、結束各加一次）
+
+
+def write_seq(url):
+    """這份試算表的寫入序號：背景讀取前後不同，表示讀取期間有寫入，讀到的可能是舊的。"""
+    return _writes.get((url or '').strip(), 0)
+
+
 class GoogleSheetClient:
     """與 Google Apps Script Web App 溝通的輕量用戶端。"""
 
@@ -102,6 +111,15 @@ class GoogleSheetClient:
         self.timeout = timeout
 
     def _call(self, payload):
+        if payload.get('action') in READ_ACTIONS:
+            return self._send(payload)
+        _writes[self.url] = write_seq(self.url) + 1
+        try:
+            return self._send(payload)
+        finally:
+            _writes[self.url] = write_seq(self.url) + 1
+
+    def _send(self, payload):
         if not self.url:
             raise GoogleSyncError('尚未設定 Google 試算表 Apps Script 網址')
         if not re.match(r'^https?://', self.url, re.I):

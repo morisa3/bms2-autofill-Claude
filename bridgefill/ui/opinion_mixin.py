@@ -80,6 +80,7 @@ class _ChoiceViewportResizeFilter(QObject):
 
 
 class OpinionMixin:
+    _opinion_same = ''            # 和網站內容視為相同的草稿文字；None：重組後再記下（見 opinion_state.draft_differs）
     def build_basic_box(self):
         group = QFrame()
         group.setObjectName('BasicBar')
@@ -317,6 +318,7 @@ class OpinionMixin:
             )   # 用工作區本期欄「將填寫的值」，並由 current_scan 判讀其他構件是否含人行道
             self.height_line = heights(self.current_header, self.prior_header, girder)
             self.opinion_values = {}
+        self._opinion_same = None if saved.get('items') and not self.opinion_left() else ''
         self._opinion_owner = owner
         if hasattr(self, 'opinion_target_label'):
             self.opinion_target_label.setText(f'寫入對象：{owner[0]}（{owner[1]}）' if owner[0] else '')
@@ -657,10 +659,13 @@ class OpinionMixin:
     def save_opinion(self):
         if self.review_file is None or not self.opinion_items:
             return
-        self.review.opinion = {'items': [asdict(i) for i in self.opinion_items], 'height': self.height_line,
+        if self._opinion_same is None:                   # 開啟時與網站相同：重組後用語不同也不算未送出
+            self._opinion_same = self.opinion_edit.toPlainText()
+        self.review.opinion = {'same': self._opinion_same, 'items': [asdict(i) for i in self.opinion_items], 'height': self.height_line,
                                'values': self.opinion_values, 'text': self.opinion_edit.toPlainText(),
                                'basic': self.basic_values()}
         self.review.save(self.review_file)
+        self.update_opinion_badge()
 
     def confirm_opinion(self, text):
         diff = basic_changes(self.current_header, self.basic_values())
@@ -790,6 +795,8 @@ class OpinionMixin:
             self.filler.on_step = None
             self.set_busy(False)
         self.current_header['檢測員意見'] = text
+        self._opinion_same = ''
+        self.save_opinion()
         self.current_header.update(basic)
         self.basic_changed(save=False)
         self.site_opinion.setPlainText(text)

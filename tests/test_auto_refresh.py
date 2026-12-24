@@ -107,6 +107,40 @@ class AutoRefreshTests(unittest.TestCase):
             self.assertEqual(fill_done.load_index(self.temp.name, book)['bridges'][0]['name'], '甲橋')
         self.assertIn('更新於', host.list_status.text())
 
+    def test_write_during_read_is_reread_once(self):
+        """讀取期間程式寫入過這份總表：讀到的可能是舊的，丟掉重讀一次；再遇到寫入就等下一次。"""
+        from bridgefill.core import google_sync
+        host = self.host()
+        url = host.google_profiles()['甲表']['url']
+        self.addCleanup(google_sync._writes.clear)
+        writes = [1]
+        old = self.fake_load
+
+        def load(google_client):
+            if writes:
+                google_sync._writes[url] = google_sync.write_seq(url) + writes.pop()
+            return old(google_client)
+        with mock.patch.object(auto_refresh_mixin, 'load_list_bridges', load):
+            host._auto_add(['甲表'])
+            self.settle(host)
+            self.assertEqual(self.read, ['a', 'a'])
+            self.assertTrue(fill_done.load_index(self.temp.name, '甲表')['bridges'])
+            self.read.clear()
+            writes[:] = [1, 1, 1]
+            host._auto_add(['甲表'])
+            self.settle(host)
+            self.assertEqual(self.read, ['a', 'a'])
+
+    def test_only_writes_change_sequence(self):
+        from bridgefill.core import google_sync
+        client = google_sync.GoogleSheetClient('https://example.invalid/seq')
+        self.addCleanup(google_sync._writes.clear)
+        with mock.patch.object(client, '_send', return_value={}):
+            client._call({'action': 'list_bridges'})
+            self.assertEqual(google_sync.write_seq(client.url), 0)
+            client._call({'action': 'sync_bridge'})
+            self.assertEqual(google_sync.write_seq(client.url), 2)
+
     def test_checkbox_and_interval_remembered(self):
         host = self.host()
         dash = host.progress_dashboard

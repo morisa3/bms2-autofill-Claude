@@ -513,7 +513,7 @@ class PhotoExportMixin(AccessPathMixin):
                 self.check_photo_book()
             finally:
                 self.photo_panel.book_loading(False)
-        QTimer.singleShot(30, run)
+        QTimer.singleShot(30, self, run)
 
     def _cached_photo_book(self, inventory):
         entry = (getattr(self, '_photo_book_cache', None) or {}).get(inventory)
