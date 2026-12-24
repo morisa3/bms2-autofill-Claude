@@ -8,13 +8,10 @@
   2. 有相似既有規則 → 自動靜默寫入 Google 試算表「既有規則擴建」，供使用者先自行調整並累積一定數量後導出整理併入正式 v3.xlsx。
 本模組只使用 Python 標準函式庫與 openpyxl，不依賴 Qt。
 """
-import json
 import os
 import re
 import shutil
 import tempfile
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +20,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from . import cloud_call
 from .errors import FILE_ERRORS, PARSE_ERRORS
 from .config import COMPONENTS
 from .data import component_name, repair_components
@@ -239,6 +237,9 @@ def merge_local_and_cloud_rules(local_rules, cloud_rules):
     return merged
 
 
+READ_ACTIONS = {'ping', 'list_rules', 'list_expansions', 'export_full_rules'}
+
+
 class RulesCloudClient:
     """與 Google 規則管理試算表 Apps Script（RulesCode.gs）溝通的用戶端。"""
 
@@ -248,33 +249,8 @@ class RulesCloudClient:
         self.timeout = timeout
 
     def _call(self, payload):
-        if not self.url:
-            raise RulesCloudError('尚未設定 Google 規則管理表 Apps Script 網址')
-        if not re.match(r'^https?://', self.url, re.I):
-            raise RulesCloudError(f'Apps Script 網址格式不正確：{self.url}')
-        body = json.dumps({**payload, 'token': self.token}, ensure_ascii=False).encode('utf-8')
-        request = urllib.request.Request(
-            self.url, data=body, method='POST',
-            headers={'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json'},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode('utf-8', errors='replace')
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode('utf-8', errors='replace')[:260]
-            raise RulesCloudError(f'Google 試算表回應錯誤（HTTP {error.code}）：{detail or error.reason}') from error
-        except urllib.error.URLError as error:
-            raise RulesCloudError(f'無法連線到 Google 規則管理表：{error.reason}') from error
-        except TimeoutError as error:
-            raise RulesCloudError('連線 Google 規則管理表逾時，請稍後再試') from error
-        try:
-            data = json.loads(raw)
-        except ValueError as error:
-            snippet = raw.strip()[:160].replace('\n', ' ')
-            raise RulesCloudError(f'Google 試算表回傳格式異常（請確認 Web App 存取權限設為「所有人」）：{snippet}') from error
-        if not isinstance(data, dict) or not data.get('ok'):
-            raise RulesCloudError(data.get('error') if isinstance(data, dict) else 'Google 試算表回傳未知錯誤')
-        return data
+        return cloud_call.call(self.url, {**payload, 'token': self.token}, timeout=self.timeout, error_type=RulesCloudError,
+                               name='Google 規則管理表', read_only=payload.get('action') in READ_ACTIONS)
 
     def ping(self):
         """測試連線，回傳 {'ok': True, 'title': ..., 'sheet_url': ..., 'count': ..., 'expand_count': ...}。"""

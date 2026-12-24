@@ -2161,20 +2161,49 @@ class MainWindowTests(unittest.TestCase):
             self.close(window)
 
     def test_close_while_busy_stops_first(self):
-        """掃描／讀取途中按關閉：先要求停止、不關閉（避免釋放頁面後外層迴圈又存取而閃退）。"""
-        shown = []
-        original = screen.QMessageBox.information
-        self.addCleanup(lambda: setattr(screen.QMessageBox, 'information', original))
-        screen.QMessageBox.information = staticmethod(lambda _p, title, text, *a: shown.append(title))
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        """作業中按關閉：先問；選「停止後自動關閉」才停止，作業結束後自己關（不在途中釋放頁面而閃退）。"""
+        import time
+        from unittest import mock
+        choice, clicked = [], []
+
+        def run(box):
+            clicked[:] = [b for b in box.buttons() if choice[0] in b.text()]
+            self.assertTrue(clicked, [b.text() for b in box.buttons()])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, \
+                mock.patch.object(screen.QMessageBox, 'exec', run), \
+                mock.patch.object(screen.QMessageBox, 'clickedButton', lambda _b: clicked[0]):
             window = self.open_window(folder)
+
+            def settle(seconds=0.8):
+                end = time.time() + seconds
+                while time.time() < end:
+                    self.app.processEvents()
+                    time.sleep(0.01)
+
+            def press(text):
+                choice[:] = [text]
+                window._force_close = False
+                window.close()
+                self.assertTrue(window.isVisible())
             window.set_busy(True)
             window.stop_requested = False
-            window.close()
-            self.assertTrue(window.isVisible())
+            press('繼續作業')
+            self.assertFalse(window.stop_requested)
+            press('停止後自動關閉')
             self.assertTrue(window.stop_requested)
-            self.assertEqual(shown, ['作業進行中'])
+            press('不要關閉程式')
             window.set_busy(False)
+            settle()
+            self.assertTrue(window.isVisible())                 # 取消了自動關閉
+            window.set_busy(True)
+            press('停止後自動關閉')
+            window.set_busy(False)
+            window.set_busy(True)                                 # 緊接著的下一步：還不能關
+            settle()
+            self.assertTrue(window.isVisible())
+            window.set_busy(False)
+            settle()
+            self.assertFalse(window.isVisible())
             self.close(window)
 
     def test_screens_button_always_visible(self):

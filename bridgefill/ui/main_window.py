@@ -48,6 +48,7 @@ from .rules_mixin import RulesMixin
 from .scan_pipeline_mixin import ScanPipelineMixin
 from .review_card import FitView, ReviewCard, WheelSafeCombo
 from .schedule_mixin import ScheduleMixin
+from .idle_close import IdleClose
 from .single_instance import SingleInstance, raise_window
 from .unsent_guard import UnsentGuard
 from .window_layout_mixin import WindowLayoutMixin
@@ -91,6 +92,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.index = -1
         self.busy = self.stop_requested = False
         self.unsent = UnsentGuard(self)
+        self.idle_close = IdleClose(self)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站
         self.prior_view = FitView(self.profile, self)       # 前期網站（照片比對、查看前期資料）
@@ -249,6 +251,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.start_button.setEnabled(not busy)
         self.buttons['stop'].setEnabled(busy)
         self.buttons['stop'].setVisible(busy)            # 停止只在執行中出現，平時不佔工具列
+        if not busy:
+            self.idle_close.check()
 
     def stop(self):
         """停止：回填還沒按下送出的那一筆立即停；已送出的先讓它核對完，再按一次才強制停止（那一筆記「待確認」）。"""
@@ -829,11 +833,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
     def closeEvent(self, event):
         if self.busy and not getattr(self, '_force_close', False):
             # 掃描／讀取途中關閉：外層事件迴圈返回後還會用到頁面與元件，先停止，停好再關（避免已釋放物件被存取而閃退）
-            self.stop()
             event.ignore()
-            writing = f'正在把「{self.sending["bridge"]}」寫入網站，會等目前這一筆寫完並核對後停止。\n' if self.sending else ''
-            QMessageBox.information(self, '作業進行中', writing or '目前有掃描或讀取作業進行中，已要求停止。\n'
-                                    '請等目前這一頁完成、狀態列顯示停止後再關閉視窗。')
+            self.idle_close.ask()
             return
         self.stop_auto_refresh()
         if hasattr(self, 'cleanup_photo_previews'):

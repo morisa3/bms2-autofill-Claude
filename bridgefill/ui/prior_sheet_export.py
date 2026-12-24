@@ -11,7 +11,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from ..core.prior_sheet import PRIOR_DOC_DIR, detect_multi_span, lookup_meta_for_scan
 from ..core.prior_sheet_docx import PdfConvertError, export_prior_docx, export_prior_photo_docx
-from ..core.prior_sheet_pdf import export_prior_pdf, export_prior_pdfs, export_prior_photo_pdf
+from ..core.prior_sheet_pdf import export_prior_pdf, export_prior_pdfs, export_prior_photo_pdf, start_batch
 from ..core.prior_sheet_xlsx import export_prior_xlsx
 from ..core.prior_sheet_plan import build_prior_plan
 from ..site.scan import Stopped
@@ -180,7 +180,17 @@ class PriorSheetExportMixin:
         total_steps = (1 if merge_all else len(plans)) + (1 if want_pdf else 0) + (1 if photo_opts else 0)
         out_prog = BusyProgressDialog(self, f'正在建立前期資料（{mode_name}）', f'準備排版輸出 {len(plans)} 座橋梁…',
                                       total=total_steps, detail='正在產生 Word / Excel / PDF 檔案，請稍候').start()
-        step_done = 0
+        step_done, pdf_problems = 0, []
+        start_batch()
+
+        def make_pdf(export, *args, **options):
+            """PDF 沒轉成只記下來，其他檔案（含缺失照片）照常輸出。"""
+            try:
+                made = run_bg(export, *args, **options)
+            except PdfConvertError as error:
+                pdf_problems.append(str(error))
+                made = error.created
+            created.extend(made if isinstance(made, list) else [made] if made else [])
         try:
             if merge_all:
                 base_name = safe(f'{stamp}-前期資料彙整-{len(plans)}座({mode_name})')
@@ -193,7 +203,7 @@ class PriorSheetExportMixin:
                 out_prog.set_step('Word／Excel 排版完成', step_done, total_steps)
                 if want_pdf:
                     out_prog.set_step('正在轉換為 PDF 檔案…', step_done, total_steps, detail='呼叫 Word／LibreOffice 轉檔中，請稍候')
-                    created.append(run_bg(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col))
+                    make_pdf(export_prior_pdf, plans, out_dir / f'{base_name}.pdf', include_check_col=check_col)
                     step_done += 1
                     out_prog.set_step('PDF 轉換完成', step_done, total_steps)
             else:
@@ -214,7 +224,7 @@ class PriorSheetExportMixin:
                 if pdf_jobs:
                     out_prog.set_step(f'正在批次轉換 {len(pdf_jobs)} 份 PDF 檔案…', step_done, total_steps,
                                       detail='Word／LibreOffice 轉檔中，完成後將自動提示')
-                    created.extend(run_bg(export_prior_pdfs, pdf_jobs, include_check_col=check_col))
+                    make_pdf(export_prior_pdfs, pdf_jobs, include_check_col=check_col)
                     step_done += 1
                     out_prog.set_step('PDF 批次轉換完成', step_done, total_steps)
             if photo_opts:                                   # 缺失照片另存一份（與文字前期資料分開）
@@ -230,23 +240,21 @@ class PriorSheetExportMixin:
                         if made:
                             created.append(made)
                     if want_pdf:
-                        made = run_bg(export_prior_photo_pdf, target, out_dir / f'{name}.pdf', **photo_opts)
-                        if made:
-                            created.append(made)
+                        make_pdf(export_prior_photo_pdf, target, out_dir / f'{name}.pdf', **photo_opts)
                 step_done += 1
                 out_prog.set_step('前期缺失照片檔完成', step_done, total_steps)
-        except PdfConvertError as err:
-            out_prog.finish()
-            if not created:
-                QMessageBox.warning(self, '無法輸出 PDF', str(err))
-                return None
-            QMessageBox.warning(self, '部分檔案未轉成 PDF', f'{err}\n\n已產出的檔案仍保留。')
         except OSError as err:
             out_prog.finish()
             QMessageBox.warning(self, '輸出失敗', f'無法寫入檔案（請確認檔案未被 Word 或 PDF 閱讀器開啟）：\n{err}')
             return None
         finally:
             out_prog.finish()
+        if pdf_problems:
+            text = '\n'.join(dict.fromkeys(pdf_problems))
+            if not created:
+                QMessageBox.warning(self, '無法輸出 PDF', text)
+                return None
+            QMessageBox.warning(self, '部分檔案未轉成 PDF', f'{text}\n\n已產出的檔案仍保留。')
         return created
 
     def _report_done(self, created, plans, out_dir: Path):

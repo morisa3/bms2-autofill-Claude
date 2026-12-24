@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from ..core import fe_store
 from ..core.errors import FILE_ERRORS
+from ..core.prior_sheet_pdf import start_batch
 from ..core.prior_sheet import PHOTO_GOOD, PHOTO_UNABLE
 from ..core.fe_docs import ITEMS_NEW, ITEMS_PRIOR, MERGE_MODES, export_files, plan_files
 from ..core.local_files import FE_OUTPUT_DIR, relocated_path, stored_path
@@ -669,6 +670,7 @@ class FeDownloadPage(QWidget):
         runner = FeRunner(self.win, self.source, items, self.photo_u, self.mode, changed=changed, say=self.message.setText)
         each = export and self.each_export()
         self._each = {'created': [], 'problems': [], 'stamp': f'{datetime.now():%Y-%m-%d}'}
+        start_batch()
         self.running = True
         self.win.stop_requested = False
         self.win.set_busy(True)

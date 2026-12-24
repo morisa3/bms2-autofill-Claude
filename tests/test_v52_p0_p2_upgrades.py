@@ -172,11 +172,8 @@ class P0PriorPdfXlsxTests(unittest.TestCase):
         return build_prior_plan(scan, {}, mode='flat', access_path='D\nA1下游徒步下橋', access_aux='無')
 
     def test_word_com_scripts_disable_alerts_and_release_com(self):
-        src_single = inspect.getsource(prior_sheet_pdf._word_to_pdf)
-        src_batch = inspect.getsource(prior_sheet_pdf._word_batch_to_pdf)
-        for src in (src_single, src_batch):
-            self.assertIn('DisplayAlerts=0', src)
-            self.assertIn('ReleaseComObject', src)
+        self.assertIn('DisplayAlerts=0', prior_sheet_pdf._WORD_SCRIPT)
+        self.assertIn('ReleaseComObject', prior_sheet_pdf._WORD_SCRIPT)
 
     def test_export_prior_xlsx_and_batch_pdfs(self):
         p1 = self._sample_plan('橋甲')

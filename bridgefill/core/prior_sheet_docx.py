@@ -19,7 +19,11 @@ from .prior_sheet import ComponentBlock, PriorSheetPlan, _short_col_header, phot
 
 
 class PdfConvertError(RuntimeError):
-    """Word 檔無法轉成 PDF（沒有 Word／LibreOffice 或轉檔失敗）。"""
+    """Word 檔無法轉成 PDF（沒有 Word／LibreOffice 或轉檔失敗）。created：同一批已經轉成功的 PDF。"""
+
+    def __init__(self, message, created=()):
+        super().__init__(message)
+        self.created = list(created)
 
 
 # ---------------------------------------------------------------- Word (.docx) 優化輸出（純黑白、標題加粗）

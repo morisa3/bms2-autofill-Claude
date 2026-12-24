@@ -9,16 +9,13 @@
 from copy import copy
 import json
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
 
-from . import bridge_list as bl
+from . import bridge_list as bl, cloud_call
 from .list_template import (GUIDE_SHEET, add_formulas, add_guide, add_notes, fit, style_template, template_heads)
 
 
@@ -120,33 +117,8 @@ class GoogleSheetClient:
             _writes[self.url] = write_seq(self.url) + 1
 
     def _send(self, payload):
-        if not self.url:
-            raise GoogleSyncError('尚未設定 Google 試算表 Apps Script 網址')
-        if not re.match(r'^https?://', self.url, re.I):
-            raise GoogleSyncError(f'Apps Script 網址格式不正確：{self.url}')
-        body = json.dumps({**payload, 'token': self.token}, ensure_ascii=False).encode('utf-8')
-        request = urllib.request.Request(
-            self.url, data=body, method='POST',
-            headers={'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json'},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode('utf-8', errors='replace')
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode('utf-8', errors='replace')[:300]
-            raise GoogleSyncError(f'Google 試算表回應錯誤（HTTP {error.code}）：{detail or error.reason}') from error
-        except urllib.error.URLError as error:
-            raise GoogleSyncError(f'無法連線到 Google 試算表：{error.reason}') from error
-        except TimeoutError as error:
-            raise GoogleSyncError('連線 Google 試算表逾時，請稍後再試') from error
-        try:
-            data = json.loads(raw)
-        except ValueError as error:
-            snippet = raw.strip()[:160].replace('\n', ' ')
-            raise GoogleSyncError(f'Google 試算表回傳格式異常（請確認 Web App 權限設為「所有人」）：{snippet}') from error
-        if not isinstance(data, dict) or not data.get('ok'):
-            raise GoogleSyncError(data.get('error') if isinstance(data, dict) else 'Google 試算表回傳未知錯誤')
-        return data
+        return cloud_call.call(self.url, {**payload, 'token': self.token}, timeout=self.timeout, error_type=GoogleSyncError,
+                               name='Google 試算表', read_only=payload.get('action') in READ_ACTIONS)
 
     def ping(self):
         """測試連線，回傳 {'ok': True, 'title': 試算表名稱, 'sheets': [工作表名稱…]}。"""
@@ -163,8 +135,9 @@ class GoogleSheetClient:
             res = self._call({'action': 'stats', 'sheet': sheet or ''})
             if isinstance(res.get('stats'), dict):
                 return res['stats']
-        except GoogleSyncError:
-            pass
+        except GoogleSyncError as error:
+            if getattr(error, 'network', False):         # 連不上：不必再用另一種方式重讀
+                raise
         listing = self.list_bridges(sheet=sheet)
         if isinstance(listing.get('stats'), dict):
             return listing['stats']

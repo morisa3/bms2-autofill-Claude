@@ -369,5 +369,6 @@ def export_files(bundles, items, merge, formats, out_dir, stamp, names, include_
             try:
                 created.extend(convert_many_docx_to_pdf(pairs))
             except PdfConvertError as error:             # Word／Excel 已經輸出，不因為 PDF 失敗而作廢
+                created.extend(error.created)
                 problem = str(error)
     return created, problem
