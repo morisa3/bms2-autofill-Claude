@@ -29,6 +29,7 @@ from ..core.review import Review, saved_sessions, site_value
 from ..core.storage import atomic_write_json, temp_root_of
 from ..site.session import LOGIN_URL
 from . import credentials, theme
+from .auto_refresh_mixin import AutoRefreshMixin
 from .bridge_list_mixin import BridgeListMixin
 from .browser import PROFILE_DIR, make_profile, set_lite
 from .custom_fields_mixin import CustomFieldsMixin
@@ -55,7 +56,7 @@ from .ui_constants import (
 )
 
 
-class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMixin, ScheduleMixin, BridgeListMixin, GoogleListMixin, ListBatchMixin, OpinionMixin, PhotoExportMixin, CustomFieldsMixin, PriorSheetMixin, DialogsMixin, RulesMixin, OwnPhotosMixin, SiteHiddenLayoutMixin, QMainWindow):
+class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMixin, ScheduleMixin, BridgeListMixin, GoogleListMixin, ListBatchMixin, OpinionMixin, PhotoExportMixin, CustomFieldsMixin, PriorSheetMixin, DialogsMixin, RulesMixin, OwnPhotosMixin, SiteHiddenLayoutMixin, AutoRefreshMixin, QMainWindow):
     def __init__(self, url=LOGIN_URL, profile_dir=PROFILE_DIR, scan_dir=SCAN_DIR, review_dir=REVIEW_DIR,
                  delay_ms=500, rewrite=None, output_dir=OUTPUT_DIR, rules_path=None, supervisor_path=None, store_dir=None):
         super().__init__()
@@ -825,6 +826,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             QMessageBox.information(self, '作業進行中', writing or '目前有掃描或讀取作業進行中，已要求停止。\n'
                                     '請等目前這一頁完成、狀態列顯示停止後再關閉視窗。')
             return
+        self.stop_auto_refresh()
         if hasattr(self, 'cleanup_photo_previews'):
             self.cleanup_photo_previews(clear_slots=False, all_bridges=True)
         if self.site_window is not None:
@@ -872,6 +874,7 @@ def main(argv=None):
     apply_app_icon(app)
     window = MainWindow()
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）
+    window.start_auto_refresh()
     names = split_names(args.bridges)
     if names and args.at:
         when = QTime.fromString(args.at, 'H:mm')

@@ -295,6 +295,21 @@ class HistoryPanel(QDialog):
             items = [i for i in items if not skipped(i) and bool(i.get('fill_done')) == (self.mode == 'done')]
         return items
 
+    def keep_place(self, reload):
+        """背景更新清單：保留目前選取的橋與捲動位置。"""
+        def key(item):
+            return (item.get('path') or '', item.get('inventory_id') or '', item['bridge']) if item else None
+
+        table = self.table
+        bar, cell = table.verticalScrollBar(), table.item(table.currentRow(), NAME_COL)
+        place, picked = bar.value(), key(cell.data(ITEM)) if cell is not None else None
+        reload()
+        for row in range(table.rowCount()):
+            if picked and key(table.item(row, NAME_COL).data(ITEM)) == picked:
+                table.selectRow(row)
+                break
+        bar.setValue(place)
+
     def fill(self, *_):
         self.shown = self.matching()
         searching = bool(self.search.text().strip())
@@ -351,7 +366,7 @@ class HistoryPanel(QDialog):
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
-            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；到「工作進度」做一次檢測進度計算後才會更新。'
+            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；開啟程式時或到「工作進度」做檢測進度計算後更新。'
         else:
             hint = ''
         self.hint.setText(hint)

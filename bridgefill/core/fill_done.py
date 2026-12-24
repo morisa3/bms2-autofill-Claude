@@ -147,7 +147,10 @@ def match_serial(item, index):
 
 
 def save_index(folder, book, bridges, schedule_cache=None):
-    index = build_index(bridges, schedule_cache)
+    return write_index(folder, book, build_index(bridges, schedule_cache))
+
+
+def write_index(folder, book, index):
     try:
         atomic_write_json(index_path(folder, book), index, ensure_ascii=False, indent=1)
     except FILE_ERRORS:

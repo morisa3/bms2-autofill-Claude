@@ -44,6 +44,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         self.card.set_photo_sides(tuple(self.layout_ratios().get('photo_sides') or ('current',)))
         self.list_auto.setChecked(self.layout_ratios().get('list_auto', True))
         self.list_auto.toggled.connect(self._on_list_auto_toggled)
+        self.load_auto_refresh()
         self.refresh_list_status()
 
     def _on_list_auto_toggled(self, on):
@@ -275,6 +276,8 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             if open_btn is not None:
                 open_btn.setText('開啟試算表' if is_cloud else '開啟 Excel')
                 open_btn.setEnabled(ready_target)
+            for widget in (self.progress_dashboard.chk_auto_refresh, self.progress_dashboard.auto_minutes):
+                widget.setVisible(is_cloud)
             names = list(self.google_profiles())
             self.google_pick.blockSignals(True)
             self.google_pick.clear()

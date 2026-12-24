@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QRadioButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
+from .auto_refresh_mixin import CHOICES
 from . import theme
 from .progress_ui import InlineProgressBanner
 
@@ -78,6 +79,16 @@ class ProgressDashboardBuildMixin:
         self.btn_calc_progress.setToolTip('依目前總表與既有掃描快取即時重算工作進度溫度計（不查詢網站）')
         self.btn_calc_progress.clicked.connect(lambda: self.owner.refresh_cloud_progress(force=True))
 
+        self.chk_auto_refresh = QCheckBox('自動更新，每')
+        self.chk_auto_refresh.setToolTip(
+            '每隔一段時間自動做一次「檢測進度計算」，歷史紀錄的填寫完成狀態也一起更新\n'
+            '只讀取目前的 Google 試算表，不查詢 BMS2 網站、不寫入；掃描或回填進行中會等結束再更新\n'
+            '（不勾選時，每次開啟程式仍會把已設定的各份試算表讀一次）'
+        )
+        self.auto_minutes = QComboBox()
+        for minutes in CHOICES:
+            self.auto_minutes.addItem(f'{minutes} 分鐘', minutes)
+
         self.btn_open_target = QPushButton('開啟試算表')
         self.btn_open_target.setToolTip('本機模式：用 Excel 開啟總表；Google 模式：用瀏覽器開啟雲端試算表')
         self.btn_open_target.clicked.connect(self.owner.open_bridge_list_target)
@@ -105,7 +116,7 @@ class ProgressDashboardBuildMixin:
         self.btn_rules_help.clicked.connect(self.show_rules_help_dialog)
 
         for w in (
-            self.btn_scan_dates, self.chk_full_rescan, self.btn_calc_progress,
+            self.btn_scan_dates, self.chk_full_rescan, self.btn_calc_progress, self.chk_auto_refresh, self.auto_minutes,
             self.btn_open_target, self.btn_choose_local, self.btn_cloud_cfg,
             self.btn_cloud_export, self.new_list_workflow_btn, self.btn_rules_help,
         ):
