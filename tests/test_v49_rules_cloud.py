@@ -16,7 +16,7 @@ from bridgefill.core.rule_cloud import (
 class RulesCloudAndDirectAddTest(unittest.TestCase):
     def test_generate_rules_cloud_template_and_cloud_row_mapping(self):
         with tempfile.TemporaryDirectory() as td:
-            out = Path(td) / '橋梁劣化新規則管理表範本.xlsx'
+            out = Path(td) / '橋梁劣化規則與維修單價管理表.xlsx'
             generate_rules_cloud_template(out)
             self.assertTrue(out.is_file())
             wb = load_workbook(out)

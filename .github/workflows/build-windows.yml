@@ -77,7 +77,7 @@ jobs:
           Copy-Item "templates\rules\劣化說明與維修單價v3.xlsx" "$root\templates\rules\"
           Copy-Item "templates\scripts\Code.gs" "$root\templates\scripts\"
           Copy-Item "templates\scripts\RulesCode.gs" "$root\templates\scripts\"
-          Copy-Item "templates\scripts\橋梁劣化新規則管理表範本.xlsx" "$root\templates\scripts\"
+          Copy-Item "templates\scripts\橋梁劣化規則與維修單價管理表.xlsx" "$root\templates\scripts\"
           Copy-Item "templates\sheets\*.xlsx" "$root\templates\sheets\"
           Copy-Item "templates\docs\版本紀錄.md" "$root\templates\docs\"
           Copy-Item "templates\docs\操作說明*.md" "$root\templates\docs\"

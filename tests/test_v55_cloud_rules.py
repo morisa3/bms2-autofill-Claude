@@ -108,7 +108,7 @@ class V55CloudRulesTest(unittest.TestCase):
             self.assertEqual(tuple(c.value for c in wb[EXPAND_SHEET][1]), EXPAND_HEADERS)
             self.assertGreaterEqual(wb[EXPAND_SHEET].max_row, 2)
 
-        shipped = Path(__file__).resolve().parents[1] / 'templates' / 'scripts' / '橋梁劣化新規則管理表範本.xlsx'
+        shipped = Path(__file__).resolve().parents[1] / 'templates' / 'scripts' / '橋梁劣化規則與維修單價管理表.xlsx'
         wb2 = load_workbook(shipped)
         self.assertEqual(wb2.sheetnames, [TEMPLATE_SHEET, EXPAND_SHEET, GUIDE_SHEET])
 

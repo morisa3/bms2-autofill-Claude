@@ -1,7 +1,7 @@
 """規則表新規則與既有規則擴建雲端管理（Google 試算表 Apps Script）與制式範本 Excel 產生器。
 
 用途（v5.5 雲端優先規則流程）：
-- 團隊將「橋梁劣化新規則管理表範本.xlsx」上傳至 Google 雲端硬碟並以 Google 試算表開啟；
+- 團隊將「橋梁劣化規則與維修單價管理表.xlsx」上傳至 Google 雲端硬碟並以 Google 試算表開啟；
 - 貼上 templates/scripts/RulesCode.gs 部署為 Web App；
 - 人員確認表單尚未收錄的劣化後（掃描、載入時不寫入），程式不彈窗打斷、亦不改寫本機既有 Excel：
   1. 無相似既有規則 → 自動靜默寫入 Google 試算表「新增規則清單」，且檢核時同步讀取此表與本機 v3.xlsx 合併生效；
