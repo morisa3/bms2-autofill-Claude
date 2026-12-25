@@ -63,9 +63,14 @@ class _FakeCloudHost(FillMixin, RulesMixin):
     def rules_cloud_client(self):
         return self._client
 
+    def layout_ratios(self):
+        return {'rules_sync': getattr(self, '_base', {})}
+
     def remember_setting(self, key, val):
         if key == 'rules_cloud':
             self._cfg = dict(val)
+        elif key == 'rules_sync':
+            self._base = dict(val)
 
     def log(self, msg):
         self.logs.append(msg)
@@ -303,6 +308,7 @@ class V55CloudRulesTest(unittest.TestCase):
                 'version': RULES_SCRIPT_VERSION,
                 'title': '115年雲端劣化規則表',
                 'has_full_rules': True,
+                'rules_rev': 3,                          # 雲端較新才會更新本機
                 'sheets': [
                     {
                         'name': '通用規則',
@@ -413,45 +419,16 @@ class V55CloudRulesTest(unittest.TestCase):
             self.assertIn(marker, rules_gs)
 
     def test_v670_upload_full_rules_to_existing_cloud_sheet_roundtrip(self):
-        """v6.7.000.0：直接導入本機完整規則表到原 Google 試算表（不換網址、分批上傳、保護輔助表且可無損同步回本機）。"""
-        from bridgefill.core.rule_cloud import (
-            read_local_rules_workbook_for_upload, sync_full_rules_to_local_xlsx, upload_full_rules_to_cloud,
-        )
+        """本機完整規則表轉成上傳內容後，可無損同步回本機（輔助工作表不上傳；發佈流程見 test_rule_sync.py）。"""
+        from bridgefill.core.rule_cloud import read_local_rules_workbook_for_upload, sync_full_rules_to_local_xlsx
 
         sheets_data = read_local_rules_workbook_for_upload(rules_file())
         self.assertGreaterEqual(len(sheets_data), 30)
         names = [s['name'] for s in sheets_data]
-        self.assertIn('通用規則', names)
-        self.assertIn('樣態同義詞', names)
-        self.assertIn('參數', names)
+        for name in ('通用規則', '樣態同義詞', '參數'):
+            self.assertIn(name, names)
         self.assertNotIn(TEMPLATE_SHEET, names)
         self.assertNotIn(EXPAND_SHEET, names)
-
-        received_batches = []
-        uploaded_sheets = []
-
-        class _MockUploadClient:
-            def import_full_rules(self, batch, overwrite=False):
-                received_batches.append((len(batch), overwrite))
-                uploaded_sheets.extend(batch)
-                return {
-                    'ok': True,
-                    'created': [s['name'] for s in batch],
-                    'updated': [],
-                    'skipped': [],
-                    'title': '舊版雲端規則管理表',
-                    'sheet_url': 'https://docs.google.com/spreadsheets/d/same-url',
-                }
-
-        progress_ticks = []
-        res = upload_full_rules_to_cloud(
-            _MockUploadClient(), rules_file(), overwrite=False, batch_size=6,
-            progress_cb=lambda done, total, bnames: progress_ticks.append((done, total)),
-        )
-        self.assertEqual(res['total_sheets'], len(sheets_data))
-        self.assertEqual(len(res['created']), len(sheets_data))
-        self.assertGreaterEqual(len(received_batches), 5)
-        self.assertEqual(progress_ticks[-1], (len(sheets_data), len(sheets_data)))
 
         # 往返驗證：把剛剛上傳的資料直接透過 sync_full_rules_to_local_xlsx 同步回新檔，應讀出相同規模之規則
         orig_rules, orig_err = load_rules_checked(rules_file())
@@ -459,7 +436,7 @@ class V55CloudRulesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             roundtrip_path = Path(td) / 'roundtrip_v3.xlsx'
             info = sync_full_rules_to_local_xlsx(
-                {'title': '舊版雲端規則管理表', 'has_full_rules': True, 'sheets': uploaded_sheets},
+                {'title': '舊版雲端規則管理表', 'has_full_rules': True, 'sheets': sheets_data},
                 roundtrip_path,
             )
             self.assertEqual(info['sheet_count'], len(sheets_data))

@@ -237,18 +237,22 @@ def merge_local_and_cloud_rules(local_rules, cloud_rules):
     return merged
 
 
+ADMIN_ACTIONS = {'ping', 'begin_publish', 'import_full_rules', 'finish_publish'}      # 只有這些會送出管理員金鑰
 READ_ACTIONS = {'ping', 'list_rules', 'list_expansions', 'export_full_rules'}
 
 
 class RulesCloudClient:
     """與 Google 規則管理試算表 Apps Script（RulesCode.gs）溝通的用戶端。"""
 
-    def __init__(self, url, token='', timeout=25):
+    def __init__(self, url, token='', timeout=25, admin_token=''):
         self.url = (url or '').strip()
         self.token = (token or '').strip()
         self.timeout = timeout
+        self.admin_token = (admin_token or '').strip()
 
     def _call(self, payload):
+        if self.admin_token and payload.get('action') in ADMIN_ACTIONS:
+            payload = {**payload, 'admin_token': self.admin_token}
         return cloud_call.call(self.url, {**payload, 'token': self.token}, timeout=self.timeout, error_type=RulesCloudError,
                                name='Google 規則管理表', read_only=payload.get('action') in READ_ACTIONS)
 
@@ -289,16 +293,27 @@ class RulesCloudClient:
         finally:
             self.timeout = old_timeout
 
-    def import_full_rules(self, sheets, overwrite=False):
-        """將一批規則工作表直接寫入既有 Google 試算表（保留原網址與新增規則清單／既有規則擴建；需 RulesCode.gs v6.7.0）。"""
+    def begin_publish(self, base_rev, force=False):
+        """管理員開始發佈；雲端版號比 base_rev 新且沒有 force 時，Apps Script 會拒絕。"""
+        return self._call({'action': 'begin_publish', 'base_rev': int(base_rev), 'force': bool(force)})
+
+    def import_full_rules(self, sheets, overwrite=False, publish_id=''):
+        """發佈途中上傳一批規則工作表（需管理員金鑰；不動新增規則清單與既有規則擴建）。"""
         old_timeout = self.timeout
         self.timeout = max(int(self.timeout or 25), 60)
         try:
-            return self._call({
-                'action': 'import_full_rules',
-                'sheets': list(sheets),
-                'overwrite': bool(overwrite),
-            })
+            return self._call({'action': 'import_full_rules', 'sheets': list(sheets), 'overwrite': bool(overwrite),
+                               'publish_id': publish_id})
+        finally:
+            self.timeout = old_timeout
+
+    def finish_publish(self, publish_id, names, base_rev=0):
+        """完成發佈：雲端版號加 1，正式規則工作表設為只有擁有者可編輯。"""
+        old_timeout = self.timeout
+        self.timeout = max(int(self.timeout or 25), 60)
+        try:
+            return self._call({'action': 'finish_publish', 'publish_id': publish_id, 'names': list(names),
+                               'base_rev': int(base_rev)})
         finally:
             self.timeout = old_timeout
 
@@ -394,39 +409,6 @@ def read_local_rules_workbook_for_upload(source_rules_path):
     return sheets_out
 
 
-def upload_full_rules_to_cloud(client, source_rules_path, overwrite=False, batch_size=6, progress_cb=None):
-    """將本機完整規則表（全部分頁）分批直接導入既有 Google 規則管理試算表（原網址不變、不動新增／擴建表）。"""
-    sheets = read_local_rules_workbook_for_upload(source_rules_path)
-    total = len(sheets)
-    step = max(1, int(batch_size or 6))
-    created, updated, skipped = [], [], []
-    sheet_url = ''
-    title = ''
-    done = 0
-    for idx in range(0, total, step):
-        batch = sheets[idx:idx + step]
-        names = [s['name'] for s in batch]
-        if progress_cb:
-            progress_cb(done, total, names)
-        res = client.import_full_rules(batch, overwrite=overwrite)
-        created.extend(res.get('created') or ())
-        updated.extend(res.get('updated') or ())
-        skipped.extend(res.get('skipped') or ())
-        sheet_url = res.get('sheet_url') or sheet_url
-        title = res.get('title') or title
-        done += len(batch)
-    if progress_cb:
-        progress_cb(total, total, [])
-    return {
-        'total_sheets': total,
-        'created': created,
-        'updated': updated,
-        'skipped': skipped,
-        'sheet_url': sheet_url,
-        'title': title,
-    }
-
-
 def _read_existing_col_widths(path):
     """讀取既有本機規則表各工作表的欄寬設定，供雲端同步覆寫時沿用版面。"""
     widths = {}
@@ -463,7 +445,7 @@ def _auto_col_width(col_values):
     return float(best)
 
 
-def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_backups=15):
+def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_backups=15, rev=0):
     """將 Google 試算表匯出的完整規則表資料安全寫入本機規則表（先驗證、再自動備份舊檔、原子替換）。
 
     - 僅寫入非輔助工作表（排除「新增規則清單」「既有規則擴建」「使用與雲端連線說明」），避免誤把待審核表當成正式工作表。
@@ -565,6 +547,9 @@ def sync_full_rules_to_local_xlsx(cloud_data, target_path, backup_dir=None, max_
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
+        if rev:
+            from .rule_sync import set_rev
+            set_rev(wb, rev)
         wb.save(tmp_path)
         wb.close()
         verified = rules_v2.read_rules(tmp_path)
@@ -749,7 +734,7 @@ def _add_cloud_aux_sheets(wb, use_active_first=False):
     if GUIDE_SHEET not in wb.sheetnames:
         gs = wb.create_sheet(GUIDE_SHEET)
         guide_rows = [
-            ('公路橋梁填報助手 v6.7 — 雲端完整劣化規則表管理與同步說明', ''),
+            ('公路橋梁填報助手 — 雲端完整劣化規則表管理與同步說明', ''),
             ('步驟 1', '將本檔案上傳至 Google 雲端硬碟，雙擊開啟 → 點上方「檔案」→「另存為 Google 試算表」。'),
             ('步驟 2', '在該 Google 試算表點「擴充功能」→「Apps Script」，清空預設內容，貼入專案內 templates\\scripts\\RulesCode.gs（v6.7.0）全部程式碼。'),
             ('步驟 3', '將程式碼最上方 SECRET_TOKEN 改為你們團隊自訂的金鑰密碼（例如 bridge-rule），按「儲存」。'),

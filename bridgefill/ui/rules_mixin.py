@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from .missing_rules_actions import MissingRulesActionsMixin
 from .rules_dialog_mixin import RulesDialogMixin
 from ..core.editing import load_rules_checked
-from ..core.errors import BackgroundInterrupted
+from ..core.errors import FILE_ERRORS, BackgroundInterrupted
 from ..core.local_files import BACKUP_DIR, DEFAULT_REPAIR_NAME, LAYOUT_FILE, RULES_DIR, relocated_path
 from . import theme
 from .ui_constants import run_bg
@@ -106,13 +106,14 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
             self.build_fill_plan()
         return self.cloud_rules_count
 
-    def sync_cloud_full_rules(self, force=False, quiet=False):
+    def sync_cloud_full_rules(self, force=False, quiet=False, replace=False):
         """從 Google 試算表同步劣化規則：
-        - 若雲端為完整規則表（RulesCode.gs v6.7.0 且含通用規則／構件工作表）：
-          先驗證、自動備份舊檔至 user_data\\backup\\，再原子覆寫本機規則表（templates\\rules\\劣化說明與維修單價v3.xlsx）並立即重載全部規則與設定表；
+        - 若雲端為完整規則表：只有雲端確定比本機新才更新本機（先驗證、備份舊檔、再覆寫並重載），判斷方式見 core/rule_sync.py；
+          本機較新或分不出新舊時保留本機，回傳 mode='kept'。replace=True 是使用者確認過要以雲端取代；
         - 若雲端僅為舊版「新增規則清單」表（或舊版 RulesCode.gs）：
           自動退回僅讀取「新增規則清單」並與本機規則合併，不改動本機檔。
         回傳 (ok: bool, mode: str, message: str)。"""
+        from ..core import rule_sync
         from ..core.rule_cloud import RulesCloudError, cloud_rows_to_rules, sync_full_rules_to_local_xlsx
 
         cfg = self.rules_cloud_config()
@@ -160,11 +161,30 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
         if not res.get('has_full_rules'):
             self.remember_setting('rules_cloud', cfg)
             new_cnt = self.apply_merged_rules(rebuild_plan=bool(getattr(self, 'pairs', None)))
+            if res.get('publishing'):
+                return True, 'new_only', f'管理員正在發佈正式規則（或上次發佈沒有完成），先沿用本機規則表，已合併 {new_cnt} 條雲端新規則'
             return True, 'new_only', f'雲端僅含「新增規則清單」（未含完整規則工作表），已合併 {new_cnt} 條雲端新規則'
 
         target_path = Path(self.rules_path) if self.rules_path else (RULES_DIR / DEFAULT_REPAIR_NAME)
+        cloud_rev, cloud_print = int(res.get('rules_rev') or 0), rule_sync.fingerprint(res.get('sheets'))
+        if target_path.is_file() and not replace:
+            try:
+                local_print, local_rev = run_bg(rule_sync.local_fingerprint, target_path), rule_sync.read_rev(target_path)
+            except FILE_ERRORS as error:
+                return False, 'error', f'讀不到本機規則表，沒有更新：{error}'
+            action, reason = rule_sync.decide(local_print, cloud_print, local_rev, cloud_rev, self.rules_sync_base(), self.rules_admin())
+            if action != rule_sync.DOWNLOAD:
+                if action == rule_sync.SAME:
+                    self.remember_rules_base(local_print, cloud_print)
+                self.remember_setting('rules_cloud', cfg)
+                new_cnt = self.apply_merged_rules(rebuild_plan=bool(getattr(self, 'pairs', None)))
+                extra = f'，另合併 {new_cnt} 條雲端新規則' if new_cnt else ''
+                if action == rule_sync.SAME:
+                    return True, 'same', f'本機規則表已是最新{extra}'
+                hint = '；確定本機正確時，請到「劣化規則與維修單價管理」發佈到雲端' if self.rules_admin() else ''
+                return True, 'kept', f'{reason}，保留本機規則表沒有覆蓋{hint}{extra}'
         try:
-            info = sync_full_rules_to_local_xlsx(res, target_path, backup_dir=BACKUP_DIR)
+            info = sync_full_rules_to_local_xlsx(res, target_path, backup_dir=BACKUP_DIR, rev=cloud_rev)
         except PermissionError as error:
             msg = str(error)
             if not quiet:
@@ -178,6 +198,7 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
 
         cfg['last_sync_at'] = datetime.now().strftime('%Y-%m-%d %H:%M')
         self.remember_setting('rules_cloud', cfg)
+        self.remember_rules_base(rule_sync.local_fingerprint(target_path), cloud_print)
         self.reload_rules_file(target_path, sync_cloud=False)
         extra_new = f' ＋ 雲端待審核新規則 {self.cloud_rules_count} 條' if self.cloud_rules_count else ''
         bk_note = f'（舊檔已備份至 {info["backup_path"].name}）' if info.get('backup_path') else ''
@@ -200,7 +221,7 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
             if force and mode == 'error':
                 self.log(f'雲端規則同步失敗（持續使用本機備份檔）：{msg}')
             return False
-        if mode == 'full_synced':
+        if mode in ('full_synced', 'kept'):
             self.log(f'規則表雲端同步：{msg}')
         elif mode == 'new_only' and (self.cloud_rules_count or force or self.cloud_rules_count != prev_cnt):
             self.log(f'規則表雲端同步：{msg}')
@@ -232,7 +253,26 @@ class RulesMixin(MissingRulesActionsMixin, RulesDialogMixin):
         from ..core.rule_cloud import RulesCloudClient
         cfg = self.rules_cloud_config()
         url = str(cfg.get('url') or '').strip()
-        return RulesCloudClient(url, str(cfg.get('token') or '').strip()) if url else None
+        return RulesCloudClient(url, str(cfg.get('token') or '').strip(), admin_token=self.rules_admin()) if url else None
+
+    def rules_admin(self) -> str:
+        """管理員金鑰（沒有設定時是空字串）；只存在這台電腦，不隨「匯出連線」帶出。"""
+        saved = self.layout_ratios().get('rules_admin')
+        return str(saved.get('token') or '').strip() if isinstance(saved, dict) else ''
+
+    def rules_locked(self) -> bool:
+        """已連雲端但沒有管理員金鑰：正式規則不能修改，新的劣化只寫入雲端「新增規則清單」。"""
+        return self.rules_cloud_client() is not None and not self.rules_admin()
+
+    def rules_sync_base(self) -> dict:
+        """上次同步或發佈時兩邊內容的指紋；換了雲端連線就不採用。"""
+        saved = self.layout_ratios().get('rules_sync')
+        return saved if isinstance(saved, dict) and saved.get('url') == self.rules_cloud_config().get('url') else {}
+
+    def remember_rules_base(self, local, cloud):
+        base = {'url': self.rules_cloud_config().get('url'), 'local': local, 'cloud': cloud}
+        if base != self.rules_sync_base():
+            self.remember_setting('rules_sync', base)
 
     def sync_rules_to_cloud(self, added, source_label='程式手動新增', force=False):
         """將新規則自動同步匯入 Google 規則管理試算表「新增規則清單」。回傳 (ok, message)。"""

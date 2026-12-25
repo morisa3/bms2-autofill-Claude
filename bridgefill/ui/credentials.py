@@ -226,6 +226,8 @@ def _token_slots(settings):
             slots.append((f'{TOKEN_PREFIX}google:{name}', profile))
     if isinstance(settings.get('rules_cloud'), dict):
         slots.append((f'{TOKEN_PREFIX}rules_cloud', settings['rules_cloud']))
+    if isinstance(settings.get('rules_admin'), dict):       # 規則表管理員金鑰：不隨「匯出連線」帶出
+        slots.append((f'{TOKEN_PREFIX}rules_admin', settings['rules_admin']))
     return slots
 
 
@@ -301,7 +303,16 @@ def find_missing_vault_tokens(raw_settings):
     if isinstance(rc, dict) and rc.get('token_in_vault') and not str(rc.get('token') or '').strip() and str(rc.get('url') or '').strip():
         if not vault().read(f'{TOKEN_PREFIX}rules_cloud'):
             missing.append('Google 規則管理表')
+    admin = raw_settings.get('rules_admin')
+    if isinstance(admin, dict) and admin.get('token_in_vault') and not vault().read(f'{TOKEN_PREFIX}rules_admin'):
+        missing.append('規則表管理員金鑰')
     return missing
+
+
+def forget_token(name):
+    """清除一組 Google 金鑰（例：不再擔任規則表管理員）。"""
+    if available():
+        vault().delete(f'{TOKEN_PREFIX}{name}')
 
 
 def has_plain_tokens(settings):

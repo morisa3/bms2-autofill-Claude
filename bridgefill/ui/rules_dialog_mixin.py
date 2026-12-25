@@ -31,9 +31,8 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         outer.setSpacing(8)
 
         intro = QLabel(
-            '劣化規則表支援以 Google 試算表作為團隊共用主表，本機規則檔（劣化說明與維修單價v3.xlsx）作為離線備份；'
-            '執行雲端同步時會自動備份舊檔並將最新完整規則寫回本機檔案（含同義詞與所有設定工作表）。'
-            '掃描遇未收錄新劣化／相似寫法時，亦自動靜默記錄至雲端「新增規則清單／既有規則擴建」。'
+            '正式規則由管理員發佈到 Google 試算表，其他電腦確認雲端較新才更新本機檔，本機較新或分不出新舊時不會覆蓋。'
+            '掃描遇到未收錄的劣化或相似寫法，所有人都會自動記錄到雲端「新增規則清單／既有規則擴建」並共用。'
         )
         intro.setWordWrap(True)
         intro.setStyleSheet('color:#334155;')
@@ -72,7 +71,7 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         ti_lay.addWidget(sheet_table, 1)
 
         # Google 試算表雲端規則管理區
-        cloud_box = QGroupBox('Google 試算表雲端規則管理（雲端為主表，同步時自動備份並更新本機規則檔）')
+        cloud_box = QGroupBox('Google 試算表雲端規則管理')
         cb_lay = QGridLayout(cloud_box)
         cb_lay.setContentsMargins(10, 10, 10, 8)
         cb_lay.setHorizontalSpacing(8)
@@ -83,8 +82,11 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         cloud_token = QLineEdit(str(cfg.get('token') or ''))
         cloud_token.setPlaceholderText('對應 RulesCode.gs 的 SECRET_TOKEN 金鑰')
         cloud_token.setEchoMode(QLineEdit.EchoMode.Password)
-        cloud_auto = QCheckBox('啟動與檢核時自動同步雲端規則（雲端為完整規則表時自動更新本機備份檔，並靜默記錄新劣化／相似寫法）')
+        cloud_auto = QCheckBox('啟動與檢核時自動同步（雲端正式規則較新時更新本機，並記錄新劣化／相似寫法）')
         cloud_auto.setChecked(bool(cfg.get('auto', True)))
+        admin_token = QLineEdit(self.rules_admin())
+        admin_token.setPlaceholderText('只有負責發佈正式規則的人填寫（RulesCode.gs 的 ADMIN_TOKEN），其他人留空')
+        admin_token.setEchoMode(QLineEdit.EchoMode.Password)
         cloud_status = QLabel('')
         cloud_status.setWordWrap(True)
         cloud_status.setStyleSheet('color:#475569; font-size:8.5pt;')
@@ -96,15 +98,15 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         elif cfg.get('url'):
             last_sync = str(cfg.get('last_sync_at') or '').strip()
             sync_hint = f'（上次同步：{last_sync}）' if last_sync else ''
-            cloud_status.setText(f'已設定雲端連線網址{sync_hint}（可按「測試連線」、「同步雲端規則」或「開啟雲端規則表」）')
+            cloud_status.setText(f'已設定雲端連線網址{sync_hint}（可按「測試連線」、「從雲端更新」或「開啟雲端規則表」）')
 
         btn_test_cloud = QPushButton('儲存並測試連線')
         btn_open_cloud = QPushButton('開啟雲端規則表')
         btn_open_cloud.setEnabled(bool(cfg.get('sheet_url')))
-        btn_sync_cloud = QPushButton('☁ 從雲端同步（更新本機）')
-        btn_sync_cloud.setToolTip('從 Google 試算表下載最新完整規則表，自動備份舊檔並覆寫本機 v3.xlsx 備份檔後立即重載生效')
-        btn_push_cloud = QPushButton('⬆ 導入本機表到原雲端…')
-        btn_push_cloud.setToolTip('不更換試算表與網址！直接將目前本機劣化說明與維修單價v3.xlsx 全部分頁導入原 Google 規則管理表，保留「新增規則清單／既有規則擴建」且舊版程式同仁照常運作')
+        btn_sync_cloud = QPushButton('☁ 從雲端更新')
+        btn_sync_cloud.setToolTip('雲端正式規則較新時更新本機（先備份舊檔）；本機較新時會先問你要不要取代')
+        btn_push_cloud = QPushButton('⬆ 發佈到雲端…')
+        btn_push_cloud.setToolTip('管理員專用：把本機規則表發佈成雲端正式規則並加上新版號，同事下次開啟程式時更新')
         btn_gen_tpl = QPushButton('📤 另存完整表 (.xlsx)…')
         btn_gen_tpl.setToolTip('若要另建新表，可將目前本機劣化說明與維修單價v3.xlsx 加上「新增規則清單／既有規則擴建」另存成一份 Excel')
         btn_export_cfg = QPushButton('匯出連線…')
@@ -170,7 +172,18 @@ class RulesDialogMixin(RulesDialogActionsMixin):
                 dialog=dialog,
             )
 
-        cloud_url.editingFinished.connect(save_cloud_cfg)
+        def apply_lock():
+            locked = self.rules_locked()
+            btn_write_rule.setText('✓ 寫入雲端新增規則清單' if locked else '✓ 寫入新規則（本機＋自動同步雲端）')
+            add_tip.setText('正式規則已鎖定。填好必要欄位後寫入雲端「新增規則清單」，立即生效並與團隊共用，由管理員審核後併入正式規則。' if locked else
+                            '輸入以下必要欄位後按「寫入新規則」，程式會自動編號（劣化ID）、備份並寫入對應工作表，立即生效並同步至雲端規則管理表。')
+
+        def save_admin():
+            return self._rules_dialog_save_admin(admin_token=admin_token, btn_push_cloud=btn_push_cloud, apply_lock=apply_lock)
+
+        admin_token.editingFinished.connect(save_admin)
+        btn_push_cloud.setVisible(bool(self.rules_admin()))
+        cloud_url.editingFinished.connect(lambda: (save_cloud_cfg(), apply_lock()))
         cloud_token.editingFinished.connect(save_cloud_cfg)
         cloud_auto.toggled.connect(lambda *_: save_cloud_cfg())
         btn_test_cloud.clicked.connect(test_cloud)
@@ -188,7 +201,9 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         cb_lay.addWidget(cloud_token, 1, 1)
         cb_lay.addWidget(btn_test_cloud, 1, 2)
         cb_lay.addWidget(btn_open_cloud, 1, 3)
-        cb_lay.addWidget(cloud_auto, 2, 0, 1, 4)
+        cb_lay.addWidget(QLabel('管理員金鑰'), 2, 0)
+        cb_lay.addWidget(admin_token, 2, 1, 1, 3)
+        cb_lay.addWidget(cloud_auto, 3, 0, 1, 4)
         cloud_tools_row = QHBoxLayout()
         cloud_tools_row.setSpacing(6)
         cloud_tools_row.addWidget(btn_sync_cloud)
@@ -198,9 +213,9 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         cloud_tools_row.addWidget(btn_export_cfg)
         cloud_tools_row.addWidget(btn_import_cfg)
         cloud_tools_row.addWidget(btn_keys_folder)
-        cb_lay.addLayout(cloud_tools_row, 3, 0, 1, 4)
-        cb_lay.addWidget(cloud_progress, 4, 0, 1, 4)
-        cb_lay.addWidget(cloud_status, 5, 0, 1, 4)
+        cb_lay.addLayout(cloud_tools_row, 4, 0, 1, 4)
+        cb_lay.addWidget(cloud_progress, 5, 0, 1, 4)
+        cb_lay.addWidget(cloud_status, 6, 0, 1, 4)
         cb_lay.setColumnStretch(1, 1)
         ti_lay.addWidget(cloud_box)
 
@@ -210,7 +225,7 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         ta_lay.setContentsMargins(12, 10, 12, 10)
         ta_lay.setSpacing(8)
 
-        add_tip = QLabel('輸入以下必要欄位後按「寫入新規則」，程式會自動編號（劣化ID）、備份並寫入對應工作表，立即生效並同步至雲端規則管理表。')
+        add_tip = QLabel('')
         add_tip.setWordWrap(True)
         add_tip.setStyleSheet('color:#475569;')
         ta_lay.addWidget(add_tip)
@@ -441,7 +456,8 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         footer.addWidget(close_btn)
         outer.addLayout(footer)
 
+        apply_lock()
         refresh_overview()
-        dialog.resize(780, 580)
+        dialog.resize(780, 600)
         dialog.exec()
 

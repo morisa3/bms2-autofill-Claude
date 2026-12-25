@@ -27,7 +27,7 @@ except ImportError as error:
     raise unittest.SkipTest(f'QtWebEngine 無法載入：{error}')
 
 # 可能連線、寫網站或寫檔的按鈕一律不按
-SKIP_WORDS = ('刪除', '開始', '掃描', '寫入', '導入', '送出', '立即', '下載', '同步', '新增至', '加入規則')
+SKIP_WORDS = ('刪除', '開始', '掃描', '寫入', '導入', '送出', '立即', '下載', '同步', '新增至', '加入規則', '發佈', '雲端更新')
 ROOT = Path(__file__).resolve().parents[1]
 LIST_XLSX = ROOT / 'templates' / 'sheets' / '預設標準總表-115年橋梁總表.xlsx'
 
@@ -133,6 +133,23 @@ class DialogSmokeTests(unittest.TestCase):
 
     def test_rules_dialog(self):
         self.run_dialog(self.win.rules_dialog)
+
+    def test_new_rule_of_a_locked_user_goes_only_to_the_cloud_list(self):
+        """已連雲端、沒有管理員金鑰：新增規則不改本機正式規則表。"""
+        sent = []
+        client = mock.Mock(append_rules=lambda rows: sent.extend(rows) or {'added': len(rows)},
+                           list_rules=lambda: {'rows': sent})
+        self.win.rules_cloud_client = lambda: client
+        self.assertTrue(self.win.rules_locked())
+        before = Path(self.win.rules_path).read_bytes()
+        status, cleared = mock.Mock(), []
+        self.win._rules_dialog_send_new_rule(
+            {'component': '主梁', '劣化類型': '其他損傷', '劣化樣態': '測試新樣態', '維修工法': '測試工法', '維修單位': '處', '單價': 100},
+            add_status=status, clear_form=lambda: cleared.append(1), dialog=self.win, refresh_overview=lambda: None)
+        self.assertEqual([r['劣化樣態'] for r in sent], ['測試新樣態'])
+        self.assertTrue(cleared)
+        self.assertEqual(Path(self.win.rules_path).read_bytes(), before)
+        self.assertTrue(any(r.get('pattern') == '測試新樣態' for r in self.win.rules))
 
     def test_schedule_dialog(self):
         self.run_dialog(self.win.schedule_dialog)

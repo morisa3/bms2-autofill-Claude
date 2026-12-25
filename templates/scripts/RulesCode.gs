@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.7.0 — 劣化規則表完整雲端管理與同步端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.8.0 — 劣化規則表完整雲端管理與同步端點（Google Apps Script）
  *
  * 使用步驟（完整雲端規則表模式，建議）：
  * 1. 在填報助手「其他功能 → ⚙ 設定 → 劣化規則與維修單價管理…」按「📤 產生雲端完整規則表 (.xlsx)…」
@@ -11,15 +11,17 @@
  *    - 執行身分：「我」
  *    - 誰可以存取：「所有人」
  * 6. 複製「網頁應用程式網址」與金鑰，貼進填報助手「劣化規則與維修單價管理…」即可。
- *    之後團隊直接於 Google 試算表維護所有規則工作表；程式同步時會自動下載並備份覆寫本機 v3.xlsx 備份檔。
+ * 7. ADMIN_TOKEN 填一組只有管理員知道的金鑰（不可與 SECRET_TOKEN 相同）。沒有填時任何人都不能覆寫正式規則。
+ *    一般金鑰只能讀取規則，以及寫入「新增規則清單」「既有規則擴建」；正式規則由管理員在程式按「發佈到雲端」更新。
  *
  * 向後相容：若試算表僅含「新增規則清單」與「既有規則擴建」（舊版），仍照常運作且不會覆寫本機 v3.xlsx。
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.7.0';
+const SCRIPT_VERSION = '6.8.0';
 
 const SECRET_TOKEN = 'bridge-rule';
+const ADMIN_TOKEN = '';                  // 管理員金鑰：只有負責發佈正式規則的人使用
 const RULES_SHEET = '新增規則清單';
 const EXPAND_SHEET = '既有規則擴建';
 const GUIDE_SHEET = '使用與雲端連線說明';
@@ -49,8 +51,10 @@ function doPost(e) {
       return jsonOut({ ok: false, error: '金鑰驗證失敗，請確認填報助手與 Apps Script 的金鑰一致' });
     }
     const action = String(req.action || '');
-    if (action === 'ping') return jsonOut(handlePing());
+    if (action === 'ping') return jsonOut(handlePing(req));
     if (action === 'export_full_rules') return jsonOut(handleExportFullRules());
+    if (action === 'begin_publish') return jsonOut(handleBeginPublish(req));
+    if (action === 'finish_publish') return jsonOut(handleFinishPublish(req));
     if (action === 'import_full_rules') return jsonOut(handleImportFullRules(req));
     if (action === 'append_rules') return jsonOut(handleAppendRules(req));
     if (action === 'list_rules') return jsonOut(handleListRules());
@@ -103,7 +107,103 @@ function norm(v) {
   return String(v == null ? '' : v).normalize('NFKC').replace(/\s+/g, '').trim();
 }
 
-function handlePing() {
+// ── 正式規則的版號與發佈（只有管理員） ──
+function isAdmin(req) {
+  return !!ADMIN_TOKEN && ADMIN_TOKEN !== SECRET_TOKEN && String(req.admin_token || '') === ADMIN_TOKEN;
+}
+
+function requireAdmin(req) {
+  if (isAdmin(req)) return;
+  if (!ADMIN_TOKEN) throw new Error('尚未設定管理員金鑰：請在 RulesCode.gs 填入 ADMIN_TOKEN 並重新部署，才能發佈正式規則');
+  if (ADMIN_TOKEN === SECRET_TOKEN) throw new Error('ADMIN_TOKEN 不可與 SECRET_TOKEN 相同，請修改後重新部署');
+  throw new Error('正式規則已鎖定，只有管理員可以更新；新的劣化請寫入「新增規則清單」');
+}
+
+function props() { return PropertiesService.getDocumentProperties(); }
+function currentRev() { return Number(props().getProperty('rules_rev') || 0); }
+
+function contentDigest(sheets) {
+  const text = JSON.stringify(sheets.map(s => [s.name, s.rows]));
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8));
+}
+
+// 發佈後又直接在試算表改過正式規則：讀取時發現內容不同就把版號加 1，各電腦才知道要更新
+function revForContent(sheets) {
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    const rev = currentRev();
+    if (!rev) return 0;
+    const digest = contentDigest(sheets), saved = props().getProperty('rules_digest') || '';
+    if (digest === saved) return rev;
+    props().setProperty('rules_digest', digest);
+    if (!saved) return rev;
+    props().setProperty('rules_rev', String(rev + 1));
+    return rev + 1;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBeginPublish(req) {
+  requireAdmin(req);
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    const rev = currentRev();
+    if (rev > Number(req.base_rev || 0) && !req.force) {
+      return { ok: true, newer: true, rules_rev: rev };
+    }
+    const id = Utilities.getUuid();
+    props().setProperty('publishing', id);
+    return { ok: true, newer: false, publish_id: id, rules_rev: rev };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function requirePublishing(req) {
+  if (!req.publish_id || props().getProperty('publishing') !== req.publish_id) {
+    throw new Error('這次發佈已被另一次發佈取代，請重新發佈');
+  }
+}
+
+function handleFinishPublish(req) {
+  requireAdmin(req);
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(25000);
+  try {
+    requirePublishing(req);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const names = Array.isArray(req.names) ? req.names : [];
+    const masters = ss.getSheets().filter(s => !AUX_SHEETS[s.getName()]);
+    const have = masters.map(s => s.getName());
+    const lost = names.filter(n => have.indexOf(n) < 0);
+    if (!names.length || lost.length) throw new Error('有工作表沒有上傳成功：' + lost.join('、'));
+    let locked = true;
+    for (const sheet of masters) {
+      try {
+        const old = sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET)[0];
+        const guard = old || sheet.protect();
+        guard.setDescription('正式規則：由管理員發佈更新');
+        guard.removeEditors(guard.getEditors());
+        if (guard.canDomainEdit()) guard.setDomainEdit(false);
+      } catch (_e) { locked = false; }
+    }
+    const rev = Math.max(currentRev(), Number(req.base_rev || 0)) + 1;
+    props().setProperty('rules_rev', String(rev));
+    props().deleteProperty('rules_digest');
+    props().deleteProperty('publishing');
+    return {
+      ok: true, version: SCRIPT_VERSION, rules_rev: rev, locked: locked, title: ss.getName(), sheet_url: ss.getUrl(),
+      extra: have.filter(n => names.indexOf(n) < 0),
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handlePing(req) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const hasFull = isFullRulesSpreadsheet(ss);
   const rInfo = ensureSheet(ss, RULES_SHEET, DEFAULT_HEADERS, 0, '#1e3a5f');
@@ -117,6 +217,9 @@ function handlePing() {
     version: SCRIPT_VERSION,
     title: ss.getName(),
     has_full_rules: hasFull,
+    rules_rev: currentRev(),
+    is_admin: isAdmin(req),
+    admin_ready: !!ADMIN_TOKEN && ADMIN_TOKEN !== SECRET_TOKEN,
     sheet_count: allSheets.length,
     master_sheet_count: masterCount,
     sheet: rInfo.sheet.getName(),
@@ -137,8 +240,11 @@ function handleExportFullRules() {
       .getDisplayValues()[0].map(h => String(h || '').trim());
     newRulesRows = readSheetRows(rulesSheet, rHeaders);
   }
-  if (!hasFull) {
+  // 發佈到一半時不給正式規則：各電腦（含舊版程式）只合併新增規則，不會抓到不完整的表
+  const publishing = !!props().getProperty('publishing');
+  if (!hasFull || publishing) {
     return {
+      publishing: publishing,
       ok: true,
       version: SCRIPT_VERSION,
       title: ss.getName(),
@@ -189,15 +295,18 @@ function handleExportFullRules() {
     title: ss.getName(),
     sheet_url: ss.getUrl(),
     has_full_rules: true,
+    rules_rev: revForContent(out),
     sheets: out,
     new_rules_rows: newRulesRows,
   };
 }
 
 function handleImportFullRules(req) {
+  requireAdmin(req);
   const lock = LockService.getDocumentLock();
   lock.waitLock(25000);
   try {
+    requirePublishing(req);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const incoming = Array.isArray(req.sheets) ? req.sheets : [];
     const overwrite = !!req.overwrite;

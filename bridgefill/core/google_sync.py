@@ -24,7 +24,7 @@ class GoogleSyncError(bl.ListError):
 
 
 SCRIPT_VERSION = '6.10.0'       # templates/scripts/Code.gs 至少要這個版本（含 6 色完整度標註、U=1/2/3 無新增劣化回填與雙向高度公式）
-RULES_SCRIPT_VERSION = '6.7.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含完整規則表雲端匯出 export_full_rules）
+RULES_SCRIPT_VERSION = '6.8.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含規則版號與管理員發佈）
 
 
 def _version_tuple(text):
