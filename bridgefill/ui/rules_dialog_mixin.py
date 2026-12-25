@@ -110,7 +110,7 @@ class RulesDialogMixin(RulesDialogActionsMixin):
         btn_gen_tpl = QPushButton('📤 另存完整表 (.xlsx)…')
         btn_gen_tpl.setToolTip('若要另建新表，可將目前本機劣化說明與維修單價v3.xlsx 加上「新增規則清單／既有規則擴建」另存成一份 Excel')
         btn_export_cfg = QPushButton('匯出連線…')
-        btn_export_cfg.setToolTip('將 Google 規則管理表的 Apps Script 網址與金鑰匯出成 JSON 檔（預設存至 user_data\\keys\\），供團隊成員匯入或自動讀取')
+        btn_export_cfg.setToolTip('將 Google 規則管理表的 Apps Script 網址與一般金鑰匯出成 JSON 檔（預設存至 user_data\\keys\\），供團隊成員匯入或自動讀取\n不含管理員金鑰：匯入的人是一般使用者，只能新增劣化，不能發佈正式規則')
         btn_import_cfg = QPushButton('匯入連線…')
         btn_import_cfg.setToolTip('匯入團隊共用的 Google 規則管理表連線設定檔（.json）')
         btn_keys_folder = QPushButton('金鑰資料夾')
