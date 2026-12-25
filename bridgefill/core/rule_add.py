@@ -10,6 +10,7 @@
 """
 import re
 import shutil
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -50,6 +51,19 @@ def defect_pattern(defect):
     _, pattern, _ = split_remark(defect.remark)
     pattern = strip_measure(pattern).strip(' 。.，,')
     return pattern
+
+
+def confirmed_defect(defect, values):
+    """把人員確認後的值套進本期缺失，供判斷要不要記錄成新規則（網站原本選錯或漏字的內容不會被記錄）。"""
+    values = {k: str(v or '').strip() for k, v in (values or {}).items()}
+    fields = {**defect.fields, **values}
+    return replace(defect, fields=fields, deterioration=values.get('deterioration') or defect.deterioration)
+
+
+def recordable(defect):
+    """確認後的內容夠完整才記錄：有中文樣態，工法、單位、單價都有值。"""
+    return (bool(re.search('[\u4e00-\u9fff]', defect_pattern(defect)))
+            and all((defect.fields.get(k) or '').strip() for k in ('method', 'unit', 'price')))
 
 
 def suggest_rule(defect, rules):

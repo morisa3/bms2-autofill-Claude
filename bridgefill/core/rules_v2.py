@@ -62,12 +62,14 @@ def synthesize_note(fields, deterioration=''):
     priority = str(fields.get('優先序') or '') in ('1', '1.0')
     any_words, required = words(fields.get('任一關鍵字')), words(fields.get('必要關鍵字'))
     # 「破損銹蝕」等含銹蝕的任一關鍵字本身就代表鋼筋外露（銹蝕、鏽蝕對應鋼筋外露），
-    # 有必要關鍵字時也可單獨成立，不再要求同時寫「破損」「鋼筋外露」。
-    rust = [w for w in any_words if RUST.search(w)] if required else []
+    # 必要關鍵字有「鋼筋外露」時也可單獨成立，不再要求同時寫「破損」「鋼筋外露」。
+    rust = [w for w in any_words if RUST.search(w)] if '鋼筋外露' in required else []
     any_words = [w for w in any_words if w not in rust]
     keywords = ''
     if any_words and required:
-        keywords = '或'.join(f'[{w}]' for w in any_words) + '與' + '與'.join(f'[{w}]' for w in required)
+        # 每個任一關鍵字都要同時符合全部必要關鍵字（只接在最後一個後面的話，前面的單獨出現就會誤判）
+        need = '與' + '與'.join(f'[{w}]' for w in required)
+        keywords = '或'.join(f'[{w}]{need}' for w in any_words)
     elif required:
         keywords = '與'.join(f'[{w}]' for w in required)
     elif any_words:

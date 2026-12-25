@@ -148,6 +148,8 @@ def condition(rule, context, remark=None):
                 return False, False
     # Excel explicitly defines bare exposure as the foundation-exposure fallback.
     note=re.sub(r'若僅寫\[裸露\]則優先使用此項','',note)
+    # 方括號內是關鍵字（例：限高、高度限制），不是使用條件。
+    note = re.sub(r'\[[^\[\]]*\]', '[]', note)
     if re.search(r'若|當|僅|限', note) and '若過去資料為' not in note:
         return None, True
     if (('高度' in note or '護欄高' in note) and not bounds) or ('先判讀' in note and not kinds):

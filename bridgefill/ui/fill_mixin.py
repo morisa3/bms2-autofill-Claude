@@ -8,15 +8,17 @@ from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
 
 from ..core.bridge_files import pick_prior
 from ..core.fill import (
-    DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW, FillLog, build_plan, fill_log_path, plan_item,
+    DONE, FAILED, PENDING as FILL_PENDING, READY, REVIEW, RULE_ERRORS, SKIP, FillLog, build_plan, fill_log_path, plan_item,
+    proposal_for,
 )
-from ..core.rule_add import NO_RULE, similar_existing_rules, suggest_rule
+from ..core.matching import Pair
+from ..core.rule_add import NO_RULE, confirmed_defect, recordable, similar_existing_rules, suggest_rule
 from ..core.storage import output_file_path, resolve_county, resolve_township_folder, write_completed_output
 from ..site.scan import Stopped, scan_inspection
 from . import theme
 from .fetcher import FetchError
 from .filler import FILL_STEPS, FillError, SiteFiller
-from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, run_bg, short_fill_source, start_bg
+from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, short_fill_source, start_bg
 
 
 class FillMixin:
@@ -26,8 +28,6 @@ class FillMixin:
         log_dir = self.review_file.parent if self.review_file is not None else self.review_dir
         self.fill_log = FillLog(fill_log_path(log_dir, getattr(self, 'file_bridge', '') or self.review.bridge, self.review.current_date))
         self.fill_items = build_plan(self.pairs, self.review, self.rules, self.fill_log)
-        if self.add_missing_rules():
-            self.fill_items = build_plan(self.pairs, self.review, self.rules, self.fill_log)
         self.refresh_fill_table()
         self.refresh_table()
         self.update_summary()
@@ -156,110 +156,65 @@ class FillMixin:
                     return kw
         return ''
 
-    def add_missing_rules(self):
-        """v5.5 雲端優先規則分流（全程靜默、不彈窗、不改寫本機既有 Excel）：
-        - 無相似既有規則（score < 50）：自動靜默寫入 Google 試算表「新增規則清單」，並即時合併至本機檢核規則生效；
-        - 有相似既有規則（score >= 50）：自動靜默寫入 Google 試算表「既有規則擴建」，既有表單不更動，留待累積後匯出整理。
-        回傳是否有即時合併新的雲端規則（供 build_fill_plan 重算）。"""
-        from ..core.rule_cloud import (
-            RulesCloudError, build_cloud_expansion_row, build_cloud_rule_row, cloud_rows_to_rules,
-        )
-        reported = getattr(self, '_cloud_reported_rules', None)
-        if reported is None:
-            reported = self._cloud_reported_rules = set()
-        declined = getattr(self, 'declined_rules', None) or set()
-
-        additions, seen = [], set()
-        for item in self.fill_items:
-            if not item.reason.startswith(NO_RULE):
+    def record_confirmed_rules(self, pairs):
+        """人員確認後，規則表沒有的劣化才寫入雲端，內容用確認後的值（掃描、載入時不寫入）：
+        - 無相似既有規則（score < 50）：寫入 Google 試算表「新增規則清單」，並即時合併至本機檢核規則生效；
+        - 有相似既有規則（score >= 50）：寫入「既有規則擴建」，既有表單不更動。
+        在背景寫入，不讓使用者等；失敗的下次確認會再試。回傳是否有合併新規則（供重算填寫清單）。"""
+        from ..core.rule_cloud import build_cloud_expansion_row, build_cloud_rule_row, cloud_rows_to_rules
+        reported = self._cloud_reported_rules
+        additions = {}
+        for pair in pairs:
+            item = self.fill_item_for(pair)
+            if item is None or item.status in (REVIEW, SKIP):
                 continue
-            rule = suggest_rule(item.pair.current, self.rules)
+            defect = confirmed_defect(pair.current, item.target)
+            if not recordable(defect):
+                continue
+            try:
+                decision = proposal_for(Pair(kind=pair.kind, prior=None, current=defect), self.rules)
+            except RULE_ERRORS as error:
+                self.log(f'判斷是否為新劣化失敗，這一筆不記錄到雲端規則表：{error}')
+                continue
+            if NO_RULE not in decision.reason:
+                continue
+            rule = suggest_rule(defect, self.rules)
             if not rule:
                 continue
             key = (rule['component'], rule['劣化類型'], rule['劣化樣態'])
-            if key in seen or key in reported or key in declined:
+            if key in reported or key in additions:
                 continue
-            seen.add(key)
-            rule['origin'] = f'{self.review.bridge} {self.review.current_date} ID {item.method_id}「{item.pair.current.remark.strip()}」；'
-            additions.append((key, rule))
+            rule['origin'] = f'{self.review.bridge} {self.review.current_date} ID {defect.method_id}「{defect.remark.strip()}」；'
+            additions[key] = rule
         if not additions:
             return False
 
         new_rows, exp_rows = [], []
-        for key, rule in additions:
-            reported.add(key)
-            sims = similar_existing_rules(rule, self.rules, limit=1)
-            best_sim = sims[0] if sims else None
-            if best_sim and best_sim.get('score', 0) >= 50:
-                existing_kw = self._existing_rule_keywords(best_sim.get('rule_id', ''))
+        for rule in additions.values():
+            best = next(iter(similar_existing_rules(rule, self.rules, limit=1)), None)
+            if best and best.get('score', 0) >= 50:
                 exp_rows.append(build_cloud_expansion_row(
-                    best_sim, rule, origin=rule.get('origin', ''), existing_keywords=existing_kw,
-                ))
+                    best, rule, origin=rule['origin'], existing_keywords=self._existing_rule_keywords(best.get('rule_id', ''))))
             else:
-                sheet_hint = self._rule_sheet_hint(rule.get('component', ''))
-                new_rows.append(build_cloud_rule_row('', sheet_hint, rule, source_label='自動偵測新增'))
+                new_rows.append(build_cloud_rule_row('', self._rule_sheet_hint(rule['component']), rule, source_label='確認後新增'))
 
-        cfg = self.rules_cloud_config() if hasattr(self, 'rules_cloud_config') else {}
-        client = self.rules_cloud_client() if hasattr(self, 'rules_cloud_client') else None
-        if client is None or not cfg.get('auto', True):
-            note_parts = []
-            if new_rows:
-                note_parts.append(f'新增規則 {len(new_rows)} 條')
-            if exp_rows:
-                note_parts.append(f'既有規則擴建 {len(exp_rows)} 條')
-            reason_txt = '尚未設定 Google 規則管理表連線' if client is None else '已關閉雲端自動同步'
-            self.log(f'偵測到未收錄劣化（{"、".join(note_parts)}），因{reason_txt}暫未寫入雲端（本機 Excel 維持不變）')
+        client = self.rules_cloud_client()
+        if client is None or not self.rules_cloud_config().get('auto', True):
+            why = '尚未設定 Google 規則管理表連線' if client is None else '已關閉雲端自動同步'
+            self.log(f'確認了 {len(additions)} 條規則表沒有的劣化，因{why}未寫入雲端')
             return False
+        reported.update(additions)
+        self._record_rules_later(client, new_rows, exp_rows, set(additions))
 
-        added_cloud_ok = 0
-        exp_cloud_ok = 0
-        later = getattr(self, '_loading_pairs', False)     # 換橋途中：改在背景寫入，不讓使用者等
-        if later:
-            self._record_rules_later(client, new_rows, exp_rows)
-        if new_rows and not later:
-            try:
-                res = run_bg(client.append_rules, new_rows)
-                added_cloud_ok = int(res.get('added', 0) or 0)
-                if res.get('sheet_url'):
-                    cfg['sheet_url'] = res['sheet_url']
-                    self.remember_setting('rules_cloud', cfg)
-                self.log(
-                    f"雲端規則自動記錄：寫入「新增規則清單」{added_cloud_ok} 條"
-                    + (f"（略過重複 {res.get('skipped', 0)} 條）" if res.get('skipped') else '')
-                )
-            except RulesCloudError as error:
-                self.log(f'寫入 Google「新增規則清單」失敗：{error}')
+        fresh = cloud_rows_to_rules(new_rows) if new_rows else []
+        if not fresh:
+            return False
+        self._cloud_rules_cache = [*(getattr(self, '_cloud_rules_cache', ()) or ()), *fresh]
+        before = len(self.rules)
+        self.apply_merged_rules(rebuild_plan=False)
+        return len(self.rules) > before
 
-        if exp_rows and not later:
-            ok_exp, _exp_msg = self.sync_expansions_to_cloud(exp_rows, force=True)
-            if ok_exp:
-                exp_cloud_ok = len(exp_rows)
-
-        # 將本次新寫入「新增規則清單」的規則即時合併入檢核規則集（不更動本機 Excel）
-        merged_new = False
-        if new_rows:
-            fresh_rules = cloud_rows_to_rules(new_rows)
-            if fresh_rules:
-                cache = list(getattr(self, '_cloud_rules_cache', ()) or ())
-                cache.extend(fresh_rules)
-                self._cloud_rules_cache = cache
-                prev_len = len(self.rules)
-                self.apply_merged_rules(rebuild_plan=False)
-                merged_new = len(self.rules) > prev_len
-
-        parts = []
-        if new_rows:
-            parts.append(f'新增規則清單 {len(new_rows)} 條')
-        if exp_rows:
-            parts.append(f'既有規則擴建 {len(exp_rows)} 條')
-        if parts and (added_cloud_ok or exp_cloud_ok or merged_new):
-            summary_msg = f"☁ 已自動記錄至 Google 規則表（{'、'.join(parts)}；本機 Excel 未更動）"
-            self.statusBar().showMessage(summary_msg, 8000)
-            if self.isVisible():
-                theme.show_toast(self, summary_msg, kind='info')
-        return merged_new
-
-    def _record_rules_later(self, client, new_rows, exp_rows):
+    def _record_rules_later(self, client, new_rows, exp_rows, keys):
         """在背景把新規則／既有規則擴建寫入 Google 規則表；結果寫在紀錄與狀態列。"""
         def write():
             if new_rows:
@@ -269,10 +224,14 @@ class FillMixin:
 
         def done(_):
             parts = [f'{label} {len(rows)} 條' for label, rows in (('新增規則清單', new_rows), ('既有規則擴建', exp_rows)) if rows]
-            message = f"☁ 已自動記錄至 Google 規則表（{'、'.join(parts)}；本機 Excel 未更動）"
+            message = f"☁ 已將確認的新劣化記錄至 Google 規則表（{'、'.join(parts)}；本機 Excel 未更動）"
             self.log(message)
             self.statusBar().showMessage(message, 8000)
-        start_bg(self, write, done, lambda error: self.log(f'寫入 Google 規則表失敗：{error}'))
+
+        def failed(error):
+            self._cloud_reported_rules -= keys              # 沒寫成功：下次確認同樣的劣化再試
+            self.log(f'寫入 Google 規則表失敗：{error}')
+        start_bg(self, write, done, failed)
 
     def confirm_new_rules(self, additions):
         """舊版互動式確認接口（v5.5 起已改為靜默寫入 Google 試算表，不再彈窗）。"""

@@ -1093,6 +1093,22 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(asked, [])
             self.close(window)
 
+    def test_new_rules_are_recorded_only_after_confirm(self):
+        """掃描、載入時不寫入雲端規則表；按「確認並下一筆」才記錄那一筆。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            asked = []
+            window.record_confirmed_rules = lambda pairs: asked.extend(p.key for p in pairs) or False
+            window.scan_and_match()
+            window.build_fill_plan()
+            self.assertEqual(asked, [])
+            window.index = next(i for i, p in enumerate(window.pairs) if p.current is not None)
+            window.show_card()
+            pair = window.pairs[window.index]
+            window.decide(window.review.decision(pair).kind, '')
+            self.assertEqual(asked, [pair.key])
+            self.close(window)
+
     def test_access_panel_export_and_list(self):
         """⑤ 下橋路徑與輔助設備：選項組合文字、自動存檔、隨比對資料輸出、可讀回（3.0）。"""
         from openpyxl import Workbook

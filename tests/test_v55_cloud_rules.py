@@ -3,21 +3,32 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from openpyxl import load_workbook
 
 from bridgefill.core.editing import load_rules_checked, rules_file
-from bridgefill.core.fill import NO_RULE
+from bridgefill.core.fill import KEPT, READY, REVIEW, SKIP
 from bridgefill.core.google_sync import RULES_SCRIPT_VERSION, SCRIPT_VERSION, script_version_warning
 from bridgefill.core.matching import Defect, Pair
 from bridgefill.core.review import Review
 from bridgefill.core.rule_cloud import (
     EXPAND_HEADERS, EXPAND_SHEET, GUIDE_SHEET, TEMPLATE_HEADERS, TEMPLATE_SHEET,
-    RulesCloudClient, build_cloud_expansion_row, build_cloud_rule_row,
+    RulesCloudClient, RulesCloudError, build_cloud_expansion_row, build_cloud_rule_row,
     cloud_rows_to_rules, generate_rules_cloud_template, merge_local_and_cloud_rules,
 )
 from bridgefill.ui.fill_mixin import FillMixin
 from bridgefill.ui.rules_mixin import RulesMixin
+
+
+def _run_now(_owner, fn, done, failed=None):
+    """測試用：背景工作立即執行。"""
+    try:
+        result = fn()
+    except Exception as error:
+        failed(error)
+    else:
+        done(result)
 
 
 class _FakeStatusBar:
@@ -188,7 +199,7 @@ class V55CloudRulesTest(unittest.TestCase):
         self.assertIn('補充至 1-01', row['建議補充動作'])
         self.assertIn('任一關鍵字', row['建議補充動作'])
 
-    def test_silent_add_missing_rules_routes_new_and_similar_without_popup_or_local_write(self):
+    def test_confirmed_rules_route_new_and_similar_without_popup_or_local_write(self):
         local_rules, err = load_rules_checked(rules_file())
         self.assertEqual(err, '')
         before_mtime = rules_file().stat().st_mtime_ns
@@ -215,7 +226,7 @@ class V55CloudRulesTest(unittest.TestCase):
             period='本期', row=('approach', '1'), component='引道路堤', label='1', deru='2111',
             deterioration='路堤損傷', method_id='101',
             fields={
-                'remark': '橋頭側 AC局部極細起砂剝離測試(2m*1m)',
+                'remark': '橋頭側 AC局部極細起砂測試(2m*1m)',
                 'method': '舖設瀝青混凝土舖面，粗粒料9.5mm，針入度60-70',
                 'unit': '平方公尺', 'price': '350', 'amount': '2',
             },
@@ -230,32 +241,75 @@ class V55CloudRulesTest(unittest.TestCase):
                 'unit': '平方公尺', 'price': '8888', 'amount': '1',
             },
         )
+        pairs = [Pair(kind='新增', prior=None, current=d) for d in (d_sim, d_new)]
+        # 填寫清單：檢測員把樣態改成確認後的敘述，雲端記錄的要是確認後的值
+        fixed = dict(d_new.fields, deterioration=d_new.deterioration, remark='S1 外星雷射蝕刻痕跡。(1m*1m)')
         host.fill_items = [
-            SimpleNamespace(reason=f'{NO_RULE}：未命中', pair=Pair(kind='新增', prior=None, current=d_sim), method_id='101'),
-            SimpleNamespace(reason=f'{NO_RULE}：未命中', pair=Pair(kind='新增', prior=None, current=d_new), method_id='102'),
+            SimpleNamespace(key=pairs[0].key, status=KEPT, target=dict(d_sim.fields, deterioration='路堤損傷')),
+            SimpleNamespace(key=pairs[1].key, status=READY, target=fixed),
         ]
 
-        changed = host.add_missing_rules()
+        with mock.patch('bridgefill.ui.fill_mixin.start_bg', _run_now):
+            changed = host.record_confirmed_rules(pairs)
         self.assertTrue(changed)
         self.assertFalse(host.dialog_called)
         self.assertEqual(rules_file().stat().st_mtime_ns, before_mtime)   # 本機 Excel 絕未被改動
 
         self.assertEqual(len(uploaded_exp), 1)
         self.assertEqual(uploaded_exp[0]['既有劣化ID'], '1-01')
-        self.assertIn('起砂剝離', uploaded_exp[0]['本次新劣化樣態'])
+        self.assertIn('起砂', uploaded_exp[0]['本次新劣化樣態'])
 
         self.assertEqual(len(uploaded_new), 1)
         self.assertEqual(uploaded_new[0]['劣化類型'], '外星雷射灼傷')
+        self.assertEqual(uploaded_new[0]['劣化樣態'], '外星雷射蝕刻痕跡')
         self.assertEqual(uploaded_new[0]['平方公尺單價'], '8888')
         # 新寫入雲端的規則已即時合併入 host.rules 供本次檢核使用
         self.assertEqual(host.cloud_rules_count, 1)
         self.assertTrue(any(r.get('method') == '量子奈米鍍膜修復工法' for r in host.rules))
 
         # 同一工作階段重複呼叫不重複上傳
-        changed_again = host.add_missing_rules()
-        self.assertFalse(changed_again)
+        with mock.patch('bridgefill.ui.fill_mixin.start_bg', _run_now):
+            self.assertFalse(host.record_confirmed_rules(pairs))
         self.assertEqual(len(uploaded_new), 1)
         self.assertEqual(len(uploaded_exp), 1)
+
+    def _one(self, client, status=None, **fields):
+        rules, _ = load_rules_checked(rules_file())
+        host = _FakeCloudHost(rules, client)
+        defect = Defect(period='本期', row=('other', '9'), component='其他', label='9', deru='2111', deterioration='外星雷射灼傷',
+                        method_id='102', fields={'remark': 'S1 外星雷射蝕刻痕跡(1m*1m)', 'method': '量子鍍膜', 'unit': '平方公尺',
+                                                 'price': '8888', 'amount': '1'})
+        pair = Pair(kind='新增', prior=None, current=defect)
+        target = {**defect.fields, 'deterioration': defect.deterioration, **fields}
+        host.fill_items = [SimpleNamespace(key=pair.key, status=status or READY, target=target)]
+        with mock.patch('bridgefill.ui.fill_mixin.start_bg', _run_now):
+            return host, pair, host.record_confirmed_rules([pair])
+
+    def test_only_complete_confirmed_and_uncovered_values_are_recorded(self):
+        """修正後已有規則、內容不完整、仍需確認或不填寫的，都不寫入雲端。"""
+        client = mock.Mock()
+        for name, kwargs in {
+            '改成既有規則': {'deterioration': '其他損傷', 'remark': 'S1 貓眼遺失。(1處)'},
+            '沒有工法': {'method': ''}, '沒有單價': {'price': ''}, '只有位置': {'remark': 'A2-0L'},
+            '仍需確認': {'status': REVIEW}, '不填寫': {'status': SKIP},
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(self._one(client, **kwargs)[2])
+        client.append_rules.assert_not_called()
+        client.append_expansions.assert_not_called()
+
+    def test_failed_write_is_retried_on_next_confirm(self):
+        client = mock.Mock()
+        client.append_rules.side_effect = RulesCloudError('連不上')
+        host, pair, _ = self._one(client)
+        self.assertEqual(client.append_rules.call_count, 1)
+        self.assertEqual(host._cloud_reported_rules, set())
+        self.assertTrue(any('失敗' in m for m in host.logs))
+
+    def test_building_fill_plan_never_writes_to_cloud(self):
+        """掃描、載入只整理填寫清單；寫入雲端只發生在確認。"""
+        import inspect
+        self.assertNotIn('record_confirmed_rules', inspect.getsource(FillMixin.build_fill_plan))
 
     def test_apply_merged_rules_does_not_fallback_to_stale_rules_when_local_empty(self):
         """v5.5.001.0 回歸測試：改選讀不到的規則表使 _local_rules 為空時，不可退回舊的 self.rules。"""

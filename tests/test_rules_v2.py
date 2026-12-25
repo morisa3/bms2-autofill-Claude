@@ -11,6 +11,8 @@ from openpyxl import load_workbook  # noqa: E402
 from excel_v2 import add_new_sheets, apply_edits, convert  # noqa: E402
 from bridgefill.core.conditions import condition, keyword_groups, rule_deterioration  # noqa: E402
 from bridgefill.core.data import read_repairs  # noqa: E402
+from bridgefill.core.conditions import keyword_score  # noqa: E402
+from bridgefill.core.policy import automatic_plan, counted_by_sides  # noqa: E402
 from bridgefill.core.rules_v2 import read_rules, synthesize_note  # noqa: E402
 
 SOURCE = ROOT / 'templates' / 'rules' / '劣化說明與維修單價1111v1.xlsx'
@@ -85,7 +87,36 @@ class SynthesizeTests(unittest.TestCase):
     def test_manual_and_keywords(self):
         self.assertEqual(synthesize_note({'處理方式': '手動', '任一關鍵字': '坑洞'}), '手動處理')
         self.assertEqual(synthesize_note({'任一關鍵字': '碎裂、破碎', '必要關鍵字': '鋼筋外露'}),
-                         '有關鍵字[碎裂]或[破碎]與[鋼筋外露]即可使用')
+                         '有關鍵字[碎裂]與[鋼筋外露]或[破碎]與[鋼筋外露]即可使用')
+
+    def test_required_words_apply_to_every_keyword(self):
+        """抿石子剝落（任一：破損、剝落；必要：抿石子）：只寫「破損」不可對到。"""
+        note = synthesize_note({'任一關鍵字': '破損、剝落', '必要關鍵字': '抿石子'})
+        self.assertIsNone(keyword_score(note, 'S1 破損'))
+        self.assertIsNone(keyword_score(note, 'S1 剝落'))
+        self.assertIsNotNone(keyword_score(note, 'S1 抿石子破損'))
+        self.assertIsNotNone(keyword_score(note, 'S1 抿石子剝落'))
+        bolts = synthesize_note({'任一關鍵字': '生銹、銹蝕', '必要關鍵字': '螺栓群'})
+        self.assertIsNone(keyword_score(bolts, 'G1 銹蝕'))          # 必要的不是鋼筋外露，銹蝕不可單獨成立
+
+    def test_condition_words_inside_keywords_are_not_conditions(self):
+        note = synthesize_note({'任一關鍵字': '限高、高度限制'})
+        self.assertEqual(condition({'note': note}, {}, 'G1 限高 (4m)'), (True, False))
+
+    def test_height_limit_sign_counts_sides(self):
+        """限高牌：公尺是通行高度，數量是括號後的倍數（單向 1、雙向 2）；其他以處計價的規則不受影響。"""
+        fields = {'任一關鍵字': '限高', '備註範本': '{位置} {樣態}。(m)*1'}
+        rule = {'component': '主梁', 'pattern': '梁下通車高度限制', 'method': '梁下增設限高牌', 'unit': '處', 'price': '2500',
+                'deterioration': '其他損傷', 'rule_id': '13-85', 'note': synthesize_note(fields), 'structured': fields}
+        for remark, amount in (('G1 梁下通車高度限制。(4m)*1', '1'), ('G1 梁下通車高度限制。(4.2m)*2', '2'), ('G1 梁下通車高度限制。(4m)', '1')):
+            with self.subTest(remark):
+                got = automatic_plan({'deterioration': '其他損傷', 'remark': remark, 'method': '', 'unit': '', 'price': '', 'amount': '',
+                                      'd_location': ''}, '主梁', [], [rule], {})
+                self.assertFalse(got.review, got.reason)
+                self.assertEqual((got.fields['amount'], got.fields['unit'], got.fields['price']), (amount, '處', '2500'))
+        plain = dict(rule, structured={**fields, '備註範本': '{位置} {樣態}。(1處)'})
+        self.assertFalse(counted_by_sides(plain))
+        self.assertTrue(counted_by_sides(rule))
 
     def test_guardrail_range(self):
         note = synthesize_note({'條件欄位': '護欄高度', '最小值': 0.6, '最大值': 0.85, '條件單位': 'm'})

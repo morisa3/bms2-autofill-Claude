@@ -32,7 +32,7 @@ class RulesDialogMixin(RulesDialogActionsMixin):
 
         intro = QLabel(
             '正式規則由管理員發佈到 Google 試算表，其他電腦確認雲端較新才更新本機檔，本機較新或分不出新舊時不會覆蓋。'
-            '掃描遇到未收錄的劣化或相似寫法，所有人都會自動記錄到雲端「新增規則清單／既有規則擴建」並共用。'
+            '規則表沒有的劣化或相似寫法，確認後才會以確認的內容記錄到雲端「新增規則清單／既有規則擴建」並共用。'
         )
         intro.setWordWrap(True)
         intro.setStyleSheet('color:#334155;')

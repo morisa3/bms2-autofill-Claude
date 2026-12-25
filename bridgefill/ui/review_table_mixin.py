@@ -290,6 +290,8 @@ class ReviewTableMixin:
             self.review.decide(pair, self.review.decision(pair).kind, self.review.decision(pair).note)
         self.review.save(self.review_file)
         self.log(f'確認全部：{len(pairs)} 筆程式高信心判定')
+        if self.record_confirmed_rules(pairs):
+            self.build_fill_plan()
         self.refresh_table()
         self.update_summary()
         if 0 <= self.index < len(self.pairs):
@@ -839,6 +841,8 @@ class ReviewTableMixin:
         decision = self.review.decide(pair, kind, note)
         self.review.save(self.review_file)
         self.log(f'審查：{(pair.current or pair.prior).component} {kind}（{decision.status}）')
+        if pair.current is not None and self.record_confirmed_rules([pair]):
+            self.build_fill_plan()                 # 同樣的劣化後面不必再逐筆輸入
         self.refresh_table()
         self.update_summary()
         self.move(1)

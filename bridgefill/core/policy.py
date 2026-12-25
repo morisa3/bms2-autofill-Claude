@@ -39,6 +39,13 @@ def fixed_first(rule):
     return first and rule['unit'] == '式' and '/' not in str(rule.get('rule_id') or '')
 
 
+def counted_by_sides(rule):
+    """單價只有「處」、備註範本卻寫公尺（例：梁下通車高度限制。(m)*1）：尺寸是說明，數量是括號後的倍數（單向 1、雙向 2）。"""
+    template = str((rule.get('structured') or {}).get('備註範本') or '')
+    return (rule['unit'] == '處' and '/' not in str(rule.get('rule_id') or '')
+            and bool(re.search(r'\((?:mm?|cm)(?:\*(?:mm?|cm))*\)\*1$', template.strip())))
+
+
 def already_chosen(parsed, draft):
     """本期已填的工法（或單位＋單價）正好是其中一個方案：沿用填寫者的選擇，每座橋狀況不同，不改成優先方案。"""
     def text(value):
@@ -100,6 +107,9 @@ def automatic_plan(current, component, history, repairs, context=None, apply_rul
             elif not plant and fixed_first(rule) and info.unit!='式':
                 # 優先序 1 的固定「式」（例：伸縮縫漏水→持續追蹤）：尺寸只描述範圍，不因單位不同而改選其他方案。
                 info=replace(info,unit='式',amount='1')
+            if counted_by_sides(rule) and info.unit != '處':
+                sides = re.search(r'\)\*(\d+)$', info.text)
+                info=replace(info,unit='處',amount=sides[1] if sides else '1')
             if '裂縫' in info.description:info=replace(info,text=crack_count(info.text))
             if info.unit == rule['unit'].replace('／', '/'):
                 parsed.append((rule, info, manual))
