@@ -51,7 +51,7 @@ class RulesDialogActionsMixin:
         mode_tag = (
             f"完整規則表：{res.get('master_sheet_count', res.get('sheet_count', 0))} 個主工作表｜"
             if res.get('has_full_rules')
-            else '僅新規則清單｜'
+            else '僅新規則管理表｜'
         )
         cloud_status.setText(
             f"✓ 連線成功：{res.get('title', 'Google 試算表')}（{mode_tag}"
@@ -188,8 +188,9 @@ class RulesDialogActionsMixin:
     def _rules_dialog_generate_cloud_tpl(self, *, cloud_status, dialog):
         from ..core.rule_cloud import export_full_rules_upload_package, generate_rules_cloud_template
         has_local = bool(self.rules_path and Path(self.rules_path).is_file())
-        default_out = str(USER_DATA_DIR / '橋梁劣化規則與維修單價管理表.xlsx')
-        title_txt = '另存雲端完整規則表（含全部分頁＋新增／擴建表）' if has_local else '另存 橋梁劣化規則與維修單價管理表（空白範本）'
+        default_name = '劣化說明與維修單價v3-雲端管理版.xlsx' if has_local else '橋梁劣化新規則管理表範本.xlsx'
+        default_out = str(USER_DATA_DIR / default_name)
+        title_txt = '另存雲端完整規則表（含全部分頁＋新增／擴建表）' if has_local else '另存 Google 雲端規則管理表範本'
         target, _ = QFileDialog.getSaveFileName(
             dialog, title_txt, default_out, 'Excel 活頁簿 (*.xlsx)'
         )
