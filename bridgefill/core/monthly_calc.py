@@ -1,0 +1,252 @@
+"""工作月報計算：逐日列、彙計、當月成果說明與產出前檢查。
+
+人工改過的格子放在 manual（{(日期, 欄位): 值}），程式只計算其餘格子；預定進度與累計日曆天會從人工值接著往下算。"""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from . import paper_records
+from .monthly_profile import COUNT, TOWNS, WORKDAY, contract_begin, full_town, missing_settings, parse_day, short_town
+from .progress_tracker import is_workday
+
+FIELDS = ('am', 'pm', 'cal', 'work', 'abnormal', 'action', 'plan', 'actual', 'remark')
+SUMMARY = 'summary'
+HOURS = 4                                                  # 上午、下午各 4 小時
+
+
+@dataclass
+class Day:
+    day: date
+    off: bool
+    auto: dict = field(default_factory=dict)               # 程式算出的值
+    value: dict = field(default_factory=dict)              # 實際採用的值（人工優先）
+    manual: set = field(default_factory=set)
+    done: int = 0
+    total_done: int = 0
+
+
+@dataclass
+class MonthReport:
+    year: int
+    month: int
+    days: list[Day]
+    people: tuple[int, int]                                # 本頁合計（上午、下午）
+    people_total: tuple[int, int]                          # 彙計
+    records: list[dict]
+    summary: str = ''
+    summary_auto: str = ''
+    done: int = 0
+    total_done: int = 0
+
+    @property
+    def summary_manual(self) -> bool:
+        return self.summary != self.summary_auto
+
+
+def percent(value, decimals=2) -> str:
+    if not isinstance(value, (int, float)):
+        return '' if value is None else str(value)
+    text = f'{value * 100:.{decimals}f}'
+    return (text.rstrip('0').rstrip('.') if '.' in text else text) + '%'
+
+
+def town_of(profile: dict, record: dict) -> str:
+    return full_town(profile['county'], record.get('township') or record.get('sheet') or '')
+
+
+def town_order(county: str, counts) -> list[str]:
+    known = TOWNS.get(county, [])
+    return [t for t in known if t in counts] + sorted(t for t in counts if t not in known)
+
+
+def bridge_total(profile: dict, data: dict) -> int:
+    """實際進度的分母：合約設定有填就用填的，否則用各鄉鎮應檢座數加總。"""
+    return int(profile.get('total') or 0) or sum(sum(row[:2]) for row in required(profile, data).values())
+
+
+def required(profile: dict, data: dict) -> dict[str, tuple[int, int, str]]:
+    """各鄉鎮（應檢車行, 應檢人行, 異動簡述）：合約設定有填的優先，沒填的取總表座數。"""
+    county, sheet_totals = profile['county'], Counter()
+    for sheet, count in (data.get('townships') or {}).items():
+        sheet_totals[full_town(county, sheet)] += int(count)
+    names = list(TOWNS.get(county, [])) + sorted(t for t in sheet_totals if t not in TOWNS.get(county, []))
+    rows = {}
+    for town in names:
+        saved = profile['towns'].get(town) or {}
+        walk = int(saved.get('walk') or 0)
+        car = saved.get('car')
+        rows[town] = (int(car) if car not in (None, '') else max(0, sheet_totals[town] - walk), walk, str(saved.get('note') or ''))
+    return rows
+
+
+def _work_text(profile: dict, records: list[dict]) -> str:
+    counts = Counter(town_of(profile, r) for r in records)
+    order = town_order(profile['county'], counts)
+    towns = sorted(order, key=lambda t: (-counts[t], order.index(t)))
+    joined = towns[0] if len(towns) == 1 else '、'.join(towns[:-1]) + '及' + towns[-1]
+    return profile['work_text'].replace('{鄉鎮簡稱}', '、'.join(short_town(t) for t in towns)).replace('{鄉鎮全稱}', joined)
+
+
+def _people(profile: dict, records: list[dict]) -> int:
+    names = {name for r in records for name in paper_records.people_of(r.get('inspectors', ''))}
+    return max(int(profile['people']), len(names))
+
+
+def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date) -> dict[date, Day]:
+    """從合約開始逐日算到該年 12/31；today 之後只排日期、休假日、累計日曆天與預定進度。"""
+    begin, start = contract_begin(profile), parse_day(profile.get('start_date'))
+    done_by_day = paper_records.first_by_day(data['records'], begin)
+    total = bridge_total(profile, data)
+    step = float(profile['plan_step']) / 100
+    days: dict[date, Day] = {}
+    cal = plan = None
+    finished = 0
+    day = min(begin, date(year, 1, 1)) if begin else date(year, 1, 1)
+    while day <= date(year, 12, 31):
+        row = Day(day, off=not is_workday(day))
+        auto = dict.fromkeys(FIELDS)
+        records = done_by_day.get(day, [])
+        finished += len(records)
+        row.done, row.total_done = len(records), finished
+        past = day <= today
+        if begin and day >= begin:
+            if records:
+                auto['am'] = auto['pm'] = _people(profile, records)
+                auto['work'] = _work_text(profile, records)
+            elif row.off:
+                auto['am'] = auto['pm'] = int(profile['holiday_people'])
+                auto['work'] = profile['holiday_word']
+            elif past:
+                auto['am'] = auto['pm'] = int(profile['people'])
+                auto['work'] = profile['idle_text']
+        if start and day >= start:
+            auto['cal'] = 1 if cal is None else cal + 1
+            if plan is None:
+                auto['plan'] = float(profile['plan_first']) / 100
+            else:
+                auto['plan'] = min(1.0, plan + (0 if row.off and profile['plan_mode'] == WORKDAY else step))
+            auto['plan'] = round(auto['plan'], 6)
+        for name in FIELDS:
+            if (day, name) in manual:
+                row.manual.add(name)
+                row.value[name] = manual[day, name]
+            else:
+                row.value[name] = auto[name]
+        if isinstance(row.value['cal'], int):
+            cal = row.value['cal']
+        if isinstance(row.value['plan'], (int, float)):
+            plan = float(row.value['plan'])
+        if start and day >= start and past:
+            if profile['actual_mode'] == COUNT:              # 還沒開始檢測前跟著預定進度走，最多到基本值
+                base = float(profile['base']) / 100
+                auto['actual'] = (min(1.0, base + finished / total * float(profile['weight']) / 100)
+                                  if finished and total else min(plan or 0.0, base))
+            else:
+                auto['actual'] = plan
+            if auto['actual'] is not None:
+                auto['actual'] = round(auto['actual'], 6)
+            if 'actual' not in row.manual:
+                row.value['actual'] = auto['actual']
+        row.auto = auto
+        days[day] = row
+        day += timedelta(days=1)
+    return days
+
+
+def _number(value) -> int:
+    return int(value) if isinstance(value, (int, float)) else 0
+
+
+def town_counts(profile: dict, records: list[dict]) -> dict[str, int]:
+    counts = Counter(town_of(profile, r) for r in records)
+    return {town: counts[town] for town in town_order(profile['county'], counts)}
+
+
+def _summary(profile: dict, report: MonthReport, today: date) -> str:
+    past = [d for d in report.days if d.day <= today and d.value['work']]
+    if not past:
+        return ''
+    counts, last = town_counts(profile, report.records), past[-1]
+    if not counts and '{本月}' in profile['summary']:
+        return profile['summary_idle']
+    parts = {'{年}': report.year - 1911, '{月}': report.month, '{本月}': report.done, '{累計}': report.total_done,
+             '{預定}': percent(last.value['plan'], profile['decimals']), '{實際}': percent(last.value['actual'], profile['decimals']),
+             '{鄉鎮座數}': '、'.join(f'{t}{n}座' for t, n in counts.items()),
+             '{鄉鎮座數括號}': '、'.join(f'{t}({n}座)' for t, n in counts.items())}
+    text = profile['summary']
+    for key, value in parts.items():
+        text = text.replace(key, str(value))
+    return text
+
+
+def month_reports(profile: dict, data: dict, manual: dict, year: int, today: date, known_years=()) -> dict[int, MonthReport]:
+    """一整年 12 個月。known_years：有年度報表的年份；沒有報表的前一年度人數不列入彙計（改用設定裡的前期人數）。"""
+    days = compute_days(profile, data, manual, year, today)
+    begin = contract_begin(profile)
+    by_day = paper_records.first_by_day(data['records'], begin)
+    carried = [int(profile['carry_people'])] * 2
+    for day, row in days.items():
+        if day.year < year and day.year in known_years and (begin is None or day >= begin):
+            carried = [carried[0] + _number(row.value['am']), carried[1] + _number(row.value['pm'])]
+    reports = {}
+    for month in range(1, 13):
+        rows = [row for day, row in days.items() if (day.year, day.month) == (year, month)]
+        counted = [r for r in rows if begin is None or r.day >= begin]     # 合約開始前（前一份合約）不列入
+        page = (sum(_number(r.value['am']) for r in counted), sum(_number(r.value['pm']) for r in counted))
+        carried = [carried[0] + page[0], carried[1] + page[1]]
+        report = MonthReport(year, month, rows, page, tuple(carried), [r for row in rows for r in by_day.get(row.day, [])],
+                             done=sum(r.done for r in rows), total_done=rows[-1].total_done)
+        report.summary_auto = _summary(profile, report, today)
+        report.summary = manual.get((date(year, month, 1), SUMMARY), report.summary_auto) or ''
+        reports[month] = report
+    return reports
+
+
+def checks(profile: dict, data: dict, report: MonthReport, today: date, known_years=()) -> list[tuple[str, str]]:
+    """產出前檢查：[(red／warn／ok, 說明)]。"""
+    found = []
+    missing = missing_settings(profile)
+    if missing:
+        found.append(('red', '合約設定還沒填：' + '、'.join(missing)))
+    begin = contract_begin(profile)
+    first, last = date(report.year, report.month, 1), report.days[-1].day
+    if begin and last < begin:
+        return found + [('warn', '這個月在合約開始之前，沒有內容')]
+    if begin and begin.year < report.year and report.year - 1 not in known_years and not profile['carry_people']:
+        found.append(('red', f'沒有 {report.year - 1912} 年度報表，彙計人數與預定進度無法接續：請先切到該年度匯入舊月報，或在合約設定填前期人數'))
+    scanned = str(data.get('scanned_to') or '')
+    need = min(last, today)
+    if not data['records']:
+        found.append(('red', '沒有檢測紀錄，請先更新檢測資料'))
+    elif scanned < need.isoformat() and first <= today:
+        found.append(('warn', f'檢測資料只更新到 {scanned or "—"}，之後的檢測還沒算進來'))
+    if any(not r.get('inspectors') for r in report.records):
+        found.append(('warn', '有橋梁沒有檢測人員，請在「工作進度」勾選「重新掃描」再掃描一次'))
+    odd = [d for d in report.days if d.off and _number(d.value['am']) + _number(d.value['pm'])]
+    if odd:
+        found.append(('warn', '休假日有出勤，請確認：' + '、'.join(f'{d.day.day}日' for d in odd)))
+    zero = [d for d in report.days if d.done and not _number(d.value['am']) + _number(d.value['pm'])]
+    if zero:
+        found.append(('red', '有檢測橋梁但人數是 0：' + '、'.join(f'{d.day.day}日' for d in zero)))
+    jump = [d for a, d in zip(report.days, report.days[1:])
+            if isinstance(a.value['cal'], int) and isinstance(d.value['cal'], int) and d.value['cal'] != a.value['cal'] + 1]
+    if jump:
+        found.append(('warn', '累計日曆天不連續：' + '、'.join(f'{d.day.day}日' for d in jump)))
+    back = [d for a, d in zip(report.days, report.days[1:]) for n in ('plan', 'actual')
+            if all(isinstance(x.value[n], (int, float)) for x in (a, d)) and d.value[n] < a.value[n] - 1e-5]
+    if back:
+        found.append(('red', '進度比前一天低：' + '、'.join(dict.fromkeys(f'{d.day.day}日' for d in back))))
+    totals = Counter(town_of(profile, r) for day, rows in paper_records.first_by_day(data['records'], begin).items() if day <= last
+                     for r in rows)
+    over = [f'{t}（應檢 {car + walk}、完成 {totals[t]}）' for t, (car, walk, note) in required(profile, data).items()
+            if data.get('townships') and totals[t] > car + walk and not note]
+    if over:
+        found.append(('warn', '完成座數多於應檢，請確認應檢數或填異動簡述：' + '、'.join(over)))
+    if report.summary_manual:
+        found.append(('warn', '當月成果說明是人工內容，資料更新後不會自動改數字'))
+    counts = town_counts(profile, report.records)
+    if counts and sum(counts.values()) == report.done:
+        found.append(('ok', f'各鄉鎮加總＝本月完成 {report.done} 座'))
+    return found

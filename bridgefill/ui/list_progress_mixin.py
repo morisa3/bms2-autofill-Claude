@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from PySide6.QtWidgets import QMessageBox
 from ..core.errors import FILE_ERRORS, READ_ERRORS
-from ..core import bridge_list, fill_done, progress_tracker
+from ..core import bridge_list, fill_done, paper_records, progress_tracker
 from ..core.google_sync import GoogleSyncError
 from ..core.local_files import BACKUP_DIR
 from ..core.dashboard_metrics import compute_dashboard_metrics
@@ -246,6 +246,19 @@ class ListProgressMixin:
             )
         return saved
 
+    def save_paper_records(self, book_name, found, bridges, end_date, full_dates):
+        """掃描結果另存一份含檢測人員的紀錄到 workspace\\paper（依縣市政府分資料夾），供工作月報使用。"""
+        stopped = bool(self.stop_requested)
+        try:
+            path = paper_records.save_scan(
+                self.monthly_page.folders['paper'], book_name, found, bridges, scanned_to='' if stopped else end_date,
+                replace_from=min(full_dates) if full_dates and not stopped else '')
+        except FILE_ERRORS as error:
+            self.log(f'[進度掃描] 檢測紀錄（工作月報用）沒有存成：{error}')
+            return
+        if path:
+            self.log(f'[進度掃描] 檢測紀錄（含檢測人員）已存到 workspace\\paper\\{path.parent.name}\\{path.name}')
+
     def scan_site_inspect_dates(self, full_rescan: bool = False):
         """從 BMS2 定期檢測進階查詢依日期區間增量掃描各橋檢測完成日期，寫入 user_data\\schedule\\ 與總表動態末欄。"""
         dash = getattr(self, 'progress_dashboard', None)
@@ -321,10 +334,12 @@ class ListProgressMixin:
             self.cloud_stats_banner.start(f'正在掃描 BMS2 檢測日期（{start_date} ～ {end_date}）…')
 
         matched_by_key: dict[str, dict] = {}
+        paper_found, paper_dates = [], []                # 另存含檢測人員的檢測紀錄（工作月報用）
         state = {'empty_streak': 0, 'matched_any': False, 'earliest_hit': '', 'early_stopped_first_day': False}
 
         def _on_page(page_num, total_pages, records, _info):
             page_hits, _unmatched = progress_tracker.match_search_records_to_bridges(records, index)
+            paper_found.extend(paper_records.collect(records, index))
             if page_hits:
                 state['matched_any'] = True
                 state['empty_streak'] = 0
@@ -353,6 +368,7 @@ class ListProgressMixin:
                 for r in (records or [])
                 if str(getattr(r, 'date', '') or '').strip()
             )
+            paper_dates.extend(page_dates)
             date_span = (
                 f'，本頁日期 {page_dates[0]} ～ {page_dates[-1]}'
                 if len(page_dates) >= 2 and page_dates[0] != page_dates[-1]
@@ -395,6 +411,8 @@ class ListProgressMixin:
                 cache, matched_by_key, scan_date=end_date,
             )
             cache_path = progress_tracker.save_schedule_cache(sched_dir, book_name, updated_cache)
+
+            self.save_paper_records(book_name, paper_found, bridges, end_date, paper_dates if full_rescan else [])
 
             # 3. 寫入總表動態末欄「系統檢測完成日期」
             if matched_updates:

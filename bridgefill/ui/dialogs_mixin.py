@@ -24,8 +24,8 @@ from .ui_constants import VERSION, history_text
 
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
-        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度，3＝照片核對，4＝資料下載），共用同一個主視窗不另開新視窗。"""
-        idx = max(0, min(4, int(mode_index)))
+        """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度，3＝照片核對，4＝資料下載，5＝工作月報），共用同一個主視窗不另開新視窗。"""
+        idx = max(0, min(5, int(mode_index)))
         moved = next((key for key, mode in MODES.items() if mode == idx and self.on_second(key)), None)
         if moved:                                         # 內容在副螢幕：叫出該視窗，主視窗維持目前頁面
             self.raise_second(moved)
@@ -56,6 +56,10 @@ class DialogsMixin:
             self.mode_stack.setCurrentWidget(self.progress_dashboard)
             if hasattr(self, 'refresh_list_status'):
                 self.refresh_list_status()
+        elif idx == 5 and hasattr(self, 'monthly_page'):
+            self.summary.hide()
+            self.mode_stack.setCurrentWidget(self.monthly_page)
+            self.monthly_page.activate()
         elif idx == 3 and hasattr(self, 'own_photo_page'):
             if hasattr(self, 'summary'):
                 self.summary.hide()

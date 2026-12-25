@@ -1,0 +1,602 @@
+"""頂部滑軌「工作月報」：依縣市與月份檢視、修改逐日內容，產出月報表與附件。
+
+人工修改先留在畫面，停止輸入一段時間、切換月份或離開頁面時寫回年度報表（workspace\\report）。"""
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+from PySide6.QtCore import QTimer, QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import (
+    QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
+    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from ..core import monthly_attach, monthly_book, paper_records
+from ..core.errors import FILE_ERRORS
+from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR, PAPER_DIR
+from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, checks, month_reports, percent
+from ..core.monthly_profile import (
+    ATTACH, COUNTIES, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
+)
+from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
+from ..core.storage import safe_segment
+from . import theme
+from .monthly_settings import MonthlySettingsDialog
+from .ui_constants import SCAN_DIR, run_bg
+
+MONTHLY_MODE = 5
+COUNTY_KEY, PDF_KEY = 'monthly_county', 'monthly_pdf'
+WEEKDAYS = '一二三四五六日'
+COLUMNS = (('day', '日期', 62), ('am', '上午\n人數', 46), ('pm', '下午\n人數', 46), ('hours', '時數', 52), ('cal', '累計日\n曆天數', 54),
+           ('work', '主要工作項目', 300), ('abnormal', '異常狀況', 74), ('action', '因應對策', 74), ('plan', '預定\n進度', 62),
+           ('actual', '實際\n進度', 62), ('remark', '備註', 150))
+NUMBERS, PERCENTS, TEXTS = ('am', 'pm', 'cal'), ('plan', 'actual'), ('work', 'abnormal', 'action', 'remark')
+SAVE_DELAY = 8000                                          # 停止修改多久後寫回年度報表（毫秒）
+RESTORE = object()                                         # 改回程式計算值
+KEY_ROLE = Qt.ItemDataRole.UserRole
+TONES = {'light': {'auto': '#eef6fe', 'manual': '#fff4cf', 'off': '#eceff4', 'red': '#b42318', 'warn': '#8a5300', 'ok': '#166534'},
+         'dark': {'auto': '#1b3047', 'manual': '#4a3d12', 'off': '#263244', 'red': '#fca5a5', 'warn': '#fcd34d', 'ok': '#86efac'}}
+
+
+def parse_cell(name: str, text: str):
+    """畫面文字 → 儲存值；進度可寫 35.5 或 35.5%。"""
+    text = str(text or '').strip()
+    if not text:
+        return None
+    if name in PERCENTS:
+        value = float(text.rstrip('%％ '))
+        if not 0 <= value <= 100:
+            raise ValueError
+        return round(value / 100, 6)
+    if name in NUMBERS:
+        value = int(text)
+        if value < 0:
+            raise ValueError
+        return value
+    return text
+
+
+class MonthlyPage(QWidget):
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        real, base = Path(win.scan_dir) == SCAN_DIR, Path(win.scan_dir).parent
+        self.folders = {'paper': PAPER_DIR if real else base / 'paper', 'book': MONTHLY_BOOK_DIR if real else base / 'report',
+                        'output': MONTHLY_OUTPUT_DIR if real else base / 'monthly', 'profile': MONTHLY_DIR if real else base / 'profile'}
+        today = date.today()
+        self.county, self.year, self.month, self.doc = COUNTIES[0], today.year, today.month, 0
+        self.profile, self.data, self.disk, self.pending = {}, {'records': []}, {}, {}
+        self.reports: dict[int, MonthReport] = {}
+        self.known_years: tuple = ()
+        self.message = ''
+        self._drawing = self._loaded = False
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.timeout.connect(self.flush)
+        self._build()
+
+    # ---------------------------------------------------------------- 版面
+    def _button(self, text, slot, tip=''):
+        button = QPushButton(text)
+        button.setToolTip(tip)
+        button.clicked.connect(lambda _=False: slot())
+        return button
+
+    def _panel(self, title):
+        frame = QFrame()
+        frame.setObjectName('ToolbarCard')
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+        label = QLabel(f'<b>{title}</b>')
+        lay.addWidget(label)
+        return frame, lay, label
+
+    def _build(self):
+        bar = theme.FlowLayout(None, hspacing=6, vspacing=5)
+        self.county_group, self.county_buttons = QButtonGroup(self), {}
+        for county in COUNTIES:
+            button = QPushButton(county)
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, c=county: self.set_county(c))
+            self.county_group.addButton(button)
+            self.county_buttons[county] = button
+            bar.addWidget(button)
+        self.month_label = QLabel()
+        self.month_label.setMinimumWidth(100)
+        self.month_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scan_button = self._button('更新檢測資料', self.scan, '掃描網站檢測日期與檢測人員（與「工作進度」的掃描相同，使用該頁目前選擇的總表）')
+        self.settings_button = self._button('合約設定…', self.open_settings)
+        self.import_button = self._button('匯入舊月報…', self.import_old, '讀取以前手工做的 .xlsx 月報：帶入工程名稱等表頭，以及這個年度各月的內容')
+        self.book_button = self._button('開啟年度報表', self.open_book, '用 Excel 開啟整年度報表；在 Excel 改的內容，回到這一頁會讀進來')
+        self.pdf_check = QCheckBox('Word 附件另存 PDF')
+        self.output_button = self._button('產出本月文件', self.export, '輸出這個月的月報表與附件到 output\\monthly')
+        theme.primary(self.output_button)
+        for widget in (self._button('◀', lambda: self.move_month(-1), '上個月'), self.month_label,
+                       self._button('▶', lambda: self.move_month(1), '下個月'), self.scan_button, self.settings_button,
+                       self.import_button, self.book_button, self.pdf_check, self.output_button):
+            bar.addWidget(widget)
+        head = QWidget()
+        head.setLayout(bar)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+
+        left, left_lay, _title = self._panel('本月文件')
+        self.doc_buttons = []
+        for index in range(2):
+            button = QPushButton()
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, i=index: self.set_doc(i))
+            left_lay.addWidget(button)
+            self.doc_buttons.append(button)
+        self.numbers = QLabel()
+        self.numbers.setWordWrap(True)
+        left_lay.addWidget(self.numbers)
+        left_lay.addStretch(1)
+
+        middle, middle_lay, self.table_title = self._panel('工作月報表')
+        self.legend = QLabel()
+        middle_lay.addWidget(self.legend)
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.verticalHeader().hide()
+        self.table.setWordWrap(True)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.AnyKeyPressed
+                                   | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.itemChanged.connect(self._cell_changed)
+        self.table.cellDoubleClicked.connect(self._edit_text)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        middle_lay.addWidget(self.table, 1)
+        self.summary_box = QWidget()
+        box = QVBoxLayout(self.summary_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.summary_title = QLabel()
+        self.summary_restore = self._button('改回自動內容', lambda: self.set_value(self._first(), SUMMARY, RESTORE))
+        row.addWidget(self.summary_title, 1)
+        row.addWidget(self.summary_restore)
+        self.summary_edit = QPlainTextEdit()
+        self.summary_edit.setMaximumHeight(92)
+        self.summary_edit.textChanged.connect(self._summary_changed)
+        box.addLayout(row)
+        box.addWidget(self.summary_edit)
+        middle_lay.addWidget(self.summary_box)
+
+        right, right_lay, _title = self._panel('產出前檢查')
+        self.check_label = QLabel()
+        self.check_label.setWordWrap(True)
+        self.check_label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(self.check_label)
+        right_lay.addWidget(scroll, 1)
+
+        parts = QSplitter(Qt.Orientation.Horizontal)
+        for widget in (left, middle, right):
+            parts.addWidget(widget)
+        parts.setStretchFactor(1, 1)
+        parts.setSizes([190, 900, 260])
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 8)
+        lay.setSpacing(6)
+        lay.addWidget(head)
+        lay.addWidget(self.status)
+        lay.addWidget(parts, 1)
+
+    # ---------------------------------------------------------------- 讀取與計算
+    def _first(self) -> date:
+        return date(self.year, self.month, 1)
+
+    @property
+    def report(self) -> MonthReport:
+        return self.reports[self.month]
+
+    @property
+    def government(self) -> str:
+        return government_name(self.county)
+
+    def book_file(self, year=None) -> Path:
+        return monthly_book.book_path(self.folders['book'], self.county, year or self.year)
+
+    def books(self) -> tuple[list[str], list[str]]:
+        """（可用的總表, 採用的總表）"""
+        names = paper_records.books_of(self.folders['paper'], self.win._active_schedule_dir(), self.government)
+        chosen = [n for n in self.profile['books'] if n in names]
+        return names, chosen or paper_records.default_books(names, contract_begin(self.profile))
+
+    def activate(self):
+        if not self._loaded:
+            saved = self.win.layout_ratios()
+            self.county = saved.get(COUNTY_KEY) if saved.get(COUNTY_KEY) in COUNTIES else self.county
+            self.pdf_check.setChecked(bool(saved.get(PDF_KEY, False)))
+            self.pdf_check.toggled.connect(lambda on: self.win.remember_setting(PDF_KEY, bool(on)))
+            self._loaded = True
+        self.reload()
+
+    def reload(self):
+        self.message = ''
+        self.profile = load_profile(self.folders['profile'], self.county)
+        self.data = paper_records.load_county(self.folders['paper'], self.win._active_schedule_dir(), self.government, self.books()[1])
+        try:
+            self._read_disk()
+        except FILE_ERRORS as error:
+            self.disk = {}
+            self.message = f'讀不到年度報表：{error}'
+        self.recalc()
+        if not self.message and not missing_settings(self.profile) and self._stale():
+            self.flush(force=True)
+
+    def _read_disk(self):
+        begin = contract_begin(self.profile)
+        first = min(begin.year, self.year) if begin else self.year
+        self.disk, known = {}, []
+        for year in range(max(first, self.year - 5), self.year + 1):
+            path = self.book_file(year)
+            if path.is_file():
+                self.disk.update(monthly_book.read_manual(path))
+                known.append(year)
+        self.known_years = tuple(known)
+
+    def _stale(self) -> bool:
+        """年度報表還沒建立，或之後資料、設定、日期有變，需要更新。"""
+        begin, path = contract_begin(self.profile), self.book_file()
+        if begin is None or self.year < begin.year:         # 往前翻到合約開始前的年度，不建立檔案
+            return False
+        if not path.is_file():
+            return True
+        written = path.stat().st_mtime
+        sources = [self.folders['profile'] / f'{self.county}.json', *(self.folders['paper'] / safe_segment(self.government)).glob('*.json')]
+        return date.fromtimestamp(written) != date.today() or any(p.is_file() and p.stat().st_mtime > written for p in sources)
+
+    def manual(self) -> dict:
+        merged = dict(self.disk)
+        for key, value in self.pending.items():
+            if value is RESTORE:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        return merged
+
+    def recalc(self):
+        self.reports = month_reports(self.profile, self.data, self.manual(), self.year, date.today(), self.known_years)
+        self.draw()
+
+    # ---------------------------------------------------------------- 修改與存檔
+    def set_value(self, day: date, name: str, value):
+        self.pending[day, name] = value
+        self.save_timer.start(SAVE_DELAY)
+        self.recalc()
+
+    def flush(self, force=False) -> bool:
+        """寫回年度報表。先重新讀取檔案，在 Excel 改過的內容一併保留。"""
+        self.save_timer.stop()
+        if not (self.pending or force) or not self.profile:
+            return True
+        if missing_settings(self.profile) and not self.pending:
+            return True
+        try:
+            self._read_disk()
+            merged = self.manual()
+            reports = month_reports(self.profile, self.data, merged, self.year, date.today(), {*self.known_years, self.year})
+            monthly_book.write_year(self.book_file(), self.profile, self.data, reports)
+        except FILE_ERRORS as error:
+            self.message = f'還沒寫回年度報表：{error}'
+            self.draw_status()
+            return False
+        self.pending.clear()
+        self.message = ''
+        self._read_disk()
+        self.recalc()
+        return True
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.pending and not event.spontaneous():
+            self.flush()
+
+    def _leave(self) -> bool:
+        """切換縣市、年度前先存檔；存不了時留在原處，修改不會遺失。"""
+        if self.pending and not self.flush():
+            QMessageBox.warning(self, '工作月報', self.message)
+            return False
+        return True
+
+    def set_county(self, county):
+        if county != self.county and self._leave():
+            self.county, self.doc = county, 0
+            self.win.remember_setting(COUNTY_KEY, county)
+            self.reload()
+        self.county_buttons[self.county].setChecked(True)
+
+    def move_month(self, step):
+        month = self.month + step
+        if 1 <= month <= 12:
+            self.month = month
+            self.draw()
+        elif self._leave():
+            self.year, self.month = self.year + step, 12 if step < 0 else 1
+            self.reload()
+
+    def set_doc(self, index):
+        self.doc = index
+        self.draw()
+
+    def _cell_changed(self, item):
+        if self._drawing or item.data(KEY_ROLE) is None:
+            return
+        day, name = item.data(KEY_ROLE)
+        day = date.fromisoformat(day)
+        try:
+            value = parse_cell(name, item.text())
+        except ValueError:
+            QMessageBox.information(self, '工作月報', '人數與天數請填整數，進度請填 0～100（例：35.5）。')
+            self.draw()
+            return
+        self.set_value(day, name, value)
+
+    def _edit_text(self, row, column):
+        name = COLUMNS[column][0]
+        if self.doc or name not in TEXTS or row >= len(self.report.days):
+            return
+        day = self.report.days[row]
+        text, ok = QInputDialog.getMultiLineText(self, f'{day.day.month}/{day.day.day}　{COLUMNS[column][1]}', '可輸入多行：',
+                                                 str(day.value[name] or ''))
+        if ok and parse_cell(name, text) != day.value[name]:
+            self.set_value(day.day, name, parse_cell(name, text))
+
+    def _summary_changed(self):
+        if not self._drawing and self.reports:
+            text = self.summary_edit.toPlainText().strip()
+            self.pending[self._first(), SUMMARY] = text
+            self.report.summary = text
+            self.save_timer.start(SAVE_DELAY)
+            self.draw_side()
+
+    def restore_selected(self):
+        keys = [i.data(KEY_ROLE) for i in self.table.selectedItems() if i.data(KEY_ROLE)]
+        for day, name in keys:
+            self.pending[date.fromisoformat(day), name] = RESTORE
+        if keys:
+            self.save_timer.start(SAVE_DELAY)
+            self.recalc()
+
+    def _table_menu(self, point):
+        if self.doc or not self.table.selectedItems():
+            return
+        menu = QMenu(self)
+        menu.addAction('改回程式計算的內容', self.restore_selected)
+        menu.exec(self.table.viewport().mapToGlobal(point))
+
+    # ---------------------------------------------------------------- 畫面
+    def tone(self, name) -> QColor:
+        return QColor(TONES['dark' if theme.is_dark() else 'light'][name])
+
+    def draw(self):
+        if not self.reports:
+            return
+        self._drawing = True
+        self.county_buttons[self.county].setChecked(True)
+        self.month_label.setText(f'<b>{self.year - 1911} 年 {self.month} 月</b>')
+        attach = ATTACH[self.county]
+        self.doc = self.doc if attach else 0
+        for index, (button, text) in enumerate(zip(self.doc_buttons, ('工作月報表', attach))):
+            button.setText(text)
+            button.setVisible(bool(text))
+            button.setChecked(index == self.doc)
+        self.table_title.setText(f'<b>{attach if self.doc else "工作月報表"}</b>')
+        self.legend.setText('依檢測紀錄產生，應檢數與異動簡述在「合約設定」修改' if self.doc else
+                            f'<span style="background:{self.tone("auto").name()}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> 程式帶入　'
+                            f'<span style="background:{self.tone("manual").name()}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> 人工內容（資料更新不會覆蓋，按右鍵可改回）　'
+                            f'<span style="background:{self.tone("off").name()}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> 休假日')
+        self.summary_box.setVisible(not self.doc)
+        scroll = self.table.verticalScrollBar().value()
+        self._draw_attachment() if self.doc else self._draw_days()
+        self.table.verticalScrollBar().setValue(scroll)
+        if self.summary_edit.toPlainText().strip() != self.report.summary:
+            self.summary_edit.setPlainText(self.report.summary)
+        self._drawing = False
+        self.draw_side()
+
+    def _headers(self, titles, widths):
+        self.table.setColumnCount(len(titles))
+        self.table.setHorizontalHeaderLabels(titles)
+        for column, width in enumerate(widths):
+            self.table.setColumnWidth(column, width)
+
+    def _put(self, row, column, text, color=None, key=None, left=False):
+        item = QTableWidgetItem(str(text))
+        item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignHCenter))
+        if color is not None:
+            item.setBackground(color)
+        if key:
+            item.setData(KEY_ROLE, key)
+        if not key or key[1] in TEXTS:                    # 文字欄雙擊開多行視窗
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        self.table.setItem(row, column, item)
+
+    def _draw_days(self):
+        days = self.report.days
+        self._headers([c[1] for c in COLUMNS], [c[2] for c in COLUMNS])
+        header = self.table.horizontalHeader()
+        for column, (name, _title, _width) in enumerate(COLUMNS):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch if name == 'work' else QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(40)
+        self.table.setRowCount(len(days) + 2)
+        for row, day in enumerate(days):
+            for column, (name, _title, _width) in enumerate(COLUMNS):
+                base = self.tone('off') if day.off else self.tone('auto')
+                if name == 'day':
+                    self._put(row, column, f'{day.day.day}（{WEEKDAYS[day.day.weekday()]}）', base)
+                elif name == 'hours':
+                    both = [day.value[n] for n in ('am', 'pm')]
+                    self._put(row, column, '／'.join(str(n * HOURS) if isinstance(n, int) else '' for n in both) if any(
+                        n is not None for n in both) else '', base)
+                else:
+                    value = day.value[name]
+                    text = percent(value, self.profile['decimals']) if name in PERCENTS else '' if value is None else value
+                    self._put(row, column, text, self.tone('manual') if name in day.manual else base, (day.day.isoformat(), name),
+                              left=name in TEXTS)
+        for offset, (title, people) in enumerate((('本頁合計', self.report.people), ('彙計', self.report.people_total))):
+            values = {'day': title, 'am': people[0], 'pm': people[1], 'hours': f'{people[0] * HOURS}／{people[1] * HOURS}'}
+            for column, (name, _title, _width) in enumerate(COLUMNS):
+                self._put(len(days) + offset, column, values.get(name, ''))
+        self.table.resizeRowsToContents()
+
+    def _draw_attachment(self):
+        if self.county == '雲林':
+            titles, rows = monthly_attach.TOWN_COLUMNS, monthly_attach.town_rows(self.profile, self.data, self.report)
+        else:
+            titles, rows = monthly_attach.LIST_COLUMNS, monthly_attach.bridge_rows(self.profile, self.report)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self._headers(titles, (56, 90, 90, 200, 160, 80, 220)[:len(titles)] if self.county != '雲林' else (56, 80, 90, 90, 90, 70, 240))
+        header.setSectionResizeMode(len(titles) - 1, QHeaderView.ResizeMode.Stretch)
+        self.table.setRowCount(len(rows))
+        for row, values in enumerate(rows):
+            for column, value in enumerate(values):
+                self._put(row, column, value)
+        self.table.resizeRowsToContents()
+
+    def draw_side(self):
+        report = self.report
+        self.numbers.setText(f'本月完成 <b>{report.done}</b> 座<br>累計完成 <b>{report.total_done}</b> 座')
+        self.summary_title.setText('<b>當月成果說明</b>　' + ('人工內容' if report.summary_manual else '程式帶入，可直接修改'))
+        self.summary_restore.setVisible(report.summary_manual)
+        marks, lines = {'red': '✕', 'warn': '△', 'ok': '✓'}, []
+        for level, text in self.checks():
+            lines.append(f'<p style="margin:0 0 9px 0; color:{self.tone(level).name()}">{marks[level]} {text}</p>')
+        self.check_label.setText(''.join(lines) or '沒有需要注意的地方')
+        self.draw_status()
+
+    def draw_status(self):
+        chosen = self.books()[1]
+        parts = ['總表：' + ('、'.join(chosen) or '尚無這個縣市的檢測資料'), f'檢測資料到 {self.data.get("scanned_to") or "—"}']
+        if self.message:
+            parts.append('⚠ ' + self.message)
+        elif self.pending:
+            parts.append('● 修改尚未存檔（離開頁面時自動存）')
+        elif self.book_file().is_file():
+            parts.append(f'✓ 已存入 {self.book_file().name}')
+        self.status.setText('　｜　'.join(parts))
+        self.status.setStyleSheet(f'color:{self.tone("red").name()};' if self.message else '')
+
+    def checks(self):
+        return checks(self.profile, self.data, self.report, date.today(), self.known_years)
+
+    # ---------------------------------------------------------------- 按鈕
+    def scan(self):
+        if not self._leave():
+            return
+        self.win.scan_site_inspect_dates()
+        self.reload()
+
+    def open_settings(self):
+        if not self._leave():
+            return
+        names, chosen = self.books()
+        totals = {}
+        for sheet, count in (self.data.get('townships') or {}).items():
+            town = full_town(self.county, sheet)
+            totals[town] = totals.get(town, 0) + count
+        dialog = MonthlySettingsDialog(self, self.profile, names, chosen, totals)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            save_profile(self.folders['profile'], dialog.profile)
+            self.reload()
+
+    def import_old(self):
+        if not self._leave():
+            return
+        path, _kind = QFileDialog.getOpenFileName(self, f'匯入{self.county} {self.year - 1911} 年度舊月報', '', 'Excel 活頁簿 (*.xlsx *.xls)')
+        if path:
+            self.import_file(path)
+
+    def import_file(self, path):
+        try:
+            header, values, months = monthly_book.read_old_report(path, self.year)
+        except FILE_ERRORS as error:
+            QMessageBox.warning(self, '匯入舊月報', str(error))
+            return
+        if not months:
+            QMessageBox.information(self, '匯入舊月報', f'檔案裡沒有找到 {self.year - 1911} 年的月報（依每頁右上角「中華民國：○年○月份」判斷）。')
+            return
+        for key, value in header.items():
+            if value and (not self.profile[key] or key == 'sign_label'):
+                self.profile[key] = value
+        save_profile(self.folders['profile'], self.profile)
+        if not contract_begin(self.profile) or missing_settings(self.profile):
+            QMessageBox.information(self, '匯入舊月報', '表頭已帶入，請先補齊合約設定（日曆天起算日），再匯入各月內容。')
+            self.open_settings()
+            if missing_settings(self.profile):
+                self.reload()
+                return
+        self.recalc()
+        begin, today = contract_begin(self.profile), date.today()
+        base = month_reports(self.profile, self.data, {}, self.year, today, self.known_years)
+        kept = monthly_book.differences(base, values, begin, today)
+        first = begin.month if begin.year == self.year else 1
+        last = today.month if self.year == today.year else 12
+        lost = [m for m in range(first, last + 1) if m not in months]
+        text = f'找到 {"、".join(map(str, months))} 月。與程式計算不同的內容會以人工內容保留，同一格先前的修改會被取代；累計日曆天改由起算日計算。'
+        if lost:
+            text += f'\n\n沒有找到 {"、".join(map(str, lost))} 月，請檢查那幾頁右上角的年月是否寫對。'
+        if QMessageBox.question(self, '匯入舊月報', text + '\n\n要匯入嗎？') != QMessageBox.StandardButton.Yes:
+            return
+        self.pending.update(kept)
+        self.recalc()
+        if self.flush():
+            theme.show_toast(self, f'已匯入 {len(months)} 個月')
+
+    def open_book(self):
+        if not self.flush(force=not self.book_file().is_file()) or not self.book_file().is_file():
+            QMessageBox.information(self, '年度報表', self.message or '請先填好合約設定，程式才會建立年度報表。')
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.book_file())))
+
+    def output_files(self) -> list[Path]:
+        folder = self.folders['output'] / safe_segment(self.government) / f'{self.year - 1911}年{self.month:02d}月'
+        head = f'{self.year - 1911}年{self.month}月'
+        files = [folder / f'{head}工作月報表.xlsx']
+        if self.county in monthly_attach.ATTACHMENTS:
+            files.append(folder / f'{head}{monthly_attach.ATTACHMENTS[self.county][0]}')
+        return files
+
+    def export(self):
+        if getattr(self.win, 'busy', False):
+            QMessageBox.information(self, '工作月報', '目前正在執行其他作業，請等它完成後再產出。')
+            return
+        if missing_settings(self.profile):
+            QMessageBox.information(self, '工作月報', '請先填好合約設定：' + '、'.join(missing_settings(self.profile)))
+            return
+        files = self.output_files()
+        old = [p.name for p in files if p.is_file()]
+        bad = [text for level, text in self.checks() if level == 'red']
+        notes = (['下列項目有問題：\n' + '\n'.join(f'・{t}' for t in bad)] if bad else []) + (
+            ['會覆蓋先前產出的檔案（在檔案裡補的內容會不見）：\n' + '\n'.join(f'・{n}' for n in old)] if old else [])
+        if notes and QMessageBox.question(self, '產出本月文件', '\n\n'.join(notes) + '\n\n仍要產出嗎？') != QMessageBox.StandardButton.Yes:
+            return
+        self.flush()
+        try:
+            monthly_book.write_month(files[0], self.profile, self.data, self.report)
+            if len(files) > 1:
+                monthly_attach.ATTACHMENTS[self.county][1](files[1], self.profile, self.data, self.report)
+        except FILE_ERRORS as error:
+            QMessageBox.warning(self, '產出本月文件', f'沒有產出：{error}\n\n檔案若正在 Excel 或 Word 開啟，請先關閉。')
+            return
+        words = [p for p in files if p.suffix == '.docx']
+        if words and self.pdf_check.isChecked():
+            start_batch()
+            self.win.set_busy(True)
+            try:
+                run_bg(convert_many_docx_to_pdf, [(p, p.with_suffix('.pdf')) for p in words])
+            except FILE_ERRORS as error:
+                QMessageBox.warning(self, '產出本月文件', f'Word 已產出，但 PDF 沒有轉成：{error}')
+            finally:
+                self.win.set_busy(False)
+        self.win.log(f'[工作月報] 已產出 {self.government} {self.year - 1911} 年 {self.month} 月：{files[0].parent}')
+        theme.show_toast(self, f'已產出 {len(files)} 份文件')
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(files[0].parent)))

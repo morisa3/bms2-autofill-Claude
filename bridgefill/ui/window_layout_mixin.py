@@ -15,6 +15,7 @@ from ..core.opinion import STYLE_COMPACT, STYLE_DETAILED
 from . import theme
 from .site_veil import SiteVeil
 from .fe_page import FeDownloadPage
+from .monthly_page import MonthlyPage
 from .photo_panel import PhotoPanel
 from .progress_ui import InlineProgressBanner
 from .second_screen import COMPARE
@@ -569,6 +570,8 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.mode_stack.addWidget(self.side_compare_page)
         self.mode_stack.addWidget(self.progress_dashboard)
         self.mode_stack.addWidget(self.build_own_photo_page())
+        self.monthly_page = MonthlyPage(self)
+        self.mode_stack.addWidget(self.monthly_page)
         body_lay.addWidget(self.mode_stack, 1)
         layout.addWidget(body, 1)
         self.setCentralWidget(root)

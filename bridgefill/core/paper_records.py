@@ -1,0 +1,150 @@
+"""檢測紀錄（含檢測人員）：掃描網站檢測日期時另存一份，工作月報使用。
+
+存放位置：workspace\\paper\\{縣市政府}\\{總表名稱}.json。含人名，只留在使用者電腦，不進版控也不寫回總表。"""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from datetime import date, datetime
+from pathlib import Path
+
+from .dashboard_metrics import bridge_exempt
+from .progress_tracker import match_search_records_to_bridges
+from .storage import atomic_write_json, resolve_county, safe_segment
+
+
+def paper_path(paper_dir: str | Path, government: str, book: str) -> Path:
+    return Path(paper_dir) / safe_segment(government) / f'{safe_segment(book) or "未命名總表"}.json'
+
+
+def collect(records, index) -> list[dict]:
+    """網站一頁查詢結果 → 屬於這份總表的檢測紀錄。同一座橋的每次檢測都保留。"""
+    found = []
+    for record in records or []:
+        hits, _unmatched = match_search_records_to_bridges([record], index)
+        for key, item in hits.items():
+            found.append({**item, 'key': key, 'inspectors': str(getattr(record, 'inspectors', '') or '').strip(),
+                          'inspect_time': str(getattr(record, 'inspect_time', '') or '').strip(),
+                          'agency': str(getattr(record, 'agency', '') or getattr(record, 'place', '') or '').strip()})
+    return found
+
+
+def county_of(records: list[dict], book: str = '') -> str:
+    """這份總表屬於哪個縣市政府：取檢測紀錄裡最多的管理機關；沒有紀錄時看總表名稱。"""
+    names = Counter(resolve_county(r.get('agency', '')) for r in records)
+    names.pop('未分縣市', None)
+    if names:
+        return names.most_common(1)[0][0]
+    found = re.search(r'[\u4e00-\u9fff]{2}[縣市](?!場)', book)
+    return resolve_county(found[0] if found else '')
+
+
+def township_totals(bridges: list[dict]) -> dict[str, int]:
+    """總表各工作表的應檢座數（不含免檢與異動橋）。"""
+    totals: Counter = Counter()
+    for bridge in bridges or []:
+        if str(bridge.get('name') or '').strip() and not bridge_exempt(bridge):
+            totals[str(bridge.get('sheet') or '未分類').strip()] += 1
+    return dict(totals)
+
+
+def load(path: str | Path) -> dict:
+    empty = {'records': [], 'townships': {}, 'scanned_to': '', 'updated_at': ''}
+    try:
+        raw = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(raw, dict):
+        return empty
+    data = {key: raw.get(key, value) if isinstance(raw.get(key), type(value)) else value for key, value in empty.items()}
+    data['records'] = [r for r in data['records'] if isinstance(r, dict)]
+    return data
+
+
+def save_scan(paper_dir: str | Path, book: str, found: list[dict], bridges: list[dict], *, scanned_to: str,
+              replace_from: str = '') -> Path | None:
+    """合併這次掃描。replace_from 有值（完整掃描沒有中途停止）時，該日以後的舊紀錄全部換成這次的。"""
+    government = county_of(found, book)
+    path = paper_path(paper_dir, government, book)
+    data = load(path)
+    kept = [r for r in data['records'] if not (replace_from and str(r.get('inspect_date', '')) >= replace_from)]
+    merged = {}
+    for record in kept + found:
+        merged[record.get('inspect_id') or (record.get('key'), record.get('inspect_date'))] = record
+    if not merged and not path.is_file():
+        return None
+    data.update(records=sorted(merged.values(), key=lambda r: (str(r.get('inspect_date', '')), str(r.get('sheet', '')))),
+                townships=township_totals(bridges), scanned_to=max(str(scanned_to)[:10], data['scanned_to']),
+                updated_at=datetime.now().strftime('%Y-%m-%d %H:%M'))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return atomic_write_json(path, data)
+
+
+def _schedules(schedule_dir: str | Path) -> dict[str, dict]:
+    """工作進度的檢測日期快取：{總表名稱: 內容}。"""
+    found = {}
+    for path in sorted(Path(schedule_dir).glob('*.json')):
+        try:
+            raw = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get('records'), dict) and raw.get('book_name'):
+            found[safe_segment(raw['book_name'])] = raw
+    return found
+
+
+def books_of(paper_dir: str | Path, schedule_dir: str | Path, government: str) -> list[str]:
+    """這個縣市有哪些總表的檢測資料可用。"""
+    names = {p.stem for p in (Path(paper_dir) / safe_segment(government)).glob('*.json')}
+    county = government[:2]
+    return sorted(names | {name for name in _schedules(schedule_dir) if county in name.replace('台', '臺')}, reverse=True)
+
+
+def default_books(names: list[str], begin: date | None) -> list[str]:
+    """沒有指定總表時：名稱有合約年度的優先，其次全部。"""
+    year = str(begin.year - 1911) if begin else ''
+    return [n for n in names if year and year in n] or list(names)
+
+
+def load_county(paper_dir: str | Path, schedule_dir: str | Path, government: str, books: list[str]) -> dict:
+    """合併數份總表的檢測紀錄；還沒重新掃描、只有檢測日期快取的橋也列入（沒有檢測人員）。"""
+    data = {'records': [], 'townships': {}, 'scanned_to': '', 'updated_at': ''}
+    schedules, scanned = _schedules(schedule_dir), []
+    for book in books:
+        paper = load(paper_path(paper_dir, government, book))
+        known = {r.get('key') for r in paper['records']}
+        cache = schedules.get(book, {})
+        extra = [{**r, 'key': key} for key, r in (cache.get('records') or {}).items() if isinstance(r, dict) and key not in known]
+        data['records'] += paper['records'] + extra
+        for sheet, count in paper['townships'].items():
+            data['townships'][sheet] = data['townships'].get(sheet, 0) + count
+        scanned.append(paper['scanned_to'] or str(cache.get('last_scan_date') or '')[:10])
+        data['updated_at'] = max(data['updated_at'], paper['updated_at'])
+    data['scanned_to'] = min(scanned, default='')          # 以最舊的一份為準
+    return data
+
+
+def people_of(text: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r'[、,，;；/\r\n\t]+', str(text or '')) if p.strip()]
+    if len(parts) == 1:
+        words = parts[0].split()
+        parts = words if len(words) > 1 and all(len(w) >= 2 for w in words) else parts
+    return parts
+
+
+def first_by_day(records: list[dict], begin: date | None) -> dict[date, list[dict]]:
+    """各日完成的橋；同一座橋檢測多次時只算合約期間內的第一次，座數不重複。"""
+    first: dict[str, tuple[date, dict]] = {}
+    for record in records:
+        try:
+            day = date.fromisoformat(str(record.get('inspect_date') or '')[:10])
+        except ValueError:
+            continue
+        key = str(record.get('key') or record.get('inventory_id') or record.get('name'))
+        if (begin is None or day >= begin) and (key not in first or day < first[key][0]):
+            first[key] = (day, record)
+    days: dict[date, list[dict]] = {}
+    for day, record in first.values():
+        days.setdefault(day, []).append(record)
+    return days

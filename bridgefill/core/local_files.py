@@ -30,6 +30,8 @@ SCAN_STORE_DIR = WORKSPACE_DIR / 'scan'
 TEMP_DIR = WORKSPACE_DIR / 'temp'
 TEMP_SCAN_DIR = TEMP_DIR / 'scan'
 PICTURE_DIR = WORKSPACE_DIR / 'picture'     # 前期缺失照片暫存（可隨時清除）
+PAPER_DIR = WORKSPACE_DIR / 'paper'         # 檢測紀錄（含檢測人員），依縣市政府分資料夾
+MONTHLY_BOOK_DIR = WORKSPACE_DIR / 'report' # 工作月報年度活頁簿，依縣市政府分資料夾
 
 # 3. 輸出資料（現場列印與交付成品）
 OUTPUT_ROOT_DIR = APP_DIR / 'output'
@@ -37,12 +39,14 @@ REPORTS_DIR = OUTPUT_ROOT_DIR / 'reports'
 PRIOR_SHEETS_DIR = OUTPUT_ROOT_DIR / 'prior_sheets'
 FE_OUTPUT_DIR = OUTPUT_ROOT_DIR / 'FE_output'          # 資料下載頁的 Word／PDF／Excel
 EXPORTED_LISTS_DIR = OUTPUT_ROOT_DIR / 'exported_lists'
+MONTHLY_OUTPUT_DIR = OUTPUT_ROOT_DIR / 'monthly'       # 工作月報單月輸出
 
 # 4. 使用者資料（個人本機環境）
 USER_DATA_DIR = APP_DIR / 'user_data'
 LAYOUT_FILE = USER_DATA_DIR / 'layout.json'
 KEYS_DIR = USER_DATA_DIR / 'keys'
 SCHEDULE_DIR = USER_DATA_DIR / 'schedule'
+MONTHLY_DIR = USER_DATA_DIR / 'monthly'                # 工作月報合約設定
 CACHE_DIR = USER_DATA_DIR / 'cache'
 SCAN_INDEX_FILE = CACHE_DIR / 'scan_index.json'
 BROWSER_PROFILE_DIR = USER_DATA_DIR / 'browser-profile'

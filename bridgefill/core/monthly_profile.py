@@ -1,0 +1,111 @@
+"""工作月報：各縣市的格式與合約設定。工程名稱、承包商、電話等只存在使用者電腦（user_data\\monthly），程式不內建。"""
+from __future__ import annotations
+
+import json
+import re
+from copy import deepcopy
+from datetime import date
+from pathlib import Path
+
+from .storage import atomic_write_json
+
+COUNTIES = ('雲林', '苗栗', '南投')
+TOWNS = {
+    '雲林': '斗南鎮 大埤鄉 虎尾鎮 土庫鎮 褒忠鄉 東勢鄉 臺西鄉 崙背鄉 麥寮鄉 斗六市 林內鄉 古坑鄉 莿桐鄉 西螺鎮 二崙鄉 北港鎮 '
+            '水林鄉 口湖鄉 四湖鄉 元長鄉'.split(),
+    '苗栗': '苗栗市 頭份市 竹南鎮 後龍鎮 通霄鎮 苑裡鎮 卓蘭鎮 造橋鄉 西湖鄉 頭屋鄉 公館鄉 銅鑼鄉 三義鄉 大湖鄉 獅潭鄉 三灣鄉 南庄鄉 '
+            '泰安鄉'.split(),
+    '南投': '南投市 埔里鎮 草屯鎮 竹山鎮 集集鎮 名間鄉 鹿谷鄉 中寮鄉 魚池鄉 國姓鄉 水里鄉 信義鄉 仁愛鄉'.split(),
+}
+DAILY, WORKDAY = 'daily', 'workday'                       # 預定進度：每日增加／只在工作日增加
+SAME, COUNT = 'same', 'count'                             # 實際進度：同預定／依完成座數
+ATTACH = {'雲林': '附件、定期檢測進度報告', '苗栗': '附件一、橋梁定期檢測報表', '南投': ''}
+
+_COMMON = {
+    'books': [], 'title': '', 'sign_date': '', 'start_date': '', 'duration': 0, 'term_text': '', 'contractor': '', 'phone': '',
+    'sign_label': '訂約日期', 'holiday_word': '休假日', 'people': 2, 'holiday_people': 0, 'carry_people': 0,
+    'plan_mode': DAILY, 'plan_step': 0.5, 'plan_first': 0.0, 'actual_mode': SAME, 'base': 0.0, 'weight': 100.0, 'total': 0,
+    'decimals': 2, 'idle_text': '橋梁管理系統資料維護及修正', 'summary_idle': '本月無外業檢測。', 'towns': {},
+}
+_BY_COUNTY = {
+    '雲林': {'sign_label': '簽訂約日期', 'actual_mode': COUNT, 'base': 9.0, 'weight': 80.0,
+             'work_text': '外業檢測及成果上傳管理系統：{鄉鎮簡稱}',
+             'summary': '1.{年}年{月}月外業檢測車行橋梁累計完成{累計}座。預定進度{預定}，實際進度{實際}。詳附件(定期檢測進度)。'},
+    '苗栗': {'holiday_word': '例假日', 'decimals': 1,
+             'work_text': '外業檢測及成果上傳管理系統：{鄉鎮簡稱}\n橋梁管理系統資料維護及修正：{鄉鎮簡稱}',
+             'summary': '完成{鄉鎮座數括號}合計{本月}座。'},
+    '南投': {'sign_label': '開工日期', 'plan_mode': WORKDAY, 'plan_step': 0.4, 'decimals': 1,
+             'idle_text': '車行橋梁檢測成果內業整理', 'work_text': '{鄉鎮全稱}車行橋梁檢測',
+             'summary': '1.辦理車行橋梁定期檢測作業，本月完成{鄉鎮座數}，合計{本月}座。'},
+}
+
+
+def default_profile(county: str) -> dict:
+    return {**deepcopy(_COMMON), 'county': county, **_BY_COUNTY.get(county, {})}
+
+
+def government_name(county: str) -> str:
+    return county if county.endswith('政府') else f'{county}縣政府'
+
+
+def profile_path(folder: str | Path, county: str) -> Path:
+    return Path(folder) / f'{county}.json'
+
+
+def load_profile(folder: str | Path, county: str) -> dict:
+    profile = default_profile(county)
+    try:
+        saved = json.loads(profile_path(folder, county).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return profile
+    if isinstance(saved, dict):
+        for key, value in saved.items():
+            if key in profile and isinstance(value, (int, float) if isinstance(profile[key], (int, float)) else type(profile[key])):
+                profile[key] = value
+    profile['county'] = county
+    return profile
+
+
+def save_profile(folder: str | Path, profile: dict) -> Path:
+    path = profile_path(folder, profile['county'])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return atomic_write_json(path, profile)
+
+
+def parse_day(text) -> date | None:
+    """接受 115.7.1、115/07/01、115年7月1日、2026-07-01。"""
+    if isinstance(text, date):
+        return date(text.year, text.month, text.day)
+    found = re.search(r'(\d{2,4})\D+(\d{1,2})\D+(\d{1,2})', str(text or ''))
+    if not found:
+        return None
+    year, month, day = map(int, found.groups())
+    try:
+        return date(year + 1911 if year < 1000 else year, month, day)
+    except ValueError:
+        return None
+
+
+def roc_text(day: date | None) -> str:
+    return f'{day.year - 1911}.{day.month}.{day.day}' if day else ''
+
+
+def contract_begin(profile: dict) -> date | None:
+    """月報從哪一天開始填：訂約日與起算日中較早的一天。"""
+    days = [d for d in (parse_day(profile.get('sign_date')), parse_day(profile.get('start_date'))) if d]
+    return min(days) if days else None
+
+
+def full_town(county: str, name: str) -> str:
+    """鄉鎮簡稱或總表工作表名稱 → 全稱（西螺、14.西螺鎮 → 西螺鎮）；認不出來時原樣回傳。"""
+    text = re.sub(r'^[\d\s.、_-]+', '', str(name or '')).strip().replace('台', '臺')
+    return next((town for town in TOWNS.get(county, ()) if text == town[:-1] or text.startswith(town)), text)
+
+
+def short_town(town: str) -> str:
+    return town[:-1] if len(town) >= 3 and town[-1] in '鄉鎮市區' else town
+
+
+def missing_settings(profile: dict) -> list[str]:
+    names = {'title': '工程名稱', 'sign_date': profile['sign_label'], 'start_date': '日曆天起算日', 'contractor': '承包商'}
+    return [label for key, label in names.items() if not str(profile.get(key) or '').strip()]

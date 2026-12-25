@@ -1,9 +1,11 @@
 """v6.0 完整測試：user_data/schedule 目錄、BMS2 查詢頁解析、增量日期掃描、動態末欄寫入、工作進度溫度計與三段滑軌。"""
 import os
+import json
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
@@ -340,6 +342,7 @@ class V60UITests(unittest.TestCase):
             host.pairs = []
             host.current_header = {}
             host.schedule_dir = Path(tmp) / 'schedule'
+            host.monthly_page = SimpleNamespace(folders={'paper': Path(tmp) / 'paper'})
             host.logs = []
             def _log(msg):
                 host.logs.append(msg)
@@ -386,6 +389,12 @@ class V60UITests(unittest.TestCase):
             log_text = host.progress_dashboard.log_output.toPlainText()
             self.assertIn('第 1 / 2 頁掃描完成', log_text)
             self.assertIn('第 2 / 2 頁掃描完成', log_text)
+            paper = list((Path(tmp) / 'paper').glob('*/115總表.json'))      # 含檢測人員的紀錄另存一份（工作月報用）
+            self.assertEqual(len(paper), 1)
+            saved = json.loads(paper[0].read_text(encoding='utf-8'))
+            self.assertEqual([r['name'] for r in saved['records']], ['測丙N2'])
+            self.assertTrue(saved['records'][0]['inspectors'])
+            self.assertEqual(saved['townships'], {'01.臺西': 1})
             wb2 = load_workbook(p)
             self.assertEqual(wb2['01.臺西'].cell(1, 7).value, '系統檢測完成日期')
             self.assertEqual(wb2['01.臺西'].cell(2, 7).value, '2026-12-05')

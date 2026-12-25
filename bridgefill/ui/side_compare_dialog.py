@@ -33,7 +33,7 @@ from .ui_constants import open_photos
 
 
 class ModeSliderSwitch(QWidget):
-    """多段式圓角滑軌切換開關（支援 2～5 段，例：填報作業 | 並排檢核 | 工作進度 | 照片核對 | 資料下載），依各段字寬緊貼配置、內建平滑滑動動畫與日間／夜間主題。"""
+    """多段式圓角滑軌切換開關（支援 2～6 段，例：填報作業 | 並排檢核 | 工作進度 | 照片核對 | 資料下載 | 工作月報），依各段字寬緊貼配置、內建平滑滑動動畫與日間／夜間主題。"""
 
     modeChanged = Signal(int)
 
@@ -57,8 +57,8 @@ class ModeSliderSwitch(QWidget):
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         # 依各段文字長度配寬（四字左右緊貼不外擴，較長標籤依字數等比加寬）
-        pad_x = 9 if len(labels) >= 5 else 18 if len(labels) >= 3 else 22     # 五段時收緊，視窗最小寬度不增加
-        raw_widths = [max(len(s) * 13 + pad_x, 60) for s in labels]
+        pad_x = 4 if len(labels) >= 6 else 9 if len(labels) >= 5 else 18 if len(labels) >= 3 else 22     # 五段以上收緊，視窗最小寬度不增加
+        raw_widths = [max(len(s) * 13 + pad_x, 56 if len(labels) >= 6 else 60) for s in labels]
         self._raw_widths, self._hidden = raw_widths, set()
         self._apply_widths()
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))

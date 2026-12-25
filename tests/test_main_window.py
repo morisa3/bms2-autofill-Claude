@@ -2247,11 +2247,24 @@ class MainWindowTests(unittest.TestCase):
                 self.assertIn('只偵測到一個螢幕', btn.toolTip())
             self.close(window)
 
+    def test_monthly_report_segment(self):
+        """9.0：第 6 段「工作月報」；沒有合約設定時不建立年度報表，關閉時不受影響。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.set_workspace_mode(5)
+            self.assertIs(window.mode_stack.currentWidget(), window.monthly_page)
+            self.assertTrue(str(window.monthly_page.folders['book']).startswith(str(Path(folder))))
+            self.assertFalse(window.monthly_page.book_file().is_file())
+            self.assertIn('合約設定還沒填', window.monthly_page.check_label.text())
+            window.set_workspace_mode(0)
+            self.assertIs(window.mode_stack.currentWidget(), window.splitter)
+            self.close(window)
+
     def test_own_photos_fourth_segment(self):
         """7.5：頂部滑軌第 3 段改名「工作進度」、第 4 段「照片核對」；結構尺寸卡移至 ③ 意見並移除原兩顆按鈕，改由欄杆至河床小窗副螢幕開啟拍攝照片。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            self.assertEqual(window.mode_switch.labels(), ('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載'))
+            self.assertEqual(window.mode_switch.labels(), ('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載', '工作月報'))
             # 四字格寬應小於六字格寬（不再四格硬性等寬）
             bounds = window.mode_switch._segment_bounds(0.0, float(window.mode_switch.width()))
             self.assertEqual(bounds[0][1], bounds[3][1])              # 8.0 改名「照片核對」後各段同為四字，寬度一致

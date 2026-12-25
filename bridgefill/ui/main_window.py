@@ -434,6 +434,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 f" border-bottom:1px solid {'#1d4ed8' if actual == 'dark' else '#7dd3fc'};"
                 f" font-weight:bold; padding:4px 8px; font-size:9pt;"
             )
+        if hasattr(self, 'monthly_page'):
+            self.monthly_page.draw()                            # 表格底色依日間／夜間重畫
         if hasattr(self, 'opinion_target_label'):
             self.opinion_target_label._skip_retheme = True
             self.opinion_target_label.setStyleSheet(f"color:{t['accent_fg']}; font-weight:bold; font-size:9pt;")
@@ -836,6 +838,12 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             event.ignore()
             self.idle_close.ask()
             return
+        if not self.monthly_page.flush():                  # 年度報表正在 Excel 開啟：月報的修改還沒存檔
+            keep = QMessageBox.question(self, '工作月報', self.monthly_page.message + '\n\n要放棄這些月報修改並關閉嗎？')
+            if keep != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.monthly_page.pending.clear()
         self.stop_auto_refresh()
         if hasattr(self, 'cleanup_photo_previews'):
             self.cleanup_photo_previews(clear_slots=False, all_bridges=True)
