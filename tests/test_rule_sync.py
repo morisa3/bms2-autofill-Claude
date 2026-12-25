@@ -333,3 +333,20 @@ def test_admin_key_only_in_the_vault_and_only_sent_when_needed(monkeypatch):
     client = RulesCloudClient('u', USER, admin_token=ADMIN)
     client.ping(), client.export_full_rules(), client.append_rules([{}])
     assert [bool(p.get('admin_token')) for p in sent] == [True, False, False]
+
+
+@needs_node
+def test_versions_that_write_before_confirm_are_refused(cloud):
+    """舊版掃描時自動寫入的新劣化不收；手動新增、讀取規則照常；新版（確認後才寫入）照收。"""
+    server = cloud()
+    old_auto = {'token': USER, 'action': 'append_rules', 'rows': [{'來源': '自動偵測新增', '劣化樣態': '甲'}]}
+    old_similar = {'token': USER, 'action': 'append_expansions', 'rows': [{'既有劣化ID': '1-01', '本次新劣化樣態': '乙'}]}
+    for payload in (old_auto, old_similar, {**old_similar, 'client': '9.1.002.0'}):
+        got = server.ask(payload)
+        assert not got['ok'] and '更新' in got['error']
+    assert server.ask({'token': USER, 'action': 'append_rules', 'rows': [{'來源': '程式手動新增', '劣化樣態': '丙'}]})['added'] == 1
+    assert server.ask({'token': USER, 'action': 'append_rules', 'rows': [{'來源': '確認後新增', '劣化樣態': '丁'}]})['added'] == 1     # 9.1.003～9.1.005
+    client = server.client()
+    assert client.append_rules([{'來源': '確認後新增', '劣化樣態': '戊'}])['added'] == 1
+    assert client.append_expansions([{'既有劣化ID': '1-01', '本次新劣化樣態': '己'}])['added'] == 1
+    assert [r['劣化樣態'] for r in client.list_rules()['rows']] == ['丙', '丁', '戊']

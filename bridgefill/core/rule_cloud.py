@@ -20,6 +20,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from ..version import VERSION
 from . import cloud_call
 from .errors import FILE_ERRORS, PARSE_ERRORS
 from .config import COMPONENTS
@@ -264,6 +265,7 @@ class RulesCloudClient:
         """將一條或多條新規則 dict 寫入雲端「新增規則清單」工作表。"""
         return self._call({
             'action': 'append_rules',
+            'client': VERSION,
             'headers': list(TEMPLATE_HEADERS),
             'rows': list(rows),
         })
@@ -276,6 +278,7 @@ class RulesCloudClient:
         """將一條或多條相似寫法 dict 寫入雲端「既有規則擴建」工作表。"""
         return self._call({
             'action': 'append_expansions',
+            'client': VERSION,           # 雲端據此不收「掃描時就寫入」的舊版資料
             'headers': list(EXPAND_HEADERS),
             'rows': list(rows),
         })

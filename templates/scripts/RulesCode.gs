@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.8.0 — 劣化規則表完整雲端管理與同步端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.9.0 — 劣化規則表完整雲端管理與同步端點（Google Apps Script）
  *
  * 使用步驟（完整雲端規則表模式，建議）：
  * 1. 在填報助手「其他功能 → ⚙ 設定 → 劣化規則與維修單價管理…」按「📤 產生雲端完整規則表 (.xlsx)…」
@@ -18,10 +18,11 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.8.0';
+const SCRIPT_VERSION = '6.9.0';
 
 const SECRET_TOKEN = 'bridge-rule';
 const ADMIN_TOKEN = '';                  // 管理員金鑰：只有負責發佈正式規則的人使用
+const MIN_CLIENT = '9.1.003.0';           // 這版起確認後才寫入；更舊的程式掃描時就寫入，一律不收
 const RULES_SHEET = '新增規則清單';
 const EXPAND_SHEET = '既有規則擴建';
 const GUIDE_SHEET = '使用與雲端連線說明';
@@ -539,7 +540,23 @@ function appendUniqueRows(sheetName, defaultHeaders, insertIndex, headerBg, keyF
   }
 }
 
+// 程式版本 a 是否比 b 舊（沒有版本號算舊）
+function olderThan(a, b) {
+  const x = String(a || '').split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < y.length; i++) {
+    if ((x[i] || 0) !== y[i]) return (x[i] || 0) < y[i];
+  }
+  return false;
+}
+
+function outdated() {
+  return { ok: false, error: '這個版本會在確認前就寫入新劣化，雲端已停止接收，請更新公路橋梁填報助手（檢核與規則更新不受影響）' };
+}
+
 function handleAppendRules(req) {
+  // 舊版掃描時自動寫入的列，來源是「自動偵測新增」；使用者自己填的「程式手動新增」照收
+  const auto = (Array.isArray(req.rows) ? req.rows : []).some(r => String(r['來源'] || '') === '自動偵測新增');
+  if (auto && olderThan(req.client, MIN_CLIENT)) return outdated();
   return appendUniqueRows(
     RULES_SHEET,
     DEFAULT_HEADERS,
@@ -552,6 +569,7 @@ function handleAppendRules(req) {
 }
 
 function handleAppendExpansions(req) {
+  if (olderThan(req.client, MIN_CLIENT)) return outdated();
   return appendUniqueRows(
     EXPAND_SHEET,
     EXPAND_HEADERS,

@@ -205,7 +205,7 @@ class RulesDialogActionsMixin:
             QMessageBox.warning(dialog, '產生檔案失敗', str(error))
             return
         cloud_status.setText(
-            f'✓ 已產生雲端完整規則表：{out_path.name}（上傳至 Google 雲端硬碟 → 另存為 Google 試算表 → 貼入 RulesCode.gs v6.8.0 部署即可）'
+            f'✓ 已產生雲端完整規則表：{out_path.name}（上傳至 Google 雲端硬碟 → 另存為 Google 試算表 → 貼入 RulesCode.gs v6.9.0 部署即可）'
         )
         cloud_status.setStyleSheet('color:#00549e; font-weight:bold; font-size:8.5pt;')
         theme.show_toast(dialog, f'✓ 已產生：{out_path.name}')
