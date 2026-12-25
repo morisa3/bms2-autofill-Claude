@@ -156,12 +156,13 @@ class RulesDialogActionsMixin:
         cloud_progress.start('⬆ 正在發佈正式規則，請勿關閉程式…')
         try:
             try:
-                result = run_bg(rule_sync.publish, client, path)
+                result = run_bg(rule_sync.publish, client, path, base=self.rules_sync_base())
             except rule_sync.NewerCloud as error:
                 cloud_progress.finish()
-                if QMessageBox.question(dialog, '雲端的規則比較新', f'{error}。\n\n繼續發佈會蓋掉雲端較新的內容。要繼續嗎？') \
-                        != QMessageBox.StandardButton.Yes:
-                    show('沒有發佈：雲端的規則比較新，可先按「從雲端更新」。', '#b45309')
+                if QMessageBox.question(dialog, '雲端的規則改過', f'{error}\n\n繼續發佈會用本機內容蓋掉雲端的修改。要繼續嗎？\n（不確定時請選「否」，再按「從雲端更新」）',
+                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                        QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    show('沒有發佈：雲端的規則改過，可先按「從雲端更新」。', '#b45309')
                     return
                 cloud_progress.start('⬆ 正在發佈正式規則，請勿關閉程式…')
                 result = run_bg(rule_sync.publish, client, path, force=True)

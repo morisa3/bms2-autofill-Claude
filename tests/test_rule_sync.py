@@ -112,7 +112,7 @@ def backups(tmp_path, monkeypatch):
 
 
 def publish(host, **options):
-    done = rule_sync.publish(host.client, host.rules_path, **options)
+    done = rule_sync.publish(host.client, host.rules_path, base=host.rules_sync_base(), **options)
     host.remember_rules_base(done['base']['local'], done['base']['cloud'])
     return done['rev']
 
@@ -236,6 +236,43 @@ def test_direct_edit_in_the_sheet_is_picked_up(cloud, tmp_path):
     assert mate.sync() == 'full_synced' and mate.price()[0] == 8888
     assert boss.sync() == 'full_synced' and boss.price()[0] == 8888
     assert rule_sync.read_rev(mate.rules_path) == rule_sync.read_rev(boss.rules_path) == 2
+
+
+@needs_node
+def test_publish_never_silently_overwrites_an_edit_in_the_sheet(cloud, tmp_path):
+    """試算表改過、還沒同步就從程式發佈：先停下來，不蓋掉。"""
+    server = cloud()
+    boss, mate = Host(tmp_path / 'boss', server.client(ADMIN), ADMIN), Host(tmp_path / 'mate', server.client())
+    publish(boss)
+    old, row, column = boss.price()
+    server.ask({'edit': ['伸縮縫', row, column, 8888]})
+    with pytest.raises(rule_sync.NewerCloud, match='伸縮縫'):
+        publish(boss)
+    assert mate.sync() == 'full_synced' and mate.price()[0] == 8888      # 雲端的修改還在
+    assert publish(boss, force=True) == 3                                # 使用者確認後才蓋掉
+    assert mate.sync() == 'full_synced' and mate.price()[0] == old
+
+
+@needs_node
+def test_publish_after_taking_the_edit_does_not_ask(cloud, tmp_path):
+    server = cloud()
+    boss = Host(tmp_path / 'boss', server.client(ADMIN), ADMIN)
+    publish(boss)
+    server.ask({'edit': ['伸縮縫', *boss.price()[1:], 8888]})
+    assert boss.sync() == 'full_synced'
+    boss.price(7777)
+    assert publish(boss) == 3
+
+
+def test_edit_is_noticed_even_without_a_revision(tmp_path):
+    """雲端沒有版號時，用上次同步的內容判斷有沒有改過。"""
+    sheets = [{'name': '伸縮縫', 'rows': [['a', 1]]}]
+    changed = [{'name': '伸縮縫', 'rows': [['a', 2]]}]
+    client = SimpleNamespace(export_full_rules=lambda: {'has_full_rules': True, 'sheets': changed})
+    base = {'local': 'x', 'cloud': rule_sync.fingerprint(sheets)}
+    with pytest.raises(rule_sync.NewerCloud):
+        rule_sync.check_cloud_edits(client, sheets, 0, base)
+    rule_sync.check_cloud_edits(client, changed, 0, base)                # 內容與本機相同：不必問
 
 
 @needs_node

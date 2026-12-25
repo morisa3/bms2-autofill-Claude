@@ -142,8 +142,31 @@ def problems(path) -> list[str]:
     return found
 
 
-def publish(client, path, *, force=False, progress=None) -> dict:
-    """管理員把本機規則表發佈成雲端正式版：開始 → 分批上傳 → 完成（版號加 1、鎖定工作表）。
+def _different_sheets(local, cloud) -> str:
+    """內容不同的工作表名稱，給確認視窗顯示。"""
+    ours = {s['name']: fingerprint([s]) for s in local}
+    theirs = {s['name']: fingerprint([s]) for s in cloud}
+    names = [n for n in {**ours, **theirs} if ours.get(n) != theirs.get(n)]
+    return '、'.join(names[:6]) + (f' 等 {len(names)} 個' if len(names) > 6 else '')
+
+
+def check_cloud_edits(client, sheets, rev: int, base: dict | None):
+    """發佈前先讀雲端：上次同步後有人改過試算表就丟出 NewerCloud，不直接蓋掉。
+    （Apps Script 只在被讀取時才知道試算表改過，所以只看版號不夠。）"""
+    cloud = client.export_full_rules()
+    if not cloud.get('has_full_rules'):                  # 第一次發佈，或上次發佈中斷
+        return
+    now, cloud_rev = fingerprint(cloud['sheets']), int(cloud.get('rules_rev') or 0)
+    if now == fingerprint(sheets):
+        return
+    edited = bool(base and base.get('cloud')) and now != base['cloud']
+    if cloud_rev > rev or edited:
+        raise NewerCloud(f'雲端的正式規則在這台電腦上次同步後改過（雲端第 {cloud_rev} 版，本機第 {rev} 版）。\n'
+                         f'內容與本機不同的工作表：{_different_sheets(sheets, cloud["sheets"])}')
+
+
+def publish(client, path, *, base=None, force=False, progress=None) -> dict:
+    """管理員把本機規則表發佈成雲端正式版：確認雲端沒有較新的修改 → 開始 → 分批上傳 → 完成（版號加 1、鎖定工作表）。
     途中中斷時雲端標示為發佈中，其他電腦繼續用自己的規則表，重新發佈即可。回傳 {'rev', 'base', 'sheet_url', 'title', 'extra'}。"""
     errors = problems(path)
     if errors:
@@ -151,6 +174,8 @@ def publish(client, path, *, force=False, progress=None) -> dict:
         raise RulesCloudError('規則表有問題，沒有發佈：\n' + '\n'.join(errors[:8]) + more)
     sheets = read_local_rules_workbook_for_upload(path)
     rev = read_rev(path)
+    if not force:
+        check_cloud_edits(client, sheets, rev, base)
     begun = client.begin_publish(rev, force)
     if begun.get('newer'):
         raise NewerCloud(f'雲端是第 {begun.get("rules_rev")} 版，本機是第 {rev} 版')
