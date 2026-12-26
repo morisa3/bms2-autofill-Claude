@@ -11,6 +11,7 @@ from ..core.google_sync import GoogleSyncError
 from ..core.local_files import BACKUP_DIR
 from ..core.dashboard_metrics import compute_dashboard_metrics
 from ..core.list_loader import load_list_bridges
+from ..core.storage import safe_segment
 from . import theme
 from .progress_ui import BusyProgressDialog, run_with_progress
 from .fetcher import SessionExpiredError
@@ -248,12 +249,14 @@ class ListProgressMixin:
             )
         return saved
 
-    def save_paper_records(self, book_name, found, bridges, end_date, full_dates, complete=True):
+    def save_paper_records(self, book_name, found, bridges, end_date, full_dates, complete=True,
+                           start_date='', government=''):
         """掃描結果另存一份含檢測人員的紀錄到 workspace\\paper（依縣市政府分資料夾），供工作月報使用。回傳是否順利。"""
         try:
             path = paper_records.save_scan(
                 self.monthly_page.folders['paper'], book_name, found, bridges, scanned_to=end_date if complete else '',
-                replace_from=min(full_dates) if full_dates and complete else '')
+                replace_from=min(full_dates) if full_dates and complete else '',
+                scanned_from=start_date, government=government)
         except FILE_ERRORS as error:
             self.log(f'[進度掃描] 檢測紀錄（工作月報用）沒有存成：{error}')
             return False
@@ -261,8 +264,9 @@ class ListProgressMixin:
             self.log(f'[進度掃描] 檢測紀錄（含檢測人員）已存到 workspace\\paper\\{path.parent.name}\\{path.name}')
         return True
 
-    def scan_site_inspect_dates(self, full_rescan: bool = False):
-        """從 BMS2 定期檢測進階查詢依日期區間增量掃描各橋檢測完成日期，寫入 user_data\\schedule\\ 與總表動態末欄。"""
+    def scan_site_inspect_dates(self, full_rescan: bool = False, *, paper_job=None):
+        """從 BMS2 定期檢測進階查詢依日期區間增量掃描各橋檢測完成日期，寫入 user_data\\schedule\\ 與總表動態末欄。
+        paper_job（工作月報）：同一次掃描另外補齊該縣市其他總表的檢測人員紀錄。"""
         dash = getattr(self, 'progress_dashboard', None)
         if dash is not None and hasattr(dash, 'clear_scan_feedback'):
             dash.clear_scan_feedback()
@@ -319,6 +323,14 @@ class ListProgressMixin:
             cache, full_rescan=bool(full_rescan), work_year=self.this_year() if hasattr(self, 'this_year') else None)
         is_initial_scan = bool(full_rescan or not str(cache.get('last_scan_date') or '').strip())
         index = progress_tracker.build_bridge_index(bridges)
+        others = {}                                      # 工作月報採用的其他總表：{名稱: (橋梁清單, 索引, 找到的紀錄)}
+        if paper_job is not None:
+            start_date = min(start_date, paper_job.since or start_date)
+            others = {name: (rows, progress_tracker.build_bridge_index(rows), [])
+                      for name, rows in paper_job.bridges.items() if rows and name != safe_segment(book_name)}
+            missing = [name for name, rows in paper_job.bridges.items() if not rows and name != safe_segment(book_name)]
+            if missing:
+                self.log('[進度掃描] 這些總表還沒有橋梁清單，請先在「工作進度」選用並計算一次檢測進度：' + '、'.join(missing))
 
         if dash is not None and hasattr(dash, 'open_log'):
             dash.open_log()                              # 掃描中展開紀錄，順利完成後自動收回
@@ -347,7 +359,12 @@ class ListProgressMixin:
         def _on_page(page_num, total_pages, records, _info):
             page_hits, _unmatched = progress_tracker.match_search_records_to_bridges(records, index)
             paper_found.extend(paper_records.collect(records, index))
-            if page_hits:
+            other_hits = 0
+            for _rows, other_index, found in others.values():
+                hits = paper_records.collect(records, other_index)
+                other_hits += len(hits)
+                found.extend(hits)
+            if page_hits or other_hits:
                 state['matched_any'] = True
                 state['empty_streak'] = 0
                 for k, item in page_hits.items():
@@ -417,7 +434,10 @@ class ListProgressMixin:
             complete = progress_tracker.scan_complete(
                 scan_res, stop_requested=bool(self.stop_requested), reached_first_day=state['early_stopped_first_day'])
             paper_ok = self.save_paper_records(
-                book_name, paper_found, bridges, end_date, paper_dates if full_rescan else [], complete)
+                book_name, paper_found, bridges, end_date, paper_dates if full_rescan else [], complete, start_date,
+                paper_job.government if paper_job is not None and safe_segment(book_name) in paper_job.books else '')
+            for name, (rows, _index, found) in others.items():
+                self.save_paper_records(name, found, rows, end_date, [], complete, start_date, paper_job.government)
             updated_cache, changed_cnt = progress_tracker.merge_schedule_records(
                 cache, matched_by_key, scan_date=end_date, complete=complete and paper_ok,
             )

@@ -109,6 +109,12 @@ def _work_text(profile: dict, records: list[dict], fills: list[str]) -> str:
     return '\n'.join(line for line in lines if line)
 
 
+def _day_text(profile: dict, row: Day) -> str:
+    """休假日先寫休假日文字，當天有檢測或填寫時接著寫在下面。"""
+    lines = (profile['holiday_word'] if row.off else '', _work_text(profile, row.records, row.fills))
+    return '\n'.join(line for line in lines if line)
+
+
 def _people(profile: dict, records: list[dict]) -> int:
     """自行檢測一個人名是一組（預設 2 人），委外人員一個人名算 1 人；不少於設定的工作日人數。"""
     names = {name for r in records for name in paper_records.people_of(r.get('inspectors', ''))}
@@ -137,10 +143,10 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
         if begin and day >= begin:
             if records:
                 auto['am'] = auto['pm'] = _people(profile, records)
-                auto['work'] = _work_text(profile, records, row.fills)
+                auto['work'] = _day_text(profile, row)
             elif row.off:
                 auto['am'] = auto['pm'] = int(profile['holiday_people'])
-                auto['work'] = profile['holiday_word']
+                auto['work'] = _day_text(profile, row) if past else profile['holiday_word']
             elif past:
                 auto['am'] = auto['pm'] = int(profile['people'])
                 auto['work'] = fill_line(profile, row.fills) or profile['idle_text']
@@ -233,6 +239,8 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     missing = missing_settings(profile)
     if missing:
         found.append(('red', '合約設定還沒填：' + '、'.join(missing)))
+    if profile['actual_mode'] == COUNT and not bridge_total(profile, data):
+        found.append(('red', '應檢總座數是 0，實際進度停在基本進度：請先在「工作進度」計算一次檢測進度，或在合約設定填應檢總座數'))
     begin = contract_begin(profile)
     first, last = date(report.year, report.month, 1), report.days[-1].day
     if begin and last < begin:
@@ -246,7 +254,7 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     elif scanned < need.isoformat() and first <= today:
         found.append(('warn', f'檢測資料只更新到 {scanned or "—"}，之後的檢測還沒算進來'))
     if any(not r.get('inspectors') for r in report.records):
-        found.append(('warn', '有橋梁沒有檢測人員，請在「工作進度」勾選「重新掃描」再掃描一次'))
+        found.append(('warn', '有橋梁沒有檢測人員，人數可能偏少：請按「更新檢測進度」補齊'))
     odd = [d for d in report.days if d.off and _number(d.value['am']) + _number(d.value['pm'])]
     if odd:
         found.append(('warn', '休假日有出勤，請確認：' + '、'.join(f'{d.day.day}日' for d in odd)))

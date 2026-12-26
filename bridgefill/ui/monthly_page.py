@@ -17,7 +17,7 @@ from ..core import monthly_attach, monthly_book, monthly_tags, paper_records
 from ..core.errors import FILE_ERRORS
 from ..core.fill_done import index_path
 from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR, PAPER_DIR
-from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, checks, month_reports, percent
+from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, bridge_total, checks, month_reports, percent
 from ..core.monthly_profile import (
     ATTACH, COUNTIES, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
 )
@@ -528,7 +528,8 @@ class MonthlyPage(QWidget):
 
     def draw_side(self):
         report = self.report
-        self.numbers.setText(f'本月完成 <b>{report.done}</b> 座<br>累計完成 <b>{report.total_done}</b> 座')
+        self.numbers.setText(f'本月完成 <b>{report.done}</b> 座<br>累計完成 <b>{report.total_done}</b> 座<br>'
+                             f'應檢 <b>{bridge_total(self.profile, self.data)}</b> 座')
         self.summary_title.setText('<b>當月成果說明</b>　' + ('人工內容' if report.summary_manual else '程式帶入，可直接修改'))
         self.summary_restore.setVisible(report.summary_manual)
         marks, lines = {'red': '✕', 'warn': '△', 'ok': '✓'}, []
@@ -556,7 +557,8 @@ class MonthlyPage(QWidget):
     def scan(self):
         if not self._leave():
             return
-        self.win.scan_site_inspect_dates()
+        self.win.scan_site_inspect_dates(paper_job=paper_records.scan_job(
+            self.folders['paper'], self.win._active_schedule_dir(), self.government, self.books()[1], contract_begin(self.profile)))
         self.reload()
 
     def open_settings(self):

@@ -33,7 +33,9 @@ def test_work_items_follow_inspections_and_filling():
     assert days[3].value['work'] == '外業檢測及成果上傳管理系統：斗六'
     assert days[4].value['work'] == '外業檢測及成果上傳管理系統：林內\n橋梁管理系統資料維護及修正：林內、斗六'
     assert days[5].value['work'] == '橋梁管理系統資料維護及修正：西螺' and days[6].value['work'] == '橋梁管理系統資料維護及修正'
-    assert days[7].value['work'] == '休假日' and days[7].value['am'] == 0                 # 星期六只有填寫：仍是休假日
+    assert days[7].value['work'] == '休假日\n橋梁管理系統資料維護及修正：斗六' and days[7].value['am'] == 0
+    days = november(profile(), data(record('丙橋', '2026-11-07'), fills=fills))
+    assert days[7].value['work'] == '休假日\n外業檢測及成果上傳管理系統：斗六\n橋梁管理系統資料維護及修正：斗六' and days[8].value['work'] == '休假日'
 
 
 def test_work_items_per_county():
@@ -53,7 +55,55 @@ def test_fill_dates_come_from_the_list_index(tmp_path):
     fill_done.save_index(tmp_path, '115測試', bridges, None)
     loaded = paper_records.load_county(tmp_path / 'paper', tmp_path, '雲林縣政府', ['115測試'])
     assert loaded['fills'] == {'2026-11-04': ['斗六市', '林內鄉'], '2026-11-05': ['斗六市']}
+    assert loaded['townships'] == {'斗六市': 2, '林內鄉': 2}                              # 還沒重新掃描，應檢座數也算得出來
     assert fill_done.filled_by_day({}) == {} and fill_done.filled_by_day({'by_name': {'斗六|舊橋': 'manual'}}) == {}
+
+
+def test_extra_sheets_use_the_real_town(tmp_path):
+    first = [{'name': '甲橋', 'sheet': '10.斗六市', 'inventory_id': '1'}, {'name': '乙橋', 'sheet': '11.林內鄉', 'inventory_id': '2'}]
+    extra = [{'name': '甲橋', 'sheet': '加強檢測', 'inventory_id': '1', 'done_date': '2026-11-04'},
+             {'name': '丙橋', 'sheet': '加強檢測', 'inventory_id': '3', 'done_date': '2026-11-04'}]
+    for name, rows in (('115甲', first), ('115乙', extra)):
+        fill_done.save_index(tmp_path, name, rows, None)
+    found = [{**record('丙橋', '2026-11-03', '加強檢測'), 'key': 'id:3', 'inventory_id': '3', 'town': '西螺'}]
+    paper_records.save_scan(tmp_path / 'paper', '115乙', found, extra, scanned_to='2026-11-20', government='雲林縣政府')
+    loaded = paper_records.load_county(tmp_path / 'paper', tmp_path, '雲林縣政府', ['115甲', '115乙'])
+    assert loaded['townships'] == {'斗六市': 1, '林內鄉': 1, '西螺': 1}                    # 甲橋列在兩份總表，只算一座
+    assert loaded['fills'] == {'2026-11-04': ['斗六市', '西螺']}
+    days = november(profile(), loaded)
+    assert days[3].value['work'].endswith('：西螺') and days[3].value['actual'] == pytest.approx(0.09 + 1 / 3 * 0.8)
+
+
+def test_scan_job_starts_where_the_names_are_missing(tmp_path):
+    begin, paper = date(2026, 9, 1), tmp_path / 'paper'
+
+    def since():
+        return paper_records.scan_job(paper, tmp_path, '雲林縣政府', ['甲', '乙'], begin).since
+
+    def save(book, start, end, found=()):
+        return paper_records.save_scan(paper, book, list(found), [], scanned_from=start, scanned_to=end, government='雲林縣政府')
+    save('甲', '2026-01-01', '2026-11-10', [record('甲橋', '2026-11-03')])
+    assert since() == '2026-09-01'                                                       # 乙還沒掃過檢測人員
+    assert save('乙', '2026-11-10', '2026-11-20') and since() == '2026-09-01'            # 只掃過最近幾天
+    save('乙', '2026-09-01', '2026-11-20')
+    assert since() == '2026-11-10'                                                       # 接著最舊的一份
+    save('乙', '2026-11-20', '')                                                         # 沒掃完不改區間
+    save('甲', '2026-11-10', '2026-11-20')
+    assert since() == '2026-11-20'
+    save('甲', '2026-12-01', '2026-12-05')
+    assert since() == '2026-09-01'                                                       # 中間有一段沒掃
+
+
+def test_county_from_township_office():
+    rows = [{'agency': '西螺鎮公所', 'place': '雲林縣西螺鎮'}] * 2 + [{'agency': '雲林縣政府'}]
+    assert paper_records.county_of(rows) == '雲林縣政府'
+
+
+def test_zero_total_is_reported():
+    from bridgefill.core.monthly_calc import checks
+    info = {**data(record('甲橋', '2026-11-03')), 'townships': {}}
+    report = month_reports(profile(), info, {}, 2026, TODAY)[11]
+    assert any(level == 'red' and '應檢總座數是 0' in text for level, text in checks(profile(), info, report, TODAY))
 
 
 # ---------------------------------------------------------------- 標籤

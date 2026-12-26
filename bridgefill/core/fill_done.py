@@ -130,7 +130,7 @@ def mark(item, index):
 
 
 def filled_by_day(index):
-    """索引 → {系統填寫完成日期: [鄉鎮, …]}（每座橋一筆；人工填寫沒有日期，不列）。工作月報用。"""
+    """索引 → {系統填寫完成日期: [(鄉鎮, 二代ID, 橋名), …]}（每座橋一筆；人工填寫沒有日期，不列）。工作月報用。"""
     index = index or {}
     names = index.get('by_name') or {}
     where = {str(b.get('id') or ''): (str(b.get('sheet') or ''), str(b.get('name') or '')) for b in index.get('bridges') or []}
@@ -138,13 +138,13 @@ def filled_by_day(index):
     for inv, when in (index.get('by_id') or {}).items():
         if inv in where:
             sheet, name = where[inv]
-            rows.append((display_township(sheet), when))
+            rows.append((display_township(sheet), inv, name, when))
             listed.add(_name_key(sheet, name))
-    rows += [(key.partition('|')[0], when) for key, when in names.items() if key not in listed]   # 總表沒有 ID 的橋
+    rows += [(key.partition('|')[0], '', key.partition('|')[2], when) for key, when in names.items() if key not in listed]   # 總表沒有 ID 的橋
     days = {}
-    for town, when in rows:
+    for *bridge, when in rows:
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(when)[:10]):
-            days.setdefault(str(when)[:10], []).append(town)
+            days.setdefault(str(when)[:10], []).append(tuple(bridge))
     return days
 
 

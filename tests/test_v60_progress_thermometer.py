@@ -400,6 +400,26 @@ class V60UITests(unittest.TestCase):
             self.assertEqual(wb2['01.臺西'].cell(2, 7).value, '2026-12-05')
             wb2.close()
 
+            # 1b) 工作月報的更新：同一次掃描補齊其他總表，並從缺少檢測人員的那一天開始
+            from bridgefill.core.paper_records import ScanJob, load, paper_path
+            starts, other = [], records[-1]
+
+            class _FakeFetcherJob(_FakeFetcherOk):
+                def search_by_date_range(self, s, e, **kw):
+                    starts.append(s)
+                    return super().search_by_date_range(s, e, **kw)
+            host.fetcher = _FakeFetcherJob()
+            job = ScanJob('測試縣政府', ['115總表', '另一份', '沒清單'], '2026-02-01', {
+                '115總表': [], '沒清單': [], '另一份': [{'id': other.inventory_id, 'name': other.bridge, 'sheet': '02.測試', 'spans': '1', 'exempt': False}]})
+            with patch.object(QMessageBox, 'information'), patch.object(QMessageBox, 'warning'):
+                host.scan_site_inspect_dates(paper_job=job)
+            self.assertEqual(starts, ['2026-02-01'])
+            second = load(paper_path(Path(tmp) / 'paper', '測試縣政府', '另一份'))
+            self.assertEqual([r['name'] for r in second['records']], [other.bridge])
+            self.assertEqual((second['townships'], second['scanned_from']), ({'02.測試': 1}, '2026-02-01'))
+            self.assertTrue(paper_path(Path(tmp) / 'paper', '測試縣政府', '115總表').is_file())
+            self.assertTrue(any('沒清單' in line for line in host.logs))
+
             # 2) 失敗路徑：確認彈窗警告＋頁面頂部紅色常駐錯誤橫幅＋busy 正確解除
             class _FakeFetcherFail:
                 def search_by_date_range(self, *a, **kw):
