@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.11.0 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.12.0 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
@@ -11,13 +11,15 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.11.0';
+const SCRIPT_VERSION = '6.12.0';
 
 
 const SECRET_TOKEN = 'yunlin-bridge-115';
 const GUIDE_SHEET = '說明';
 const GENERATED_TAG = '填報助手產生';
 const NO_NEW_DEFECT_TEXT = '本期無新增劣化';
+const FIX_TAG = '填報助手校正';           // 人工填寫校正的附註開頭（與 core/manual_fix.py 相同）
+const COLOR_FIX = '#fff2cc';          // 人工填寫校正：淺黃底，待檢查
 const COLOR_CHECK = '#f8cbad';        // 與系統資料不同：橘底
 const COLOR_DONE = '#93c47d';         // 三大類皆完整（下橋路徑＋劣化＆淨高＋橋名牌＆限重牌）：飽滿綠
 const COLOR_MAIN_DONE = '#d9ead3';    // 主體完成（下橋路徑＋劣化＆淨高），僅缺橋名牌／限重牌：淺薄荷綠
@@ -39,6 +41,8 @@ function doPost(e) {
     if (action === 'sync_bridge') return jsonOut(handleSyncBridge(req));
     if (action === 'batch_inspect_dates') return jsonOut(handleBatchInspectDates(req));
     if (action === 'export_all') return jsonOut(handleExportAll());
+    if (action === 'read_new_defects') return jsonOut(handleReadNewDefects());
+    if (action === 'write_new_defects') return jsonOut(handleWriteNewDefects(req));
     return jsonOut({ ok: false, error: '不支援的操作：' + action });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -689,7 +693,10 @@ function handleSyncBridge(req) {
         if (name === 'photos' && cur === '是') continue;       // 六張基本照片已為「是」時不再重複寫入
         if (name === 'height_now' && !val) continue;
         if (cur !== String(val)) setVal(col, val);
-        if (note && (note.indexOf(GENERATED_TAG) >= 0 || note.indexOf('淨高與前期不同') >= 0)) {
+        if (note.indexOf(FIX_TAG) >= 0) {                      // 改由程式填寫：校正的附註與淺黃底不需要了
+          setNote(col, '');
+          if (String(bgs[col - 1] || '').toLowerCase() === COLOR_FIX) setBg(col, null);
+        } else if (note && (note.indexOf(GENERATED_TAG) >= 0 || note.indexOf('淨高與前期不同') >= 0)) {
           setNote(col, '');
           if (String(bgs[col - 1] || '').toLowerCase() === String(COLOR_CHECK).toLowerCase()) setBg(col, null);
         }
@@ -958,6 +965,86 @@ function handleBatchInspectDates(req) {
   }
 }
 
+/** v6.12.0：人工填寫校正——讀各橋「本期新增劣化」三格的內容、附註與底色。 */
+function handleReadNewDefects() {
+  const out = [];
+  for (const sheet of SpreadsheetApp.getActiveSpreadsheet().getSheets()) {
+    if (sheet.getName() === GUIDE_SHEET) continue;
+    const lastRow = sheet.getLastRow(), lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    const heads = sheetHeadersMap(sheet), cols = statusColumns(heads);
+    const idCol = heads[normKey('二代系統ID')] || 0;
+    const three = [cols.new1Col, cols.new2Col, cols.new3Col];
+    if (!idCol || three.some(c => !c)) continue;
+    const pick = (col, name) => sheet.getRange(2, col, lastRow - 1, 1)[name]();
+    const ids = pick(idCol, 'getDisplayValues');
+    const vals = three.map(c => pick(c, 'getDisplayValues'));
+    const notes = three.map(c => pick(c, 'getNotes'));
+    const fills = three.map(c => pick(c, 'getBackgrounds'));
+    const rows = [];
+    for (let i = 0; i < ids.length; i++) {
+      const id = String(ids[i][0] || '').trim();
+      if (!id) continue;
+      rows.push([id].concat(vals.map(v => v[i][0]), notes.map(v => v[i][0]), fills.map(v => v[i][0])));
+    }
+    out.push({ name: sheet.getName(), rows: rows });
+  }
+  return { ok: true, sheets: out };
+}
+
+function fixNote(old, before, today) {
+  const mark = '原內容：';
+  const prev = String(before || '');
+  const at = prev.indexOf(mark);
+  const kept = prev.indexOf(FIX_TAG) >= 0 && at >= 0
+    ? prev.slice(at + mark.length)                     // 重複校正：保留最早的原內容
+    : (String(old || '').trim() || '（空白）') + (prev.trim() ? '\n原附註：' + prev : '');
+  return `${FIX_TAG} ${today}｜請檢查，確認後清除底色\n${mark}${kept}`;
+}
+
+/** v6.12.0：人工填寫校正——三格仍是比對時的內容才寫入；標淺黃底，原內容存附註，並重算橋名底色。 */
+function handleWriteNewDefects(req) {
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(25000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    const clean = v => String(v == null ? '' : v).normalize('NFKC').trim();
+    const results = [];
+    for (const item of (Array.isArray(req.items) ? req.items : [])) {
+      const found = item.sheet && item.inventory_id ? findBridgeRow(ss, item.inventory_id, '', '', item.sheet) : null;
+      const cols = found ? statusColumns(found.heads) : null;
+      const three = cols ? [cols.new1Col, cols.new2Col, cols.new3Col] : [0];
+      if (three.some(c => !c)) { results.push('missing'); continue; }
+      const { sheet, row, heads } = found;
+      const cells = three.map(c => sheet.getRange(row, c, 1, 1));
+      const keys = ['new1', 'new2', 'new3'];
+      const current = cells.map(c => String(c.getDisplayValues()[0][0] || ''));
+      if (current.some((v, i) => clean(v) !== clean((item.expect || {})[keys[i]]))) { results.push('changed'); continue; }
+      cells.forEach((cell, i) => {
+        const note = fixNote(current[i], cell.getNotes()[0][0], today);
+        cell.setValues([[String(item.values[keys[i]] || '')]]);
+        cell.setBackgrounds([[COLOR_FIX]]);
+        cell.setNotes([[note]]);
+      });
+      const nameCol = heads[normKey('橋梁名稱')] || 0;
+      if (nameCol) {
+        const shown = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+        three.forEach((c, i) => { shown[c - 1] = String(item.values[keys[i]] || ''); });
+        const nameCell = sheet.getRange(row, nameCol, 1, 1);
+        const serialCol = heads[normKey('序號')] || 0;
+        const res = computeBridgeNameColor(shown, serialCol ? String(shown[serialCol - 1] || '').trim() : '',
+          String(shown[nameCol - 1] || '').trim(), cols, nameCell.getFontLines()[0][0] === 'line-through');
+        if (!res.skip && res.color) nameCell.setBackgrounds([[res.color]]);
+      }
+      results.push('ok');
+    }
+    return { ok: true, results: results };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function handleExportAll() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const out = [];
@@ -1111,6 +1198,18 @@ function onEdit(e) {
     const cols = statusColumns(heads);
     const hCols = heightColumns(heads);
     if (!nameCol) return;
+
+    // 使用者改了「人工填寫校正」標淺黃的格子：視為已檢查，清掉底色（原內容仍留在附註）
+    [cols.new1Col, cols.new2Col, cols.new3Col].forEach(c => {
+      if (!c || c < e.range.getColumn() || c > e.range.getLastColumn()) return;
+      const cells = sheet.getRange(startRow, c, endRow - startRow + 1, 1);
+      const cellBgs = cells.getBackgrounds(), cellNotes = cells.getNotes();
+      for (let i = 0; i < cellBgs.length; i++) {
+        if (String(cellBgs[i][0] || '').toLowerCase() === COLOR_FIX && String(cellNotes[i][0] || '').indexOf(FIX_TAG) >= 0) {
+          sheet.getRange(startRow + i, c).setBackground(null);
+        }
+      }
+    });
 
     const colorWatch = [
       cols.doneCol, cols.pathCol, cols.heightCol, cols.new1Col, cols.new2Col, cols.new3Col,

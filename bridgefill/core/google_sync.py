@@ -23,7 +23,7 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '6.11.0'       # templates/scripts/Code.gs 至少要這個版本（含 6 色完整度標註、U=1/2/3 無新增劣化回填與雙向高度公式）
+SCRIPT_VERSION = '6.12.0'       # templates/scripts/Code.gs 至少要這個版本（含 6 色完整度標註、U=1/2/3 無新增劣化回填與雙向高度公式）
 RULES_SCRIPT_VERSION = '6.9.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含規則版號與管理員發佈）
 
 
@@ -90,7 +90,7 @@ def build_sync_payload(sources, sheet='', preserve_manual=True):
     }
 
 
-READ_ACTIONS = {'ping', 'stats', 'list_bridges', 'export_all'}
+READ_ACTIONS = {'ping', 'stats', 'list_bridges', 'export_all', 'read_new_defects'}
 _writes = {}                    # 網址 → 這次執行中寫入的次數（開始、結束各加一次）
 
 
@@ -127,6 +127,22 @@ class GoogleSheetClient:
     def list_bridges(self, sheet=''):
         """讀取總表中的橋梁清單（排程選橋、讀回下橋路徑與全案進度統計用）。"""
         return self._call({'action': 'list_bridges', 'sheet': sheet or ''})
+
+    def read_new_defects(self):
+        """各工作表的「本期新增劣化」三格：內容、附註、底色（人工填寫校正用）。"""
+        return self._new_defects({'action': 'read_new_defects'})
+
+    def write_new_defects(self, items):
+        """人工填寫校正：寫入三格、標淺黃底、原內容存附註；三格與 expect 不同的不寫。"""
+        return self._new_defects({'action': 'write_new_defects', 'items': items})
+
+    def _new_defects(self, payload):
+        try:
+            return self._call(payload)
+        except GoogleSyncError as error:
+            if '不支援的操作' in str(error):
+                raise GoogleSyncError(script_version_warning({'version': ''}, required='6.12.0')) from error
+            raise
 
     def get_stats(self, sheet=''):
         """讀取 Google 試算表全案完成進度統計（總座數、實際需檢座數、程式/同事已完成座數、免檢座數、已填下橋路徑座數）。

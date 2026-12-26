@@ -1,4 +1,4 @@
-# 公路橋梁填報助手（v9.10）
+# 公路橋梁填報助手（v9.11）
 
 協助檢測員在「車行橋梁管理資訊系統」（bms2.iot.gov.tw）比對前後期劣化、補齊本期資料、產生檢測員意見、上傳基本照片並回填網站，再同步到本機 Excel 或 Google 試算表的橋梁總表。
 
@@ -11,7 +11,7 @@
 - 操作說明（簡易版—檢測員）：[templates/docs/操作說明_簡易版.md](templates/docs/操作說明_簡易版.md)
 - 操作說明（詳細版—主管）：[templates/docs/操作說明_詳細版.md](templates/docs/操作說明_詳細版.md)
 - 主程式與模組說明：[templates/docs/主程式說明.md](templates/docs/主程式說明.md)
-- 版本紀錄（目前 `v9.10.000.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
+- 版本紀錄（目前 `v9.11.000.0`）：[templates/docs/版本紀錄.md](templates/docs/版本紀錄.md)
 - Google 試算表總表同步：[templates/docs/Google試算表同步設定.md](templates/docs/Google試算表同步設定.md)（腳本：[templates/scripts/Code.gs](templates/scripts/Code.gs)）
 - 規則表雲端管理：[templates/docs/規則表雲端同步設定.md](templates/docs/規則表雲端同步設定.md)（腳本：[templates/scripts/RulesCode.gs](templates/scripts/RulesCode.gs)）
 - 劣化維修規則本機備份檔：`templates/rules/劣化說明與維修單價v3.xlsx`（雲端同步時自動更新）

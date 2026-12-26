@@ -66,6 +66,13 @@ def find_row(workbook, inventory_id, code='', name='', only=None):
 
 
 GENERATED = '填報助手產生'
+FIX_TAG, FIX_FILL = '填報助手校正', '#fff2cc'         # 人工填寫校正（core/manual_fix.py、Code.gs 相同）
+
+
+def ident_text(value):
+    """二代系統ID：Excel 數字 123.0、文字 '123' 都是 '123'。"""
+    text = unicodedata.normalize('NFKC', str(value if value is not None else '')).strip()
+    return text[:-2] if text.endswith('.0') and text[:-2].isdigit() else text
 
 
 def stamp(value):
@@ -93,7 +100,11 @@ def unlock(cell):
     """本期資料：移除舊版留下的程式備註與「淨高與前期不同」的橘底。"""
     from openpyxl.styles import PatternFill
     text = cell.comment.text if cell.comment is not None else ''
-    if GENERATED in text or '淨高與前期不同' in text:
+    if FIX_TAG in text:                              # 人工填寫校正的提醒：改由程式填寫後不需要了
+        cell.comment = None
+        if str(cell.fill.fgColor.rgb).upper().endswith(FIX_FILL[1:].upper()):
+            cell.fill = PatternFill(fill_type=None)
+    elif GENERATED in text or '淨高與前期不同' in text:
         cell.comment = None
         if str(cell.fill.fgColor.rgb).upper().endswith(CHECK_FILL[2:]):
             cell.fill = PatternFill(fill_type=None)
