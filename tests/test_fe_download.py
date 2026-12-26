@@ -457,6 +457,91 @@ class PageTests(unittest.TestCase):
             app.processEvents()
             shiboken6.delete(win)       # 在主執行緒立刻銷毀；交給循環回收可能落在其他測試的伺服器執行緒而閃退
 
+    def test_prior_page_replaces_old_dialog(self):
+        """9.8：舊「建立前期資料」視窗併入：兩個來源按鈕、本機前期不連網站、下橋路徑、僅列缺失、現場核對欄。"""
+        import shiboken6
+        from PySide6.QtWidgets import QApplication, QWidget
+        from unittest import mock
+        from bridgefill.ui import fe_page
+        PageTests.app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            book = Path(folder) / '總表.xlsx'
+            wb = Workbook()
+            wb.active.append(['二代系統ID', '橋梁名稱', '下橋路徑', '輔助設備'])
+            wb.active.append([100, '測試橋', '由橋頭右側下橋', '鋁梯'])
+            wb.save(book)
+            good = {'component': '橋台', 'label': 'A1', 'keys': {'inventory_id': '100'}, 'columns': {'編號': 'A1'}, 'ok': True,
+                    'status': '良好', 'deru': '1', 'defects': [{'status': '良好', 'der_id': '90', 'deterioration': '', 'deru': '1',
+                                                              'fields': {}, 'photos': ['https://bms2.iot.gov.tw/bms3/upload/good.jpg']}]}
+            scan = dict(SCAN, header=dict(SCAN['header'], 檢測日期='2025-02-04'), rows=SCAN['rows'] + [good])
+            entry = {'bridge': '測試橋', 'inventory_id': '100', 'township': '斗六市', 'date': '2025-02-04', 'defects': 2, 'span_count': 1,
+                     'code': '91-001CT', 'is_multi': False}
+            other = dict(entry, bridge='乙橋', inventory_id='200', span_count=3, is_multi=True)
+
+            class Win(QWidget):
+                def __init__(self):
+                    super().__init__()
+                    self.settings, self.busy, fake = {}, False, FakeWin(folder)
+                    for name in dir(fake):
+                        if not name.startswith('__') and not hasattr(QWidget, name):
+                            setattr(self, name, getattr(fake, name))
+                    self.find_bridge = mock.Mock(side_effect=FetchError('沒有登入'))
+
+                layout_ratios = lambda self: dict(self.settings)
+                remember_setting = lambda self, k, v: self.settings.__setitem__(k, v)
+                set_busy = lambda self, on: setattr(self, 'busy', on)
+                stop = lambda self: None
+                list_is_google = lambda self: False
+                list_path = lambda self: book
+                _discover_prior_entries = lambda self: [entry, other]
+                _load_entry_full_data = lambda self, e: e.update(scan=scan, basic={})
+                get_scheduled_bridges = lambda self: [{'inventory_id': '300', 'name': '丙橋', 'sheet': '01.斗六'}]
+            win = Win()
+            page = fe_page.FeDownloadPage(win)
+            page.activate()
+            self.assertEqual([b.text() for b in page.source_buttons.values()], ['橋梁所有資料(最新)', '現場檢測資料(前期)'])
+            self.assertFalse(page.excel_btn.isHidden())
+            self.assertTrue(page.prior.isHidden() and page.other_btn.isHidden())
+            page.source_buttons['prior'].click()
+            self.assertTrue(page.excel_btn.isHidden())
+            self.assertFalse(page.prior.isHidden() or page.other_btn.isHidden() or page.guide_btn.isHidden())
+
+            def choose(dialog):
+                dialog.multi.setChecked(True)
+                self.assertEqual(dialog.table.rowCount(), 1)
+                dialog.multi.setChecked(False)
+                dialog.search.setText('100')
+                dialog.table.item(0, 0).setCheckState(fe_page.Qt.CheckState.Checked)
+                dialog.search.setText('')
+                self.assertEqual([e['bridge'] for e in dialog.chosen()], ['測試橋'])
+                return dialog.DialogCode.Accepted
+            with mock.patch.object(fe_page.LocalPriorDialog, 'exec', choose):
+                page.add_from_local()
+            page.out_dir, page.formats = str(Path(folder) / 'out'), {'docx', 'xlsx'}
+            page.orders['prior'] = [['inspect', True], ['defect_photo', True]]
+            page.photo_u = {3, fe_page.PHOTO_GOOD}
+            page.prior.boxes['defects_only'].click()
+            page.prior.boxes['check_col'].click()
+            page.go_btn.click()
+            win.find_bridge.assert_not_called()                              # 本機已建檔：不查網站
+            made = next((Path(folder) / 'out').glob('*.docx'))
+            self.assertEqual(made.stem, '91-001CT 測試橋 2025-02-04')
+            doc = Document(made)
+            text = '\n'.join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+            self.assertIn('由橋頭右側下橋', text)
+            self.assertIn('現場核對', text)
+            self.assertIn('前期資料表', text)
+            sheet = load_workbook(next((Path(folder) / 'out').glob('*.xlsx')))['檢測資料']
+            cells = [str(c.value) for row in sheet.iter_rows() for c in row if c.value]
+            self.assertFalse(any('A1' in c for c in cells), cells)            # 僅列有缺失
+            self.assertTrue(any(u.endswith('good.jpg') for u in page.jobs[0].files))   # 良好照片仍可附
+            page.add_scheduled()
+            self.assertEqual([j.name for j in page.jobs], ['測試橋', '丙橋'])
+            again = fe_page.FeDownloadPage(win)
+            again.activate()
+            self.assertTrue(again.prior.value('defects_only') and again.prior.value('check_col'))
+            shiboken6.delete(win)
+
 
 if __name__ == '__main__':
     unittest.main()

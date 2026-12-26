@@ -49,6 +49,7 @@ class FeJob:
     sheets: list = field(default_factory=list)
     photos: list = field(default_factory=list)
     files: dict = field(default_factory=dict)       # 照片網址 → 本機檔
+    local: dict | None = None                       # 本機已建檔的前期（scan_index 的清單項目）：讀檔即可，不必查網站
 
     def key(self):
         return self.inventory_id or self.name
@@ -69,11 +70,12 @@ class FeJob:
 class FeRunner:
     """逐座逐項下載。win：主視窗（查橋、網站讀取、掃描與存檔）；changed：狀態更新時呼叫。"""
 
-    def __init__(self, win, source: str, items, photo_u, mode: str = 'flat', include_mark: bool = True,
+    def __init__(self, win, source: str, items, photo_u, mode: str = 'flat', include_mark: bool = True, options=None,
                  changed=lambda job, item: None, say=lambda text: None):
         self.win, self.source, self.items = win, source, list(items)
         self.photo_u, self.mode, self.include_mark = {int(u) if str(u).isdigit() else str(u) for u in photo_u}, mode, include_mark
         self.changed, self.say = changed, say
+        self.options = options                          # PriorOptions：前期專用（下橋路徑、僅列缺失、現場核對欄）
         self.expired = ''
         self._fresh = set()                             # 這一輪已讀過檢測資料的橋
 
@@ -93,7 +95,7 @@ class FeRunner:
         if item == 'basic_photo':
             return bool(job.photos) and all(Path(p['file']).is_file() for p in job.photos)
         if item == 'defect_photo':
-            plan = self.plan(job)
+            plan = self.plan(job, photos=True)
             urls = [u for _t, _b, e in photo_entries(plan, self.photo_u) for u in e.photos] if plan else []
             return all(Path(job.files[u]).is_file() for u in urls if u in job.files)
         return True
@@ -160,6 +162,9 @@ class FeRunner:
     # ---------------------------------------------------------------- 查橋
     def _resolve(self, job, unattended):
         win = self.win
+        if job.local is not None and self.source == 'prior':
+            self._resolve_local(job)
+            return
         if job.bridge is None:
             bridge = win.find_bridge(job.name or job.inventory_id, unattended=unattended,
                                      inventory_id=job.inventory_id, township=job.sheet)
@@ -178,8 +183,19 @@ class FeRunner:
         record = self._record(job)
         job.dates[self.source] = record.date if record else ''
 
+    def _resolve_local(self, job):
+        """本機已建檔的前期：由前期檔取得日期、編號與縣市，沒有登入網站也能輸出。"""
+        entry = job.local
+        self.win._load_entry_full_data(entry)
+        if entry.get('scan') is None:
+            raise ValueError('本機前期檔讀不到，請移除這座橋後改用橋名或二代系統ID 加入')
+        header = entry['scan'].get('header') or {}
+        job.dates['prior'] = entry.get('date') or ''
+        job.code = job.code or entry.get('code') or str(header.get('橋梁編號') or '')
+        job.county = job.county or resolve_county(header.get('管理機關', ''), header, fallback=getattr(self.win, 'login_agency', ''))
+
     def _record(self, job):
-        """最新：歷史紀錄第一筆；前期：本年度已有檢測時取前一筆，否則就是最新那筆（與「建立前期資料」相同）。"""
+        """最新：歷史紀錄第一筆；前期：本年度已有檢測時取前一筆，否則就是最新那筆。"""
         history = job.history or []
         latest = history[0] if history else None
         if self.source == 'new' or latest is None:
@@ -267,10 +283,15 @@ class FeRunner:
     def _load_scan(self, job, fresh=False):
         if self.source in job.scans and not fresh:
             return
+        if job.local is not None and self.source == 'prior':
+            job.scans['prior'] = (job.local['scan'], job.local.get('basic') or {})
+            self._fresh.add(id(job))
+            self._save_scan(job)
+            return
         win, record = self.win, self._record(job)
         if record is None:
             raise NoData('沒有前期檢測紀錄' if self.source == 'prior' else '沒有定期檢測紀錄')
-        if self.source == 'prior':                         # 與「建立前期資料」相同：已建檔的沿用
+        if self.source == 'prior':                         # 已建檔的沿用，不重掃
             basic = win.fetch_basic_values(job.inventory_id, job.name, record.agency, date=record.date)
             try:
                 scan, _message = win.cached_scan(record, job.name, inventory=job.inventory_id)
@@ -301,22 +322,30 @@ class FeRunner:
         atomic_write_json(folder / fe_store.INSPECT_DIR / f'{stem}-檢測.json', scan, indent=2, ensure_ascii=False)
         atomic_write_json(folder / fe_store.BASIC_DIR / f'{stem}-基本資料.json', basic, indent=2, ensure_ascii=False)
 
-    def plan(self, job):
-        """排版計畫；單跨橋沒有分跨版面，一律用不分跨。"""
+    def plan(self, job, photos=False):
+        """排版計畫；單跨橋沒有分跨版面，一律用不分跨。photos=True：照片用，不受「僅列有缺失的項目」影響。"""
         if self.source not in job.scans:
             return None
         scan, basic = job.scans[self.source]
         multi, _count = detect_multi_span(scan, basic)
-        path, aux = self.win._local_saved_access(job.name, job.dates.get(self.source, ''), job.inventory_id)
+        options = self.options if self.source == 'prior' else None
+        path, aux = options.access(scan, basic) if options else ('', '')
+        if not path and not aux:
+            path, aux = self.win._local_saved_access(job.name, job.dates.get(self.source, ''), job.inventory_id)
+        meta = options.meta(scan, basic) if options else {}
+        if job.code or not meta.get('code'):
+            meta['code'] = job.code
         plan = build_prior_plan(scan, basic, mode=self.mode if multi else 'flat', access_path=path, access_aux=aux,
-                                inventory_id=job.inventory_id, list_meta={'code': job.code})
+                                inventory_id=job.inventory_id, list_meta=meta,
+                                fallback_township=(job.local or {}).get('township', '') if options else '',
+                                defects_only=bool(options and not photos and options.value('defects_only')))
         plan.period = '前期' if self.source == 'prior' else '最新'
         return plan
 
     # ---------------------------------------------------------------- 缺失照片
     def _get_defect_photo(self, job):
         self._load_scan(job)
-        entries = [e for _t, _b, e in photo_entries(self.plan(job), self.photo_u)]
+        entries = [e for _t, _b, e in photo_entries(self.plan(job, photos=True), self.photo_u)]
         if not entries:
             raise NoData('沒有符合條件（U 值／D=1／E=0）的項目')
         by_der = {str(d.get('der_id')): d for row in job.scans[self.source][0].get('rows') or []
@@ -355,4 +384,6 @@ class FeRunner:
         wanted = good('inspect') or good('defect_photo')
         return BridgeBundle(job.label(self.source), job.name, sheets, job.photos if good('basic_photo') else [],
                             self.plan(job) if wanted else None,
-                            self.photo_u if good('defect_photo') else set(), job.files)
+                            self.photo_u if good('defect_photo') else set(), job.files,
+                            self.plan(job, photos=True) if wanted else None,
+                            bool(self.source == 'prior' and self.options and self.options.value('check_col')))

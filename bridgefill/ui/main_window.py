@@ -11,7 +11,7 @@ from pathlib import Path
 
 # 部分名稱本檔沒用到，但測試與其他模組由這裡取用，請保留
 # ruff: noqa: F401
-from PySide6.QtCore import QDateTime, QEvent, QTime, QUrl, Qt
+from PySide6.QtCore import QDateTime, QEvent, QTime, QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QProgressBar,
@@ -30,6 +30,7 @@ from ..core.storage import atomic_write_json, temp_root_of
 from ..site.session import LOGIN_URL
 from . import credentials, theme
 from .auto_refresh_mixin import AutoRefreshMixin
+from .background_rescan import BackgroundRescan
 from .bridge_list_mixin import BridgeListMixin
 from .browser import PROFILE_DIR, make_profile, set_lite
 from .custom_fields_mixin import CustomFieldsMixin
@@ -52,6 +53,7 @@ from .idle_close import IdleClose
 from .single_instance import SingleInstance, raise_window
 from .unsent_guard import UnsentGuard
 from .window_layout_mixin import WindowLayoutMixin
+from .work_role import WorkRole
 from .ui_constants import (
     APP_RELEASE, BASIC_FOLDER, COMPARE_SHARE, FILL_BUTTONS, OUTPUT_DIR, PRIOR_FOLDER, REVIEW_DIR, SCAN_DIR,
     SITE_LABELS, STEPS, STORE_DIR, TABLE_WIDTHS, VERSION, changed_rows, fit_zoom, is_bridge_id, open_photos,
@@ -93,6 +95,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.busy = self.stop_requested = False
         self.unsent = UnsentGuard(self)
         self.idle_close = IdleClose(self)
+        self.work_role, self.background = WorkRole(self), BackgroundRescan(self)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站
         self.prior_view = FitView(self.profile, self)       # 前期網站（照片比對、查看前期資料）
@@ -132,6 +135,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.statusBar().addWidget(self.log_toggle, 1)
         self.statusBar().addPermanentWidget(self.batch_label)
         self.statusBar().addPermanentWidget(self.batch_bar)
+        self.statusBar().addPermanentWidget(self.background.button)
         self.statusBar().addPermanentWidget(self.schedule_label)
         self.statusBar().addPermanentWidget(self.run_schedule_now_btn)
         self.statusBar().addPermanentWidget(self.zoom_label)
@@ -187,7 +191,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.log(f'舊規則表中自動新增的 {self.migrated_rules} 條規則已搬入 {RULES_NAME}（舊檔移到 backup）')
         for problem in self.migrate_problems:
             self.log(f'⚠ 舊規則表的自動新增規則沒有搬入（請關閉 Excel 後重開程式）：{problem}')
-        from PySide6.QtCore import QTimer
+        self.work_role.apply()                        # 檢測員／主管模式：上次的選擇
         if self.scan_dir == SCAN_DIR:
             QTimer.singleShot(800, self, self.prompt_unorganized_store)
             QTimer.singleShot(700, self, self.retire_blank_priors)      # 舊版第一次檢測的空白前期檔改記在本期檔
@@ -228,6 +232,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
 
     def set_busy(self, busy):
         self.busy = busy
+        if busy:
+            self.background.interrupt()          # 背景更新立刻讓出網站
         for key in ('open',):
             if key in self.menu_actions:
                 self.menu_actions[key].setEnabled(not busy)
@@ -837,6 +843,10 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             # 掃描／讀取途中關閉：外層事件迴圈返回後還會用到頁面與元件，先停止，停好再關（避免已釋放物件被存取而閃退）
             event.ignore()
             self.idle_close.ask()
+            return
+        if not self.background.close():                    # 背景更新讀取中：先停，停好再關
+            event.ignore()
+            QTimer.singleShot(100, self, self.close)
             return
         if not self.monthly_page.flush():                  # 年度報表正在 Excel 開啟：月報的修改還沒存檔
             keep = QMessageBox.question(self, '工作月報', self.monthly_page.message + '\n\n要放棄這些月報修改並關閉嗎？')

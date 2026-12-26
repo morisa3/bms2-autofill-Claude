@@ -39,6 +39,8 @@ class BridgeBundle:
     plan: PriorSheetPlan | None = None
     photo_u: set = field(default_factory=set)
     photo_files: dict = field(default_factory=dict)
+    photo_plan: PriorSheetPlan | None = None     # 照片用的計畫（檢測資料「僅列有缺失」時仍可附良好／無法檢測的照片）
+    check_col: bool = False                      # 檢測資料附「現場核對」手寫欄
 
     def has(self, item: str) -> bool:
         if item == 'basic':
@@ -157,9 +159,9 @@ def _render_item(doc, bundle: BridgeBundle, item: str, include_mark: bool):
     elif item == 'basic_photo':
         _add_basic_photos(doc, [p for p in bundle.photos if Path(p.get('file') or '').is_file()])
     elif item == 'inspect':
-        _render_plan_into_doc(doc, bundle.plan)
+        _render_plan_into_doc(doc, bundle.plan, include_check_col=bundle.check_col)
     else:
-        _render_photo_pages(doc, bundle.plan, bundle.photo_u, bundle.photo_files, include_mark, page_break=False)
+        _render_photo_pages(doc, bundle.photo_plan or bundle.plan, bundle.photo_u, bundle.photo_files, include_mark, page_break=False)
 
 
 def write_docx(bundles, items, path, include_mark: bool = True) -> Path | None:
@@ -300,11 +302,11 @@ def write_xlsx(bundles, items, path, include_mark: bool = True) -> Path | None:
                              [((p.get('title'), p.get('date'), p.get('note')), [p['file']]) for p in bundle.photos
                               if Path(p.get('file') or '').is_file()], (18, 13, 24))
         elif item == 'inspect':
-            add_prior_sheet(wb, bundle.plan, used,
+            add_prior_sheet(wb, bundle.plan, used, bundle.check_col,
                             sheet=f'{bundle.name[:14]}-檢測資料' if many else '檢測資料')
         else:
             rows = []
-            for title, block, e in photo_entries(bundle.plan, bundle.photo_u):
+            for title, block, e in photo_entries(bundle.photo_plan or bundle.plan, bundle.photo_u):
                 files = [bundle.photo_files[u] for u in e.photos if u in bundle.photo_files
                          and Path(bundle.photo_files[u]).is_file() and (include_mark or '_mark.' not in u.lower())]
                 where = ' / '.join(str(e.columns.get(c)) for c in block.id_columns if e.columns.get(c))

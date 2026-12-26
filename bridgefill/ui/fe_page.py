@@ -8,8 +8,8 @@ from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QCheckBox, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget,
+    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..core import fe_store
@@ -21,6 +21,8 @@ from ..core.local_files import FE_OUTPUT_DIR, relocated_path, stored_path
 from ..core.picture_cache import human_size
 from ..site.session import LOGIN_URL
 from . import theme
+from .fe_local_pick import LocalPriorDialog
+from .fe_prior_options import PriorOptions
 from .fe_runner import DONE, FAILED, GOING, NONE, PART, WAIT, FeJob, FeRunner
 from .ui_constants import is_bridge_id, run_bg
 
@@ -30,6 +32,9 @@ STATE_TEXT = {WAIT: '○ 等待', GOING: '● 下載中', DONE: '✓ 完成', PA
 SHORT = {'basic': '基本資料', 'basic_photo': '基本照片', 'member': '構件資料', 'inspect': '檢測資料', 'defect_photo': '缺失照片'}
 FORMATS = (('docx', 'Word'), ('pdf', 'PDF'), ('xlsx', 'Excel'))
 PHOTO_KEYS = (1, 2, 3, 4, PHOTO_GOOD, PHOTO_UNABLE)                 # 缺失照片：U 值，另可輸出良好 D=1／無法檢測 E=0
+PRIOR_GUIDE = ('下橋路徑與輔助設備預設取自目前的總表；要改用其他 Excel 時，表格第一列需有：\n\n'
+               '・「二代系統ID」「橋梁編號」「橋梁名稱」至少一欄（依這個順序比對，同名橋請填二代系統ID）\n'
+               '・「下橋路徑」與「輔助設備」\n\n橋梁總表可以直接使用，不必另外整理。')
 PHOTO_TEXT = {PHOTO_GOOD: 'D=1', PHOTO_UNABLE: 'E=0'}
 
 
@@ -73,13 +78,14 @@ class FeDownloadPage(QWidget):
         # 存相對於程式資料夾的位置（@app/…）；舊版存的絕對路徑若是另一版程式的 output（搬 layout.json 過來），改用這一版的
         self.out_dir = str(relocated_path(saved.get('out_dir'), prefer_current=True) or FE_OUTPUT_DIR)
         self.open_after = bool(saved.get('open_after', False))
+        self.prior.restore(saved.get('prior'))
 
     def _save_options(self):
         if self._loaded:
             self.win.remember_setting(OPTIONS_KEY, {
                 'orders': self.orders, 'u': sorted(self.photo_u, key=str), 'mode': self.mode, 'merge': self.merge,
                 'formats': sorted(self.formats), 'out_dir': stored_path(self.out_dir), 'open_after': self.open_after,
-                'each': self.each, 'pdf_default': True})
+                'each': self.each, 'pdf_default': True, 'prior': self.prior.values()})
 
     def keep_days(self) -> int:
         try:
@@ -101,6 +107,8 @@ class FeDownloadPage(QWidget):
             self.keep_box.setValue(self.keep_days())
             self._loaded = True
             self._draw_all()
+        google = not hasattr(self.win, 'list_is_google') or self.win.list_is_google()
+        self.list_btn.setText('從 Google 試算表選橋…' if google else '從本機總表選橋…')
         self._draw_storage()
 
     # ---------------------------------------------------------------- 版面
@@ -109,11 +117,11 @@ class FeDownloadPage(QWidget):
         outer.setContentsMargins(6, 0, 0, 0)
         outer.setSpacing(6)
         head = QHBoxLayout()
-        head.addWidget(QLabel('<b>要下載</b>'))
+        head.addWidget(QLabel('<b>從車行橋梁管理系統下載</b>'))
         self.source_buttons = {}
         group = QButtonGroup(self)
-        for key, text, tip in (('new', '最新資料', '網站上最新一期檢測，加上橋梁基本資料與基本照片'),
-                               ('prior', '前期資料（現場檢測用）', '沿用現有的前期資料與讀取方式')):
+        for key, text, tip in (('new', '橋梁所有資料(最新)', '橋梁基本資料、六張基本照片、最新一期檢測資料與缺失照片'),
+                               ('prior', '現場檢測資料(前期)', '帶到現場核對用的前期檢測資料與缺失照片；本機已建檔的直接沿用，不重新掃描')):
             button = QPushButton(text)
             button.setCheckable(True)
             button.setToolTip(tip)
@@ -121,10 +129,6 @@ class FeDownloadPage(QWidget):
             group.addButton(button)
             self.source_buttons[key] = button
             head.addWidget(button)
-        self.prior_list_btn = QPushButton('前期清單與總表匯入…')
-        self.prior_list_btn.setToolTip('開啟原本「其他功能 → 建立前期資料」的視窗：本機前期清單、匯入前期總表的下橋路徑、現場核對欄')
-        self.prior_list_btn.clicked.connect(lambda: self.win.prior_sheet_dialog(self.mode))
-        head.addWidget(self.prior_list_btn)
         head.addStretch(1)
         outer.addLayout(head)
 
@@ -167,18 +171,25 @@ class FeDownloadPage(QWidget):
         row.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(row)
         more = QHBoxLayout()
-        self.excel_btn = QPushButton('匯入 Excel…')
+        self.excel_btn = QPushButton('匯入橋梁 Excel…')
         self.excel_btn.setToolTip('讀取「二代系統ID」或「橋梁名稱」欄；沒有標題時讀每個工作表的第一欄（格式見「格式說明」）')
         self.excel_btn.clicked.connect(self.add_excel)
         self.guide_btn = QPushButton('格式說明…')
         self.guide_btn.setToolTip('匯入 Excel 的欄位格式；可另存一份範本自己填')
         self.guide_btn.clicked.connect(self.show_import_guide)
-        self.list_btn = QPushButton('從總表選橋…')
+        self.list_btn = QPushButton('從 Google 試算表選橋…')
+        self.list_btn.setToolTip('從目前的橋梁總表勾選要下載的橋；只把橋加入清單，按「下載」才讀取網站')
         self.list_btn.clicked.connect(self.add_from_list)
         self.count_label = QLabel('')
-        more.addWidget(self.excel_btn)
-        more.addWidget(self.guide_btn)
-        more.addWidget(self.list_btn)
+        self.other_btn = QToolButton()                       # 前期專用：不從總表選橋的兩種方式
+        self.other_btn.setText('其他選橋方式')
+        self.other_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.other_btn)
+        menu.addAction('本機已建檔的前期…', self.add_from_local)
+        menu.addAction('帶入排程中的橋', self.add_scheduled)
+        self.other_btn.setMenu(menu)
+        for widget in (self.guide_btn, self.excel_btn, self.list_btn, self.other_btn):
+            more.addWidget(widget)
         more.addWidget(self.count_label, 1)
         lay.addLayout(more)
         self.table = QTableWidget(0, 0)
@@ -245,6 +256,9 @@ class FeDownloadPage(QWidget):
             row.addWidget(button)
         row.addStretch(1)
         lay.addLayout(row)
+        self.prior = PriorOptions(self.win)
+        self.prior.changed.connect(self._changed)
+        lay.addWidget(self.prior)
         lay.addStretch(1)
         return box
 
@@ -350,7 +364,9 @@ class FeDownloadPage(QWidget):
     def _draw_all(self):
         for key, button in self.source_buttons.items():
             button.setChecked(key == self.source)
-        self.prior_list_btn.setVisible(self.source == 'prior')
+        for widget in (self.prior, self.other_btn):
+            widget.setVisible(self.source == 'prior')
+        self.excel_btn.setVisible(self.source == 'new')
         for key, button in self.mode_buttons.items():
             button.setChecked(key == self.mode)
         for u, button in self.u_buttons.items():
@@ -447,7 +463,7 @@ class FeDownloadPage(QWidget):
         self.remove_btn.setEnabled(has)
         self.clear_btn.setEnabled(has)
         for widget in (self.input, self.add_btn, self.excel_btn, self.list_btn, self.items_box, self.clean_btn, self.out_btn,
-                       self.prior_list_btn, *self.source_buttons.values(), *self.mode_buttons.values(),
+                       self.other_btn, self.prior, *self.source_buttons.values(), *self.mode_buttons.values(),
                        *self.u_buttons.values(), *self.format_boxes.values(), *self.merge_buttons.values()):
             widget.setEnabled(idle)
         kinds = '／'.join(text for key, text in FORMATS if key in self.formats) or '請至少選一種格式'
@@ -523,7 +539,10 @@ class FeDownloadPage(QWidget):
         self.message.setText(f'匯入 {len(found)} 座：' + '；'.join(notes))
 
     def show_import_guide(self):
-        """匯入 Excel 格式說明；可另存範本（橋梁清單＋格式說明兩個工作表）。"""
+        """匯入 Excel 格式說明；可另存範本（橋梁清單＋格式說明兩個工作表）。前期：下橋路徑 Excel 的欄位。"""
+        if self.source == 'prior':
+            QMessageBox.information(self, '格式說明', PRIOR_GUIDE)
+            return
         box = QMessageBox(QMessageBox.Icon.Information, '匯入 Excel 格式說明', '\n'.join(fe_store.IMPORT_GUIDE[1:]), parent=self)
         save = box.addButton('另存範本…', QMessageBox.ButtonRole.ActionRole)
         box.addButton('關閉', QMessageBox.ButtonRole.RejectRole)
@@ -544,6 +563,34 @@ class FeDownloadPage(QWidget):
         picked = self.win.pick_from_bridge_list(self, title='從橋梁總表選擇要下載的橋')
         if picked:
             self.add_entries([{'id': e.get('inventory_id'), 'name': e.get('name'), 'sheet': e.get('sheet')} for e in picked])
+
+    def add_from_local(self):
+        """前期：從這台電腦已建檔的前期選橋，輸出檢測資料不必連網站。"""
+        entries = run_bg(self.win._discover_prior_entries)
+        if not entries:
+            QMessageBox.information(self, '本機已建檔的前期', '這台電腦還沒有建檔的前期資料，請用橋名或總表選橋。')
+            return
+        dialog = LocalPriorDialog(self, entries)
+        chosen = dialog.chosen() if dialog.exec() == LocalPriorDialog.DialogCode.Accepted else []
+        dialog.deleteLater()
+        if not chosen:
+            return
+        self.add_entries([{'id': e.get('inventory_id'), 'name': e.get('bridge'), 'sheet': e.get('township')} for e in chosen])
+        by_id = {str(e.get('inventory_id') or ''): e for e in chosen}
+        by_name = {(e.get('bridge'), e.get('township') or ''): e for e in chosen if not e.get('inventory_id')}
+        for job in self.jobs:                                # 新加入與原本就在清單的都改用本機檔；已下載完成的不動
+            entry = by_id.get(job.inventory_id) if job.inventory_id else by_name.get((job.name, job.sheet))
+            if entry is not None and job.bridge is None:
+                job.local, job.name = entry, job.name or entry['bridge']
+                job.dates['prior'] = entry.get('date') or ''
+        self._draw_table()
+
+    def add_scheduled(self):
+        rows = self.win.get_scheduled_bridges()
+        if not rows:
+            self.message.setText('目前排程掃描與監看清單內沒有橋')
+            return
+        self.add_entries([{'id': r['inventory_id'], 'name': r['name'], 'sheet': r['sheet']} for r in rows])
 
     def remove_selected(self):
         rows = {i.row() for i in self.table.selectedIndexes()}
@@ -644,7 +691,7 @@ class FeDownloadPage(QWidget):
     def download_again(self):
         for job in self.jobs:
             job.reset(self.source)
-            job.bridge = None                              # 歷史紀錄也重新讀，才會抓到新的一期
+            job.bridge = job.local = None                  # 歷史紀錄也重新讀，才會抓到新的一期
             job.scans.pop(self.source, None)
             job.sheets, job.photos = [], []
         self.start(export=False)
@@ -667,7 +714,9 @@ class FeDownloadPage(QWidget):
                 self._draw_row(self.jobs.index(job))
             self.bar.setValue(sum(j.state(self.source, i) not in (WAIT, GOING) for j in jobs for i in items))
 
-        runner = FeRunner(self.win, self.source, items, self.photo_u, self.mode, changed=changed, say=self.message.setText)
+        runner = FeRunner(self.win, self.source, items, self.photo_u, self.mode,
+                          include_mark=self.source == 'new' or self.prior.value('include_mark'), options=self.prior,
+                          changed=changed, say=self.message.setText)
         each = export and self.each_export()
         self._each = {'created': [], 'problems': [], 'stamp': f'{datetime.now():%Y-%m-%d}'}
         start_batch()
@@ -676,6 +725,8 @@ class FeDownloadPage(QWidget):
         self.win.set_busy(True)
         self._draw_state()
         try:
+            if self.source == 'prior':
+                self.prior.prepare()                       # 帶入目前總表的下橋路徑與輔助設備
             finished = runner.run(jobs, after=(lambda job: self._export_one(runner, job, items)) if each else None)
             done = len(self._each['created'])
             if finished and export and not each:
@@ -699,7 +750,8 @@ class FeDownloadPage(QWidget):
 
     def _write(self, bundles, items, stamp):
         """依目前格式與合併方式輸出；回傳 (產生的檔案, PDF 問題)。錯誤往上丟。"""
-        return run_bg(export_files, bundles, items, self.merge, set(self.formats), Path(self.out_dir), stamp, self.names())
+        return run_bg(export_files, bundles, items, self.merge, set(self.formats), Path(self.out_dir), stamp, self.names(),
+                      self.source == 'new' or self.prior.value('include_mark'))
 
     def _export_one(self, runner, job, items):
         """每座下載完就先輸出這一座（失敗只記下來，繼續下載下一座）。"""

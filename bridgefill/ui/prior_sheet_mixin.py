@@ -1,16 +1,7 @@
-"""v5.0 其他功能：「建立前期資料(不分跨)」與「建立前期資料(分跨)」對話框與批次輸出 Mixin。
-
-特點：
-- 純黑白標題加粗 Word (.docx) 或 PDF，不輸出檢測人員與開始／結束照片。
-- 跨數防呆：不分跨支援單跨與多跨橋梁；分跨僅限多跨橋梁（單跨自動鎖定不可勾選並阻擋輸出）。
-- 支援匯入前期總表 Excel（或一鍵從目前總表／Google 試算表帶入），自動依 二代系統ID → 橋梁編號 → 橋梁名稱
-  匹配「下橋路徑」與「輔助設備」，一併輸出於基本資料下方供現場人員使用。
-- 清單欄位順序：選取｜鄉鎮（純文字）｜橋梁名稱｜跨數｜下橋路徑｜前期日期｜缺失數｜來源位置。
-"""
+"""本機前期資料的共用查詢（清單、全文、下橋路徑存檔）與照片暫存管理；畫面在「資料下載 → 現場檢測資料(前期)」。"""
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt
@@ -20,14 +11,8 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushBu
 from ..core.bridge_files import own_path
 from ..core import access as access_mod
 from ..core.basic_files import pick_basic
-from ..core.prior_sheet import photo_entries
 from ..core.scan_index import get_scan_index
 from . import theme
-from .progress_ui import BusyProgressDialog
-from .fetcher import FetchError
-
-
-from .prior_sheet_text import _extract_clean_township, _short_access_preview   # noqa: F401
 
 
 class PriorSheetMixin:
@@ -45,7 +30,7 @@ class PriorSheetMixin:
                         if ap or ax:
                             return ap, ax
                 except (OSError, ValueError) as error:          # 下橋路徑存檔壞了：記錄後改找下一份
-                    self.log(f'建立前期資料：{bridge_name} 下橋路徑存檔讀不到：{error}')
+                    self.log(f'前期資料：{bridge_name} 下橋路徑存檔讀不到：{error}')
                     continue
         temp_dir = getattr(self, 'temp_dir', None)
         if temp_dir and bridge_name:
@@ -96,7 +81,7 @@ class PriorSheetMixin:
                     return merged
                 return data
         except (OSError, ValueError) as error:
-            self.log(f'建立前期資料：基本資料檔讀不到，略過 {path.name}：{error}')
+            self.log(f'前期資料：基本資料檔讀不到，略過 {path.name}：{error}')
         return {}
 
     def _find_cached_basic(self, bridge_name: str, inventory: str = '') -> dict:
@@ -108,85 +93,6 @@ class PriorSheetMixin:
         idx = get_scan_index((store_dir, scan_dir))
         path, _ = pick_basic(idx.find_basic_paths(bridge_name, store_dir=store_dir, scan_dir=scan_dir), inventory)
         return self._load_basic_dict(path) if path else {}
-
-    def collect_prior_photos(self, selected, plans, u_set, parent=None):
-        """前期缺失照片：找出勾選 U 值的缺失照片，下載到照片暫存「workspace\\picture\\{縣市}\\{總表}\\{鄉鎮}\\
-        [檢測日期]橋名-劣化照片\\{der_id}\\」（已下載的直接沿用並更新時間，避免被自動清除；
-        舊版放在 scan\\…\\pre-brigdedata 內或 user_data\\photo_cache 的照片自動搬過來）。
-        舊的前期快取沒有照片網址時，唯讀開該筆第二級檢視頁補讀，並寫回前期檔（下次不必再開）。
-        全程唯讀：只開檢視頁與下載圖片，不送出、不刪除。回傳 ({照片網址: 本機檔}, [未取得說明])。"""
-        from ..core.local_files import USER_DATA_DIR
-        from ..core.storage import atomic_write_json
-        from ..site.pages import parse_damage_photos
-        from .fetcher import SessionExpiredError
-        from ..core.picture_cache import touch
-        legacy_root = USER_DATA_DIR / 'photo_cache'          # 6.9.001 以前的位置
-        folders = {id(plan): self.prior_photo_folder(e, plan) for e, plan in zip(selected, plans)}
-        scan_folders = {id(plan): self.prior_photo_folder(e, plan, in_scan=True) for e, plan in zip(selected, plans)}
-        items = [(plan, e) for plan in plans for _t, _b, e in photo_entries(plan, u_set)]
-        files, notes = {}, []
-        if not items:
-            return files, notes
-        if getattr(self, 'busy', False):
-            return files, ['目前有其他作業進行中，這次沒有附照片']
-        by_der = {}                                          # der_id → 前期檔裡的缺失紀錄（補讀照片網址後寫回）
-        for e in selected:
-            for row in (e.get('scan') or {}).get('rows') or []:
-                for d in row.get('defects') or []:
-                    if d.get('der_id'):
-                        by_der[str(d['der_id'])] = (e, d)
-        dirty = set()
-        self.set_busy(True)
-        self.stop_requested = False
-        prog = BusyProgressDialog(parent or self, '下載前期缺失照片', f'準備讀取 {len(items)} 筆缺失照片…',
-                                  total=len(items), detail='唯讀下載，已下載過的照片直接沿用',
-                                  on_cancel=lambda: setattr(self, 'stop_requested', True)).start()
-        try:
-            for n, (plan, entry) in enumerate(items, 1):
-                if self.stop_requested:
-                    notes.append('使用者停止下載，其餘照片未附')
-                    break
-                prog.set_step(f'{plan.bridge_name}：第 {n}／{len(items)} 筆（{entry.deterioration}）', n - 1, len(items))
-                try:
-                    if not entry.photos and entry.view_url:
-                        entry.photos = parse_damage_photos(self.fetcher.get(entry.view_url), entry.view_url)
-                        found = by_der.get(entry.der_id)
-                        if found is not None:
-                            found[1]['photos'] = list(entry.photos)
-                            dirty.add(id(found[0]))
-                    for url in entry.photos:
-                        name = self.safe_name(url.rstrip('/').rsplit('/', 1)[-1]) or 'photo.jpg'
-                        dest = folders[id(plan)] / self.safe_name(entry.der_id or 'unknown') / name
-                        der = self.safe_name(entry.der_id or 'unknown')
-                        for old in (scan_folders[id(plan)] / der / name, legacy_root / der / name):
-                            if not dest.is_file() and old.is_file():   # 舊位置的照片搬過來，不重抓
-                                dest.parent.mkdir(parents=True, exist_ok=True)
-                                shutil.move(str(old), str(dest))
-                        if dest.is_file() and dest.stat().st_size > 0:
-                            touch(dest)                                # 沿用：更新時間，不被自動清除
-                        else:
-                            self.fetcher.download_file(url, dest)
-                            self.fetcher.pause(getattr(self.fetcher, 'delay_ms', 300))     # 慢慢抓，不連續大量下載
-                        if dest.is_file():
-                            files[url] = dest
-                except SessionExpiredError as error:
-                    notes.append(f'網站登入已逾時，照片下載中止：{error}')
-                    break
-                except (FetchError, PermissionError, OSError, ValueError) as error:
-                    notes.append(f'{plan.bridge_name} {entry.deterioration}（{entry.remark[:20]}）：{error}')
-                prog.set_step(f'已完成 {n}／{len(items)} 筆', n, len(items))
-        finally:
-            prog.finish()
-            self.set_busy(False)
-        for e in selected:                                   # 補讀到的照片網址寫回前期檔
-            path = e.get('path')
-            if id(e) in dirty and e.get('has_file') and isinstance(path, Path) and path.is_file():
-                try:
-                    atomic_write_json(path, e['scan'], indent=2, ensure_ascii=False)
-                except OSError as error:
-                    self.log(f'前期檔寫回照片網址失敗（{path.name}）：{error}')
-        self.log(f'前期缺失照片：{len(items)} 筆缺失，取得 {len(files)} 張照片' + (f'；{len(notes)} 項未取得' if notes else ''))
-        return files, notes
 
     # ---- 照片暫存（workspace\\picture）----
     def picture_dir(self):
@@ -232,7 +138,7 @@ class PriorSheetMixin:
         dlg.setWindowTitle('照片暫存管理')
         dlg.setMinimumWidth(460)
         lay = QVBoxLayout(dlg)
-        intro = QLabel('「建立前期資料」另存前期缺失照片時，下載的照片暫存在這裡（依縣市／總表／鄉鎮分類）。'
+        intro = QLabel('工作月報的護欄照片與舊版下載的前期缺失照片暫存在這裡；「資料下載」的照片在該頁下方管理。'
                        '刪除後不影響已輸出的檔案，下次需要時會重新從網站下載。')
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -294,31 +200,6 @@ class PriorSheetMixin:
         self.picture_dialog = dlg
         dlg.exec()
 
-    def prior_photo_folder(self, entry, plan, in_scan=False):
-        """這座橋的前期缺失照片資料夾：workspace\\picture 內與前期檔相同分類（縣市／總表／鄉鎮）的
-        「[檢測日期]橋名-劣化照片」。in_scan=True 回傳舊版位置（前期檔所在的 pre-brigdedata 內），供搬移舊照片。"""
-        from ..core.picture_cache import mirror_folder, picture_root
-        from ..core.storage import PRIOR_FOLDER, REPAIR_FOLDER
-        path = entry.get('path')
-        if entry.get('has_file') and isinstance(path, Path) and path.parent.is_dir():
-            base = path.parent.parent if path.parent.name == REPAIR_FOLDER else path.parent
-        else:
-            header = (entry.get('scan') or {}).get('header') or {}
-            base = self.store_folder(PRIOR_FOLDER, header.get('管理機關', ''), header=header,
-                                     sheet=entry.get('sheet') or '')
-        name = self.safe_name(f'[{plan.prior_date or "未記錄"}]{plan.bridge_name}-劣化照片')
-        if in_scan:
-            return base / name
-        store_dir = getattr(self, 'store_dir', None)
-        if not store_dir:
-            return base / name
-        target = mirror_folder(store_dir, base)
-        if target is None:                                   # 前期檔不在 scan 內（舊位置）：依前期檔的縣市／總表／鄉鎮分類
-            header = (entry.get('scan') or {}).get('header') or {}
-            target = mirror_folder(store_dir, self.store_folder(PRIOR_FOLDER, header.get('管理機關', ''), header=header,
-                                                                sheet=entry.get('sheet') or ''))
-        return (target if target is not None else picture_root(store_dir) / '未分類') / name
-
     def _load_entry_full_data(self, entry: dict) -> None:
         """延遲載入單座橋的完整 *-前期.json 與 *-基本資料.json（僅於實際輸出該橋時呼叫）。"""
         if entry.get('scan') is None and entry.get('has_file'):
@@ -327,16 +208,10 @@ class PriorSheetMixin:
                 try:
                     entry['scan'] = json.loads(p.read_text(encoding='utf-8'))
                 except (OSError, ValueError) as error:
-                    self.log(f'建立前期資料：讀取前期檔失敗 {p.name}：{error}')
+                    self.log(f'前期資料：讀取前期檔失敗 {p.name}：{error}')
         if entry.get('basic') is None:
             bp = entry.get('basic_path')
             basic = self._load_basic_dict(Path(bp)) if (bp and Path(bp).is_file()) else {}
             if not basic and entry.get('bridge'):
                 basic = self._find_cached_basic(entry['bridge'], entry.get('inventory_id') or '')
             entry['basic'] = basic
-
-    def prior_sheet_dialog(self, mode: str = 'flat'):
-        """開啟「建立前期資料(不分跨)」或「建立前期資料(分跨)」輸出視窗（含單跨防呆與前期總表下橋路徑匹配）。"""
-        from .prior_sheet_dialog import PriorSheetDialog
-        self._prior_sheet_window = PriorSheetDialog(self, mode)
-        self._prior_sheet_window.exec()

@@ -196,12 +196,40 @@ class HistoryPanel(QDialog):
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)               # Enter 由搜尋框與清單處理，不誤觸其他按鈕
         layout = QVBoxLayout(self)
+        self.head_row, self.foot_row = QHBoxLayout(), bottom    # add_list_tools 用
+        layout.addLayout(self.head_row)
         layout.addLayout(top)
         layout.addLayout(self.book_row)
         layout.addLayout(middle, 1)
         layout.addWidget(self.hint)
         layout.addLayout(bottom)
         self.resize(1040, 640)
+
+    def add_list_tools(self, on_colors, on_calculate, on_open):
+        """主視窗的歷史紀錄：搜尋欄上方放顏色說明，左下方放檢測進度計算與開啟試算表。"""
+        colors, calc, sheet = QPushButton('？顏色說明'), QPushButton('檢測進度計算'), QPushButton('開啟試算表')
+        colors.setToolTip('總表各種底色的意義')
+        calc.setToolTip('讀取目前總表，更新已填寫狀態、填寫完成日期與各鄉鎮進度（不查詢網站）')
+        sheet.setToolTip('開啟目前的總表（Google 試算表或本機 Excel）')
+
+        def calculate():
+            calc.setEnabled(False)
+            calc.setText('計算中…')
+            try:
+                on_calculate()
+            finally:
+                calc.setEnabled(True)
+                calc.setText('檢測進度計算')
+        colors.clicked.connect(lambda: on_colors(self))
+        calc.clicked.connect(calculate)
+        sheet.clicked.connect(lambda: on_open())
+        self.head_row.addWidget(colors)
+        self.head_row.addStretch()
+        for n, button in enumerate((calc, sheet)):
+            self.foot_row.insertWidget(n, button)
+        for button in (colors, calc, sheet):
+            button.setAutoDefault(False)
+        self.list_tools = {'colors': colors, 'calculate': calc, 'open': sheet}
 
     # ── 資料 ──
     def load(self, sessions, current_book='', recent=(), totals=None, unscanned=()):
@@ -340,7 +368,7 @@ class HistoryPanel(QDialog):
                 if col == NAME_COL:
                     cell.setData(ITEM, item)
                 if col == SERIAL_COL:
-                    cell.setToolTip('總表序號（到「工作進度」做一次檢測進度計算後才會顯示）')
+                    cell.setToolTip('總表序號（做一次「檢測進度計算」後才會顯示）')
                 if col == DONE_COL:
                     cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
                 if col == STATE_COL:
@@ -366,7 +394,7 @@ class HistoryPanel(QDialog):
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
-            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；開啟程式時或到「工作進度」做檢測進度計算後更新。'
+            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；開啟程式時或按「檢測進度計算」後更新。'
         else:
             hint = ''
         self.hint.setText(hint)

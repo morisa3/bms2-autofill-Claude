@@ -129,9 +129,9 @@ class _DashboardStyleMixin:
         lay.addWidget(btns)
         dlg.exec()
 
-    def show_rules_help_dialog(self):
+    def show_rules_help_dialog(self, parent=None):
         """彈出「總表詳細規則與顏色說明」視窗。"""
-        dlg = QDialog(self)
+        dlg = QDialog(parent or self)
         dlg.setWindowTitle('詳細規則與顏色說明')
         dlg.resize(640, 420)
         lay = QVBoxLayout(dlg)

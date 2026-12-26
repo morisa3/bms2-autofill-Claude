@@ -20,12 +20,15 @@ from . import credentials, theme
 from .history_panel import HistoryPanel
 from .review_card import SiteWindow
 from .second_screen import MODES
+from .work_role import LEAD_PAGES
 from .ui_constants import VERSION, history_text
 
 class DialogsMixin:
     def set_workspace_mode(self, mode_index: int):
         """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度，3＝照片核對，4＝資料下載，5＝工作月報），共用同一個主視窗不另開新視窗。"""
         idx = max(0, min(5, int(mode_index)))
+        if idx in LEAD_PAGES and not self.work_role.is_lead():
+            idx = 0                                       # 檢測員模式沒有工作進度與工作月報
         moved = next((key for key, mode in MODES.items() if mode == idx and self.on_second(key)), None)
         if moved:                                         # 內容在副螢幕：叫出該視窗，主視窗維持目前頁面
             self.raise_second(moved)
@@ -490,6 +493,8 @@ class DialogsMixin:
         if panel is None:
             panel = self._history_panel = HistoryPanel(self, self.open_history_item, self._clear_from_panel,
                                                        self._clear_dates_from_panel)
+            panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.calculate_from_history,
+                                 self.open_bridge_list_target)
         self.refresh_history_panel()
         panel.show()
         panel.raise_()
@@ -497,6 +502,15 @@ class DialogsMixin:
         panel.search.setFocus()
         panel.search.selectAll()
         return panel
+
+    def calculate_from_history(self):
+        """歷史紀錄的「檢測進度計算」：與工作進度同一個計算，完成後更新面板。"""
+        if self.list_is_google() and self.google_client() is None:
+            QMessageBox.information(self._history_panel, '檢測進度計算',
+                                    '尚未設定 Google 試算表連線，請到「其他功能 → ⚙ 設定 → 同步設定」設定。')
+            return
+        self.refresh_cloud_progress(force=True)
+        self._history_panel.keep_place(self.refresh_history_panel)
 
     def refresh_history_panel(self):
         panel = getattr(self, '_history_panel', None)

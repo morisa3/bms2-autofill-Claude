@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -103,6 +104,8 @@ class FakeClient:
 
 
 class Host(ListBatchMixin, QWidget):
+    work_role = SimpleNamespace(is_lead=lambda: True)
+
     def __init__(self, folder, client=None, path=None):
         super().__init__()
         self.folder, self.client, self.path = Path(folder), client, path
