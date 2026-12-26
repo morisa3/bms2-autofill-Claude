@@ -4,6 +4,7 @@
   pip install markdown
   python tools/make_docs_pdf.py                 # 產生 templates/docs/操作說明_簡易版.pdf、操作說明_詳細版.pdf
   python tools/make_docs_pdf.py --browser <瀏覽器執行檔>
+  python tools/make_docs_pdf.py <其他檔案.md>      # PDF 產生在同一個資料夾
 
 只讀取 md、寫出 PDF；不連網（字型用系統內建的思源／微軟正黑體）。
 """
@@ -51,6 +52,7 @@ table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 9pt; b
 th, td { border: 1px solid #cbd5e1; padding: 4px 6px; vertical-align: top; text-align: left; }
 th { background: #e2e8f0; }
 tr { break-inside: avoid; }
+img { display: block; max-width: 100%; max-height: 150mm; margin: 8px auto; border: 1px solid #cbd5e1; border-radius: 4px; break-inside: avoid; }
 hr { border: none; border-top: 1px solid #e2e8f0; margin: 14px 0; }
 a { color: #2563eb; text-decoration: none; }
 strong { color: #0f172a; }
@@ -70,6 +72,7 @@ def to_html(md_path: Path) -> str:
     text = re.sub(r'\]\((操作說明[^)]*?)\.md\)', r'](\1.pdf)', text)
     body = markdown.markdown(text, extensions=['tables', 'fenced_code', 'sane_lists', 'toc'],
                              extension_configs={'toc': {'slugify': slugify}}, tab_length=2)   # md 子清單縮排 2～3 格
+    body = body.replace('src="images/', f'src="{(md_path.parent / "images").resolve().as_uri()}/')      # html 在暫存資料夾
     return (f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>{md_path.stem}</title>'
             f'<style>{CSS}</style></head><body>{body}</body></html>')
 
@@ -107,12 +110,12 @@ def main(argv=None):
     browser = find_browser(args.browser)
     with tempfile.TemporaryDirectory() as tmp:
         for name in args.names:
-            src = DOCS / f'{name}.md'
-            html = Path(tmp) / f'{name}.html'
+            src = Path(name).resolve() if name.endswith('.md') else DOCS / f'{name}.md'
+            html = Path(tmp) / f'{src.stem}.html'
             html.write_text(to_html(src), encoding='utf-8')
-            out = DOCS / f'{name}.pdf'
+            out = src.with_suffix('.pdf')
             print_pdf(browser, html, out)
-            print(f'已產生 {out.relative_to(ROOT)}')
+            print(f'已產生 {out.name}')
 
 
 if __name__ == '__main__':

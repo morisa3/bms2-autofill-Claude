@@ -82,6 +82,7 @@ jobs:
           Copy-Item "templates\docs\版本紀錄.md" "$root\templates\docs\"
           Copy-Item "templates\docs\操作說明*.md" "$root\templates\docs\"
           Copy-Item "templates\docs\操作說明*.pdf" "$root\templates\docs\" -ErrorAction SilentlyContinue
+          Copy-Item -Recurse "templates\docs\images" "$root\templates\docs\"
           Copy-Item "templates\docs\Google試算表同步設定.md" "$root\templates\docs\"
           Copy-Item "templates\docs\規則表雲端同步設定.md" "$root\templates\docs\"
           Get-ChildItem -Recurse $root -Directory | Select-Object -First 40 | ForEach-Object { $_.FullName }

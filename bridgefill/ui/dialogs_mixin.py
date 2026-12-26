@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import fill_done
-from ..core.local_files import APP_DIR, SHEETS_DIR
+from ..core.local_files import SHEETS_DIR
 from ..core.review import (
     WORK_YEAR_KEY, Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions,
     sessions_before_date, sessions_for_dates,
@@ -106,7 +106,7 @@ class DialogsMixin:
         h_lay.setSpacing(3)
         h_title = QLabel(f'<span style="font-size:11.5pt; font-weight:bold; color:#0f3a66;">公路橋梁填報助手 {VERSION} — 快速操作導覽</span>')
         h_sub = QLabel(
-            '先在左側登入網站 → 頂部輸入<b>橋名或純數字 ID</b> 按「<b>▶ 開始掃描</b>」（或按「<b>總表／排程掃描</b>」批次處理）→ 依下方 ①～⑥ 完成填報；'
+            '先在左側登入網站 → 頂部輸入<b>橋名或純數字 ID</b> 按「<b>▶ 開始掃描</b>」（或按「<b>總表／排程掃描</b>」批次處理）→ 依下方 ①～⑤ 完成填報；'
             '掃描全程唯讀，確認送出後每筆皆自動回讀核對。'
         )
         h_sub.setWordWrap(True)
@@ -139,9 +139,13 @@ class DialogsMixin:
              '不需先掃描：左上直接「選擇橋梁…」（支援純數字 ID）或「從總表選橋…」，拖曳六張照片入格上傳；內建「修正照片標題」與「各縣市標題設定」。'),
             ('⑤ 下橋路徑／匯出', '#4338ca', '#f5f3ff',
              '上方「下橋路徑與輔助設備」內嵌 ABCD 說明，可獨立選橋並單獨寫入本機／Google 總表；下方一鍵匯出 6 張工作表前後期比對 Excel。'),
-            ('📊 工作進度（滑軌第 3 頁）', '#0f766e', '#f0fdfa',
-             '主視窗頂部滑軌第 3 頁：管理本機 Excel／Google 試算表目標、增量掃描 BMS2 網站檢測日期並寫入總表末欄，即時呈現各鄉鎮檢測與填寫進度、週橋孔產能與預估完工日；點上方卡片或表格內紅色「落差」可直接看清單。'),
+            ('📊 工作進度', '#0f766e', '#f0fdfa',
+             '上方滑軌「工作進度」：管理本機 Excel／Google 試算表目標、增量掃描 BMS2 網站檢測日期並寫入總表末欄，即時呈現各鄉鎮檢測與填寫進度、週橋孔產能與預估完工日；點上方卡片或表格內紅色「落差」可直接看清單。'),
         )
+        if not self.work_role.is_lead():               # 檢測員模式看不到工作進度，改介紹出門前會用的功能
+            step_cards = step_cards[:-1] + ((
+                '📥 資料下載', '#0f766e', '#f0fdfa',
+                '出門前按「現場檢測資料(前期)」輸出前期資料帶到現場核對；「橋梁所有資料(最新)」可下載基本資料、照片與最新一期檢測。'),)
         for idx, (title, accent, bg, desc) in enumerate(step_cards):
             card = QFrame()
             card.setStyleSheet(
@@ -173,7 +177,7 @@ class DialogsMixin:
         fb_lbl.setStyleSheet('color:#7c3a00; font-size:8.8pt; border:none;')
         fb_lay.addWidget(fb_lbl)
         tf_lay.addWidget(fast_box)
-        tabs.addTab(tab_flow, '🧭 六步驟作業流程')
+        tabs.addTab(tab_flow, '🧭 作業流程')
 
         # ════════════════════════ 分頁 2：顏色與按鈕圖例 ════════════════════════
         tab_color = QWidget()
@@ -291,8 +295,12 @@ class DialogsMixin:
             '<b>• 頂部「網站移至副螢幕」</b>：接上雙螢幕時一鍵把左側網站彈出到副螢幕最大化，主視窗專注核對工作區。',
             '<b>• 並排檢核、照片核對的「⇱ 移到副螢幕」</b>：兩項都移過去時共用一個視窗、以上方分頁切換；移走的功能在頂部滑軌先隱藏，收回或關閉該視窗後恢復。',
             '<b>• 劣化規則與維修單價管理</b>（其他功能 → ⚙ 設定）：可直接在程式新增規則並自動同步團隊 Google 規則管理表；遇未命中規則劣化時也會智慧推薦既有規則「補充關鍵字」。',
-            '<b>• 本機 Excel 比對導入 Google 試算表</b>（工作進度 → 總表工具）：一鍵比對並將本機已完成橋梁導入雲端 Google 試算表。',
         )
+        if self.work_role.is_lead():
+            tips += (
+                '<b>• 新橋建置</b>（工作進度 → 總表工具）：總表加了橋時，只掃描那座橋的基本資料與前期並寫回總表。',
+                '<b>• 本機 Excel 比對導入 Google 試算表</b>（工作進度 → 總表工具）：一鍵比對並將本機已完成橋梁導入雲端 Google 試算表。',
+            )
         for t in tips:
             lbl = QLabel(t)
             lbl.setWordWrap(True)
@@ -306,7 +314,8 @@ class DialogsMixin:
 
         from ..core.local_files import DOCS_DIR, resolve_existing
         footer = QHBoxLayout()
-        manual_path = resolve_existing(DOCS_DIR / '操作說明.md', APP_DIR / 'docs' / '操作說明.md')
+        guide = '操作說明_詳細版' if self.work_role.is_lead() else '操作說明_簡易版'      # 依使用模式開對應的一份
+        manual_path = resolve_existing(DOCS_DIR / f'{guide}.pdf', DOCS_DIR / f'{guide}.md')
         if manual_path.is_file():
             open_doc = QPushButton('開啟完整操作說明')
             open_doc.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(manual_path))))

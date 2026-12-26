@@ -508,7 +508,7 @@ def compute_dashboard_metrics(
                 f'（需 {forecast["estimated_days"]} 天／{forecast["estimated_weeks"]:.1f} 週，均速 {rate_disp:.1f} 孔／日）'
             )
     else:
-        forecast['status_text'] = '尚未取得網站檢測日期（請先按「掃描網站檢測日期並更新總表」）'
+        forecast['status_text'] = '尚未取得網站檢測日期（請先按「更新最新檢測進度」）'
 
     metrics.forecast = forecast
     return metrics
