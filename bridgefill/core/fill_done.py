@@ -65,7 +65,8 @@ def build_index(bridges, schedule_cache=None):
             key = _name_key(b.get('township') or b.get('sheet'), b['name'])
             listed.append({'id': str(b.get('inventory_id') or b.get('id') or '').strip(), 'name': str(b['name']).strip(),
                            'sheet': str(b.get('sheet') or b.get('township') or '').strip(),
-                           'date': str(b.get('inspect_date') or '').strip()[:10]})
+                           'date': str(b.get('inspect_date') or '').strip()[:10],
+                           'spans': str(b.get('spans') or '').strip(), 'exempt': bool(reason)})      # 新橋偵測用
             name_ids.setdefault(key, []).append(str(b.get('inventory_id') or b.get('id') or '').strip())
             if not reason:
                 active.add(key)

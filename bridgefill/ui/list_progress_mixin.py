@@ -55,6 +55,8 @@ class ListProgressMixin:
         dash = getattr(self, 'progress_dashboard', None)
         if dash is None:
             return
+        if hasattr(dash, 'new_bridge_bar'):
+            dash.new_bridge_bar.refresh()                # 每次重算進度都比對總表有沒有新橋
         if isinstance(stats_or_metrics, progress_tracker.DashboardMetrics):
             dash.render_metrics(stats_or_metrics, source_label=source_label)
             return
@@ -458,6 +460,7 @@ class ListProgressMixin:
             self.set_busy(False)
 
         # 4. 立即以最新 schedule 快取重算工作進度
+        fill_done.save_index(sched_dir, book_name, bridges, updated_cache)
         schema = self.active_sheet_schema() if hasattr(self, 'active_sheet_schema') else None
         metrics = compute_dashboard_metrics(bridges, updated_cache, schema=schema)
         saved = self._metrics_to_legacy_stats(metrics, updated_at=datetime.now().strftime('%H:%M'))

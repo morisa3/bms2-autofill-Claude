@@ -176,9 +176,12 @@ class GoogleSheetClient:
             'by_sheet': list(by_sheet.values()),
         }
 
-    def sync_bridge(self, sources, sheet='', preserve_manual=True):
-        """將一座橋的資料精準寫入 Google 試算表對應列；回傳報告文字清單。"""
+    def sync_bridge(self, sources, sheet='', preserve_manual=True, id_only=False):
+        """將一座橋的資料精準寫入 Google 試算表對應列；回傳報告文字清單。
+        id_only：只用二代系統ID 找列，找不到就報錯，不改用橋梁編號或橋名（改建新橋與舊橋同名時不會寫到舊橋那一列）。"""
         payload = build_sync_payload(sources, sheet=sheet, preserve_manual=preserve_manual)
+        if id_only:
+            payload.update(code='', name='')
         result = self._call(payload)
         report = list(result.get('report') or [])
         for note in payload['notes']:

@@ -106,6 +106,8 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
     def fill_list_tools(self, menu):
         """「工作進度 → 總表工具」：總表相關的低頻批次工具（8.11 由「其他功能」移來）。"""
         actions = self.menu_actions
+        actions['new_bridges'] = menu.addAction('新橋建置（選橋掃描基本資料）…', lambda: self.progress_dashboard.new_bridge_bar.open_dialog())
+        menu.addSeparator()
         actions['batch_sync'] = menu.addAction('批次同步已掃描的橋…', lambda: self.batch_sync_sessions())
         actions['list_organize'] = menu.addAction('依總表歸類前期、基本資料與本期…', lambda: self.organize_store())
         actions['excel_to_google'] = menu.addAction('本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog)

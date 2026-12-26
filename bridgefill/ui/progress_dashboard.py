@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QToolButton, QVBoxLayout, QWidget,
 )
 
+from .new_bridges import NewBridgeBar
 from .progress_dashboard_build import ProgressDashboardBuildMixin
 from .progress_dashboard_style import _DashboardStyleMixin
 from .progress_dashboard_render import _DashboardRenderMixin
@@ -108,6 +109,8 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         root.setSpacing(6)
 
         self._build_ui_top_bar(page, root)
+        self.new_bridge_bar = NewBridgeBar(self.owner)      # 總表新增、還沒建置基本資料的橋（平時隱藏）
+        root.addWidget(self.new_bridge_bar)
         self._build_ui_batch_panel(root)
         self._build_ui_kpi_cards(root)
         self._build_ui_center_switch(page, root)
