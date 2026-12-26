@@ -15,7 +15,7 @@ from ..core.errors import FILE_ERRORS
 from ..core.review import saved_sessions
 from ..core.scheduler import (
     STATUS_AMBIGUOUS, STATUS_DONE, STATUS_DRIFT, STATUS_FAILED, STATUS_SCANNING, STATUS_STABILIZING,
-    STATUS_WAITING, display_township, field_pending_bridges,
+    STATUS_WAITING, display_township, field_filled_bridges, field_pending_bridges,
 )
 from . import theme
 
@@ -228,11 +228,13 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
 
         # ---------------- 模式 C：已完成本期檢測橋梁下載（依總表「系統檢測完成日期」） ----------------
         tab_c, c_state = self._build_mode_c_tab(dialog, style_table, bold_font)
+        tab_d, d_state = self._build_mode_c_tab(dialog, style_table, bold_font, filled=True)      # 模式 D：總表已填寫、要重新下載
 
         mode_tabs.addTab(tab_a, '模式 A：依橋梁總表立即掃描')
         mode_tabs.addTab(tab_b, '模式 B：監看時段自動輪詢')
         mode_tabs.addTab(tab_c, '模式 C：已完成本期檢測橋梁下載')
-        mode_tabs.setCurrentIndex(initial_tab if initial_tab in (1, 2) else 0)
+        mode_tabs.addTab(tab_d, '模式 D：已填寫橋梁重新下載')
+        mode_tabs.setCurrentIndex(initial_tab if initial_tab in (1, 2, 3) else 0)
 
         added_names = []
         run_action = {'mode': None, 'entries': []}
@@ -240,7 +242,13 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         def trigger_scan_c():
             return self._schedule_dialog_trigger_scan_c(c_state=c_state, dialog=dialog, run_action=run_action)
 
+        def trigger_scan_d():
+            self._schedule_dialog_trigger_scan_c(c_state=d_state, dialog=dialog, run_action=run_action)
+            if run_action['entries']:
+                run_action['mode'] = 'batch_d'
+
         c_state['run_btn'].clicked.connect(trigger_scan_c)
+        d_state['run_btn'].clicked.connect(trigger_scan_d)
 
         status_colors = {
             STATUS_WAITING: '#00549e',
@@ -421,6 +429,9 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         elif run_action['mode'] == 'batch_c':
             self.log(f"模式 C：下載已完成本期檢測（總表尚未填寫）的橋 {len(run_action['entries'])} 座；沒有前期資料的會一併下載前期")
             self.run_batch_entries(run_action['entries'], unattended=False)
+        elif run_action['mode'] == 'batch_d':
+            self.log(f"模式 D：重新下載總表已填寫的橋 {len(run_action['entries'])} 座")
+            self.run_batch_entries(run_action['entries'], unattended=False)
         elif run_action['mode'] == 'watch_now':
             self.run_remaining_schedule_now()
         elif run_action['mode'] == 'check_drift':
@@ -447,9 +458,10 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             QMessageBox.warning(parent, '模式 C', f'無法讀取橋梁總表：{error}')
         return None
 
-    def _build_mode_c_tab(self, dialog, style_table, bold_font):
+    def _build_mode_c_tab(self, dialog, style_table, bold_font, filled=False):
         """模式 C 分頁：列出總表有「系統檢測完成日期」但還沒填寫完成（已外業待填）的橋，依總表工作表（鄉鎮）分類，
         與 scan／temp 資料夾的分類一致（{縣市政府}\\{總表名稱}\\{工作表}）；勾選後下載本期資料（沒有前期資料的一併下載前期）。
+        filled=True 是模式 D：改列總表已填寫的橋，供重新下載，預設都不勾選。
         只讀網站，不送出任何資料。回傳 (分頁, 狀態)。"""
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -457,7 +469,9 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         lay.setSpacing(8)
         tip = QLabel('依橋梁總表「系統檢測完成日期」找出<b>已檢測上傳到系統、但總表還沒填寫完成</b>（已外業待填）的橋，'
                      '依總表工作表（鄉鎮）分類，下載的資料存到對應的 <code>scan／temp\\縣市政府\\總表\\工作表</code> 資料夾；'
-                     '沒有前期資料的橋會一併下載前期。已下載過的橋預設不勾選。')
+                     '沒有前期資料的橋會一併下載前期。已下載過的橋預設不勾選。') if not filled else QLabel(
+            '列出<b>總表已填寫完成</b>、網站也有本期檢測的橋，供重新下載本期資料（例如網站內容後來有修改）。'
+            '預設都不勾選，請自行挑選；只讀取網站，不會改網站與總表。')
         tip.setWordWrap(True)
         tip.setStyleSheet('color:#475569; font-size:9pt;')
         lay.addWidget(tip)
@@ -556,14 +570,14 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
                 return
             bridges = catalog.get('bridges') or []
             order = {s: i for i, s in enumerate(catalog.get('sheets') or [])}
-            entries = [dict(e) for e in field_pending_bridges(bridges)]
+            entries = [dict(e) for e in (field_filled_bridges if filled else field_pending_bridges)(bridges)]
             entries.sort(key=lambda e: (order.get(e.get('sheet'), len(order)), str(e.get('inspect_date') or ''),
                                         str(e.get('serial') or '').zfill(6)))      # 依總表工作表順序，再依檢測日期
             have = downloaded_keys()
             for e in entries:
                 e['_downloaded'] = (str(e.get('name') or ''), str(e.get('inspect_date') or '')) in have
             state['entries'] = entries
-            state['checked'] = {key(e) for e in entries if not e['_downloaded']}
+            state['checked'] = set() if filled else {key(e) for e in entries if not e['_downloaded']}
             sheets = list(dict.fromkeys(e.get('sheet') or '' for e in entries))
             state['sheets'] = sheets
             sheet_box.blockSignals(True)
@@ -578,8 +592,11 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             if not dated:
                 info.setText('總表還沒有「系統檢測完成日期」：請先在工作進度按「更新最新檢測進度」')
             else:
-                info.setText(f'{book or "目前總表"}：已外業待填 {len(entries)} 座，分 {len(sheets)} 個工作表'
+                info.setText(f'{book or "目前總表"}：{"總表已填寫" if filled else "已外業待填"} {len(entries)} 座，分 {len(sheets)} 個工作表'
                              f'（總表有系統檢測完成日期 {dated} 座）')
+                done = 0 if filled or entries else len(field_filled_bridges(bridges))
+                if done:                                  # 全部填完：說明清單為什麼是空的
+                    info.setText(f'{book or "目前總表"}：沒有待填的橋，{done} 座總表都已填寫；要重新下載請用「模式 D」')
             rebuild()
 
         def check(mode):

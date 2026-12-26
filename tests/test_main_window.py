@@ -2085,6 +2085,15 @@ class MainWindowTests(unittest.TestCase):
             panel = window.open_history()
             self.assertIn('115年度總表', panel.books)
             self.assertEqual(panel.towns.item(1).data(256)[0], '01.斗六')
+            _tab, again = window._build_mode_c_tab(dialog, lambda _t: None, QFont(), filled=True)   # 模式 D：只列已填寫的
+            again['load']()
+            self.assertEqual((again['table'].rowCount(), again['chosen']()), (1, []))                 # 預設不勾選
+            again['table'].item(0, 0).setCheckState(screen.Qt.CheckState.Checked)
+            self.assertEqual([e['name'] for e in again['chosen']()], ['丙橋'])
+            catalog['bridges'] = [dict(b, done=True, done_kind='program') for b in catalog['bridges']]
+            state['load']()                                                                          # 全部填完：說明原因
+            self.assertEqual(state['table'].rowCount(), 0)
+            self.assertIn('模式 D', state['info'].text())
             dialog.deleteLater()
             self.close(window)
 

@@ -241,6 +241,12 @@ def field_pending_bridges(bridges):
     return sorted(found, key=lambda b: (str(b.get('inspect_date') or ''), str(b.get('sheet') or ''), str(b.get('name') or '')))
 
 
+def field_filled_bridges(bridges):
+    """模式 D：有系統檢測完成日期、總表也已填寫（程式或手動）的橋，可重新下載本期資料。"""
+    return [b for b in bridges or [] if isinstance(b, dict) and str(b.get('inspect_date') or '').strip()
+            and fill_status(b) in (FILL_DONE, FILL_MANUAL)]
+
+
 # ---------------------------------------------------------------- 重複橋名智慧分流
 
 def is_demolished(name):

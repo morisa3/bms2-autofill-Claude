@@ -14,6 +14,7 @@
 更新策略：
 - 保留原檔，並於 settings['keys_imported'] 紀錄各檔最後匯入時的 (mtime_ns, size)（不含金鑰）。
 - 新增檔案、更新檔案（mtime/size 變動）、本機尚未設定、或換電腦導致本機認證管理員缺金鑰時自動載入／補齊。
+- 檔案還在、但設定裡少了那一組連線時補回；使用者在介面按「刪除」的（settings['google_removed']）不補。
 - 若檔案未變動且本機已有完整設定與金鑰，不覆蓋使用者在介面上的手動微調；使用者主動按「重新掃描」時傳入 force=True。
 """
 from __future__ import annotations
@@ -189,6 +190,7 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
             'token': str(updated.get('google_token') or '').strip(),
         }
     had_profiles_initially = bool(profiles)
+    removed = set(updated.get('google_removed') or ())
 
     rules_cfg = dict(updated.get('rules_cloud')) if isinstance(updated.get('rules_cloud'), dict) else {}
     had_rules_initially = bool(str(rules_cfg.get('url') or '').strip())
@@ -228,7 +230,13 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
             for pname, entry in parsed_profiles.items():
                 cur = profiles.get(pname)
                 if cur is None:
-                    if file_changed or not had_profiles_initially:
+                    renamed = [n for n, p in profiles.items() if p.get('url') == entry.get('url')]
+                    if not file_changed and renamed:              # 介面上改過名稱：同一個網址，只補金鑰
+                        if not str(profiles[renamed[0]].get('token') or '').strip() and entry.get('token'):
+                            profiles[renamed[0]]['token'] = entry['token']
+                            result.google_tokens_restored.append(renamed[0])
+                            result.changed = True
+                    elif file_changed or not had_profiles_initially or pname not in removed:
                         profiles[pname] = dict(entry)
                         if not first_added_profile:
                             first_added_profile = pname
@@ -302,6 +310,7 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
 
     if profiles and (result.google_added or result.google_updated or result.google_tokens_restored):
         updated['google_profiles'] = profiles
+        updated['google_removed'] = [n for n in updated.get('google_removed') or () if n not in profiles]
         active = str(updated.get('google_active') or '').strip()
         if active not in profiles:
             active = first_added_profile or next(iter(profiles))

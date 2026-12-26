@@ -233,6 +233,8 @@ class GoogleListMixin(GoogleImportActionsMixin):
                 if sheet_url_box.text().strip():
                     entry['sheet_url'] = sheet_url_box.text().strip()
                 profiles[name] = entry
+            gone = {*self.google_profiles(), *(self.layout_ratios().get('google_removed') or ())} - set(profiles)
+            self.remember_setting('google_removed', sorted(gone))      # 按「刪除」的連線：下次啟動不要又從 keys 載入
             self.remember_setting('google_profiles', profiles)
             self.remember_setting('google_active', name if name in profiles else next(iter(profiles), ''))
             self.use_google_profile(self.google_active())

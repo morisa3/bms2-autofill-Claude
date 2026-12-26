@@ -231,8 +231,10 @@ def _token_slots(settings):
     return slots
 
 
-def stash_tokens(settings):
-    """存檔前：把金鑰移到認證管理員，回傳不含金鑰的設定（複本）。已刪除的連線一併刪掉金鑰。"""
+def stash_tokens(settings, previous=None):
+    """存檔前：把金鑰移到認證管理員，回傳不含金鑰的設定（複本）。
+    只刪「原本在這份設定裡（previous）、現在被移除」的連線金鑰：認證管理員由同一個 Windows 帳號的所有版本共用，
+    不在這份設定裡的可能是另一個版本的程式正在使用。"""
     if not available():
         return settings
     import copy
@@ -260,8 +262,8 @@ def stash_tokens(settings):
     elif clean.get('google_profiles'):
         vault().delete(f'{TOKEN_PREFIX}google_legacy')
         clean.pop('google_token_in_vault', None)
-    for target in vault().targets(f'{TOKEN_PREFIX}google:'):
-        if target not in keep:
+    for target, _holder in _token_slots(previous or {}):
+        if target.startswith(f'{TOKEN_PREFIX}google:') and target not in keep:
             vault().delete(target)
     return clean
 
@@ -285,6 +287,14 @@ def restore_tokens(settings):
             settings['google_token'] = found_legacy[1]
     settings.pop('google_token_in_vault', None)
     return settings
+
+
+def lacks_token(settings):
+    """有網址但沒有金鑰的總表或規則表連線。"""
+    holders = [p for p in (settings.get('google_profiles') or {}).values() if isinstance(p, dict)]
+    if isinstance(settings.get('rules_cloud'), dict):
+        holders.append(settings['rules_cloud'])
+    return any(str(h.get('url') or '').strip() and not str(h.get('token') or '').strip() for h in holders)
 
 
 def find_missing_vault_tokens(raw_settings):

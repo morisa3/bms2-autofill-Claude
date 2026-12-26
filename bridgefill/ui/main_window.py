@@ -6,6 +6,7 @@
 import json
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from ..core.key_loader import load_keys_from_folder
 from ..core.local_files import KEYS_DIR, LOG_DIR, USER_DATA_DIR, ensure_directories, migrate_legacy_layout
 from ..core.opinion import STYLE_COMPACT, numbering_ok
 from ..core.review import Review, saved_sessions, site_value
+from ..core.settings_file import SettingsFile
 from ..core.storage import atomic_write_json, temp_root_of
 from ..site.session import LOGIN_URL
 from . import credentials, theme
@@ -539,24 +541,45 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
 
     def layout_ratios(self):
         """設定（layout.json）；Google 金鑰從 Windows 認證管理員補回。"""
+        settings = self.settings_file().read()
         try:
-            settings = json.loads(self.layout_file.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {}
-        try:
-            return credentials.restore_tokens(settings)
+            settings = credentials.restore_tokens(settings)
         except OSError as error:
             self.log(f'讀取認證管理員的 Google 金鑰失敗：{error}')
             return settings
+        if credentials.lacks_token(settings) and self._can_recover_keys():
+            result = self.autoload_key_files()           # 使用中金鑰不見：立刻從 user_data\\keys 補回，不必重開程式
+            if result is not None and result.changed:
+                return self.layout_ratios()
+        return settings
+
+    def settings_file(self):
+        store = self.__dict__.get('_settings_file')
+        if store is None or store.path != Path(self.layout_file):
+            store = self._settings_file = SettingsFile(self.layout_file)
+        return store
+
+    def _can_recover_keys(self):
+        """每分鐘最多從金鑰資料夾補一次；啟動時由 autoload_key_files 處理。"""
+        now = time.monotonic()
+        if now < self.__dict__.get('_keys_checked', float('inf')) + 60:
+            return False
+        self._keys_checked = now
+        return True
 
     def write_settings(self, settings):
         """存設定；Google 金鑰移到 Windows 認證管理員，設定檔只留網址並以原子寫入防損毀。"""
+        store = self.settings_file()
+        previous = store.read()
+        if store.blocked:                              # 讀不到原本的設定：寫下去會把其他設定全部蓋掉
+            self.log('設定檔暫時讀不到，這次的設定沒有存檔')
+            return
         try:
-            settings = credentials.stash_tokens(settings)
+            settings = credentials.stash_tokens(settings, previous)
         except OSError as error:                       # 認證管理員寫入失敗：保留在設定檔，不讓金鑰遺失
             self.log(f'Google 金鑰存入認證管理員失敗，暫存在設定檔：{error}')
         try:
-            atomic_write_json(self.layout_file, settings, indent=None, ensure_ascii=False)
+            store.write(settings)
         except OSError as error:
             self.log(f'設定存檔失敗：{error}')
 
@@ -584,7 +607,10 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             folder.mkdir(parents=True, exist_ok=True)
         if not folder.is_dir():
             return None
+        self._keys_checked = time.monotonic()
         current_settings = self.layout_ratios()
+        if self.settings_file().blocked:
+            return None
         updated, result = load_keys_from_folder(folder, current_settings, force=force)
         if result.changed:
             self.write_settings(updated)
