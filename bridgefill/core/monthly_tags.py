@@ -13,7 +13,7 @@ from .monthly_calc import Day, fill_line, inspect_line, town_of
 
 PEOPLE = (0, 2, 4, 6, 8, 10, 12)
 OFF_WORDS = ('國定假日', '春節', '颱風假')
-CURSOR = '|'
+CURSOR, UNKNOWN = '|', '字第'
 USUAL = 6                                                  # 常用內容最多幾個
 
 
@@ -22,6 +22,7 @@ class Tag:
     label: str
     text: str
     cursor: int = -1                                       # 填入後要接著輸入的位置；-1 不用
+    ask: bool = False                                      # 還不知道本公司發文字號，點選時先問
 
 
 def lines_of(value, numbered: bool = False) -> list[str]:
@@ -48,7 +49,13 @@ def doc_words(profile: dict, manual: dict) -> tuple[str, str]:
             counts.update(re.sub(r'^.*[年月日以及依據貴]', '', word) for word in re.findall(r'([\u4e00-\u9fff]{1,12}字第)\d', str(value or '')))
     agency = str(profile.get('agency_word') or '')
     learned = next((word for word, _n in counts.most_common() if word != agency and len(word) > 2), '')
-    return str(profile.get('doc_word') or '') or learned or '字第', agency or '字第'
+    return str(profile.get('doc_word') or '') or learned or UNKNOWN, agency or UNKNOWN
+
+
+def clean_word(text) -> str:
+    """輸入的發文字號 → 只留字頭（測字第1150001號、測 → 測字第）；沒有內容回傳空白。"""
+    word = re.sub(r'字?第?[\d\s]*號?$', '', str(text or '').strip())
+    return f'{word}字第' if word else ''
 
 
 def usual_lines(manual: dict, name: str) -> list[str]:
@@ -65,7 +72,7 @@ def _tag(template: str, day: date, words: tuple[str, str], work: str = '') -> Ta
     cursor = text.find(CURSOR)
     label = text.replace(CURSOR, '…')
     text = text.replace(CURSOR, '', 1)
-    return Tag(label, text, cursor)
+    return Tag(label, text, cursor, '{公司}' in template and words[0] == UNKNOWN)
 
 
 def near_towns(profile: dict, days: list[Day], day: Day) -> tuple[list[dict], list[str]]:

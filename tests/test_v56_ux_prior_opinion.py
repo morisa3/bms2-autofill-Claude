@@ -182,16 +182,16 @@ class V56ThemeAndFeaturesTest(unittest.TestCase):
         }
         items = generate(pairs, Review().sync(pairs), {'道路等級': '鄉道'}, {}, current_scan=current_scan)
         self.assertIn('且現況有人行道', items[0].text)
-        self.assertNotIn('【有／無】人行道', items[0].text)
+        self.assertNotIn('／無】人行道', items[0].text)
         self.assertIn('有人行道', items[0].note)
         # 絕不影響河道標準文字的「【有／無】沖刷集中跡象」
         self.assertIn('【有／無】沖刷集中跡象', items[1].text)
 
-        # 情境 B：無「人行道」時維持原本【有／無】人行道
+        # 情境 B：無「人行道」時維持手動選擇
         items_no = generate(pairs, Review().sync(pairs), {'道路等級': '鄉道'}, {}, current_scan={'rows': [
             {'component': '其他', 'columns': {'設施類別': '鋪面'}, 'status': '良好', 'defects': []},
         ]})
-        self.assertIn('【有／無】人行道', items_no[0].text)
+        self.assertIn('【有／有(地面劃線)／無】人行道', items_no[0].text)
         self.assertFalse(detect_sidewalk([], [], {'rows': [{'component': '其他', 'columns': {'設施類別': '鋪面'}}]}))
 
 

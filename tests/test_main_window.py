@@ -1918,8 +1918,8 @@ class MainWindowTests(unittest.TestCase):
             # 勾選有待選與待填的標準文字（護欄）：下拉選定、填寫後括號消失
             guard = window.opinion_items.index(standard[0])
             window.opinion_list.item(guard).setCheckState(screen.Qt.CheckState.Checked)
-            self.assertIn('【有／無】', window.opinion_inputs)
-            window.opinion_inputs['【有／無】'].setCurrentText('無')
+            self.assertIn('【有／有(地面劃線)／無】', window.opinion_inputs)
+            window.opinion_inputs['【有／有(地面劃線)／無】'].setCurrentText('無')
             window.opinion_inputs['【加高／重作】'].setCurrentText('加高')
             if '【道路等級】' in window.opinion_inputs:
                 window.opinion_inputs['【道路等級】'].setText('鄉道')

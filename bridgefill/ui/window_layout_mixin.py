@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QToolButton, QVBoxLayout, QWidget,
 )
 
+from .opinion_groups import ChoiceTabs
 from .window_bars_mixin import WindowBarsMixin
 from ..core.local_files import KEYS_DIR, LAYOUT_FILE
 from ..core.opinion import STYLE_COMPACT, STYLE_DETAILED
@@ -210,10 +211,14 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.choice_form.setColumnStretch(1, 1)
         self.choice_scroll = _SteppedChoiceScrollArea()
         self.choice_scroll.setWidget(self.choice_box)
+        self.choice_tabs = ChoiceTabs()
+        self.choice_tabs.changed.connect(self.fill_choice_panel)
+        cc_lay.addWidget(self.choice_tabs)
         cc_lay.addWidget(self.choice_scroll)
 
         def toggle_choice_card(on):
             self.choice_scroll.setVisible(on)
+            self.choice_tabs.setVisible(on and len(self.choice_tabs.groups) > 1)
             self.choice_toggle_btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
             self.choice_toggle_btn.setText('收合' if on else '展開修改')
         self.choice_toggle_btn.toggled.connect(toggle_choice_card)
@@ -224,6 +229,8 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.opinion_edit.textChanged.connect(self.opinion_typed)
         self.prior_opinion = QPlainTextEdit(readOnly=True)
         self.site_opinion = QPlainTextEdit(readOnly=True)
+        for reference in (self.site_opinion, self.prior_opinion):
+            reference.setMinimumHeight(40)            # 參考用、可捲動：畫面矮時先縮這裡
         editor = QWidget()
         editor_box = QVBoxLayout(editor)
         editor_box.setContentsMargins(0, 0, 0, 0)

@@ -20,13 +20,14 @@ TOWNS = {
             '潭子區 大雅區 神岡區 大肚區 沙鹿區 龍井區 梧棲區 清水區 大甲區 外埔區 大安區'.split(),
 }
 PEOPLE_FILE = '工作月報檢測人員設定'
-DAILY, WORKDAY = 'daily', 'workday'                       # 預定進度：每日增加／只在工作日增加
+DURATION, DAILY, WORKDAY = 'duration', 'daily', 'workday'  # 預定進度：累計日曆天 ÷ 工期／每日增加／只在工作日增加
+RULES = 2                                                  # 設定檔的版次；較舊的檔案在讀取時換成新算法
 SAME, COUNT = 'same', 'count'                             # 實際進度：同預定／依完成座數
 
 _COMMON = {
     'books': [], 'title': '', 'sign_date': '', 'start_date': '', 'duration': 0, 'term_text': '', 'contractor': '', 'phone': '',
     'sign_label': '訂約日期', 'holiday_word': '休假日', 'people': 2, 'holiday_people': 0, 'carry_people': 0,
-    'plan_mode': DAILY, 'plan_step': 0.5, 'plan_first': 0.0, 'actual_mode': SAME, 'base': 0.0, 'weight': 100.0, 'total': 0,
+    'plan_mode': DURATION, 'plan_step': 0.5, 'plan_first': 0.0, 'actual_mode': SAME, 'base': 0.0, 'weight': 100.0, 'total': 0, 'walk_total': 0, 'walk_log': '', 'field_share': 50, 'rules': RULES,
     'decimals': 2, 'idle_text': '橋梁管理系統資料維護及修正', 'summary_idle': '本月無外業檢測。', 'towns': {},
     'team_size': 2, 'outsource': [], 'fill_text': '橋梁管理系統資料維護及修正：{鄉鎮簡稱}', 'doc_word': '', 'agency_word': '',
     'work_tags': '', 'remark_tags': '', 'layout': '', 'dispatch': {}, 'indoor_same': False, 'report_note': '',
@@ -70,25 +71,27 @@ BMS資料檢核及成果回填
 提送教育訓練計畫書
 提送橋墩基礎深度檢測作業評估資料''',
     '臺中': '''工作準備安排每月橋梁檢測區域及數量
-{公司}{年}|號，檢送「{工程}」派工成果報告書。
-{公司}{年}|號，檢送「{工程}」派工成果報告書(修正版)。
-{公司}{年}|號，申報派工竣工。
+{公司}|號，檢送「{工程}」派工成果報告書。
+{公司}|號，檢送「{工程}」派工成果報告書(修正版)。
+{公司}|號，申報派工竣工。
 橋梁錨座檢視及保養，已完成|處。
 春節''',
 }
 _REMARK_TAGS = {
-    '雲林': '''{公司}{年}|號
-{機關}{年}|號
+    '雲林': '''{公司}|號
+{機關}|號
 檢測後通報縣府''',
-    '苗栗': '''{年}.{月}.{日}{公司}{年}|號
-{年}.{月}.{日}{機關}{年}|號
+    '臺中': '''{公司}|號
+{機關}|號''',
+    '苗栗': '''{年}.{月}.{日}{公司}|號
+{年}.{月}.{日}{機關}|號
 召開期中報告審查會議
 召開期末報告審查會議''',
-    '南投': '''本公司於{年}年{月}月{日}日以{公司}{年}|號函提送。
-貴府{年}年{月}月{日}日{機關}{年}|號函，同意備查。
-貴府{年}年{月}月{日}日{機關}{年}|號函，通知本公司派員。''',
+    '南投': '''本公司於{年}年{月}月{日}日以{公司}|號函提送。
+貴府{年}年{月}月{日}日{機關}|號函，同意備查。
+貴府{年}年{月}月{日}日{機關}|號函，通知本公司派員。''',
 }
-_AGENCY_WORD = {'雲林': '雲交工養字第', '苗栗': '府工養字第', '南投': '府工土字第'}
+_AGENCY_WORD = {'雲林': '雲交工養字第', '苗栗': '府工養字第', '南投': '府工土字第', '臺中': '中市建養工北字第'}
 _BY_COUNTY = {
     '雲林': {'sign_label': '簽訂約日期', 'actual_mode': COUNT, 'base': 9.0, 'weight': 80.0,
              'work_text': '外業檢測及成果上傳管理系統：{鄉鎮簡稱}',
@@ -96,7 +99,7 @@ _BY_COUNTY = {
     '苗栗': {'holiday_word': '例假日', 'decimals': 1,
              'work_text': '外業檢測及成果上傳管理系統：{鄉鎮簡稱}\n橋梁管理系統資料維護及修正：{鄉鎮簡稱}',
              'summary': '完成{鄉鎮座數括號}合計{本月}座。'},
-    '南投': {'sign_label': '開工日期', 'plan_mode': WORKDAY, 'plan_step': 0.4, 'decimals': 1,
+    '南投': {'sign_label': '開工日期', 'plan_step': 0.4, 'decimals': 1,
              'idle_text': '車行橋梁檢測成果內業整理', 'fill_text': '車行橋梁檢測成果內業整理', 'work_text': '{鄉鎮全稱}車行橋梁檢測',
              'summary': '1.辦理車行橋梁定期檢測作業，本月完成{鄉鎮座數}，合計{本月}座。'},
     '臺中': {'sign_label': '簽訂約日期', 'layout': 'dispatch', 'dispatch': {'1': {'mode': 'count'}}, 'holiday_people': 2,
@@ -119,18 +122,59 @@ def profile_path(folder: str | Path, county: str) -> Path:
     return Path(folder) / f'{county}.json'
 
 
-def load_profile(folder: str | Path, county: str) -> dict:
-    profile = default_profile(county)
+def _saved(folder: str | Path, county: str) -> dict:
     try:
         saved = json.loads(profile_path(folder, county).read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return profile
-    if isinstance(saved, dict):
-        for key, value in saved.items():
-            if key in profile and isinstance(value, (int, float) if isinstance(profile[key], (int, float)) else type(profile[key])):
-                profile[key] = value
-    profile['county'] = county
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def load_profile(folder: str | Path, county: str) -> dict:
+    profile, saved = default_profile(county), _saved(folder, county)
+    for key, value in saved.items():
+        if key in profile and isinstance(value, (int, float) if isinstance(profile[key], (int, float)) else type(profile[key])):
+            profile[key] = value
+    if saved and saved.get('rules') != RULES:
+        _renew(profile, default_profile(county))
+    if not profile['doc_word']:                            # 本公司發文字號各縣市相同：在一個縣市填過就好
+        profile['doc_word'] = next((str(word) for word in (_saved(folder, c).get('doc_word') for c in COUNTIES if c != county) if word), '')
+    profile.update(county=county, rules=RULES)
     return profile
+
+
+def _renew(profile: dict, default: dict):
+    """9.7 以前的設定：預定進度改用累計日曆天 ÷ 工期；文號標籤不再帶年度；補上機關發文字號。"""
+    profile['plan_mode'] = DURATION
+    for key in ('work_tags', 'remark_tags'):
+        profile[key] = re.sub(r'(\{公司\}|\{機關\})\{年\}\|', r'\1|', profile[key])
+    for key in ('agency_word', 'remark_tags'):
+        profile[key] = profile[key] or default[key]
+
+
+def duration_of(profile: dict) -> int:
+    """工期（日曆天）；沒有填時從工程期限文字讀（270日曆天）。"""
+    found = re.search(r'(\d+)\s*日曆天', str(profile.get('term_text') or ''))
+    return int(profile.get('duration') or 0) or (int(found[1]) if found else 0)
+
+
+def walk_log(text) -> dict[date, int]:
+    """人行橋完成紀錄：每行「日期 座數」（115.12.10 5）→ {日期: 座數}；寫錯的行拋出 ValueError。"""
+    found: dict[date, int] = {}
+    for line in str(text or '').splitlines():
+        if not line.strip():
+            continue
+        parts = re.fullmatch(r'\s*(\d{2,4}\D\d{1,2}\D\d{1,2})日?[\s,，:：]+(\d+)\s*座?\s*', line)
+        day = parse_day(parts[1]) if parts else None
+        if day is None:
+            raise ValueError(f'人行橋完成紀錄「{line.strip()}」請寫成「115.12.10 5」（日期 座數）')
+        found[day] = found.get(day, 0) + int(parts[2])
+    return found
+
+
+def is_footbridge(name: str, sheet: str = '') -> bool:
+    """整座供行人通行的橋（人行天橋、人行景觀橋），或列在人行橋工作表：不算進車行橋。"""
+    return bool(re.search(r'人行(?!道)|行人|景觀橋|(?:空中|行人)走廊', str(name or '')) or re.search(r'人行(?!道)', str(sheet or '')))
 
 
 def save_profile(folder: str | Path, profile: dict) -> Path:

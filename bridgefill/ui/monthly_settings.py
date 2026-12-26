@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.errors import FILE_ERRORS
-from ..core.monthly_profile import COUNT, DAILY, SAME, TOWNS, WORKDAY, export_people, parse_day, read_people, roc_text
+from ..core.monthly_profile import COUNT, DAILY, DURATION, SAME, TOWNS, WORKDAY, export_people, parse_day, read_people, roc_text, walk_log
 from ..core.monthly_dispatch import BY_COUNT, BY_HAND, NUMERALS, SLOTS, by_dispatch
 from . import theme
 
@@ -77,7 +77,14 @@ class MonthlySettingsDialog(QDialog):
         self._line(form, 'sign_label', '日期欄名稱', '簽訂約日期、訂約日期、開工日期')
         self._line(form, 'sign_date', '訂約（開工）日期', '例：115.7.1')
         self._line(form, 'start_date', '日曆天起算日', '例：115.9.11，這一天算第 1 天')
-        self._number(form, 'duration', '工期', 5000, ' 日曆天', hint='雲林附件會用來算出期限；0 表示不寫')
+        self._number(form, 'duration', '工期', 5000, ' 日曆天', hint='預定進度＝累計日曆天 ÷ 工期；雲林附件也用來算出期限')
+        self._number(form, 'total', '應檢車行橋', 99999, ' 座', hint='0：使用「各鄉鎮應檢數」的加總')
+        self._number(form, 'walk_total', '應檢人行橋', 99999, ' 座', hint='0：使用「各鄉鎮應檢數」的加總；與車行橋合計為進度的分母')
+        log = QPlainTextEdit(self.profile['walk_log'])
+        log.setPlaceholderText('總表沒有的人行橋在這裡登記，每行一筆：日期 座數\n例：115.12.10 5')
+        log.setMaximumHeight(84)
+        self.fields['walk_log'] = log
+        form.addRow('人行橋完成紀錄', log)
         self._line(form, 'term_text', '工程期限欄文字', '例：270日曆天；空白則不顯示這一格')
         self._line(form, 'contractor', '承包商')
         self._line(form, 'phone', '電話')
@@ -111,15 +118,20 @@ class MonthlySettingsDialog(QDialog):
         if by_dispatch(self.profile):                      # 臺中：進度在「派工」分頁設定
             self._number(form, 'decimals', '進度小數位', 3, ' 位')
             return page
-        self._pick(form, 'plan_mode', '預定進度', ((DAILY, '每天增加'), (WORKDAY, '只在工作日增加')))
+        self._pick(form, 'plan_mode', '預定進度', ((DURATION, '累計日曆天 ÷ 工期'), (DAILY, '每天增加'), (WORKDAY, '只在工作日增加')))
         self._number(form, 'plan_step', '每次增加', 100, ' %', 3)
         self._number(form, 'plan_first', '起算日的預定進度', 100, ' %', 3)
         self._pick(form, 'actual_mode', '實際進度', ((SAME, '同預定進度'), (COUNT, '依完成座數計算')))
         self._number(form, 'base', '基本進度', 100, ' %', 2, '開始檢測前的準備工作占比')
         self._number(form, 'weight', '檢測占比', 100, ' %', 2)
-        self._number(form, 'total', '應檢總座數', 99999, ' 座', hint='0：使用「各鄉鎮應檢數」的加總')
+        self._number(form, 'field_share', '檢測占比中，上傳檢測資料占', 100, ' %', hint='其餘是系統填寫完成；預設各半')
         self._number(form, 'decimals', '進度小數位', 3, ' 位')
-        note = QLabel('依完成座數計算：實際進度＝基本進度＋累計完成座數 ÷ 應檢總座數 × 檢測占比；開始檢測前跟著預定進度走，最多到基本進度。')
+        plan = self.fields['plan_mode']
+        for key in ('plan_step', 'plan_first'):            # 依工期計算時用不到
+            plan.currentIndexChanged.connect(lambda _=0, box=self.fields[key]: box.setEnabled(plan.currentData() != DURATION))
+            self.fields[key].setEnabled(plan.currentData() != DURATION)
+        note = QLabel('依完成座數計算：實際進度＝基本進度＋（已上傳座數 × 上傳占比＋系統填寫完成座數 × 其餘占比）÷ 應檢座數 × 檢測占比。'
+                      '座數含車行橋與人行橋；開始檢測前跟著預定進度走，最多到基本進度。')
         note.setWordWrap(True)
         form.addRow(note)
         return page
@@ -244,7 +256,7 @@ class MonthlySettingsDialog(QDialog):
     def _town_tab(self, sheet_totals):
         page = QWidget()
         lay = QVBoxLayout(page)
-        note = QLabel('應檢車行空白時使用總表座數（扣除人行、免檢與異動橋）。異動簡述會寫進雲林附件。')
+        note = QLabel('應檢車行空白時使用總表座數（不含人行橋、免檢與異動橋）。異動簡述會寫進雲林附件。')
         note.setWordWrap(True)
         lay.addWidget(note)
         towns = TOWNS.get(self.profile['county'], [])
@@ -315,9 +327,10 @@ class MonthlySettingsDialog(QDialog):
                 QMessageBox.warning(self, '日期格式', f'「{text}」不是有效日期，請寫成 115.7.1')
                 return
         try:
+            walk_log(self.fields['walk_log'].toPlainText())
             self.profile = self.values()
         except ValueError as error:
             text = str(error)
-            QMessageBox.warning(self, '合約設定', text if '派工' in text else '「各鄉鎮應檢數」的應檢車行與應檢人行只能填數字。')
+            QMessageBox.warning(self, '合約設定', text if '派工' in text or '人行橋' in text else '「各鄉鎮應檢數」的應檢車行與應檢人行只能填數字。')
             return
         self.accept()

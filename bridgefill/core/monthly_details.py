@@ -3,9 +3,14 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
+from .bridge_files import own_path
 from .deru import deru_records
+from .errors import FILE_ERRORS
+from .fill import DONE, FillLog, fill_log_path
+from .monthly_rail import rail_info
 from .scan_index import get_scan_index
 
 STATIC = {'code': '橋梁編號', 'grade': '道路等級', 'length': '橋梁總長', 'spans': '總橋孔數', 'structure': '結構型式'}
@@ -20,7 +25,7 @@ def _read(path) -> dict:
 
 
 def _u(deru) -> int:
-    numbers = deru_records(str(deru or ''))
+    numbers = deru_records(str(deru or '')) or ()
     return max((int(n[3]) for n in numbers if len(n) > 3 and str(n[3]).isdigit()), default=0)
 
 
@@ -35,10 +40,21 @@ def serious(scan: dict) -> int:
     return count
 
 
-def load_details(records: list[dict], roots) -> dict[str, dict]:
-    """{紀錄的 key: {code, grade, length, spans, structure, opinion, serious}}。
+def written_opinion(review_dir, name: str, day: str, inventory: str, scan_path) -> str:
+    """這座橋掃描之後由程式寫入網站的檢測員意見；沒有寫過、或寫入後重新掃描過，回傳空白。"""
+    try:
+        entry = FillLog(own_path(fill_log_path(review_dir, name, day), inventory)).get('檢測員意見')
+        newer = datetime.fromisoformat(str(entry.get('at'))).timestamp() >= Path(scan_path).stat().st_mtime
+    except FILE_ERRORS:
+        return ''
+    return str((entry.get('written') or {}).get('檢測員意見') or '').strip() if entry.get('status') == DONE and newer else ''
 
-    橋梁編號、道路等級等不會每期改變，沒有同一天的掃描時用這座橋較舊的檔案；檢測員意見與 U≧3 只用同一天的掃描，沒有就是 None。"""
+
+def load_details(records: list[dict], roots, review_dir='') -> dict[str, dict]:
+    """{紀錄的 key: {code, grade, length, spans, structure, opinion, serious, rail}}。
+
+    橋梁編號、道路等級等不會每期改變，沒有同一天的掃描時用這座橋較舊的檔案；檢測員意見、U≧3 與護欄只用同一天的掃描，沒有就是 None。
+    掃描之後用程式寫過意見的，採用寫入網站的內容。"""
     roots = [Path(r) for r in roots if r and Path(r).is_dir()]
     index = get_scan_index(tuple(roots))
     index.sync_roots([(root, True) for root in roots])
@@ -55,12 +71,15 @@ def load_details(records: list[dict], roots) -> dict[str, dict]:
         day = str(record.get('inspect_date') or '')[:10]
         files = by_id.get(str(record.get('inventory_id') or '-'), []) + by_name.get((record.get('name'), day), [])
         files = sorted(files, key=lambda r: (str(r.get('date'))[:10] == day, str(r.get('date')), r.get('mtime_ns', 0)), reverse=True)
-        detail = {**dict.fromkeys(STATIC, ''), 'opinion': None, 'serious': None}
+        detail = {**dict.fromkeys(STATIC, ''), 'opinion': None, 'serious': None, 'rail': None}
         for number, rec in enumerate(files):
             scan = _read(rec['path'])
             header = scan.get('header') or {}
             if number == 0 and str(rec.get('date'))[:10] == day:
-                detail['opinion'], detail['serious'] = str(header.get('檢測員意見') or '').strip(), serious(scan)
+                written = written_opinion(review_dir, str(header.get('橋梁名稱') or record.get('name') or ''), day,
+                                          str(record.get('inventory_id') or ''), rec['path']) if review_dir else ''
+                detail['opinion'], detail['serious'] = written or str(header.get('檢測員意見') or '').strip(), serious(scan)
+                detail['rail'] = rail_info(scan, detail['opinion'])
             for name, label in STATIC.items():
                 detail[name] = detail[name] or str(header.get(label) or '').strip()
             if all(detail[name] for name in STATIC):

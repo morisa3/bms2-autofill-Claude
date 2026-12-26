@@ -71,7 +71,7 @@ def test_extra_sheets_use_the_real_town(tmp_path):
     assert loaded['townships'] == {'斗六市': 1, '林內鄉': 1, '西螺': 1}                    # 甲橋列在兩份總表，只算一座
     assert loaded['fills'] == {'2026-11-04': ['斗六市', '西螺']}
     days = november(profile(), loaded)
-    assert days[3].value['work'].endswith('：西螺') and days[3].value['actual'] == pytest.approx(0.09 + 1 / 3 * 0.8)
+    assert days[3].value['work'].endswith('：西螺') and days[3].value['actual'] == pytest.approx(0.09 + 1 / 3 * 0.8 / 2, abs=1e-6)
 
 
 def test_scan_job_starts_where_the_names_are_missing(tmp_path):
@@ -103,7 +103,7 @@ def test_zero_total_is_reported():
     from bridgefill.core.monthly_calc import checks
     info = {**data(record('甲橋', '2026-11-03')), 'townships': {}}
     report = month_reports(profile(), info, {}, 2026, TODAY)[11]
-    assert any(level == 'red' and '應檢總座數是 0' in text for level, text in checks(profile(), info, report, TODAY))
+    assert any(level == 'red' and '應檢座數是 0' in text for level, text in checks(profile(), info, report, TODAY))
 
 
 # ---------------------------------------------------------------- 標籤
@@ -120,10 +120,10 @@ def test_tags_by_column_and_county():
     work = texts('work', 4)
     assert work[0] == '外業檢測及成果上傳管理系統：斗六' and '橋梁管理系統資料維護及修正：斗六' in work and '整理竣工資料' in work
     assert texts('work', 7)[:2] == ['休假日', '國定假日'] and '休假日' not in work
-    assert texts('remark', 16)[:2] == ['測字第115號', '雲交工養字第115號']
-    assert texts('remark', 16, profile('苗栗', doc_word='甲字第'))[0] == '115.11.16甲字第115號'
+    assert texts('remark', 16)[:2] == ['測字第號', '雲交工養字第號']
+    assert texts('remark', 16, profile('苗栗', doc_word='甲字第'))[0] == '115.11.16甲字第號'
     south = monthly_tags.tags_for('remark', profile('南投'), listed, days[16], manual)
-    assert south[0].text == '本公司於115年11月16日以測字第115號函提送。' and south[0].text[south[0].cursor:] == '號函提送。'
+    assert south[0].text == '本公司於115年11月16日以測字第號函提送。' and south[0].text[south[0].cursor:] == '號函提送。'
 
 
 def test_toggle_lines():
@@ -263,7 +263,7 @@ def test_popup_waits_for_the_document_number(grid):
     grid.click(4, 'remark')
     QTest.mouseClick(grid.tags.buttons[1], Qt.MouseButton.LeftButton)
     assert grid.table.editing()
-    grid.keys('0000123', Qt.Key.Key_Return)
+    grid.keys('1150000123', Qt.Key.Key_Return)
     assert value(grid, 4, 'remark') == '雲交工養字第1150000123號' and grid.where() == (5, 'remark')
 
 
@@ -290,10 +290,10 @@ def test_settings_list_outsourced_people(page):  # noqa: F811
 def test_base_progress_carries_forward():
     records = [record('甲橋', '2026-11-03'), record('乙橋', '2026-11-12')]
     days = november(profile(total=10), data(*records), {(date(2026, 11, 10), 'base'): 0.12, (date(2026, 11, 16), 'actual'): 0.5})
-    assert [days[n].value['actual'] for n in (9, 10, 11, 12, 16, 17)] == pytest.approx([.17, .20, .20, .28, .5, .28])
-    assert days[10].share == pytest.approx(.08) and days[25].value['base'] is None
+    assert [days[n].value['actual'] for n in (9, 10, 11, 12, 16, 17)] == pytest.approx([.13, .16, .16, .20, .5, .20])
+    assert days[10].share == pytest.approx(.04) and days[25].value['base'] is None
     early = november(profile(total=10), data(*records), {(date(2026, 11, 2), 'base'): 0.03})
-    assert [early[n].value['actual'] for n in (1, 2, 3)] == pytest.approx([0, .03, .11])
+    assert [early[n].value['actual'] for n in (1, 2, 3)] == pytest.approx([0, .03, .07])
     assert november(profile('苗栗'), data(*records))[10].share is None
 
 
@@ -303,27 +303,27 @@ def test_editing_actual_only_changes_the_base(grid, monkeypatch):
     from bridgefill.core import monthly_book
     from bridgefill.ui import monthly_page
     enter = Qt.Key.Key_Return
-    assert cell(grid, 10, 'actual').text() == '17%'                                      # 1／10 × 80%＋9%
+    assert cell(grid, 10, 'actual').text() == '13%'                                      # 1／10 × 80% × 上傳占一半＋9%
     grid.click(10, 'actual')
     grid.keys('', Qt.Key.Key_F2)
     assert grid.table.editor.text() == '9'
     grid.keys('', Qt.Key.Key_Escape)
     grid.keys('12.5', enter)
-    assert [cell(grid, n, 'actual').text() for n in (9, 10, 11)] == ['17%', '20.5%', '20.5%'] and grid.where() == (11, 'actual')
-    assert grid.report.days[9].manual == {'base'} and '20.5%' in grid.report.summary
+    assert [cell(grid, n, 'actual').text() for n in (9, 10, 11)] == ['13%', '16.5%', '16.5%'] and grid.where() == (11, 'actual')
+    assert grid.report.days[9].manual == {'base'} and '16.5%' in grid.report.summary
     shown = []
     monkeypatch.setattr(monthly_page.QMessageBox, 'information', lambda *a: shown.append(a[-1]))
-    grid.keys('95', enter)
-    assert shown and cell(grid, 11, 'actual').text() == '20.5%'
+    grid.keys('97', enter)
+    assert shown and cell(grid, 11, 'actual').text() == '16.5%'
     assert grid.flush()                                                                  # 存進年度報表再讀回來
-    assert grid.disk == {(date(2026, 11, 10), 'base'): 0.125} and cell(grid, 11, 'actual').text() == '20.5%'
+    assert grid.disk == {(date(2026, 11, 10), 'base'): 0.125} and cell(grid, 11, 'actual').text() == '16.5%'
     out = grid.folders['output'] / 'x.xlsx'
     monthly_book.write_month(out, grid.profile, grid.data, grid.report)
     from openpyxl import load_workbook
     assert not any(c.value for c in load_workbook(out).active['T'])
     grid.click(10, 'actual')
     grid.keys('', Qt.Key.Key_Delete)
-    assert cell(grid, 10, 'actual').text() == '17%' and not grid.report.days[9].manual
+    assert cell(grid, 10, 'actual').text() == '13%' and not grid.report.days[9].manual
 
 
 def test_typed_total_from_before_becomes_base(grid):
@@ -331,10 +331,10 @@ def test_typed_total_from_before_becomes_base(grid):
     grid.set_value(date(2026, 11, 10), 'actual', 0.3)
     grid.click(10, 'actual')
     grid.keys('', Qt.Key.Key_F2)
-    assert grid.table.editor.text() == '22'
+    assert grid.table.editor.text() == '26'
     grid.keys('', Qt.Key.Key_Escape)
     grid.keys('10', Qt.Key.Key_Return)
-    assert cell(grid, 10, 'actual').text() == '18%' and grid.report.days[9].manual == {'base'}
+    assert cell(grid, 10, 'actual').text() == '14%' and grid.report.days[9].manual == {'base'}
 
 
 def test_update_refills_cleared_cells(grid):

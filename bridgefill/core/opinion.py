@@ -38,7 +38,7 @@ WATER_TAIL = ('，觀察主河道流心偏向【橋台AO／橋墩PO】（【有�
               '建議【列入颱洪期間應注意橋梁／一年內維修並於維修前列入颱洪期間應注意橋梁／辦理詳細檢測／定期觀測河床變化】。')
 # v1.00 的 6 個標準文字（未偵測到時原樣列出、不勾選，需要時自行勾選）
 TEMPLATES = (
-    '本橋道路等級屬【道路等級】，且現況【有／無】人行道，橋護欄高度不足110cm，建議採【加高／重作】方式改善。',
+    '本橋道路等級屬【道路等級】，且現況【有／有(地面劃線)／無】人行道，橋護欄高度不足110cm，建議採【加高／重作】方式改善。',
     '本橋【護岸／護床工】發生【傾斜／掏空／倒塌】情形，位於【上游／下游】【左岸／右岸】約【＿m】處，並觀察流心偏向【橋台AO／橋墩PO】'
     '（【有／無】沖刷集中跡象），研判【可能影響／暫不影響】橋梁通洪及基礎安全，'
     '建議【列入颱洪期間應注意橋梁／一年內維修並於維修前列入颱洪期間應注意橋梁／辦理詳細檢測／定期觀測河床變化】。',
@@ -49,6 +49,7 @@ TEMPLATES = (
     '本橋橋下發現民眾堆置雜物及垃圾，具火災風險，建議通知權責單位辦理清理。',
     '本橋僅供特定人員使用，其權責及通行條件尚待釐清，建議管理機關協調確認，以利後續檢測、維修及緊急應變作業。',
 )
+SIDEWALK = '【有／有(地面劃線)／無】'                    # 沒有「緣石或人行道」設施時手動選；地面劃線：只在路面畫線的人行道
 STANDARD_NAMES = ('護欄高度不足', '護岸／護床工', '橋墩基礎', '伸縮縫', '橋下雜物', '特定人員使用')
 FOUNDATION_TAIL = ('，觀察主河道流心偏向【橋墩PO】，研判【可能影響／暫不影響】橋墩安全，'
                    '建議【列入颱洪期間應注意橋梁／一年內維修並於維修前列入颱洪期間應注意橋梁／辦理詳細檢測／定期觀測河床變化】。')
@@ -313,7 +314,7 @@ def standard_items(entries, header, everything=(), current_scan=None):
     guard_text = TEMPLATES[0].replace('【道路等級】', grade) if grade else TEMPLATES[0]
     has_sidewalk = detect_sidewalk(entries, everything, current_scan)
     if has_sidewalk:
-        guard_text = guard_text.replace('【有／無】人行道', '有人行道')
+        guard_text = guard_text.replace(SIDEWALK + '人行道', '有人行道')
     items.append(item(0, guard_text, guard, '符合條件，已自動帶入（由「其他」構件判讀有人行道）' if (guard and has_sidewalk) else ''))
     river = [e for e in entries if has(e, RIVER, RIVER_WORDS) or ('護岸' in e.remark and has(e, ('',), RIVER_WORDS))]
     foundations = [e for e in entries if e not in river and has(e, FOUNDATION, FOUNDATION_WORDS)
@@ -476,16 +477,19 @@ OLD_ADVICE = ('【一年內維修並於維修前列入颱洪期間應注意橋�
 def upgrade_text(text):
     for old in OLD_ADVICE:
         text = text.replace(old, ADVICE)
-    return text
+    return text.replace('現況【有／無】人行道', f'現況{SIDEWALK}人行道')
 
 
 def upgrade_saved(items, values):
     """舊草稿的意見文字與已選值改用目前的建議選項（items：dict 清單；values：{待選項目: 值}）。"""
+    values = {upgrade_text(k): v for k, v in (values or {}).items()}
+    if '【有／無】' in values and any('現況【有／無】人行道' in str(item.get('text') or '') for item in items):
+        values.setdefault(SIDEWALK, values['【有／無】'])
     for item in items:
         for key in ('text', 'custom'):
             if item.get(key):
                 item[key] = upgrade_text(item[key])
-    return [dict(item) for item in items], {upgrade_text(k): v for k, v in (values or {}).items()}
+    return [dict(item) for item in items], values
 
 
 def upgrade_height(line, values):

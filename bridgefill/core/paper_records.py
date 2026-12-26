@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import fill_done
 from .dashboard_metrics import bridge_exempt
-from .monthly_profile import TOWNS, full_town
+from .monthly_profile import TOWNS, full_town, is_footbridge
 from .progress_tracker import match_search_records_to_bridges
 from .storage import atomic_write_json, read_json_for_update, resolve_county, safe_segment
 
@@ -164,13 +164,24 @@ def load_county(paper_dir: str | Path, schedule_dir: str | Path, government: str
 
 
 def _add_towns(data: dict, county: str, papers: list[dict], indexes: list[dict]):
-    """補上鄉鎮、應檢座數與填寫紀錄。
+    """補上鄉鎮、應檢座數與填寫紀錄；總表標示免檢、已拆除、重複建檔的橋不列入；人行橋標上 walk，座數分開算。
 
     工作表不是鄉鎮（例：加強檢測）時，依二代系統 ID 找出橋的鄉鎮；同一座橋列在好幾張工作表或總表時只算一座。"""
     def is_town(text):
         return full_town(county, text) in TOWNS.get(county, ())
     listed = [(town, str(inv or ''), key.partition('|')[2]) for index in indexes
               for town, rows in (index.get('town_bridges') or {}).items() for inv, key in rows]
+    active = {inv for _town, inv, _name in listed if inv}
+    kept, out, by_hand = [], {}, _undated(indexes)
+    for r in data['records']:
+        inv, name = str(r.get('inventory_id') or ''), str(r.get('name') or '')
+        item = {'inventory_id': inv, 'township': r.get('sheet') or r.get('township') or '', 'bridge': name}
+        if inv not in active and any(fill_done.match_exempt(item, index) for index in indexes):
+            out[r.get('key')] = name
+        else:
+            town = fill_done.display_township(str(item['township']))
+            kept.append({**r, 'hand_filled': inv in by_hand if inv else (town, name) in by_hand, 'walk': is_footbridge(name, r.get('sheet', ''))})
+    data.update(records=kept, exempt=list(out.values()), walk_fills={})
     places = {str(r.get('inventory_id') or ''): r['town'] for r in data['records'] if is_town(r.get('town', ''))}
     places.update({inv: town for town, inv, _name in listed if is_town(town)})
     places.pop('', None)
@@ -180,16 +191,30 @@ def _add_towns(data: dict, county: str, papers: list[dict], indexes: list[dict])
     data['records'] = [{**r, 'township': place(r.get('township') or r.get('sheet') or '', str(r.get('inventory_id') or ''))}
                        for r in data['records']]
     unique = {inv or (full_town(county, town), name): place(town, inv) for town, inv, name in listed}
-    totals = Counter(unique.values())
+    feet = {key for key, name, town in ((inv or (full_town(county, town), name), name, town) for town, inv, name in listed)
+            if is_footbridge(name, town)}
+    data['walk_towns'] = dict(Counter(town for key, town in unique.items() if key in feet))
+    totals = Counter(town for key, town in unique.items() if key not in feet)
     for paper, index in zip(papers, indexes):
         if not index.get('town_bridges'):                  # 還沒有總表索引：用掃描時記下的座數
             totals.update(paper['townships'])
     data['townships'] = dict(totals)
     for index in indexes:
         for day, rows in fill_done.filled_by_day(index).items():
-            filled = data['fills'].setdefault(day, {})
-            filled.update({inv or (full_town(county, town), name): place(town, inv) for town, inv, name in rows})
-    data['fills'] = {day: list(filled.values()) for day, filled in data['fills'].items()}
+            for town, inv, name in rows:
+                kind = 'walk_fills' if is_footbridge(name, town) else 'fills'
+                data[kind].setdefault(day, {})[inv or (full_town(county, town), name)] = place(town, inv)
+    for kind in ('fills', 'walk_fills'):
+        data[kind] = {day: list(filled.values()) for day, filled in data[kind].items()}
+
+
+def _undated(indexes: list[dict]) -> set:
+    """總表已手填完成、沒有「系統填寫完成」日期的橋：進度改以檢測當天算。"""
+    found = set()
+    for index in indexes:
+        found |= {inv for inv, when in (index.get('by_id') or {}).items() if when == fill_done.MANUAL}
+        found |= {(key.partition('|')[0], key.partition('|')[2]) for key, when in (index.get('by_name') or {}).items() if when == fill_done.MANUAL}
+    return found
 
 
 def people_of(text: str) -> list[str]:

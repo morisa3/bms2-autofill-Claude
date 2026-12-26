@@ -9,23 +9,25 @@ from pathlib import Path
 from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core import monthly_attach, monthly_book, monthly_dispatch, monthly_tags, paper_records
+from ..core import monthly_attach, monthly_book, monthly_dispatch, monthly_rail, monthly_tags, paper_records
 from ..core.errors import FILE_ERRORS
 from ..core.fe_store import fe_root
 from ..core.fill_done import index_path
 from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR, PAPER_DIR
-from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, bridge_total, checks, month_reports, percent
+from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, bridge_total, checks, month_reports, percent, walk_total
 from ..core.monthly_details import load_details
 from ..core.monthly_profile import (
     COUNT, COUNTIES, SAME, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
 )
+from ..core.picture_cache import picture_root, touch
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
 from ..core.storage import safe_segment, temp_root_of
 from . import theme
+from .fetcher import FetchError, SessionExpiredError
 from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, PARTS_ROLE, ReportTable, TagPopup
 from .monthly_settings import MonthlySettingsDialog
 from .ui_constants import SCAN_DIR, run_bg
@@ -148,7 +150,7 @@ class MonthlyPage(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.legend, 1)
         self.mode_box = QComboBox()
-        self.mode_box.setToolTip('同預定：實際進度直接等於預定進度\n依完成座數：基本進度＋累計完成座數 ÷ 應檢總座數 × 檢測占比（在「合約設定」調整）')
+        self.mode_box.setToolTip('同預定：實際進度直接等於預定進度\n依完成座數：基本進度＋（已上傳座數 × 占比＋系統填寫完成座數 × 占比）÷ 應檢座數（車行＋人行）× 檢測占比，在「合約設定」調整')
         for value, text in ((SAME, '同預定進度'), (COUNT, '依完成座數')):
             self.mode_box.addItem('實際進度：' + text, value)
         self.mode_box.activated.connect(self._mode_changed)
@@ -400,8 +402,8 @@ class MonthlyPage(QWidget):
         if not monthly_dispatch.by_dispatch(self.profile):
             return list(COLUMNS)
         shown = monthly_dispatch.in_month(self.profile, self.report.days[-1].day)
-        return [(n, t, 50 if n in ('abnormal', 'action') else w) for n, t, w in COLUMNS if n not in ('plan', 'actual', 'remark')] + [
-            (n, monthly_dispatch.title(n).replace('工作', '\n工作'), 60) for n in shown] + [('remark', '備註', 64)]
+        return [c for c in COLUMNS if c[0] not in ('plan', 'actual', 'remark')] + [
+            (n, monthly_dispatch.title(n).replace('工作', '\n工作'), 66) for n in shown] + [('remark', '備註', 90)]
 
     def _current(self):
         """目前儲存格的（那一天, 欄位）；不是可輸入的格子時回傳 (None, '')。"""
@@ -426,6 +428,10 @@ class MonthlyPage(QWidget):
         if day is None:
             return
         self.table.setFocus()                              # 正在輸入的內容先存入
+        if tag.ask:
+            tag = self._with_company(tag)
+            if tag is None:
+                return
         day = self.report.days[self.table.currentRow()]
         if name in NUMBERS:
             self.set_value(day.day, name, parse_cell(name, tag.text))
@@ -439,6 +445,18 @@ class MonthlyPage(QWidget):
             self._type_at(value.rfind(tag.text) + tag.cursor)
         else:
             self.show_tags()
+
+    def _with_company(self, tag):
+        """第一次用本公司發文字號：問一次並記住（各縣市共用）；取消時回傳 None。"""
+        text, ok = QInputDialog.getText(self, '本公司發文字號', '公文號「字第」前面的字（例：測字第1150001號 輸入「測」）：')
+        word = monthly_tags.clean_word(text) if ok else ''
+        if not word:
+            return None
+        self.profile['doc_word'] = word
+        save_profile(self.folders['profile'], self.profile)
+        day, name = self._current()
+        renewed = monthly_tags.tags_for(name, self.profile, self.report.days, day, self.manual())
+        return next((t for t in renewed if t.text == tag.text.replace('字第', word, 1)), None)
 
     def _type_at(self, position):
         """標籤裡要補的文號：直接開啟輸入，游標停在該處。"""
@@ -539,8 +557,11 @@ class MonthlyPage(QWidget):
         self.table.names = tuple(c[0] for c in columns)
         self._headers([c[1] for c in columns], [c[2] for c in columns])
         header = self.table.horizontalHeader()
+        dispatch = monthly_dispatch.by_dispatch(self.profile)      # 派工格式：工作項目不撐滿，剩下的寬度給備註
         for column, (name, _title, _width) in enumerate(columns):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch if name == 'work' else QHeaderView.ResizeMode.Interactive)
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch if name == ('remark' if dispatch else 'work')
+                                        else QHeaderView.ResizeMode.Interactive)
+        self.table.capped = self.table.names.index('work') if dispatch else -1
         header.setMinimumSectionSize(40)
         self.table.setRowCount(len(days) + 2)
         for row, day in enumerate(days):
@@ -567,10 +588,12 @@ class MonthlyPage(QWidget):
             values = {'day': title, 'am': people[0], 'pm': people[1], 'hours': f'{people[0] * HOURS}／{people[1] * HOURS}'}
             for column, (name, _title, _width) in enumerate(columns):
                 self._put(len(days) + offset, column, values.get(name, ''))
+        self.table.fit()
         self.table.resizeRowsToContents()
 
     def _draw_attachment(self):
         attach = self.attachments[self.doc - 1]
+        self.table.capped = -1
         rows = attach.rows(self.profile, self.data, self.report, self.details())
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -598,16 +621,17 @@ class MonthlyPage(QWidget):
             return
         store = Path(getattr(self.win, 'store_dir', self.win.scan_dir))
         roots = (temp_root_of(self.win.scan_dir), store, fe_root(store))
-        self._details[key] = run_bg(load_details, list(self.report.records), roots)
+        self._details[key] = run_bg(load_details, list(self.report.records), roots, getattr(self.win, 'review_dir', ''))
 
     def _show(self):
         self._need_details()
         self.draw()
 
     def draw_side(self):
-        report = self.report
-        self.numbers.setText(f'本月完成 <b>{report.done}</b> 座<br>累計完成 <b>{report.total_done}</b> 座<br>'
-                             f'應檢 <b>{bridge_total(self.profile, self.data)}</b> 座')
+        report, walk = self.report, walk_total(self.profile, self.data)
+        self.numbers.setText(f'車行橋<br>本月完成 <b>{report.done}</b> 座<br>累計完成 <b>{report.total_done}</b> 座<br>'
+                             f'應檢 <b>{bridge_total(self.profile, self.data)}</b> 座' + (
+                                 f'<br><br>人行橋 <b>{report.walk_done}</b>／<b>{walk}</b> 座<br>（併入進度，附件只列車行橋）' if walk or report.walk_done else ''))
         self.summary_title.setText(f'<b>{"備註說明" if monthly_dispatch.by_dispatch(self.profile) else "當月成果說明"}</b>　' + ('人工內容' if report.summary_manual else '程式帶入，可直接修改'))
         self.summary_restore.setVisible(report.summary_manual)
         marks, lines = {'red': '✕', 'warn': '△', 'ok': '✓'}, []
@@ -635,7 +659,42 @@ class MonthlyPage(QWidget):
         if lost:
             found.append(('warn', f'{len(lost)} 座在這台電腦沒有本期掃描，附件的檢測員意見與 U≧3 會空白：' + '、'.join(lost[:8])
                           + ('…' if len(lost) > 8 else '')))
+        doubt = monthly_attach.rail_unknown(self.profile, self.report, details) if any(a.optional for a in self.attachments) else []
+        if doubt:
+            found.append(('warn', f'{len(doubt)} 座護欄低於 1.1 公尺，但沒有「緣石或人行道」、檢測員意見也沒寫，沒有列入護欄文件；有人行道的請在 ③ 選「有(地面劃線)」並寫入網站：'
+                          + '、'.join(doubt[:8]) + ('…' if len(doubt) > 8 else '')))
         return found
+
+    def _wanted(self) -> list:
+        """這次要產出的附件；選擇性附件沒有內容時不產出。"""
+        return [a for a in self.attachments if not a.optional or a.rows(self.profile, self.data, self.report, self.details())]
+
+    def _need_photos(self) -> list[str]:
+        """下載護欄文件要用的照片（唯讀）到照片暫存，已有的沿用；回傳沒有取得的橋名。"""
+        found = monthly_rail.pick([(r, self.details().get(str(r.get('key')), {})) for r in self.report.records]) if any(
+            a.optional for a in self.attachments) else []
+        root = picture_root(getattr(self.win, 'store_dir', self.win.scan_dir)) / '工作月報護欄照片'
+        lost, tried = [], True
+        for record, detail in found:
+            rail = detail['rail']
+            rail['files'] = []
+            for url in rail['urls']:
+                folder = safe_segment(f'{record.get("inspect_date", "")[:10]}-{record.get("inventory_id") or record.get("name")}')
+                file = root / folder / (safe_segment(url.partition('?')[0].rstrip('/').rsplit('/', 1)[-1]) or 'photo.jpg')
+                if not (file.is_file() and file.stat().st_size) and tried:
+                    try:
+                        self.win.fetcher.download_file(url, file)
+                    except SessionExpiredError as error:
+                        tried = False                      # 登入逾時：其餘不再嘗試
+                        self.win.log(f'[工作月報] 護欄照片下載中止：{error}')
+                    except (FetchError, *FILE_ERRORS) as error:
+                        self.win.log(f'[工作月報] {record.get("name", "")} 護欄照片沒有下載：{error}')
+                if file.is_file() and file.stat().st_size:
+                    touch(file)
+                    rail['files'].append(file)
+            if not rail['files']:
+                lost.append(record.get('name', ''))
+        return lost
 
     # ---------------------------------------------------------------- 按鈕
     def scan(self):
@@ -725,7 +784,7 @@ class MonthlyPage(QWidget):
         folder = self.folders['output'] / safe_segment(self.government) / f'{self.year - 1911}年{self.month:02d}月'
         head = f'{self.year - 1911}年{self.month}月'
         files = [folder / f'{head}工作月報表.xlsx']
-        return files + [folder / f'{head}{a.file}' for a in self.attachments]
+        return files + [folder / f'{head}{a.file}' for a in self._wanted()]
 
     def export(self):
         if getattr(self.win, 'busy', False):
@@ -746,7 +805,8 @@ class MonthlyPage(QWidget):
         self.flush()
         try:
             monthly_book.write_month(files[0], self.profile, self.data, self.report)
-            for path, attach in zip(files[1:], self.attachments):
+            lost = self._need_photos()
+            for path, attach in zip(files[1:], self._wanted()):
                 attach.write(path, self.profile, self.data, self.report, self.details())
         except FILE_ERRORS as error:
             QMessageBox.warning(self, '產出本月文件', f'沒有產出：{error}\n\n檔案若正在 Excel 或 Word 開啟，請先關閉。')
@@ -761,6 +821,9 @@ class MonthlyPage(QWidget):
                 QMessageBox.warning(self, '產出本月文件', f'Word 已產出，但 PDF 沒有轉成：{error}')
             finally:
                 self.win.set_busy(False)
+        if lost:
+            QMessageBox.information(self, '產出本月文件', f'{len(lost)} 座的護欄照片沒有取得，文件裡留了空格，請自行補上：' + '、'.join(lost[:12])
+                                    + ('…' if len(lost) > 12 else '') + '\n\n照片取自「護欄高度不足」那筆缺失；登入網站後重新產出會再下載一次。')
         self.win.log(f'[工作月報] 已產出 {self.government} {self.year - 1911} 年 {self.month} 月：{files[0].parent}')
         theme.show_toast(self, f'已產出 {len(files)} 份文件')
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(files[0].parent)))

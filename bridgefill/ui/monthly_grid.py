@@ -118,6 +118,7 @@ class ReportTable(QTableWidget):
         super().__init__(0, len(names), parent)
         self.names, self.direction, self.typing, self.rejected = tuple(names), DOWN, False, False
         self.editor = None                                 # 最近開啟的輸入框
+        self.capped = -1                                   # 寬度有上限的欄（派工格式的主要工作項目）；其餘空間給備註
         self.setItemDelegate(CellDelegate(self))
         self.setTabKeyNavigation(False)
         trigger = QAbstractItemView.EditTrigger
@@ -126,6 +127,19 @@ class ReportTable(QTableWidget):
         self.cellClicked.connect(lambda *_: self.entered.emit())
         self.verticalScrollBar().valueChanged.connect(lambda _=0: self.left.emit())
         self.horizontalScrollBar().valueChanged.connect(lambda _=0: self.left.emit())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self):
+        """有上限的欄取剩餘空間的六成，介於 260～460。"""
+        if 0 <= self.capped < self.columnCount():
+            others = sum(self.columnWidth(c) for c in range(self.columnCount() - 1) if c != self.capped)
+            width = max(260, min(460, (self.viewport().width() - others) * 6 // 10))
+            if width != self.columnWidth(self.capped):
+                self.setColumnWidth(self.capped, width)
+                self.resizeRowsToContents()
 
     # ---------------------------------------------------------------- 儲存格
     def key_at(self, row, column):

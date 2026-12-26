@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from . import monthly_dispatch, paper_records
-from .monthly_profile import COUNT, TOWNS, WORKDAY, contract_begin, full_town, missing_settings, parse_day, short_town
+from .monthly_profile import COUNT, DURATION, TOWNS, WORKDAY, contract_begin, duration_of, full_town, missing_settings, parse_day, short_town, walk_log
 from .progress_tracker import is_workday
 
 FIELDS = ('am', 'pm', 'cal', 'work', 'abnormal', 'action', 'plan', 'actual', 'remark', 'base', *monthly_dispatch.FIELDS)
@@ -23,8 +23,9 @@ class Day:
     auto: dict = field(default_factory=dict)               # 程式算出的值
     value: dict = field(default_factory=dict)              # 實際採用的值（人工優先）
     manual: set = field(default_factory=set)
-    done: int = 0
+    done: int = 0                                          # 當天、累計完成的車行橋
     total_done: int = 0
+    walk_done: int = 0                                     # 累計完成的人行橋
     share: float | None = None                             # 實際進度裡的檢測進度；不是依完成座數計算時沒有
     records: list = field(default_factory=list)            # 當天檢測的橋
     fills: list = field(default_factory=list)              # 當天填寫系統的橋所在鄉鎮（每座一筆）
@@ -38,6 +39,7 @@ class MonthReport:
     people: tuple[int, int]                                # 本頁合計（上午、下午）
     people_total: tuple[int, int]                          # 彙計
     records: list[dict]
+    walk_done: int = 0
     summary: str = ''
     summary_auto: str = ''
     done: int = 0
@@ -65,22 +67,36 @@ def town_order(county: str, counts) -> list[str]:
 
 
 def bridge_total(profile: dict, data: dict) -> int:
-    """實際進度的分母：合約設定有填就用填的，否則用各鄉鎮應檢座數加總。"""
-    return int(profile.get('total') or 0) or sum(sum(row[:2]) for row in required(profile, data).values())
+    """應檢車行橋總座數：合約設定有填就用填的，否則用各鄉鎮應檢車行加總。"""
+    return int(profile.get('total') or 0) or sum(row[0] for row in required(profile, data).values())
+
+
+def walk_total(profile: dict, data: dict) -> int:
+    """應檢人行橋總座數：和車行橋分開填，合計後才是進度的分母。"""
+    return int(profile.get('walk_total') or 0) or sum(row[1] for row in required(profile, data).values())
+
+
+def _walk_done(profile: dict) -> dict[date, int]:
+    try:
+        return walk_log(profile.get('walk_log'))
+    except ValueError:                                     # 設定視窗會擋；手改壞的設定檔不影響其他計算
+        return {}
 
 
 def required(profile: dict, data: dict) -> dict[str, tuple[int, int, str]]:
     """各鄉鎮（應檢車行, 應檢人行, 異動簡述）：合約設定有填的優先，沒填的取總表座數。"""
-    county, sheet_totals = profile['county'], Counter()
+    county, sheet_totals, feet = profile['county'], Counter(), Counter()
     for sheet, count in (data.get('townships') or {}).items():
         sheet_totals[full_town(county, sheet)] += int(count)
+    for sheet, count in (data.get('walk_towns') or {}).items():
+        feet[full_town(county, sheet)] += int(count)
     names = list(TOWNS.get(county, [])) + sorted(t for t in sheet_totals if t not in TOWNS.get(county, []))
     rows = {}
     for town in names:
         saved = profile['towns'].get(town) or {}
-        walk = int(saved.get('walk') or 0)
-        car = saved.get('car')
-        rows[town] = (int(car) if car not in (None, '') else max(0, sheet_totals[town] - walk), walk, str(saved.get('note') or ''))
+        car, walk = saved.get('car'), saved.get('walk')
+        rows[town] = (int(car) if car not in (None, '') else sheet_totals[town], int(walk) if walk not in (None, '') else feet[town],
+                      str(saved.get('note') or ''))
     return rows
 
 
@@ -127,23 +143,29 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
     """從合約開始逐日算到該年 12/31；today 之後只排日期、休假日、累計日曆天與預定進度。"""
     begin, start = contract_begin(profile), parse_day(profile.get('start_date'))
     done_by_day = paper_records.first_by_day(data['records'], begin)
-    total = bridge_total(profile, data)
+    total, by_hand = bridge_total(profile, data) + walk_total(profile, data), _walk_done(profile)
     step = float(profile['plan_step']) / 100
     days: dict[date, Day] = {}
     cal = plan = None
     count, level, fixed = profile['actual_mode'] == COUNT, float(profile['base']) / 100, False    # level：目前的基本進度
-    finished = 0
-    dispatch = (monthly_dispatch.Tracker(profile, {t: car + walk for t, (car, walk, _n) in required(profile, data).items()}, total)
+    finished = walked = filled = 0                                  # 累計：外業檢測（已上傳）、系統填寫完成
+    field_share, duration = float(profile['field_share']) / 100, duration_of(profile) if profile['plan_mode'] == DURATION else 0
+    dispatch = (monthly_dispatch.Tracker(profile, {t: car for t, (car, _walk, _n) in required(profile, data).items()}, bridge_total(profile, data))
                 if monthly_dispatch.by_dispatch(profile) else None)
     day = min(begin, date(year, 1, 1)) if begin else date(year, 1, 1)
     while day <= date(year, 12, 31):
         row = Day(day, off=not is_workday(day))
         auto = dict.fromkeys(FIELDS)
         records = done_by_day.get(day, [])
-        finished += len(records)
-        row.done, row.total_done, row.records = len(records), finished, records
+        cars, extra = [r for r in records if not r.get('walk')], by_hand.get(day, 0)
+        finished += len(cars)
+        walked += len(records) - len(cars) + extra
+        row.done, row.total_done, row.walk_done, row.records = len(cars), finished, walked, records
         row.fills = [full_town(profile['county'], town) for town in (data.get('fills') or {}).get(day.isoformat(), [])]
+        walk_fills = [full_town(profile['county'], town) for town in (data.get('walk_fills') or {}).get(day.isoformat(), [])]
         past = day <= today
+        if begin is None or day >= begin:
+            filled += len(row.fills) + len(walk_fills) + extra + sum(1 for r in records if r.get('hand_filled'))
         if begin and day >= begin:
             if records:
                 auto['am'] = auto['pm'] = _people(profile, records)
@@ -155,19 +177,23 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
                 auto['am'] = auto['pm'] = int(profile['people'])
                 auto['work'] = fill_line(profile, row.fills) or profile['idle_text']
         if dispatch and begin and day >= begin and past:
-            lines = dispatch.step(day, [town_of(profile, r) for r in records], row.fills)
+            lines = dispatch.step(day, [town_of(profile, r) for r in cars], row.fills)
             auto['work'] = monthly_dispatch.number_lines(lines or [profile['holiday_word'] if row.off else profile['idle_text']])
             auto.update(dispatch.values())
         if start and day >= start:
             auto['cal'] = 1 if cal is None else cal + 1
-            if plan is None:
+            if duration:                                     # 日曆天改過（停工）就用改過的天數
+                shown = manual.get((day, 'cal'), auto['cal'])
+                auto['plan'] = min(1.0, (shown if isinstance(shown, int) else auto['cal']) / duration)
+            elif plan is None:
                 auto['plan'] = float(profile['plan_first']) / 100
             else:
                 auto['plan'] = min(1.0, plan + (0 if row.off and profile['plan_mode'] == WORKDAY else step))
             auto['plan'] = round(auto['plan'], 6)
         if count and start and day >= start and past:
             auto['base'] = round(level, 6)
-            row.share = round(finished / total * float(profile['weight']) / 100, 6) if total else 0.0
+            done = (finished + walked) * field_share + min(filled, total) * (1 - field_share)
+            row.share = round(min(1.0, done / total) * float(profile['weight']) / 100, 6) if total else 0.0
         for name in FIELDS:
             if (day, name) in manual:
                 row.manual.add(name)
@@ -240,8 +266,8 @@ def month_reports(profile: dict, data: dict, manual: dict, year: int, today: dat
         counted = [r for r in rows if begin is None or r.day >= begin]     # 合約開始前（前一份合約）不列入
         page = (sum(_number(r.value['am']) for r in counted), sum(_number(r.value['pm']) for r in counted))
         carried = [carried[0] + page[0], carried[1] + page[1]]
-        report = MonthReport(year, month, rows, page, tuple(carried), [r for row in rows for r in by_day.get(row.day, [])],
-                             done=sum(r.done for r in rows), total_done=rows[-1].total_done)
+        report = MonthReport(year, month, rows, page, tuple(carried), [r for row in rows for r in by_day.get(row.day, []) if not r.get('walk')],
+                             done=sum(r.done for r in rows), total_done=rows[-1].total_done, walk_done=rows[-1].walk_done)
         report.summary_auto = _summary(profile, report, today)
         report.summary = manual.get((date(year, month, 1), SUMMARY), report.summary_auto) or ''
         reports[month] = report
@@ -254,8 +280,10 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     missing = missing_settings(profile)
     if missing:
         found.append(('red', '合約設定還沒填：' + '、'.join(missing)))
-    if profile['actual_mode'] == COUNT and not bridge_total(profile, data):
-        found.append(('red', '應檢總座數是 0，實際進度停在基本進度：請先在「工作進度」計算一次檢測進度，或在合約設定填應檢總座數'))
+    if profile['actual_mode'] == COUNT and not bridge_total(profile, data) + walk_total(profile, data):
+        found.append(('red', '應檢座數是 0，實際進度停在基本進度：請先在「工作進度」計算一次檢測進度，或在合約設定填應檢座數'))
+    if profile['plan_mode'] == DURATION and not duration_of(profile) and not monthly_dispatch.by_dispatch(profile):
+        found.append(('red', f'合約設定還沒填工期（日曆天），預定進度暫用每天增加 {profile["plan_step"]:g}%'))
     if monthly_dispatch.by_dispatch(profile):
         plans = monthly_dispatch.used(profile)
         if not plans:
@@ -276,9 +304,6 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
         found.append(('warn', f'檢測資料只更新到 {scanned or "—"}，之後的檢測還沒算進來'))
     if any(not r.get('inspectors') for r in report.records):
         found.append(('warn', '有橋梁沒有檢測人員，人數可能偏少：請按「更新檢測進度」補齊'))
-    odd = [d for d in report.days if d.off and _number(d.value['am']) + _number(d.value['pm'])]
-    if odd and not profile['holiday_people']:
-        found.append(('warn', '休假日有出勤，請確認：' + '、'.join(f'{d.day.day}日' for d in odd)))
     zero = [d for d in report.days if d.done and not _number(d.value['am']) + _number(d.value['pm'])]
     if zero:
         found.append(('red', '有檢測橋梁但人數是 0：' + '、'.join(f'{d.day.day}日' for d in zero)))
@@ -291,9 +316,9 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     if back:
         found.append(('red', '進度比前一天低：' + '、'.join(dict.fromkeys(f'{d.day.day}日' for d in back))))
     totals = Counter(town_of(profile, r) for day, rows in paper_records.first_by_day(data['records'], begin).items() if day <= last
-                     for r in rows)
-    over = [f'{t}（應檢 {car + walk}、完成 {totals[t]}）' for t, (car, walk, note) in required(profile, data).items()
-            if data.get('townships') and totals[t] > car + walk and not note]
+                     for r in rows if not r.get('walk'))
+    over = [f'{t}（應檢 {car}、完成 {totals[t]}）' for t, (car, _walk, note) in required(profile, data).items()
+            if data.get('townships') and totals[t] > car and not note]
     if over:
         found.append(('warn', '完成座數多於應檢，請確認應檢數或填異動簡述：' + '、'.join(over)))
     if report.summary_manual:
@@ -301,4 +326,7 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     counts = town_counts(profile, report.records)
     if counts and sum(counts.values()) == report.done:
         found.append(('ok', f'各鄉鎮加總＝本月完成 {report.done} 座'))
+    if data.get('exempt'):
+        names = data['exempt']
+        found.append(('ok', f'總表標示免檢、已拆除或重複建檔的 {len(names)} 座不列入：' + '、'.join(names[:6]) + ('…' if len(names) > 6 else '')))
     return found

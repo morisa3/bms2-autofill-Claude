@@ -15,9 +15,9 @@ from docx.shared import Cm, Pt
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
 
-from . import paper_records
-from .monthly_calc import MonthReport, bridge_total, percent, required, town_counts, town_of
-from .monthly_profile import contract_begin, government_name, parse_day, short_town
+from . import monthly_rail, paper_records
+from .monthly_calc import MonthReport, bridge_total, percent, required, town_counts, town_of, walk_total
+from .monthly_profile import contract_begin, duration_of, government_name, parse_day, short_town
 
 LIST_COLUMNS = ('項次', '日期', '鄉鎮', '橋梁名稱', '檢測人員', '備註')
 TOWN_COLUMNS = ('項次', '行政區', '應檢車行', '應檢人行', '累積完成', '差異', '異動簡述')
@@ -35,14 +35,14 @@ def bridge_rows(profile: dict, report: MonthReport) -> list[tuple]:
 def town_rows(profile: dict, data: dict, report: MonthReport) -> list[tuple]:
     """各行政區應檢與截至月底的累積完成；最後一列總計。"""
     last, begin = report.days[-1].day, contract_begin(profile)
-    records = [r for day, rows in paper_records.first_by_day(data['records'], begin).items() if day <= last for r in rows]
+    records = [r for day, rows in paper_records.first_by_day(data['records'], begin).items() if day <= last for r in rows if not r.get('walk')]
     done = town_counts(profile, records)
     plan = required(profile, data)
     rows = []
     for number, town in enumerate([*plan, *(t for t in done if t not in plan)], 1):
         car, walk, note = plan.get(town, (0, 0, ''))
         count = done.get(town, 0)
-        rows.append((number, short_town(town), car, walk, count, count - car - walk if count > car + walk else '', note))
+        rows.append((number, short_town(town), car, walk, count, count - car if count > car else '', note))
     rows.append(('總計', '', *(sum(r[i] or 0 for r in rows) for i in (2, 3, 4)), '', ''))
     return rows
 
@@ -87,12 +87,11 @@ def _text(paragraph, text, size=12, bold=False, align=None):
 
 
 def progress_paragraphs(profile: dict, data: dict, report: MonthReport) -> list[str]:
-    rows = town_rows(profile, data, report)
-    start, days = parse_day(profile['start_date']), int(profile['duration'] or 0)
+    start, days = parse_day(profile['start_date']), duration_of(profile)
     last = next((d for d in reversed(report.days) if d.value['work']), report.days[-1])
     texts = []
     if start:
-        text = f'檢測作業已於{start.year - 1911}年{start.month}月{start.day}日開始，應檢測車行橋梁計{rows[-1][2]}座，人行橋梁計{rows[-1][3]}座'
+        text = f'檢測作業已於{start.year - 1911}年{start.month}月{start.day}日開始，應檢測車行橋梁計{bridge_total(profile, data)}座，人行橋梁計{walk_total(profile, data)}座'
         if days:
             end = start + timedelta(days=days - 1)
             text += f'，契約規定應於工期{days}日曆天內({end.year - 1911}年{end.month}月{end.day}日前)完成'
@@ -156,6 +155,10 @@ def _next_year(day: date) -> date:
         return day.replace(year=day.year + 1) - timedelta(days=1)
     except ValueError:                                     # 2/29
         return date(day.year + 1, 2, 28)
+
+
+def rail_unknown(profile: dict, report: MonthReport, details: dict) -> list[str]:
+    return monthly_rail.unknown(_ordered(profile, report, details))
 
 
 def _ordered(profile: dict, report: MonthReport, details: dict) -> list[tuple[dict, dict]]:
@@ -243,6 +246,7 @@ class Attachment:
     write: object                                          # (path, profile, data, report, details)
     note: str
     needs_details: bool = False
+    optional: bool = False                                 # 沒有符合的橋時不產出
 
 
 ATTACHMENTS = {
@@ -256,5 +260,9 @@ ATTACHMENTS = {
                       '橋梁資料取自這台電腦掃描過的檔案，空白的橋請先掃描本期或用「資料下載」下載', True),
            Attachment('附錄一、檢測員意見', '附錄一、檢測員意見.docx', OPINION_COLUMNS, (50, 80, 150, 520, 80),
                       lambda p, _d, r, x: opinion_rows(p, r, x), lambda path, p, _d, r, x: write_opinions(path, p, r, x),
-                      '檢測員意見取自這台電腦的本期掃描，空白的橋請先掃描本期或用「資料下載」下載', True)),
+                      '檢測員意見取自這台電腦的本期掃描，空白的橋請先掃描本期或用「資料下載」下載', True),
+           Attachment('護欄高度不足', '橋梁護欄高度不足1.1公尺者.docx', ('序號', '橋梁名稱', '道路等級', '護欄高度', '人行道', '現況照片'),
+                      (56, 190, 100, 90, 120, 200), lambda p, _d, r, x: monthly_rail.rail_rows(_ordered(p, r, x)),
+                      lambda path, p, _d, r, x: monthly_rail.write_rail(path, _ordered(p, r, x), p['contractor'], _text),
+                      '設有人行道、且護欄低於 1.1 公尺的車行橋；沒有符合的橋時不產出', True, True)),
 }

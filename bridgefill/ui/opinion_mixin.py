@@ -15,11 +15,12 @@ from ..core.basic_info import changes as basic_changes, defaults as basic_defaul
 from ..core.fill import DONE, FillLog, fill_log_path
 from ..core import supervisors
 from ..core.opinion import (
-    HEIGHT_BLANK, OpinionItem, STYLE_COMPACT, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
+    HEIGHT_BLANK, SIDEWALK, OpinionItem, STYLE_COMPACT, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
     heights, numbering_ok, unresolved, upgrade_height, upgrade_saved,
 )
 from . import theme
 from .filler import FillError, SiteFiller
+from .opinion_groups import groups_of, make_room
 from .progress_ui import BusyProgressDialog
 
 
@@ -30,6 +31,9 @@ _SHORT_PLACEHOLDER_LABELS = {
     '【可能影響／暫不影響】': '影響安全研判',
     '【橋台AO／橋墩PO】': '流心偏向位置',
     '【橋墩PO】': '流心偏向橋墩',
+    SIDEWALK: '人行道',
+    '【加高／重作】': '護欄改善方式',
+    '【有／無】': '沖刷集中跡象',
     '【護岸／護床工】': '護岸／護床工',
     '【傾斜／掏空／倒塌】': '受損樣態',
     '【傾斜／倒塌／裸露】': '基礎受損樣態',
@@ -413,9 +417,19 @@ class OpinionMixin:
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
-        self.opinion_inputs = {}
+        for w in getattr(self, '_choice_parked', []):
+            w.deleteLater()
+        self.opinion_inputs, self._choice_parked = {}, []
+        tabs = getattr(self, 'choice_tabs', None)
+        if tabs is not None:
+            tabs.set_groups(groups_of(self.opinion_items, self.height_line), self.opinion_values)
+            toggle = getattr(self, 'choice_toggle_btn', None)
+            tabs.setVisible(len(tabs.groups) > 1 and (toggle is None or toggle.isChecked()))
+        shown = tabs.shown() if tabs is not None else None       # None：全部顯示
         cols = self._choice_columns()
         self._choice_cols = cols
+        for r_i in range(self.choice_form.rowCount()):           # 上一條意見用過的列收起來
+            self.choice_form.setRowMinimumHeight(r_i, 0)
         # 重設各欄伸縮係數（單欄只伸第 1 欄，雙欄伸第 1、3 欄）
         for c_i in range(4):
             self.choice_form.setColumnStretch(c_i, 0)
@@ -445,8 +459,7 @@ class OpinionMixin:
             combo.setToolTip('／'.join(options))
             combo.installEventFilter(self._combo_wheel_filter)
             combo.currentTextChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
-            self.add_choice_row(idx, placeholder, combo, cols=cols)
-            idx += 1
+            idx += self.add_choice_row(idx, placeholder, combo, cols=cols, shown=shown)
         for placeholder in blanks(text):
             unit = blank_unit(placeholder)
             line = QLineEdit(self.opinion_values.get(placeholder, ''))
@@ -465,12 +478,11 @@ class OpinionMixin:
                 ulbl.setStyleSheet(f"color:{theme.tokens()['header_fg']}; font-weight:bold; padding-right:2px;")
                 wl.addWidget(ulbl, 0)
                 line.textChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
-                self.add_choice_row(idx, placeholder, wrap, input_widget=line, cols=cols)
+                idx += self.add_choice_row(idx, placeholder, wrap, input_widget=line, cols=cols, shown=shown)
             else:
                 line.setPlaceholderText('請填寫')
                 line.textChanged.connect(lambda value, p=placeholder: self.set_opinion_value(p, value))
-                self.add_choice_row(idx, placeholder, line, cols=cols)
-            idx += 1
+                idx += self.add_choice_row(idx, placeholder, line, cols=cols, shown=shown)
         if idx == 0:
             self.choice_form.addWidget(QLabel('（沒有待選或待填項目）'), 0, 0, 1, cols * 2)
         self._choice_total = idx
@@ -485,6 +497,11 @@ class OpinionMixin:
             # 一次精準顯示 1~4 整列，滾輪逐列有段捲動絕不切半列
             scroll.configure_stepped_rows(row_step=row_step, total_rows=row_count, max_visible=4)
         self._update_choice_card(expand_if_unresolved=True, text_override=apply_choices(text, self.opinion_values))
+        if tabs is not None:
+            QTimer.singleShot(0, self._choice_room)
+
+    def _choice_room(self):
+        make_room(self.choice_card, self.choice_scroll)
 
     def _update_choice_card(self, expand_if_unresolved=False, text_override=None):
         card = getattr(self, 'choice_card', None)
@@ -495,6 +512,8 @@ class OpinionMixin:
             self.opinion_edit.toPlainText() if getattr(self, 'opinion_edit', None) else ''
         )
         left = unresolved(source_text)
+        if getattr(self, 'choice_tabs', None) is not None:
+            self.choice_tabs.refresh(self.opinion_values)
         editing = self._editing_choice()
         if total == 0:
             card.setVisible(False)
@@ -509,8 +528,8 @@ class OpinionMixin:
             head._skip_retheme = True
         if left:
             if head is not None:
-                scroll_hint = '，可滾輪逐列捲動' if (scroll is not None and getattr(scroll, '_total_rows', 0) > getattr(scroll, '_max_visible', 4)) else ''
-                head.setText(f'★ 待選與待填【…】（尚有 {len(left)} 處未填{scroll_hint}，點選後下方意見即時更新）')
+                scroll_hint = '，可捲動' if (scroll is not None and getattr(scroll, '_total_rows', 0) > getattr(scroll, '_max_visible', 4)) else ''
+                head.setText(f'★ 待選與待填【…】（尚有 {len(left)} 處未填{scroll_hint}）')
                 head.setStyleSheet(f"color:{theme.adapt_fg('#9a4d00')}; font-weight:bold; border:none;")
             card.setStyleSheet(
                 f"QFrame#ChoiceCard {{ background:{t['choice_bg']}; border:1.5px solid {t['choice_bd']}; border-radius:8px; }}"
@@ -561,7 +580,16 @@ class OpinionMixin:
         places = ['橋台A1', '橋台A2'] if '橋台AO' in inner else []
         return places + [f'橋墩P{n}' for n in range(1, min(piers, 60) + 1)]
 
-    def add_choice_row(self, index, placeholder, widget, *, input_widget=None, cols=1):
+    def add_choice_row(self, index, placeholder, widget, *, input_widget=None, cols=1, shown=None):
+        """放進待填區，回傳占用的格數；不屬於目前這一條意見的先不顯示（回傳 0）。"""
+        field = input_widget if input_widget is not None else widget
+        field.installEventFilter(self._choice_leave_filter)
+        self.opinion_inputs[placeholder] = field
+        if shown is not None and placeholder not in shown:
+            widget.setParent(self.choice_box)
+            widget.hide()
+            self._choice_parked.append(widget)
+            return 0
         row, col = index // cols, (index % cols) * 2
         label = QLabel(self._display_choice_label(placeholder))
         label.setToolTip(placeholder)
@@ -571,9 +599,7 @@ class OpinionMixin:
         label.setMaximumWidth(168 if cols == 1 else 132)
         self.choice_form.addWidget(label, row, col)
         self.choice_form.addWidget(widget, row, col + 1)
-        field = input_widget if input_widget is not None else widget
-        field.installEventFilter(self._choice_leave_filter)
-        self.opinion_inputs[placeholder] = field
+        return 1
 
     def set_opinion_value(self, placeholder, value):
         value = value.strip()

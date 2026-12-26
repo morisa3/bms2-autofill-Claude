@@ -71,11 +71,11 @@ class OpinionTests(unittest.TestCase):
         pairs = [make('橋護欄', 'S1-L,R 護欄高度不足。(45m)*2')]
         items = generate(pairs, Review().sync(pairs), {'道路等級': '鄉道'}, {})
         text = compose(items, '橋下淨高：H=3m')
-        self.assertTrue(text.startswith('1. 本橋道路等級屬鄉道，且現況【有／無】人行道，橋護欄高度不足110cm'))
+        self.assertTrue(text.startswith('1. 本橋道路等級屬鄉道，且現況【有／有(地面劃線)／無】人行道，橋護欄高度不足110cm'))
         self.assertFalse([t for t in text.splitlines() if '護欄高度不足。' in t])   # 已由標準文字敘明
         options = choices(text)
         self.assertEqual(options['【加高／重作】'], ['加高', '重作'])
-        done = apply_choices(text, {'【有／無】': '無', '【加高／重作】': '加高'})
+        done = apply_choices(text, {'【有／有(地面劃線)／無】': '無', '【加高／重作】': '加高'})
         self.assertIn('現況無人行道', done)
         self.assertEqual(unresolved(done), [])
         self.assertTrue(done.endswith('橋下淨高：H=3m'))

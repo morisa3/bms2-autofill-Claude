@@ -137,7 +137,7 @@ def city(page):  # noqa: F811
 def test_page_for_dispatch_county(city):
     names = [c[0] for c in city.columns()]
     assert names[-3:] == ['p1', 'p2', 'remark'] and city.table.horizontalHeaderItem(names.index('p2')).text() == '二派\n工作進度'
-    assert city.mode_box.isHidden() and [b.isHidden() for b in city.doc_buttons] == [False] * 3
+    assert city.mode_box.isHidden() and [b.isHidden() for b in city.doc_buttons] == [False] * 4
     city.table.item(9, names.index('p1')).setText('45.5')
     assert city.report.days[9].value['p1'] == 0.455 and city.report.days[15].value['p1'] == 0.455
     assert city.flush() and city.disk == {(date(2026, 11, 10), 'p1'): 0.455}
@@ -181,7 +181,7 @@ def test_every_county_can_follow_plan_or_count(page):  # noqa: F811
         assert same == cell(page, 3, 'plan').text()
         page.mode_box.setCurrentIndex(page.mode_box.findData('count'))
         page._mode_changed()
-        assert cell(page, 3, 'actual').text() == '27.5%' and load_profile(page.folders['profile'], county)['actual_mode'] == 'count'
+        assert cell(page, 3, 'actual').text() == '16.2%' and load_profile(page.folders['profile'], county)['actual_mode'] == 'count'
         page.mode_box.setCurrentIndex(page.mode_box.findData('same'))
         page._mode_changed()
         assert cell(page, 3, 'actual').text() == same

@@ -77,12 +77,12 @@ def test_days_calendar_people_and_progress():
     assert (days[1]['cal'], days[1]['work'], days[1]['am']) == (1, '休假日', 0)      # 起算日是星期日
     assert (days[2]['am'], days[2]['work'], days[2]['plan'], days[2]['actual']) == (2, '橋梁管理系統資料維護及修正', 0.005, 0.005)
     assert days[3]['am'] == 6 and days[3]['work'] == '外業檢測及成果上傳管理系統：斗六、林內'
-    assert days[3]['actual'] == pytest.approx(0.09 + 2 / 10 * 0.8)
+    assert days[3]['actual'] == pytest.approx(0.09 + 2 / 10 * 0.8 / 2)      # 只上傳、還沒填系統：算一半
     assert days[7]['am'] == 4                                                       # 星期六有檢測：列為出勤
     assert (days[25]['am'], days[25]['work'], days[25]['actual'], days[25]['cal']) == (None, None, None, 25)   # 還沒到
     assert days[28]['work'] == '休假日'
-    assert report.done == report.total_done == 3 and '累計完成3座' in report.summary and '實際進度33%' in report.summary
-    assert any('休假日有出勤' in text and '7日' in text for _level, text in checks(profile(total=10), data(*records), report, TODAY))
+    assert report.done == report.total_done == 3 and '累計完成3座' in report.summary and '實際進度21%' in report.summary
+    assert not any('休假日有出勤' in text for _level, text in checks(profile(total=10), data(*records), report, TODAY))
 
 
 def test_manual_values_carry_forward():
@@ -103,7 +103,7 @@ def test_same_bridge_counts_once_and_totals_follow_contract():
 
 def test_workday_plan_and_nantou_text():
     records = [record('甲橋', '2026-11-03', '集集'), record('乙橋', '2026-11-03', '名間'), record('丙橋', '2026-11-03', '名間')]
-    report = month_reports(profile('南投'), data(*records), {}, 2026, TODAY)[11]
+    report = month_reports(profile('南投', plan_mode='workday'), data(*records), {}, 2026, TODAY)[11]
     days = {d.day.day: d.value for d in report.days}
     assert days[3]['work'] == '名間鄉及集集鎮車行橋梁檢測'
     assert days[8]['plan'] == days[7]['plan'] == days[6]['plan'] == pytest.approx(0.02)
@@ -204,7 +204,7 @@ def test_attachments(tmp_path):
     prof = profile(towns={'斗六市': {'walk': 1}, '林內鄉': {'note': '新增檢測'}}, duration=200)
     report = month_reports(prof, records, {}, 2026, TODAY)[11]
     rows = monthly_attach.town_rows(prof, records, report)
-    assert rows[9] == (10, '斗六', 7, 1, 1, '', '') and rows[10] == (11, '林內', 2, 0, 3, 1, '新增檢測') and rows[-1][2:5] == (9, 1, 4)
+    assert rows[9] == (10, '斗六', 8, 1, 1, '', '') and rows[10] == (11, '林內', 2, 0, 3, 1, '新增檢測') and rows[-1][2:5] == (10, 1, 4)
     document = Document(monthly_attach.write_progress_report(tmp_path / 'a.docx', prof, records, report))
     text = '\n'.join(p.text for p in document.paragraphs)
     assert '斗六市1座、林內鄉3座，共完成4座橋梁' in text and '116年5月19日前' in text and len(document.tables[0].rows) == 22
