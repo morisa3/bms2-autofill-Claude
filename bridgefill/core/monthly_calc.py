@@ -7,11 +7,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from . import paper_records
+from . import monthly_dispatch, paper_records
 from .monthly_profile import COUNT, TOWNS, WORKDAY, contract_begin, full_town, missing_settings, parse_day, short_town
 from .progress_tracker import is_workday
 
-FIELDS = ('am', 'pm', 'cal', 'work', 'abnormal', 'action', 'plan', 'actual', 'remark', 'base')
+FIELDS = ('am', 'pm', 'cal', 'work', 'abnormal', 'action', 'plan', 'actual', 'remark', 'base', *monthly_dispatch.FIELDS)
 SUMMARY = 'summary'
 HOURS = 4                                                  # 上午、下午各 4 小時
 
@@ -133,6 +133,8 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
     cal = plan = None
     count, level, fixed = profile['actual_mode'] == COUNT, float(profile['base']) / 100, False    # level：目前的基本進度
     finished = 0
+    dispatch = (monthly_dispatch.Tracker(profile, {t: car + walk for t, (car, walk, _n) in required(profile, data).items()}, total)
+                if monthly_dispatch.by_dispatch(profile) else None)
     day = min(begin, date(year, 1, 1)) if begin else date(year, 1, 1)
     while day <= date(year, 12, 31):
         row = Day(day, off=not is_workday(day))
@@ -152,6 +154,10 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
             elif past:
                 auto['am'] = auto['pm'] = int(profile['people'])
                 auto['work'] = fill_line(profile, row.fills) or profile['idle_text']
+        if dispatch and begin and day >= begin and past:
+            lines = dispatch.step(day, [town_of(profile, r) for r in records], row.fills)
+            auto['work'] = monthly_dispatch.number_lines(lines or [profile['holiday_word'] if row.off else profile['idle_text']])
+            auto.update(dispatch.values())
         if start and day >= start:
             auto['cal'] = 1 if cal is None else cal + 1
             if plan is None:
@@ -168,6 +174,8 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
                 row.value[name] = manual[day, name]
             else:
                 row.value[name] = auto[name]
+        if dispatch:
+            dispatch.settle(row.value)
         if isinstance(row.value['cal'], int):
             cal = row.value['cal']
         if isinstance(row.value['plan'], (int, float)):
@@ -207,6 +215,8 @@ def _summary(profile: dict, report: MonthReport, today: date) -> str:
         return profile['summary_idle']
     parts = {'{年}': report.year - 1911, '{月}': report.month, '{本月}': report.done, '{累計}': report.total_done,
              '{預定}': percent(last.value['plan'], profile['decimals']), '{實際}': percent(last.value['actual'], profile['decimals']),
+             '{內業}': '內業亦同' if profile['indoor_same'] else f'內業共計完成{sum(len(d.fills) for d in report.days)}座',
+             '{鄉鎮及}': '、'.join(list(counts)[:-1]) + '及' + list(counts)[-1] if len(counts) > 1 else ''.join(counts),
              '{鄉鎮座數}': '、'.join(f'{t}{n}座' for t, n in counts.items()),
              '{鄉鎮座數括號}': '、'.join(f'{t}({n}座)' for t, n in counts.items())}
     text = profile['summary']
@@ -246,6 +256,12 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
         found.append(('red', '合約設定還沒填：' + '、'.join(missing)))
     if profile['actual_mode'] == COUNT and not bridge_total(profile, data):
         found.append(('red', '應檢總座數是 0，實際進度停在基本進度：請先在「工作進度」計算一次檢測進度，或在合約設定填應檢總座數'))
+    if monthly_dispatch.by_dispatch(profile):
+        plans = monthly_dispatch.used(profile)
+        if not plans:
+            found.append(('red', '還沒有設定派工，請到「合約設定」的「派工」填寫'))
+        elif not bridge_total(profile, data) and any(p['mode'] == monthly_dispatch.BY_COUNT and not p.get('total') for p in plans.values()):
+            found.append(('red', '派工的應檢座數是 0，進度算不出來：請在「合約設定」的「派工」填應檢座數'))
     begin = contract_begin(profile)
     first, last = date(report.year, report.month, 1), report.days[-1].day
     if begin and last < begin:
@@ -261,7 +277,7 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     if any(not r.get('inspectors') for r in report.records):
         found.append(('warn', '有橋梁沒有檢測人員，人數可能偏少：請按「更新檢測進度」補齊'))
     odd = [d for d in report.days if d.off and _number(d.value['am']) + _number(d.value['pm'])]
-    if odd:
+    if odd and not profile['holiday_people']:
         found.append(('warn', '休假日有出勤，請確認：' + '、'.join(f'{d.day.day}日' for d in odd)))
     zero = [d for d in report.days if d.done and not _number(d.value['am']) + _number(d.value['pm'])]
     if zero:

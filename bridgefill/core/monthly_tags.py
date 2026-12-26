@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 
+from .monthly_dispatch import by_dispatch, number_lines
 from .monthly_calc import Day, fill_line, inspect_line, town_of
 
 PEOPLE = (0, 2, 4, 6, 8, 10, 12)
@@ -23,18 +24,20 @@ class Tag:
     cursor: int = -1                                       # 填入後要接著輸入的位置；-1 不用
 
 
-def lines_of(value) -> list[str]:
-    return [line.strip() for line in str(value or '').split('\n') if line.strip()]
+def lines_of(value, numbered: bool = False) -> list[str]:
+    """numbered：去掉行首的「1.」（臺中的工作項目有編號）。"""
+    lines = [line.strip() for line in str(value or '').split('\n') if line.strip()]
+    return [re.sub(r'^\d{1,2}\.(?!\d)\s*', '', line) for line in lines] if numbered else lines
 
 
-def toggle(value, text: str, replace: bool = False) -> str | None:
+def toggle(value, text: str, replace: bool = False, numbered: bool = False) -> str | None:
     """點一次加一行，再點一次拿掉那一行。replace：目前只是預設文字，直接換掉。"""
-    lines, added = lines_of(value), lines_of(text)
+    lines, added = lines_of(value, numbered), lines_of(text)
     if added and all(line in lines for line in added):
         lines = [line for line in lines if line not in added]
     else:
         lines = ([] if replace else lines) + [line for line in added if replace or line not in lines]
-    return '\n'.join(lines) or None
+    return (number_lines(lines) if numbered else '\n'.join(lines)) or None
 
 
 def doc_words(profile: dict, manual: dict) -> tuple[str, str]:
@@ -50,14 +53,14 @@ def doc_words(profile: dict, manual: dict) -> tuple[str, str]:
 
 def usual_lines(manual: dict, name: str) -> list[str]:
     """這份年度報表裡重複寫過的內容（不含數字與鄉鎮，才能用在別天）。"""
-    counts = Counter(line for (_day, field), value in manual.items() if field == name for line in lines_of(value)
+    counts = Counter(line for (_day, field), value in manual.items() if field == name for line in lines_of(value, True)
                      if len(line) <= 40 and not re.search(r'[\d：:]', line))
     return [line for line, times in counts.most_common() if times > 1][:USUAL]
 
 
-def _tag(template: str, day: date, words: tuple[str, str]) -> Tag:
+def _tag(template: str, day: date, words: tuple[str, str], work: str = '') -> Tag:
     text = template
-    for key, value in (('{年}', day.year - 1911), ('{月}', day.month), ('{日}', day.day), ('{公司}', words[0]), ('{機關}', words[1])):
+    for key, value in (('{年}', day.year - 1911), ('{月}', day.month), ('{日}', day.day), ('{公司}', words[0]), ('{機關}', words[1]), ('{工程}', work)):
         text = text.replace(key, str(value))
     cursor = text.find(CURSOR)
     label = text.replace(CURSOR, '…')
@@ -84,10 +87,13 @@ def tags_for(name: str, profile: dict, days: list[Day], day: Day, manual: dict) 
         if day.off:
             found += [Tag(word, word) for word in (profile['holiday_word'], *OFF_WORDS)]
         records, fills = near_towns(profile, days, day)
+        if by_dispatch(profile):
+            found += [Tag(line, line) for line in lines_of(day.auto.get('work'), True)]
+            records, fills = [], []
         found += [Tag(line, line) for line in lines_of(inspect_line(profile, records)) + lines_of(fill_line(profile, fills))]
         found.append(Tag(profile['idle_text'], profile['idle_text']))
     found += [Tag(line, line) for line in usual_lines(manual, name)]
-    found += [_tag(line, day.day, words) for line in lines_of(profile.get(f'{name}_tags'))]
+    found += [_tag(line, day.day, words, profile['title']) for line in lines_of(profile.get(f'{name}_tags'))]
     unique: dict[str, Tag] = {}
     for tag in found:
         if tag.text:

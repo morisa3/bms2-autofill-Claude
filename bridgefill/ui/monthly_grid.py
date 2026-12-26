@@ -32,7 +32,7 @@ class CellDelegate(QStyledItemDelegate):
             return editor
         editor = QLineEdit(parent)
         editor.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        rule = r'\d{0,3}(\.\d{0,4})?\s?%?' if name in ('plan', 'actual') else r'\d{0,5}'
+        rule = r'\d{0,3}(\.\d{0,4})?\s?%?' if name in ('plan', 'actual') or name[:1] == 'p' and name[1:].isdigit() else r'\d{0,5}'
         editor.setValidator(QRegularExpressionValidator(QRegularExpression(rule), editor))
         self.parent().editor = editor
         parts = index.data(PARTS_ROLE)

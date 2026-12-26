@@ -484,6 +484,9 @@ class ScanIndex:
             self.last_stats = stats
             return stats
 
+    def records_under(self, root: Path | None, kind: str | None = None) -> list[dict]:
+        return self._records_under(root, kind)
+
     def _records_under(self, root: Path | None, kind: str | None = None, recursive: bool = True) -> list[dict]:
         if not root:
             return []

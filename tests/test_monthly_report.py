@@ -128,7 +128,7 @@ def test_year_book_keeps_what_people_changed(tmp_path):
     prof, path = profile(), tmp_path / '年度.xlsx'
     first = data(record('甲橋', '2026-11-03'))
     monthly_book.write_year(path, prof, first, month_reports(prof, first, {}, 2026, TODAY))
-    assert monthly_book.read_manual(path) == {}
+    assert monthly_book.read_manual(path, profile()) == {}
     book = load_workbook(path)
     assert book.sheetnames[:12] == [f'115.{m:02d}' for m in range(1, 13)] and book['程式紀錄'].sheet_state == 'hidden'
     sheet = book['115.11']
@@ -136,21 +136,21 @@ def test_year_book_keeps_what_people_changed(tmp_path):
     sheet['O10'], sheet['B9'], sheet['G11'] = '測字第1號', 6, None                       # 在 Excel 裡改
     book.create_sheet('自己的筆記')['A1'] = '保留'
     book.save(path)
-    manual = monthly_book.read_manual(path)
+    manual = monthly_book.read_manual(path, profile())
     assert manual == {(date(2026, 11, 4), 'remark'): '測字第1號', (date(2026, 11, 3), 'am'): 6, (date(2026, 11, 5), 'work'): None}
     # 之後多了檢測資料：自動格更新，人工格不動
     later = data(record('甲橋', '2026-11-03'), record('乙橋', '2026-11-04'))
     monthly_book.write_year(path, prof, later, month_reports(prof, later, manual, 2026, TODAY))
     book = load_workbook(path)
     assert book['115.11']['G10'].value.endswith('斗六') and book['115.11']['O10'].value == '測字第1號' and book['115.11']['B9'].value == 6
-    assert book['自己的筆記']['A1'].value == '保留' and monthly_book.read_manual(path) == manual
+    assert book['自己的筆記']['A1'].value == '保留' and monthly_book.read_manual(path, profile()) == manual
 
 
 def test_foreign_workbook_is_not_overwritten(tmp_path):
     path = tmp_path / '別的.xlsx'
     Workbook().save(path)
     with pytest.raises(ValueError, match='不是本程式建立'):
-        monthly_book.read_manual(path)
+        monthly_book.read_manual(path, profile())
 
 
 def test_locked_book_says_close_excel(tmp_path, monkeypatch):

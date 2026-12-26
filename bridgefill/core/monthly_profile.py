@@ -9,18 +9,19 @@ from pathlib import Path
 
 from .storage import atomic_write_json
 
-COUNTIES = ('雲林', '苗栗', '南投')
+COUNTIES = ('雲林', '苗栗', '南投', '臺中')
 TOWNS = {
     '雲林': '斗南鎮 大埤鄉 虎尾鎮 土庫鎮 褒忠鄉 東勢鄉 臺西鄉 崙背鄉 麥寮鄉 斗六市 林內鄉 古坑鄉 莿桐鄉 西螺鎮 二崙鄉 北港鎮 '
             '水林鄉 口湖鄉 四湖鄉 元長鄉'.split(),
     '苗栗': '苗栗市 頭份市 竹南鎮 後龍鎮 通霄鎮 苑裡鎮 卓蘭鎮 造橋鄉 西湖鄉 頭屋鄉 公館鄉 銅鑼鄉 三義鄉 大湖鄉 獅潭鄉 三灣鄉 南庄鄉 '
             '泰安鄉'.split(),
     '南投': '南投市 埔里鎮 草屯鎮 竹山鎮 集集鎮 名間鄉 鹿谷鄉 中寮鄉 魚池鄉 國姓鄉 水里鄉 信義鄉 仁愛鄉'.split(),
+    '臺中': '中區 東區 南區 西區 北區 北屯區 西屯區 南屯區 太平區 大里區 霧峰區 烏日區 豐原區 后里區 石岡區 東勢區 和平區 新社區 '
+            '潭子區 大雅區 神岡區 大肚區 沙鹿區 龍井區 梧棲區 清水區 大甲區 外埔區 大安區'.split(),
 }
 PEOPLE_FILE = '工作月報檢測人員設定'
 DAILY, WORKDAY = 'daily', 'workday'                       # 預定進度：每日增加／只在工作日增加
 SAME, COUNT = 'same', 'count'                             # 實際進度：同預定／依完成座數
-ATTACH = {'雲林': '附件、定期檢測進度報告', '苗栗': '附件一、橋梁定期檢測報表', '南投': ''}
 
 _COMMON = {
     'books': [], 'title': '', 'sign_date': '', 'start_date': '', 'duration': 0, 'term_text': '', 'contractor': '', 'phone': '',
@@ -28,7 +29,7 @@ _COMMON = {
     'plan_mode': DAILY, 'plan_step': 0.5, 'plan_first': 0.0, 'actual_mode': SAME, 'base': 0.0, 'weight': 100.0, 'total': 0,
     'decimals': 2, 'idle_text': '橋梁管理系統資料維護及修正', 'summary_idle': '本月無外業檢測。', 'towns': {},
     'team_size': 2, 'outsource': [], 'fill_text': '橋梁管理系統資料維護及修正：{鄉鎮簡稱}', 'doc_word': '', 'agency_word': '',
-    'work_tags': '', 'remark_tags': '',
+    'work_tags': '', 'remark_tags': '', 'layout': '', 'dispatch': {}, 'indoor_same': False, 'report_note': '',
 }
 # 快速標籤：每行一個。代號與「|」的意思見 monthly_tags
 _WORK_TAGS = {
@@ -68,6 +69,12 @@ _WORK_TAGS = {
 BMS資料檢核及成果回填
 提送教育訓練計畫書
 提送橋墩基礎深度檢測作業評估資料''',
+    '臺中': '''工作準備安排每月橋梁檢測區域及數量
+{公司}{年}|號，檢送「{工程}」派工成果報告書。
+{公司}{年}|號，檢送「{工程}」派工成果報告書(修正版)。
+{公司}{年}|號，申報派工竣工。
+橋梁錨座檢視及保養，已完成|處。
+春節''',
 }
 _REMARK_TAGS = {
     '雲林': '''{公司}{年}|號
@@ -92,6 +99,10 @@ _BY_COUNTY = {
     '南投': {'sign_label': '開工日期', 'plan_mode': WORKDAY, 'plan_step': 0.4, 'decimals': 1,
              'idle_text': '車行橋梁檢測成果內業整理', 'fill_text': '車行橋梁檢測成果內業整理', 'work_text': '{鄉鎮全稱}車行橋梁檢測',
              'summary': '1.辦理車行橋梁定期檢測作業，本月完成{鄉鎮座數}，合計{本月}座。'},
+    '臺中': {'sign_label': '簽訂約日期', 'layout': 'dispatch', 'dispatch': {'1': {'mode': 'count'}}, 'holiday_people': 2,
+             'holiday_word': '橋管系統資料維護及整理', 'idle_text': '橋管系統資料維護及整理', 'work_text': '', 'fill_text': '',
+             'summary': '1.本月外業{鄉鎮及}等地區之車行橋梁定期檢測，外業共計完成{本月}座橋梁，{內業}，橋梁明細表詳附錄一。',
+             'summary_idle': '1.本月無車行橋梁外業檢測。'},
 }
 
 
@@ -101,7 +112,7 @@ def default_profile(county: str) -> dict:
 
 
 def government_name(county: str) -> str:
-    return county if county.endswith('政府') else f'{county}縣政府'
+    return county if county.endswith('政府') else f'{county}市政府' if county == '臺中' else f'{county}縣政府'
 
 
 def profile_path(folder: str | Path, county: str) -> Path:

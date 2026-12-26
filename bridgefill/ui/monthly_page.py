@@ -13,16 +13,18 @@ from PySide6.QtWidgets import (
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core import monthly_attach, monthly_book, monthly_tags, paper_records
+from ..core import monthly_attach, monthly_book, monthly_dispatch, monthly_tags, paper_records
 from ..core.errors import FILE_ERRORS
+from ..core.fe_store import fe_root
 from ..core.fill_done import index_path
 from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR, PAPER_DIR
 from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, bridge_total, checks, month_reports, percent
+from ..core.monthly_details import load_details
 from ..core.monthly_profile import (
-    ATTACH, COUNTIES, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
+    COUNT, COUNTIES, SAME, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
 )
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
-from ..core.storage import safe_segment
+from ..core.storage import safe_segment, temp_root_of
 from . import theme
 from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, PARTS_ROLE, ReportTable, TagPopup
 from .monthly_settings import MonthlySettingsDialog
@@ -34,7 +36,7 @@ WEEKDAYS = '一二三四五六日'
 COLUMNS = (('day', '日期', 62), ('am', '上午\n人數', 46), ('pm', '下午\n人數', 46), ('hours', '時數', 52), ('cal', '累計日\n曆天數', 54),
            ('work', '主要工作項目', 300), ('abnormal', '異常狀況', 74), ('action', '因應對策', 74), ('plan', '預定\n進度', 62),
            ('actual', '實際\n進度', 62), ('remark', '備註', 150))
-NUMBERS, PERCENTS, TEXTS = ('am', 'pm', 'cal'), ('plan', 'actual'), ('work', 'abnormal', 'action', 'remark')
+NUMBERS, PERCENTS, TEXTS = ('am', 'pm', 'cal'), ('plan', 'actual', *monthly_dispatch.FIELDS), ('work', 'abnormal', 'action', 'remark')
 SAVE_DELAY = 8000                                          # 停止修改多久後寫回年度報表（毫秒）
 RESTORE = object()                                         # 改回程式計算值
 TONES = {'light': {'auto': '#eef6fe', 'manual': '#fff4cf', 'off': '#eceff4', 'red': '#b42318', 'warn': '#8a5300', 'ok': '#166534'},
@@ -71,7 +73,7 @@ class MonthlyPage(QWidget):
         self.profile, self.data, self.disk, self.pending = {}, {'records': []}, {}, {}
         self.reports: dict[int, MonthReport] = {}
         self.known_years: tuple = ()
-        self.message = ''
+        self.message, self._details = '', {}
         self._drawing = self._loaded = False
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
@@ -126,7 +128,7 @@ class MonthlyPage(QWidget):
 
         left, left_lay, _title = self._panel('本月文件')
         self.doc_buttons = []
-        for index in range(2):
+        for index in range(1 + max(map(len, monthly_attach.ATTACHMENTS.values()))):
             button = QPushButton()
             button.setCheckable(True)
             button.clicked.connect(lambda _=False, i=index: self.set_doc(i))
@@ -145,6 +147,12 @@ class MonthlyPage(QWidget):
             self.enter_box.addItem('Enter：' + text, value)
         row = QHBoxLayout()
         row.addWidget(self.legend, 1)
+        self.mode_box = QComboBox()
+        self.mode_box.setToolTip('同預定：實際進度直接等於預定進度\n依完成座數：基本進度＋累計完成座數 ÷ 應檢總座數 × 檢測占比（在「合約設定」調整）')
+        for value, text in ((SAME, '同預定進度'), (COUNT, '依完成座數')):
+            self.mode_box.addItem('實際進度：' + text, value)
+        self.mode_box.activated.connect(self._mode_changed)
+        row.addWidget(self.mode_box)
         row.addWidget(self.enter_box)
         middle_lay.addLayout(row)
         self.table = ReportTable([c[0] for c in COLUMNS])
@@ -232,7 +240,7 @@ class MonthlyPage(QWidget):
         self.reload()
 
     def reload(self):
-        self.message = ''
+        self.message, self._details = '', {}
         self.profile = load_profile(self.folders['profile'], self.county)
         self.data = paper_records.load_county(self.folders['paper'], self.win._active_schedule_dir(), self.government, self.books()[1])
         try:
@@ -241,6 +249,8 @@ class MonthlyPage(QWidget):
             self.disk = {}
             self.message = f'讀不到年度報表：{error}'
         self.recalc()
+        if self.doc:
+            self._show()
         if not self.message and not missing_settings(self.profile) and self._stale():
             self.flush(force=True)
 
@@ -251,7 +261,7 @@ class MonthlyPage(QWidget):
         for year in range(max(first, self.year - 5), self.year + 1):
             path = self.book_file(year)
             if path.is_file():
-                self.disk.update(monthly_book.read_manual(path))
+                self.disk.update(monthly_book.read_manual(path, self.profile))
                 known.append(year)
         self.known_years = tuple(known)
 
@@ -331,7 +341,7 @@ class MonthlyPage(QWidget):
         month = self.month + step
         if 1 <= month <= 12:
             self.month = month
-            self.draw()
+            self._show()
         elif self._leave():
             self.year, self.month = self.year + step, 12 if step < 0 else 1
             self.reload()
@@ -340,7 +350,7 @@ class MonthlyPage(QWidget):
     def set_doc(self, index):
         self.doc = index
         self.tags.hide()
-        self.draw()
+        self._show()
 
     def _cell_changed(self, item):
         if self._drawing or item.data(KEY_ROLE) is None:
@@ -375,6 +385,24 @@ class MonthlyPage(QWidget):
         self.table.direction = self.enter_box.currentData()
         self.win.remember_setting(ENTER_KEY, self.table.direction)
 
+    def _mode_changed(self, _index=0):
+        """實際進度的算法，每個縣市各自記住；已經改過的格子不變。"""
+        mode = self.mode_box.currentData()
+        if mode != self.profile['actual_mode']:
+            self.profile['actual_mode'] = mode
+            save_profile(self.folders['profile'], self.profile)
+            self.recalc()
+            if not missing_settings(self.profile):
+                self.flush(force=True)
+
+    def columns(self) -> list[tuple]:
+        """這個縣市、這個月的欄位；派工格式（臺中）把預定、實際進度換成各次派工。"""
+        if not monthly_dispatch.by_dispatch(self.profile):
+            return list(COLUMNS)
+        shown = monthly_dispatch.in_month(self.profile, self.report.days[-1].day)
+        return [(n, t, 50 if n in ('abnormal', 'action') else w) for n, t, w in COLUMNS if n not in ('plan', 'actual', 'remark')] + [
+            (n, monthly_dispatch.title(n).replace('工作', '\n工作'), 60) for n in shown] + [('remark', '備註', 64)]
+
     def _current(self):
         """目前儲存格的（那一天, 欄位）；不是可輸入的格子時回傳 (None, '')。"""
         row, name = self.table.currentRow(), self.table.name_at(self.table.currentRow(), self.table.currentColumn())
@@ -388,7 +416,10 @@ class MonthlyPage(QWidget):
         if not tags:
             self.tags.hide()
             return
-        self.tags.show_tags(tags, monthly_tags.lines_of(day.value[name]), self.table)
+        self.tags.show_tags(tags, monthly_tags.lines_of(day.value[name], self._numbered(name)), self.table)
+
+    def _numbered(self, name) -> bool:
+        return name == 'work' and monthly_dispatch.by_dispatch(self.profile)
 
     def pick_tag(self, tag):
         day, name = self._current()
@@ -402,9 +433,9 @@ class MonthlyPage(QWidget):
             self.table.advance()
             return
         plain = name == 'work' and name not in day.manual and not day.done and not day.fills    # 還是預設文字
-        value = monthly_tags.toggle(day.value[name], tag.text, plain)
+        value = monthly_tags.toggle(day.value[name], tag.text, plain, self._numbered(name))
         self.set_value(day.day, name, value)
-        if tag.cursor >= 0 and tag.text in monthly_tags.lines_of(value):
+        if tag.cursor >= 0 and tag.text in monthly_tags.lines_of(value, self._numbered(name)):
             self._type_at(value.rfind(tag.text) + tag.cursor)
         else:
             self.show_tags()
@@ -463,14 +494,17 @@ class MonthlyPage(QWidget):
         self._drawing = True
         self.county_buttons[self.county].setChecked(True)
         self.month_label.setText(f'<b>{self.year - 1911} 年 {self.month} 月</b>')
-        attach = ATTACH[self.county]
-        self.doc = self.doc if attach else 0
-        for index, (button, text) in enumerate(zip(self.doc_buttons, ('工作月報表', attach))):
-            button.setText(text)
-            button.setVisible(bool(text))
+        titles = ['工作月報表', *(a.title for a in self.attachments)]
+        self.doc = self.doc if self.doc < len(titles) else 0
+        self.mode_box.setVisible(not self.doc and not monthly_dispatch.by_dispatch(self.profile))
+        self.mode_box.setCurrentIndex(self.mode_box.findData(self.profile['actual_mode']))
+        self.enter_box.setVisible(not self.doc)
+        for index, button in enumerate(self.doc_buttons):
+            button.setVisible(index < len(titles))
+            button.setText(titles[index] if index < len(titles) else '')
             button.setChecked(index == self.doc)
-        self.table_title.setText(f'<b>{attach if self.doc else "工作月報表"}</b>')
-        self.legend.setText('依檢測紀錄產生，應檢數與異動簡述在「合約設定」修改' if self.doc else
+        self.table_title.setText(f'<b>{titles[self.doc]}</b>')
+        self.legend.setText(self.attachments[self.doc - 1].note if self.doc else
                             f'<span style="background:{self.tone("auto").name()}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> 程式帶入　'
                             f'<span style="background:{self.tone("manual").name()}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> 人工內容（資料更新不會覆蓋，按右鍵可改回）　'
                             f'<span style="background:{self.tone("off").name()}">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span> 休假日')
@@ -501,15 +535,16 @@ class MonthlyPage(QWidget):
         self.table.setItem(row, column, item)
 
     def _draw_days(self):
-        days = self.report.days
-        self._headers([c[1] for c in COLUMNS], [c[2] for c in COLUMNS])
+        days, columns = self.report.days, self.columns()
+        self.table.names = tuple(c[0] for c in columns)
+        self._headers([c[1] for c in columns], [c[2] for c in columns])
         header = self.table.horizontalHeader()
-        for column, (name, _title, _width) in enumerate(COLUMNS):
+        for column, (name, _title, _width) in enumerate(columns):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch if name == 'work' else QHeaderView.ResizeMode.Interactive)
         header.setMinimumSectionSize(40)
         self.table.setRowCount(len(days) + 2)
         for row, day in enumerate(days):
-            for column, (name, _title, _width) in enumerate(COLUMNS):
+            for column, (name, _title, _width) in enumerate(columns):
                 base = self.tone('off') if day.off else self.tone('auto')
                 if name == 'day':
                     self._put(row, column, f'{day.day.day}（{WEEKDAYS[day.day.weekday()]}）', base)
@@ -530,30 +565,50 @@ class MonthlyPage(QWidget):
                         item.setToolTip(f'檢測進度 {parts[0]}＋基本進度 {parts[1]}%\n修改時只改基本進度，並從這一天起沿用')
         for offset, (title, people) in enumerate((('本頁合計', self.report.people), ('彙計', self.report.people_total))):
             values = {'day': title, 'am': people[0], 'pm': people[1], 'hours': f'{people[0] * HOURS}／{people[1] * HOURS}'}
-            for column, (name, _title, _width) in enumerate(COLUMNS):
+            for column, (name, _title, _width) in enumerate(columns):
                 self._put(len(days) + offset, column, values.get(name, ''))
         self.table.resizeRowsToContents()
 
     def _draw_attachment(self):
-        if self.county == '雲林':
-            titles, rows = monthly_attach.TOWN_COLUMNS, monthly_attach.town_rows(self.profile, self.data, self.report)
-        else:
-            titles, rows = monthly_attach.LIST_COLUMNS, monthly_attach.bridge_rows(self.profile, self.report)
+        attach = self.attachments[self.doc - 1]
+        rows = attach.rows(self.profile, self.data, self.report, self.details())
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self._headers(titles, (56, 90, 90, 200, 160, 80, 220)[:len(titles)] if self.county != '雲林' else (56, 80, 90, 90, 90, 70, 240))
-        header.setSectionResizeMode(len(titles) - 1, QHeaderView.ResizeMode.Stretch)
+        self._headers(attach.columns, attach.widths)
+        header.setSectionResizeMode(len(attach.columns) - 1, QHeaderView.ResizeMode.Stretch)
         self.table.setRowCount(len(rows))
         for row, values in enumerate(rows):
             for column, value in enumerate(values):
-                self._put(row, column, value)
+                self._put(row, column, value, left=attach.columns[column] == '檢測員意見')
         self.table.resizeRowsToContents()
+
+    # ---------------------------------------------------------------- 附件要用的橋梁資料（臺中）
+    @property
+    def attachments(self) -> tuple:
+        return monthly_attach.ATTACHMENTS.get(self.county, ())
+
+    def details(self) -> dict:
+        return self._details.get((self.county, self.year, self.month), {})
+
+    def _need_details(self, exporting=False):
+        """讀這台電腦的掃描檔；同一個月只讀一次，重新載入頁面時才再讀。"""
+        key = (self.county, self.year, self.month)
+        wanted = self.attachments if exporting else self.attachments[self.doc - 1:self.doc] if self.doc else ()
+        if key in self._details or not self.reports or not any(a.needs_details for a in wanted):
+            return
+        store = Path(getattr(self.win, 'store_dir', self.win.scan_dir))
+        roots = (temp_root_of(self.win.scan_dir), store, fe_root(store))
+        self._details[key] = run_bg(load_details, list(self.report.records), roots)
+
+    def _show(self):
+        self._need_details()
+        self.draw()
 
     def draw_side(self):
         report = self.report
         self.numbers.setText(f'本月完成 <b>{report.done}</b> 座<br>累計完成 <b>{report.total_done}</b> 座<br>'
                              f'應檢 <b>{bridge_total(self.profile, self.data)}</b> 座')
-        self.summary_title.setText('<b>當月成果說明</b>　' + ('人工內容' if report.summary_manual else '程式帶入，可直接修改'))
+        self.summary_title.setText(f'<b>{"備註說明" if monthly_dispatch.by_dispatch(self.profile) else "當月成果說明"}</b>　' + ('人工內容' if report.summary_manual else '程式帶入，可直接修改'))
         self.summary_restore.setVisible(report.summary_manual)
         marks, lines = {'red': '✕', 'warn': '△', 'ok': '✓'}, []
         for level, text in self.checks():
@@ -574,7 +629,13 @@ class MonthlyPage(QWidget):
         self.status.setStyleSheet(f'color:{self.tone("red").name()};' if self.message else '')
 
     def checks(self):
-        return checks(self.profile, self.data, self.report, date.today(), self.known_years)
+        found = checks(self.profile, self.data, self.report, date.today(), self.known_years)
+        details = self.details()
+        lost = [r.get('name', '') for r in self.report.records if details and details.get(str(r.get('key')), {}).get('opinion') is None]
+        if lost:
+            found.append(('warn', f'{len(lost)} 座在這台電腦沒有本期掃描，附件的檢測員意見與 U≧3 會空白：' + '、'.join(lost[:8])
+                          + ('…' if len(lost) > 8 else '')))
+        return found
 
     # ---------------------------------------------------------------- 按鈕
     def scan(self):
@@ -623,6 +684,9 @@ class MonthlyPage(QWidget):
         if not months:
             QMessageBox.information(self, '匯入舊月報', f'檔案裡沒有找到 {self.year - 1911} 年的月報（依每頁右上角「中華民國：○年○月份」判斷）。')
             return
+        for slot in header.pop('dispatch', []):            # 舊月報有、設定裡沒有的派工先設成手動
+            if monthly_dispatch.by_dispatch(self.profile):
+                self.profile['dispatch'].setdefault(str(slot), {'mode': monthly_dispatch.BY_HAND})
         for key, value in header.items():
             if value and (not self.profile[key] or key == 'sign_label'):
                 self.profile[key] = value
@@ -636,7 +700,8 @@ class MonthlyPage(QWidget):
         self.recalc()
         begin, today = contract_begin(self.profile), date.today()
         base = month_reports(self.profile, self.data, {}, self.year, today, self.known_years)
-        kept = monthly_book.differences(base, values, begin, today)
+        kept = monthly_book.differences(base, values, begin, today, [
+            name for name, plan in monthly_dispatch.used(self.profile).items() if plan['mode'] == monthly_dispatch.BY_HAND])
         first = begin.month if begin.year == self.year else 1
         last = today.month if self.year == today.year else 12
         lost = [m for m in range(first, last + 1) if m not in months]
@@ -660,9 +725,7 @@ class MonthlyPage(QWidget):
         folder = self.folders['output'] / safe_segment(self.government) / f'{self.year - 1911}年{self.month:02d}月'
         head = f'{self.year - 1911}年{self.month}月'
         files = [folder / f'{head}工作月報表.xlsx']
-        if self.county in monthly_attach.ATTACHMENTS:
-            files.append(folder / f'{head}{monthly_attach.ATTACHMENTS[self.county][0]}')
-        return files
+        return files + [folder / f'{head}{a.file}' for a in self.attachments]
 
     def export(self):
         if getattr(self.win, 'busy', False):
@@ -671,6 +734,8 @@ class MonthlyPage(QWidget):
         if missing_settings(self.profile):
             QMessageBox.information(self, '工作月報', '請先填好合約設定：' + '、'.join(missing_settings(self.profile)))
             return
+        self._need_details(exporting=True)
+        self.draw_side()
         files = self.output_files()
         old = [p.name for p in files if p.is_file()]
         bad = [text for level, text in self.checks() if level == 'red']
@@ -681,8 +746,8 @@ class MonthlyPage(QWidget):
         self.flush()
         try:
             monthly_book.write_month(files[0], self.profile, self.data, self.report)
-            if len(files) > 1:
-                monthly_attach.ATTACHMENTS[self.county][1](files[1], self.profile, self.data, self.report)
+            for path, attach in zip(files[1:], self.attachments):
+                attach.write(path, self.profile, self.data, self.report, self.details())
         except FILE_ERRORS as error:
             QMessageBox.warning(self, '產出本月文件', f'沒有產出：{error}\n\n檔案若正在 Excel 或 Word 開啟，請先關閉。')
             return

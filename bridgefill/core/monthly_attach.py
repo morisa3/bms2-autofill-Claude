@@ -1,10 +1,14 @@
 """工作月報附件：苗栗逐橋清單（Excel）、雲林定期檢測進度報告（Word）。"""
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
 from docx import Document
+from docx.enum.section import WD_ORIENT
+from docx.enum.table import WD_ALIGN_VERTICAL
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
@@ -12,8 +16,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
 
 from . import paper_records
-from .monthly_calc import MonthReport, percent, required, town_counts, town_of
-from .monthly_profile import contract_begin, parse_day, short_town
+from .monthly_calc import MonthReport, bridge_total, percent, required, town_counts, town_of
+from .monthly_profile import contract_begin, government_name, parse_day, short_town
 
 LIST_COLUMNS = ('項次', '日期', '鄉鎮', '橋梁名稱', '檢測人員', '備註')
 TOWN_COLUMNS = ('項次', '行政區', '應檢車行', '應檢人行', '累積完成', '差異', '異動簡述')
@@ -138,5 +142,119 @@ def write_progress_report(path: str | Path, profile: dict, data: dict, report: M
     return path
 
 
-ATTACHMENTS = {'雲林': ('附件、定期檢測進度報告.docx', lambda path, p, d, r: write_progress_report(path, p, d, r)),
-               '苗栗': ('附件一、橋梁定期檢測報表.xlsx', lambda path, p, d, r: write_bridge_list(path, p, r))}
+REPORT_COLUMNS = ('項次', '橋梁編號', '橋梁名稱', '行政區', '道路等級', '橋梁總長', '橋孔數', '結構型式', '檢測日期', 'U≧3構件', '預計維修時程')
+OPINION_COLUMNS = ('項次', '橋梁編號', '橋梁名稱', '檢測員意見', '行政區')
+
+
+def _slash(day: date) -> str:
+    return f'{day.year}/{day.month}/{day.day}'
+
+
+def _next_year(day: date) -> date:
+    """一年後的前一天（2026/9/22 → 2027/9/21）。"""
+    try:
+        return day.replace(year=day.year + 1) - timedelta(days=1)
+    except ValueError:                                     # 2/29
+        return date(day.year + 1, 2, 28)
+
+
+def _ordered(profile: dict, report: MonthReport, details: dict) -> list[tuple[dict, dict]]:
+    """依橋梁編號排列（1-019、2-006、16-009）；沒有編號的排最後。"""
+    def key(pair):
+        numbers = [int(n) for n in re.findall(r'\d+', pair[1].get('code', ''))]
+        return not numbers, numbers, pair[0].get('inspect_date', '')
+    return sorted(((r, details.get(str(r.get('key')), {})) for r in report.records), key=key)
+
+
+def report_rows(profile: dict, report: MonthReport, details: dict) -> list[tuple]:
+    rows = []
+    for number, (record, detail) in enumerate(_ordered(profile, report, details), 1):
+        day = date.fromisoformat(record['inspect_date'][:10])
+        count = detail.get('serious')
+        rows.append((f'{number}.', detail.get('code', ''), record.get('name', ''), town_of(profile, record), detail.get('grade', ''),
+                     detail.get('length', ''), detail.get('spans', ''), detail.get('structure', ''), _slash(day),
+                     '' if count is None else count or '-', _slash(_next_year(day))))
+    return rows
+
+
+def opinion_rows(profile: dict, report: MonthReport, details: dict) -> list[tuple]:
+    return [(number, detail.get('code', ''), record.get('name', ''), detail.get('opinion') or '', town_of(profile, record))
+            for number, (record, detail) in enumerate(_ordered(profile, report, details), 1)]
+
+
+def _table(document, titles, rows, widths, size, left=()):
+    table = document.add_table(rows=1 + len(rows), cols=len(titles))
+    table.style, table.alignment, table.autofit = 'Table Grid', 1, False
+    for column, width in zip(table.columns, widths):
+        column.width = Cm(width)
+    for row, values in zip(table.rows, [titles, *rows]):
+        for column, (cell, value, width) in enumerate(zip(row.cells, values, widths)):
+            cell.width = Cm(width)
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            align = None if column in left and values is not titles else WD_ALIGN_PARAGRAPH.CENTER
+            _text(cell.paragraphs[0], str(value), size, False, align).paragraph_format.space_after = Pt(0)
+        row._tr.get_or_add_trPr().append(row._tr.makeelement(qn('w:cantSplit'), {}))
+    head = table.rows[0]._tr.get_or_add_trPr()
+    head.append(head.makeelement(qn('w:tblHeader'), {}))
+
+
+def write_month_report(path: str | Path, profile: dict, data: dict, report: MonthReport, details: dict) -> Path:
+    """臺中「○月檢測報表」。"""
+    document = Document()
+    section = document.sections[0]
+    section.orientation, section.page_width, section.page_height = WD_ORIENT.LANDSCAPE, Cm(29.7), Cm(21)
+    section.left_margin = section.right_margin = Cm(1)
+    section.top_margin = section.bottom_margin = Cm(2)
+    _text(document.add_paragraph(), f'{government_name(profile["county"])}建設局橋梁檢測{report.year - 1911}年度{report.month}月報表', 16, False,
+          WD_ALIGN_PARAGRAPH.CENTER)
+    total, note = bridge_total(profile, data), profile['report_note']
+    _text(document.add_paragraph(), f'本年度預計完成橋梁檢測數：{total}座' + (f'({note})' if note else ''))
+    done = f'{report.total_done / total * 100:.2f}'.rstrip('0').rstrip('.') if total else '—'
+    _text(document.add_paragraph(), f'本年度累計完成橋梁檢測數：{report.total_done}座　　累計進度：{done}%')
+    _table(document, REPORT_COLUMNS, report_rows(profile, report, details), (1.4, 2.2, 4.6, 2, 2.4, 2.2, 1.8, 3.2, 2.6, 2.2, 3), 11)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document.save(path)
+    return path
+
+
+def write_opinions(path: str | Path, profile: dict, report: MonthReport, details: dict) -> Path:
+    """臺中「附錄一」：本月檢測橋梁的檢測員意見。"""
+    document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Cm(21), Cm(29.7)
+    section.left_margin = section.right_margin = Cm(1.5)
+    section.top_margin = section.bottom_margin = Cm(1.8)
+    _text(document.add_paragraph(), '附錄一', 16, False, WD_ALIGN_PARAGRAPH.CENTER)
+    _table(document, OPINION_COLUMNS, opinion_rows(profile, report, details), (1.2, 2.3, 3.2, 9.3, 2), 11, left=(3,))
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document.save(path)
+    return path
+
+
+@dataclass(frozen=True)
+class Attachment:
+    title: str
+    file: str                                              # 檔名（前面加上「115年9月」）
+    columns: tuple
+    widths: tuple                                          # 畫面欄寬
+    rows: object                                           # (profile, data, report, details) → 各列
+    write: object                                          # (path, profile, data, report, details)
+    note: str
+    needs_details: bool = False
+
+
+ATTACHMENTS = {
+    '雲林': (Attachment('附件、定期檢測進度報告', '附件、定期檢測進度報告.docx', TOWN_COLUMNS, (56, 80, 90, 90, 90, 70, 240),
+                      lambda p, d, r, _x: town_rows(p, d, r), lambda path, p, d, r, _x: write_progress_report(path, p, d, r),
+                      '依檢測紀錄產生，應檢數與異動簡述在「合約設定」修改'),),
+    '苗栗': (Attachment('附件一、橋梁定期檢測報表', '附件一、橋梁定期檢測報表.xlsx', LIST_COLUMNS, (56, 90, 90, 200, 160, 80),
+                      lambda p, _d, r, _x: bridge_rows(p, r), lambda path, p, _d, r, _x: write_bridge_list(path, p, r), '依檢測紀錄產生'),),
+    '臺中': (Attachment('檢測報表', '檢測報表.docx', REPORT_COLUMNS, (50, 80, 150, 70, 80, 70, 60, 120, 90, 70, 100),
+                      lambda p, _d, r, x: report_rows(p, r, x), write_month_report,
+                      '橋梁資料取自這台電腦掃描過的檔案，空白的橋請先掃描本期或用「資料下載」下載', True),
+           Attachment('附錄一、檢測員意見', '附錄一、檢測員意見.docx', OPINION_COLUMNS, (50, 80, 150, 520, 80),
+                      lambda p, _d, r, x: opinion_rows(p, r, x), lambda path, p, _d, r, x: write_opinions(path, p, r, x),
+                      '檢測員意見取自這台電腦的本期掃描，空白的橋請先掃描本期或用「資料下載」下載', True)),
+}
