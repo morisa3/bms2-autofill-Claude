@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .dashboard_metrics import bridge_exempt
 from .progress_tracker import match_search_records_to_bridges
-from .storage import atomic_write_json, resolve_county, safe_segment
+from .storage import atomic_write_json, read_json_for_update, resolve_county, safe_segment
 
 
 def paper_path(paper_dir: str | Path, government: str, book: str) -> Path:
@@ -50,11 +50,15 @@ def township_totals(bridges: list[dict]) -> dict[str, int]:
 
 
 def load(path: str | Path) -> dict:
-    empty = {'records': [], 'townships': {}, 'scanned_to': '', 'updated_at': ''}
     try:
         raw = json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return empty
+        raw = None
+    return _normalized(raw)
+
+
+def _normalized(raw) -> dict:
+    empty = {'records': [], 'townships': {}, 'scanned_to': '', 'updated_at': ''}
     if not isinstance(raw, dict):
         return empty
     data = {key: raw.get(key, value) if isinstance(raw.get(key), type(value)) else value for key, value in empty.items()}
@@ -64,10 +68,11 @@ def load(path: str | Path) -> dict:
 
 def save_scan(paper_dir: str | Path, book: str, found: list[dict], bridges: list[dict], *, scanned_to: str,
               replace_from: str = '') -> Path | None:
-    """合併這次掃描。replace_from 有值（完整掃描沒有中途停止）時，該日以後的舊紀錄全部換成這次的。"""
+    """合併這次掃描。replace_from 有值（完整掃描沒有中途停止）時，該日以後的舊紀錄全部換成這次的。
+    原本的檔案讀不到時拋出 OSError，不會用這次的結果蓋掉舊紀錄。"""
     government = county_of(found, book)
     path = paper_path(paper_dir, government, book)
-    data = load(path)
+    data = _normalized(read_json_for_update(path))
     kept = [r for r in data['records'] if not (replace_from and str(r.get('inspect_date', '')) >= replace_from)]
     merged = {}
     for record in kept + found:

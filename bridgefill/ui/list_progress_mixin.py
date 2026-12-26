@@ -246,18 +246,18 @@ class ListProgressMixin:
             )
         return saved
 
-    def save_paper_records(self, book_name, found, bridges, end_date, full_dates):
-        """掃描結果另存一份含檢測人員的紀錄到 workspace\\paper（依縣市政府分資料夾），供工作月報使用。"""
-        stopped = bool(self.stop_requested)
+    def save_paper_records(self, book_name, found, bridges, end_date, full_dates, complete=True):
+        """掃描結果另存一份含檢測人員的紀錄到 workspace\\paper（依縣市政府分資料夾），供工作月報使用。回傳是否順利。"""
         try:
             path = paper_records.save_scan(
-                self.monthly_page.folders['paper'], book_name, found, bridges, scanned_to='' if stopped else end_date,
-                replace_from=min(full_dates) if full_dates and not stopped else '')
+                self.monthly_page.folders['paper'], book_name, found, bridges, scanned_to=end_date if complete else '',
+                replace_from=min(full_dates) if full_dates and complete else '')
         except FILE_ERRORS as error:
             self.log(f'[進度掃描] 檢測紀錄（工作月報用）沒有存成：{error}')
-            return
+            return False
         if path:
             self.log(f'[進度掃描] 檢測紀錄（含檢測人員）已存到 workspace\\paper\\{path.parent.name}\\{path.name}')
+        return True
 
     def scan_site_inspect_dates(self, full_rescan: bool = False):
         """從 BMS2 定期檢測進階查詢依日期區間增量掃描各橋檢測完成日期，寫入 user_data\\schedule\\ 與總表動態末欄。"""
@@ -308,8 +308,13 @@ class ListProgressMixin:
             _notify_err('掃描網站檢測日期', '總表中沒有可比對的橋梁資料列。', kind='warn')
             return
 
-        cache = progress_tracker.load_schedule_cache(sched_dir, book_name)
-        start_date, end_date = progress_tracker.next_scan_window(cache, full_rescan=bool(full_rescan))
+        try:
+            cache = progress_tracker.load_schedule_cache(sched_dir, book_name, for_update=True)
+        except OSError as err:
+            _notify_err('掃描網站檢測日期', f'檢測日期紀錄檔目前讀不到（可能被其他程式使用中），為避免蓋掉舊紀錄先不掃描，請稍後再試：\n{err}')
+            return
+        start_date, end_date = progress_tracker.next_scan_window(
+            cache, full_rescan=bool(full_rescan), work_year=self.this_year() if hasattr(self, 'this_year') else None)
         is_initial_scan = bool(full_rescan or not str(cache.get('last_scan_date') or '').strip())
         index = progress_tracker.build_bridge_index(bridges)
 
@@ -407,12 +412,14 @@ class ListProgressMixin:
 
             # 2. 更新並保存可遷移之 user_data\schedule\{book}.json 快取
             matched_updates = list(matched_by_key.values())
+            complete = progress_tracker.scan_complete(
+                scan_res, stop_requested=bool(self.stop_requested), reached_first_day=state['early_stopped_first_day'])
+            paper_ok = self.save_paper_records(
+                book_name, paper_found, bridges, end_date, paper_dates if full_rescan else [], complete)
             updated_cache, changed_cnt = progress_tracker.merge_schedule_records(
-                cache, matched_by_key, scan_date=end_date,
+                cache, matched_by_key, scan_date=end_date, complete=complete and paper_ok,
             )
             cache_path = progress_tracker.save_schedule_cache(sched_dir, book_name, updated_cache)
-
-            self.save_paper_records(book_name, paper_found, bridges, end_date, paper_dates if full_rescan else [])
 
             # 3. 寫入總表動態末欄「系統檢測完成日期」
             if matched_updates:
@@ -470,6 +477,9 @@ class ListProgressMixin:
         ]
         if state['early_stopped_first_day']:
             summary_lines.append('⚡ 已偵測到早於開工第一天且連續無命中，自動提早停止以降低網站負擔。')
+        if not (complete and paper_ok):
+            reason = '這次沒有掃完' if not complete else '檢測紀錄（工作月報用）沒有存成'
+            summary_lines.append(f'⚠ {reason}：已讀到的日期有保存，下次更新會從 {start_date} 重新掃，不會漏掉。')
         if write_lines:
             summary_lines.extend(write_lines[:6])
         summary_lines.append(f'排程快取已儲存：{cache_path.name}')
@@ -483,9 +493,9 @@ class ListProgressMixin:
         else:
             if dash is not None and hasattr(dash, 'show_scan_feedback'):
                 dash.show_scan_feedback(
-                    f'✓ 已完成掃描（{start_date} ～ {end_date}，共 {scan_res.get("pages_scanned", 0)} 頁），'
+                    ('✓ 已完成掃描' if complete and paper_ok else '⚠ 沒有掃完，下次會重新掃這段日期') + f'（{start_date} ～ {end_date}，共 {scan_res.get("pages_scanned", 0)} 頁），'
                     f'命中 {len(matched_updates)} 座並更新工作進度（開工日 {first_d}）',
-                    kind='ok',
+                    kind='ok' if complete and paper_ok else 'warn',
                 )
             theme.show_toast(
                 self,

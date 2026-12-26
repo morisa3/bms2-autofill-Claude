@@ -230,6 +230,26 @@ def atomic_write_json(path: str | Path, payload, *, indent: int | None = 2, ensu
     return atomic_write_text(path, text, encoding='utf-8')
 
 
+def read_json_for_update(path: str | Path, tries: int = 3):
+    """讀取「讀出來、合併後要再存回去」的 JSON。沒有檔案回傳 None；
+    檔案暫時讀不到（被占用、雲端同步中）重試後仍失敗就拋出 OSError，不可當成空檔存回去；
+    內容損壞的先改名保留（*.json.損壞-時間）再回傳 None。"""
+    import time
+    source = Path(path)
+    for attempt in range(tries):
+        try:
+            return json.loads(source.read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.3)
+        except ValueError:
+            source.replace(source.with_name(f'{source.name}.損壞-{datetime.now():%Y%m%d-%H%M%S}'))
+            return None
+
+
 def write_completed_output(path: str | Path, payload: dict) -> Path:
     """將核對完成之單一整合資料（比對結果＋淨高＋下橋路徑＋自訂項目＋意見）原子寫入 now-output\\{日期}-{橋名}-完成.json。"""
     return atomic_write_json(path, payload, indent=2, ensure_ascii=False, default=str)

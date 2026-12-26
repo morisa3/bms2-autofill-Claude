@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .list_fields import NO_NEW_DEFECT_TEXT, is_height_placeholder, key as header_key
 from .scheduler import display_township
-from .storage import atomic_write_json, safe_segment
+from .storage import atomic_write_json, read_json_for_update, safe_segment
 
 INSPECT_DATE_HEADER = '系統檢測完成日期'
 DEFAULT_EARLY_STOP_EMPTY_PAGES = 8   # 初次全掃：已有命中後連續 N 頁完全無本總表橋梁即認定已超過第一天
@@ -74,7 +74,8 @@ def schedule_file_path(schedule_dir: str | Path, book_name: str) -> Path:
     return Path(schedule_dir) / f'{safe}-檢測排程進度.json'
 
 
-def load_schedule_cache(schedule_dir: str | Path, book_name: str) -> dict:
+def load_schedule_cache(schedule_dir: str | Path, book_name: str, *, for_update: bool = False) -> dict:
+    """for_update：讀出來合併後要存回去時使用，檔案讀不到會拋出 OSError，避免用空資料蓋掉舊紀錄。"""
     path = schedule_file_path(schedule_dir, book_name)
     base = {
         'book_name': str(book_name or '').strip(),
@@ -87,13 +88,14 @@ def load_schedule_cache(schedule_dir: str | Path, book_name: str) -> dict:
     if not path.is_file():
         return base
     try:
-        raw = json.loads(path.read_text(encoding='utf-8'))
+        raw = read_json_for_update(path) if for_update else json.loads(path.read_text(encoding='utf-8'))
         if isinstance(raw, dict):
             base.update({k: raw.get(k, base[k]) for k in base})
             if not isinstance(base['records'], dict):
                 base['records'] = {}
     except (OSError, ValueError):
-        pass
+        if for_update:
+            raise
     return base
 
 
@@ -114,19 +116,20 @@ def save_schedule_cache(schedule_dir: str | Path, book_name: str, cache: dict) -
     return atomic_write_json(path, payload, indent=2, ensure_ascii=False)
 
 
-def next_scan_window(cache: dict | None, *, today: date | None = None, full_rescan: bool = False) -> tuple[str, str]:
+def next_scan_window(cache: dict | None, *, today: date | None = None, full_rescan: bool = False,
+                     work_year: int | str | None = None) -> tuple[str, str]:
     """計算本次應查詢的 BMS2 檢測日期區間 (start_date, end_date)。
 
-    - 初次掃描或 full_rescan=True：{今年}-01-01 ~ {今天}。
-    - 再次增量掃描：沿用上次 last_scan_date（往前重疊 0 天、含當日補上傳）~ {今天}。
+    - 初次掃描或 full_rescan=True：{作業年度}-01-01 ~ {今天}（去年度的總表做到隔年時，仍從去年 1 月 1 日開始）。
+    - 再次增量掃描：沿用上次 last_scan_date（往前重疊 0 天、含當日補上傳）~ {今天}，跨年也接著上次的日期。
     """
     today_d = today or date.today()
     end_str = today_d.strftime('%Y-%m-%d')
-    year_start = f'{today_d.year}-01-01'
+    year_start = f'{min(today_d.year, int(work_year or today_d.year))}-01-01'
     if full_rescan or not isinstance(cache, dict):
         return year_start, end_str
     last_scan = _parse_iso_date(str(cache.get('last_scan_date') or ''))
-    if last_scan is None or last_scan.year != today_d.year or last_scan > today_d:
+    if last_scan is None or last_scan > today_d:
         return year_start, end_str
     return last_scan.strftime('%Y-%m-%d'), end_str
 
@@ -228,8 +231,17 @@ def match_search_records_to_bridges(search_records: list, list_bridges_or_index)
     return matched, unmatched
 
 
-def merge_schedule_records(cache: dict, new_matches: dict[str, dict], *, scan_date: str) -> tuple[dict, int]:
-    """將本次掃描匹配結果合併進 schedule cache，回傳 (updated_cache, newly_added_or_updated_count)。"""
+def scan_complete(result: dict, *, stop_requested: bool, reached_first_day: bool) -> bool:
+    """這次的日期區間有沒有全部讀完：手動停止、換頁失敗都算沒讀完；已早於開工第一天而提早結束算讀完。"""
+    if stop_requested:
+        return False
+    return reached_first_day or int(result.get('pages_scanned') or 0) >= int(result.get('total_pages') or 0)
+
+
+def merge_schedule_records(cache: dict, new_matches: dict[str, dict], *, scan_date: str,
+                           complete: bool = True) -> tuple[dict, int]:
+    """將本次掃描匹配結果合併進 schedule cache，回傳 (updated_cache, newly_added_or_updated_count)。
+    complete=False（沒掃完）：讀到的紀錄照存，但不更新最後掃描日期，下次從同一天重新掃，不會漏掉沒讀到的頁。"""
     updated = dict(cache or {})
     records = dict(updated.get('records') or {})
     changed_cnt = 0
@@ -243,7 +255,10 @@ def merge_schedule_records(cache: dict, new_matches: dict[str, dict], *, scan_da
             prev['spans'] = rec['spans']
             records[key] = prev
     updated['records'] = records
-    updated['last_scan_date'] = str(scan_date or date.today().strftime('%Y-%m-%d'))[:10]
+    if complete:
+        updated['last_scan_date'] = str(scan_date or date.today().strftime('%Y-%m-%d'))[:10]
+    else:
+        updated.setdefault('last_scan_date', '')
     dates = sorted(
         str(r.get('inspect_date') or '')[:10]
         for r in records.values()
