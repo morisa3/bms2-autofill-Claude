@@ -9,12 +9,13 @@ from pathlib import Path
 from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
-    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core import monthly_attach, monthly_book, paper_records
+from ..core import monthly_attach, monthly_book, monthly_tags, paper_records
 from ..core.errors import FILE_ERRORS
+from ..core.fill_done import index_path
 from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR, PAPER_DIR
 from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, checks, month_reports, percent
 from ..core.monthly_profile import (
@@ -23,11 +24,12 @@ from ..core.monthly_profile import (
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
 from ..core.storage import safe_segment
 from . import theme
+from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, ReportTable, TagPopup
 from .monthly_settings import MonthlySettingsDialog
 from .ui_constants import SCAN_DIR, run_bg
 
 MONTHLY_MODE = 5
-COUNTY_KEY, PDF_KEY = 'monthly_county', 'monthly_pdf'
+COUNTY_KEY, PDF_KEY, ENTER_KEY = 'monthly_county', 'monthly_pdf', 'monthly_enter'
 WEEKDAYS = '一二三四五六日'
 COLUMNS = (('day', '日期', 62), ('am', '上午\n人數', 46), ('pm', '下午\n人數', 46), ('hours', '時數', 52), ('cal', '累計日\n曆天數', 54),
            ('work', '主要工作項目', 300), ('abnormal', '異常狀況', 74), ('action', '因應對策', 74), ('plan', '預定\n進度', 62),
@@ -35,7 +37,6 @@ COLUMNS = (('day', '日期', 62), ('am', '上午\n人數', 46), ('pm', '下午\n
 NUMBERS, PERCENTS, TEXTS = ('am', 'pm', 'cal'), ('plan', 'actual'), ('work', 'abnormal', 'action', 'remark')
 SAVE_DELAY = 8000                                          # 停止修改多久後寫回年度報表（毫秒）
 RESTORE = object()                                         # 改回程式計算值
-KEY_ROLE = Qt.ItemDataRole.UserRole
 TONES = {'light': {'auto': '#eef6fe', 'manual': '#fff4cf', 'off': '#eceff4', 'red': '#b42318', 'warn': '#8a5300', 'ok': '#166534'},
          'dark': {'auto': '#1b3047', 'manual': '#4a3d12', 'off': '#263244', 'red': '#fca5a5', 'warn': '#fcd34d', 'ok': '#86efac'}}
 
@@ -107,7 +108,7 @@ class MonthlyPage(QWidget):
         self.month_label = QLabel()
         self.month_label.setMinimumWidth(100)
         self.month_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.scan_button = self._button('更新檢測資料', self.scan, '掃描網站檢測日期與檢測人員（與「工作進度」的掃描相同，使用該頁目前選擇的總表）')
+        self.scan_button = self._button('更新檢測進度', self.scan, '掃描網站檢測日期與檢測人員、讀取總表的系統填寫完成日期，\n自動帶入人數與主要工作項目（使用「工作進度」目前選擇的總表）')
         self.settings_button = self._button('合約設定…', self.open_settings)
         self.import_button = self._button('匯入舊月報…', self.import_old, '讀取以前手工做的 .xlsx 月報：帶入工程名稱等表頭，以及這個年度各月的內容')
         self.book_button = self._button('開啟年度報表', self.open_book, '用 Excel 開啟整年度報表；在 Excel 改的內容，回到這一頁會讀進來')
@@ -138,16 +139,25 @@ class MonthlyPage(QWidget):
 
         middle, middle_lay, self.table_title = self._panel('工作月報表')
         self.legend = QLabel()
-        middle_lay.addWidget(self.legend)
-        self.table = QTableWidget(0, len(COLUMNS))
+        self.enter_box = QComboBox()
+        self.enter_box.setToolTip('在表格按 Enter 或點快速標籤之後，跳到哪一格（Shift＋Enter 往回）')
+        for value, text in DIRECTIONS:
+            self.enter_box.addItem('Enter：' + text, value)
+        row = QHBoxLayout()
+        row.addWidget(self.legend, 1)
+        row.addWidget(self.enter_box)
+        middle_lay.addLayout(row)
+        self.table = ReportTable([c[0] for c in COLUMNS])
         self.table.verticalHeader().hide()
         self.table.setWordWrap(True)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.AnyKeyPressed
-                                   | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.itemChanged.connect(self._cell_changed)
-        self.table.cellDoubleClicked.connect(self._edit_text)
+        self.table.cleared.connect(self.clear_selected)
+        self.tags = TagPopup(self)
+        self.tags.picked.connect(self.pick_tag)
+        self.table.entered.connect(self.show_tags)
+        self.table.left.connect(self.tags.hide)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         middle_lay.addWidget(self.table, 1)
@@ -215,6 +225,9 @@ class MonthlyPage(QWidget):
             self.county = saved.get(COUNTY_KEY) if saved.get(COUNTY_KEY) in COUNTIES else self.county
             self.pdf_check.setChecked(bool(saved.get(PDF_KEY, False)))
             self.pdf_check.toggled.connect(lambda on: self.win.remember_setting(PDF_KEY, bool(on)))
+            self.enter_box.setCurrentIndex(max(0, self.enter_box.findData(saved.get(ENTER_KEY, DOWN))))
+            self.table.direction = self.enter_box.currentData()
+            self.enter_box.currentIndexChanged.connect(self._direction_changed)
             self._loaded = True
         self.reload()
 
@@ -250,7 +263,8 @@ class MonthlyPage(QWidget):
         if not path.is_file():
             return True
         written = path.stat().st_mtime
-        sources = [self.folders['profile'] / f'{self.county}.json', *(self.folders['paper'] / safe_segment(self.government)).glob('*.json')]
+        sources = [self.folders['profile'] / f'{self.county}.json', *(self.folders['paper'] / safe_segment(self.government)).glob('*.json'),
+                   *(index_path(self.win._active_schedule_dir(), book) for book in self.books()[1])]
         return date.fromtimestamp(written) != date.today() or any(p.is_file() and p.stat().st_mtime > written for p in sources)
 
     def manual(self) -> dict:
@@ -321,9 +335,11 @@ class MonthlyPage(QWidget):
         elif self._leave():
             self.year, self.month = self.year + step, 12 if step < 0 else 1
             self.reload()
+        self.tags.hide()
 
     def set_doc(self, index):
         self.doc = index
+        self.tags.hide()
         self.draw()
 
     def _cell_changed(self, item):
@@ -334,20 +350,68 @@ class MonthlyPage(QWidget):
         try:
             value = parse_cell(name, item.text())
         except ValueError:
+            self.table.rejected = True
             QMessageBox.information(self, '工作月報', '人數與天數請填整數，進度請填 0～100（例：35.5）。')
             self.draw()
             return
         self.set_value(day, name, value)
 
-    def _edit_text(self, row, column):
-        name = COLUMNS[column][0]
-        if self.doc or name not in TEXTS or row >= len(self.report.days):
+    # ---------------------------------------------------------------- 快速標籤與換格
+    def _direction_changed(self, _index=0):
+        self.table.direction = self.enter_box.currentData()
+        self.win.remember_setting(ENTER_KEY, self.table.direction)
+
+    def _current(self):
+        """目前儲存格的（那一天, 欄位）；不是可輸入的格子時回傳 (None, '')。"""
+        row, name = self.table.currentRow(), self.table.name_at(self.table.currentRow(), self.table.currentColumn())
+        return (self.report.days[row], name) if name and not self.doc and self.reports else (None, '')
+
+    def show_tags(self):
+        if self._drawing:
             return
-        day = self.report.days[row]
-        text, ok = QInputDialog.getMultiLineText(self, f'{day.day.month}/{day.day.day}　{COLUMNS[column][1]}', '可輸入多行：',
-                                                 str(day.value[name] or ''))
-        if ok and parse_cell(name, text) != day.value[name]:
-            self.set_value(day.day, name, parse_cell(name, text))
+        day, name = self._current()
+        tags = monthly_tags.tags_for(name, self.profile, self.report.days, day, self.manual()) if day else []
+        if not tags:
+            self.tags.hide()
+            return
+        self.tags.show_tags(tags, monthly_tags.lines_of(day.value[name]), self.table)
+
+    def pick_tag(self, tag):
+        day, name = self._current()
+        if day is None:
+            return
+        self.table.setFocus()                              # 正在輸入的內容先存入
+        day = self.report.days[self.table.currentRow()]
+        if name in NUMBERS:
+            self.set_value(day.day, name, parse_cell(name, tag.text))
+            self.table.rejected = False
+            self.table.advance()
+            return
+        plain = name == 'work' and name not in day.manual and not day.done and not day.fills    # 還是預設文字
+        value = monthly_tags.toggle(day.value[name], tag.text, plain)
+        self.set_value(day.day, name, value)
+        if tag.cursor >= 0 and tag.text in monthly_tags.lines_of(value):
+            self._type_at(value.rfind(tag.text) + tag.cursor)
+        else:
+            self.show_tags()
+
+    def _type_at(self, position):
+        """標籤裡要補的文號：直接開啟輸入，游標停在該處。"""
+        self.table.editItem(self.table.currentItem())
+        editor = self.table.editor
+        if isinstance(editor, QPlainTextEdit):
+            cursor = editor.textCursor()
+            cursor.setPosition(position)
+            editor.setTextCursor(cursor)
+
+    def clear_selected(self):
+        keys = [i.data(KEY_ROLE) for i in self.table.selectedItems() if i.data(KEY_ROLE)]
+        for day, name in keys:
+            self.pending[date.fromisoformat(day), name] = None
+        if keys:
+            self.save_timer.start(SAVE_DELAY)
+            self.recalc()
+            self.show_tags()
 
     def _summary_changed(self):
         if not self._drawing and self.reports:
@@ -415,7 +479,7 @@ class MonthlyPage(QWidget):
             item.setBackground(color)
         if key:
             item.setData(KEY_ROLE, key)
-        if not key or key[1] in TEXTS:                    # 文字欄雙擊開多行視窗
+        if not key:
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.table.setItem(row, column, item)
 
@@ -503,7 +567,8 @@ class MonthlyPage(QWidget):
         for sheet, count in (self.data.get('townships') or {}).items():
             town = full_town(self.county, sheet)
             totals[town] = totals.get(town, 0) + count
-        dialog = MonthlySettingsDialog(self, self.profile, names, chosen, totals)
+        people = {name for r in self.data['records'] for name in paper_records.people_of(r.get('inspectors', ''))}
+        dialog = MonthlySettingsDialog(self, self.profile, names, chosen, totals, people)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             save_profile(self.folders['profile'], dialog.profile)
             self.reload()

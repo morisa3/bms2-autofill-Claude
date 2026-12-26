@@ -129,6 +129,25 @@ def mark(item, index):
     return item
 
 
+def filled_by_day(index):
+    """索引 → {系統填寫完成日期: [鄉鎮, …]}（每座橋一筆；人工填寫沒有日期，不列）。工作月報用。"""
+    index = index or {}
+    names = index.get('by_name') or {}
+    where = {str(b.get('id') or ''): (str(b.get('sheet') or ''), str(b.get('name') or '')) for b in index.get('bridges') or []}
+    rows, listed = [], set()
+    for inv, when in (index.get('by_id') or {}).items():
+        if inv in where:
+            sheet, name = where[inv]
+            rows.append((display_township(sheet), when))
+            listed.add(_name_key(sheet, name))
+    rows += [(key.partition('|')[0], when) for key, when in names.items() if key not in listed]   # 總表沒有 ID 的橋
+    days = {}
+    for town, when in rows:
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(when)[:10]):
+            days.setdefault(str(when)[:10], []).append(town)
+    return days
+
+
 def match_exempt(item, index):
     """歷史紀錄一筆 → 總表標示的免檢／異動原因（先比二代系統 ID，再比鄉鎮＋橋名）；不是回傳空白。"""
     if not index:

@@ -76,9 +76,9 @@ def test_days_calendar_people_and_progress():
     days = {d.day.day: d.value for d in report.days}
     assert (days[1]['cal'], days[1]['work'], days[1]['am']) == (1, '休假日', 0)      # 起算日是星期日
     assert (days[2]['am'], days[2]['work'], days[2]['plan'], days[2]['actual']) == (2, '橋梁管理系統資料維護及修正', 0.005, 0.005)
-    assert days[3]['am'] == 3 and days[3]['work'] == '外業檢測及成果上傳管理系統：斗六、林內'
+    assert days[3]['am'] == 6 and days[3]['work'] == '外業檢測及成果上傳管理系統：斗六、林內'
     assert days[3]['actual'] == pytest.approx(0.09 + 2 / 10 * 0.8)
-    assert days[7]['am'] == 2                                                       # 星期六有檢測：列為出勤
+    assert days[7]['am'] == 4                                                       # 星期六有檢測：列為出勤
     assert (days[25]['am'], days[25]['work'], days[25]['actual'], days[25]['cal']) == (None, None, None, 25)   # 還沒到
     assert days[28]['work'] == '休假日'
     assert report.done == report.total_done == 3 and '累計完成3座' in report.summary and '實際進度33%' in report.summary

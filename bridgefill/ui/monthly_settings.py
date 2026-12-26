@@ -16,15 +16,16 @@ DATES = ('sign_date', 'start_date')
 
 
 class MonthlySettingsDialog(QDialog):
-    def __init__(self, parent, profile: dict, books: list[str], chosen: list[str], sheet_totals: dict[str, int]):
+    def __init__(self, parent, profile: dict, books: list[str], chosen: list[str], sheet_totals: dict[str, int], people=()):
         super().__init__(parent)
         self.setWindowTitle(f'{profile["county"]}工作月報：合約設定')
-        self.resize(720, 620)
-        self.profile, self.fields = deepcopy(profile), {}
+        self.resize(720, 680)
+        self.profile, self.fields, self.people = deepcopy(profile), {}, sorted({*people, *profile['outsource']})
         tabs = QTabWidget()
         tabs.addTab(self._contract_tab(), '合約')
         tabs.addTab(self._rule_tab(), '人數與進度')
         tabs.addTab(self._text_tab(), '文字')
+        tabs.addTab(self._tag_tab(), '快速標籤')
         tabs.addTab(self._town_tab(sheet_totals), '各鄉鎮應檢數')
         tabs.addTab(self._book_tab(books, chosen), '資料來源')
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -83,7 +84,16 @@ class MonthlySettingsDialog(QDialog):
     def _rule_tab(self):
         page = QWidget()
         form = QFormLayout(page)
-        self._number(form, 'people', '工作日人數（上午、下午各）', 99, ' 人', hint='當天檢測人員較多時，自動用檢測人員的人數')
+        self._number(form, 'people', '工作日人數（上午、下午各）', 99, ' 人', hint='工作日的預設人數；當天檢測人員換算後較多時用換算的人數')
+        self._number(form, 'team_size', '自行檢測：每個檢測人員姓名算', 20, ' 人', hint='網站通常只登錄一位，一組 2 人作業就填 2')
+        self.outsource_list = QListWidget()
+        self.outsource_list.setMaximumHeight(96)
+        self.outsource_list.setToolTip('勾選的人員每個姓名算 1 人')
+        for name in self.people:
+            item = QListWidgetItem(name, self.outsource_list)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if name in self.profile['outsource'] else Qt.CheckState.Unchecked)
+        form.addRow('委外人員（勾選者每人算 1 人）', self.outsource_list if self.people else QLabel('更新檢測進度後，這裡會列出檢測人員'))
         self._number(form, 'holiday_people', '休假日人數', 99, ' 人', hint='休假日有出勤時，直接在表格改當天人數')
         self._number(form, 'carry_people', '前期彙計人數', 99999, ' 人', hint='程式沒有的更早月份，上午（下午）人數累計')
         self._pick(form, 'plan_mode', '預定進度', ((DAILY, '每天增加'), (WORKDAY, '只在工作日增加')))
@@ -103,14 +113,30 @@ class MonthlySettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
         self._line(form, 'holiday_word', '休假日文字')
-        self._line(form, 'idle_text', '工作日沒有檢測時')
+        self._line(form, 'idle_text', '工作日沒有檢測與填寫時')
+        self._line(form, 'fill_text', '有填寫系統時')
         for key, label, height in (('work_text', '有檢測時', 70), ('summary', '當月成果說明', 110)):
             edit = QPlainTextEdit(self.profile[key])
             edit.setMaximumHeight(height)
             self.fields[key] = edit
             form.addRow(label, edit)
         self._line(form, 'summary_idle', '整月沒有檢測時')
-        note = QLabel('可用代號：{鄉鎮簡稱}、{鄉鎮全稱}（有檢測時）；{年}、{月}、{本月}、{累計}、{預定}、{實際}、{鄉鎮座數}、{鄉鎮座數括號}（當月成果說明）。')
+        note = QLabel('可用代號：{鄉鎮簡稱}、{鄉鎮全稱}（有檢測時、有填寫系統時）；{年}、{月}、{本月}、{累計}、{預定}、{實際}、{鄉鎮座數}、{鄉鎮座數括號}（當月成果說明）。')
+        note.setWordWrap(True)
+        form.addRow(note)
+        return page
+
+    def _tag_tab(self):
+        page = QWidget()
+        form = QFormLayout(page)
+        self._line(form, 'doc_word', '本公司發文字號', '例：測字第；空白時取以前備註裡最常用的')
+        self._line(form, 'agency_word', '機關發文字號', '例：府工養字第')
+        for key, label in (('work_tags', '主要工作項目'), ('remark_tags', '備註')):
+            edit = QPlainTextEdit(self.profile[key])
+            self.fields[key] = edit
+            form.addRow(label, edit)
+        note = QLabel('每行一個標籤，點選儲存格時出現。可用代號：{年}、{月}、{日}（那一列的日期）、{公司}、{機關}（上面的發文字號）；'
+                      '「|」是點選後接著輸入的位置。檢測、填寫與常用內容的標籤由程式自動加入。')
         note.setWordWrap(True)
         form.addRow(note)
         return page
@@ -140,7 +166,7 @@ class MonthlySettingsDialog(QDialog):
     def _book_tab(self, books, chosen):
         page = QWidget()
         lay = QVBoxLayout(page)
-        note = QLabel('勾選這個合約使用的總表（同一縣市分成幾份總表時全部勾選）。清單來自「更新檢測資料」掃描過的總表。')
+        note = QLabel('勾選這個合約使用的總表（同一縣市分成幾份總表時全部勾選）。清單來自「更新檢測進度」掃描過的總表。')
         note.setWordWrap(True)
         lay.addWidget(note)
         self.book_list, self._chosen = QListWidget(), list(chosen)
@@ -150,7 +176,7 @@ class MonthlySettingsDialog(QDialog):
             item.setCheckState(Qt.CheckState.Checked if name in chosen else Qt.CheckState.Unchecked)
         lay.addWidget(self.book_list, 1)
         if not books:
-            lay.addWidget(QLabel('目前沒有這個縣市的檢測資料，請先按「更新檢測資料」。'))
+            lay.addWidget(QLabel('目前沒有這個縣市的檢測資料，請先按「更新檢測進度」。'))
         return page
 
     # ---------------------------------------------------------------- 儲存
@@ -171,6 +197,8 @@ class MonthlySettingsDialog(QDialog):
             if saved:
                 towns[town] = saved
         result['towns'] = towns
+        result['outsource'] = [name for i, name in enumerate(self.people)
+                               if self.outsource_list.item(i).checkState() == Qt.CheckState.Checked]
         items = [self.book_list.item(i) for i in range(self.book_list.count())]
         picked = [i.text() for i in items if i.checkState() == Qt.CheckState.Checked]
         if picked != self._chosen:                         # 沒有改過就維持自動選擇（新年度的總表會自動換）

@@ -26,7 +26,61 @@ _COMMON = {
     'sign_label': '訂約日期', 'holiday_word': '休假日', 'people': 2, 'holiday_people': 0, 'carry_people': 0,
     'plan_mode': DAILY, 'plan_step': 0.5, 'plan_first': 0.0, 'actual_mode': SAME, 'base': 0.0, 'weight': 100.0, 'total': 0,
     'decimals': 2, 'idle_text': '橋梁管理系統資料維護及修正', 'summary_idle': '本月無外業檢測。', 'towns': {},
+    'team_size': 2, 'outsource': [], 'fill_text': '橋梁管理系統資料維護及修正：{鄉鎮簡稱}', 'doc_word': '', 'agency_word': '',
+    'work_tags': '', 'remark_tags': '',
 }
+# 快速標籤：每行一個。代號與「|」的意思見 monthly_tags
+_WORK_TAGS = {
+    '雲林': '''編撰工作計畫書及簽證計畫書
+工作計畫書修正
+工作計畫書同意核定
+檢送工程預算書圖及監造計畫
+檢送第三公正單位品質查證報告書
+檢送派駐人員名冊及投保資料
+檢送專業責任險及雇主意外責任險保險單
+橋梁維修設計
+期中報告撰寫
+檢送期中成果報告書
+期中成果報告書修正
+期末報告撰寫
+檢送期末報告書
+特別檢測報告撰寫
+橋梁評鑑資料輸入
+縣市政府橋梁評鑑實橋複查
+辦理橋梁維護管理教育訓練''',
+    '苗栗': '''檢測前工具及資料準備
+工作執行計畫書及簽證執行計畫書製作
+檢送工作執行計畫書及簽證執行計畫書
+工作執行計畫書及簽證執行計畫書審查中
+期中成果報告書撰寫
+提送期中成果報告書
+期中成果報告書審查中
+提送颱風過後特別檢測報告書
+期末成果報告書編撰
+檢送期末成果報告書
+期末成果報告書審查中
+期末成果報告修正
+橋梁評鑑作業彙整''',
+    '南投': '''檢測照片彙整及前期照片比對
+缺失資料整理
+檢測成果上傳
+BMS資料檢核及成果回填
+提送教育訓練計畫書
+提送橋墩基礎深度檢測作業評估資料''',
+}
+_REMARK_TAGS = {
+    '雲林': '''{公司}{年}|號
+{機關}{年}|號
+檢測後通報縣府''',
+    '苗栗': '''{年}.{月}.{日}{公司}{年}|號
+{年}.{月}.{日}{機關}{年}|號
+召開期中報告審查會議
+召開期末報告審查會議''',
+    '南投': '''本公司於{年}年{月}月{日}日以{公司}{年}|號函提送。
+貴府{年}年{月}月{日}日{機關}{年}|號函，同意備查。
+貴府{年}年{月}月{日}日{機關}{年}|號函，通知本公司派員。''',
+}
+_AGENCY_WORD = {'雲林': '雲交工養字第', '苗栗': '府工養字第', '南投': '府工土字第'}
 _BY_COUNTY = {
     '雲林': {'sign_label': '簽訂約日期', 'actual_mode': COUNT, 'base': 9.0, 'weight': 80.0,
              'work_text': '外業檢測及成果上傳管理系統：{鄉鎮簡稱}',
@@ -35,13 +89,14 @@ _BY_COUNTY = {
              'work_text': '外業檢測及成果上傳管理系統：{鄉鎮簡稱}\n橋梁管理系統資料維護及修正：{鄉鎮簡稱}',
              'summary': '完成{鄉鎮座數括號}合計{本月}座。'},
     '南投': {'sign_label': '開工日期', 'plan_mode': WORKDAY, 'plan_step': 0.4, 'decimals': 1,
-             'idle_text': '車行橋梁檢測成果內業整理', 'work_text': '{鄉鎮全稱}車行橋梁檢測',
+             'idle_text': '車行橋梁檢測成果內業整理', 'fill_text': '車行橋梁檢測成果內業整理', 'work_text': '{鄉鎮全稱}車行橋梁檢測',
              'summary': '1.辦理車行橋梁定期檢測作業，本月完成{鄉鎮座數}，合計{本月}座。'},
 }
 
 
 def default_profile(county: str) -> dict:
-    return {**deepcopy(_COMMON), 'county': county, **_BY_COUNTY.get(county, {})}
+    return {**deepcopy(_COMMON), 'county': county, 'work_tags': _WORK_TAGS.get(county, ''), 'remark_tags': _REMARK_TAGS.get(county, ''),
+            'agency_word': _AGENCY_WORD.get(county, ''), **_BY_COUNTY.get(county, {})}
 
 
 def government_name(county: str) -> str:

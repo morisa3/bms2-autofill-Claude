@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
+from . import fill_done
 from .dashboard_metrics import bridge_exempt
 from .progress_tracker import match_search_records_to_bridges
 from .storage import atomic_write_json, read_json_for_update, resolve_county, safe_segment
@@ -114,7 +115,7 @@ def default_books(names: list[str], begin: date | None) -> list[str]:
 
 def load_county(paper_dir: str | Path, schedule_dir: str | Path, government: str, books: list[str]) -> dict:
     """合併數份總表的檢測紀錄；還沒重新掃描、只有檢測日期快取的橋也列入（沒有檢測人員）。"""
-    data = {'records': [], 'townships': {}, 'scanned_to': '', 'updated_at': ''}
+    data = {'records': [], 'townships': {}, 'scanned_to': '', 'updated_at': '', 'fills': {}}
     schedules, scanned = _schedules(schedule_dir), []
     for book in books:
         paper = load(paper_path(paper_dir, government, book))
@@ -124,6 +125,8 @@ def load_county(paper_dir: str | Path, schedule_dir: str | Path, government: str
         data['records'] += paper['records'] + extra
         for sheet, count in paper['townships'].items():
             data['townships'][sheet] = data['townships'].get(sheet, 0) + count
+        for day, towns in fill_done.filled_by_day(fill_done.load_index(schedule_dir, book)).items():
+            data['fills'].setdefault(day, []).extend(towns)
         scanned.append(paper['scanned_to'] or str(cache.get('last_scan_date') or '')[:10])
         data['updated_at'] = max(data['updated_at'], paper['updated_at'])
     data['scanned_to'] = min(scanned, default='')          # 以最舊的一份為準

@@ -25,6 +25,8 @@ class Day:
     manual: set = field(default_factory=set)
     done: int = 0
     total_done: int = 0
+    records: list = field(default_factory=list)            # 當天檢測的橋
+    fills: list = field(default_factory=list)              # 當天填寫系統的橋所在鄉鎮（每座一筆）
 
 
 @dataclass
@@ -81,17 +83,37 @@ def required(profile: dict, data: dict) -> dict[str, tuple[int, int, str]]:
     return rows
 
 
-def _work_text(profile: dict, records: list[dict]) -> str:
-    counts = Counter(town_of(profile, r) for r in records)
+def _with_towns(profile: dict, template: str, counts: Counter) -> str:
+    """把範本的鄉鎮代號換成鄉鎮；座數多的排前面。"""
     order = town_order(profile['county'], counts)
     towns = sorted(order, key=lambda t: (-counts[t], order.index(t)))
     joined = towns[0] if len(towns) == 1 else '、'.join(towns[:-1]) + '及' + towns[-1]
-    return profile['work_text'].replace('{鄉鎮簡稱}', '、'.join(short_town(t) for t in towns)).replace('{鄉鎮全稱}', joined)
+    return template.replace('{鄉鎮簡稱}', '、'.join(short_town(t) for t in towns)).replace('{鄉鎮全稱}', joined)
+
+
+def inspect_line(profile: dict, records: list[dict]) -> str:
+    return _with_towns(profile, profile['work_text'], Counter(town_of(profile, r) for r in records)) if records else ''
+
+
+def fill_line(profile: dict, fills: list[str]) -> str:
+    return _with_towns(profile, profile['fill_text'], Counter(fills)) if fills else ''
+
+
+def _work_text(profile: dict, records: list[dict], fills: list[str]) -> str:
+    """有檢測寫檢測、有填寫系統寫填寫。檢測範本裡同一種填寫文字（苗栗）改用實際填寫的鄉鎮，不重複寫。"""
+    head = profile['fill_text'].split('{')[0]
+    template = profile['work_text']
+    if fills and head:
+        template = '\n'.join(line for line in template.split('\n') if not line.startswith(head))
+    lines = (inspect_line({**profile, 'work_text': template}, records), fill_line(profile, fills))
+    return '\n'.join(line for line in lines if line)
 
 
 def _people(profile: dict, records: list[dict]) -> int:
+    """自行檢測一個人名是一組（預設 2 人），委外人員一個人名算 1 人；不少於設定的工作日人數。"""
     names = {name for r in records for name in paper_records.people_of(r.get('inspectors', ''))}
-    return max(int(profile['people']), len(names))
+    outside = names & set(profile['outsource'])
+    return max(int(profile['people']), len(names - outside) * int(profile['team_size']) + len(outside))
 
 
 def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date) -> dict[date, Day]:
@@ -109,18 +131,19 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
         auto = dict.fromkeys(FIELDS)
         records = done_by_day.get(day, [])
         finished += len(records)
-        row.done, row.total_done = len(records), finished
+        row.done, row.total_done, row.records = len(records), finished, records
+        row.fills = [full_town(profile['county'], town) for town in (data.get('fills') or {}).get(day.isoformat(), [])]
         past = day <= today
         if begin and day >= begin:
             if records:
                 auto['am'] = auto['pm'] = _people(profile, records)
-                auto['work'] = _work_text(profile, records)
+                auto['work'] = _work_text(profile, records, row.fills)
             elif row.off:
                 auto['am'] = auto['pm'] = int(profile['holiday_people'])
                 auto['work'] = profile['holiday_word']
             elif past:
                 auto['am'] = auto['pm'] = int(profile['people'])
-                auto['work'] = profile['idle_text']
+                auto['work'] = fill_line(profile, row.fills) or profile['idle_text']
         if start and day >= start:
             auto['cal'] = 1 if cal is None else cal + 1
             if plan is None:
@@ -219,7 +242,7 @@ def checks(profile: dict, data: dict, report: MonthReport, today: date, known_ye
     scanned = str(data.get('scanned_to') or '')
     need = min(last, today)
     if not data['records']:
-        found.append(('red', '沒有檢測紀錄，請先更新檢測資料'))
+        found.append(('red', '沒有檢測紀錄，請先更新檢測進度'))
     elif scanned < need.isoformat() and first <= today:
         found.append(('warn', f'檢測資料只更新到 {scanned or "—"}，之後的檢測還沒算進來'))
     if any(not r.get('inspectors') for r in report.records):
