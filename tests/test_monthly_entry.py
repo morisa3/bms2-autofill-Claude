@@ -284,3 +284,69 @@ def test_settings_list_outsourced_people(page):  # noqa: F811
     assert dialog.values()['outsource'] == []
     dialog.outsource_list.findItems('外測試', Qt.MatchFlag.MatchExactly)[0].setCheckState(Qt.CheckState.Checked)
     assert dialog.values()['outsource'] == ['外測試'] and page.scan_button.text() == '更新檢測進度'
+
+
+# ---------------------------------------------------------------- 實際進度＝檢測進度＋基本進度
+def test_base_progress_carries_forward():
+    records = [record('甲橋', '2026-11-03'), record('乙橋', '2026-11-12')]
+    days = november(profile(total=10), data(*records), {(date(2026, 11, 10), 'base'): 0.12, (date(2026, 11, 16), 'actual'): 0.5})
+    assert [days[n].value['actual'] for n in (9, 10, 11, 12, 16, 17)] == pytest.approx([.17, .20, .20, .28, .5, .28])
+    assert days[10].share == pytest.approx(.08) and days[25].value['base'] is None
+    early = november(profile(total=10), data(*records), {(date(2026, 11, 2), 'base'): 0.03})
+    assert [early[n].value['actual'] for n in (1, 2, 3)] == pytest.approx([0, .03, .11])
+    assert november(profile('苗栗'), data(*records))[10].share is None
+
+
+def test_editing_actual_only_changes_the_base(grid, monkeypatch):
+    from PySide6.QtCore import Qt
+
+    from bridgefill.core import monthly_book
+    from bridgefill.ui import monthly_page
+    enter = Qt.Key.Key_Return
+    assert cell(grid, 10, 'actual').text() == '17%'                                      # 1／10 × 80%＋9%
+    grid.click(10, 'actual')
+    grid.keys('', Qt.Key.Key_F2)
+    assert grid.table.editor.text() == '9'
+    grid.keys('', Qt.Key.Key_Escape)
+    grid.keys('12.5', enter)
+    assert [cell(grid, n, 'actual').text() for n in (9, 10, 11)] == ['17%', '20.5%', '20.5%'] and grid.where() == (11, 'actual')
+    assert grid.report.days[9].manual == {'base'} and '20.5%' in grid.report.summary
+    shown = []
+    monkeypatch.setattr(monthly_page.QMessageBox, 'information', lambda *a: shown.append(a[-1]))
+    grid.keys('95', enter)
+    assert shown and cell(grid, 11, 'actual').text() == '20.5%'
+    assert grid.flush()                                                                  # 存進年度報表再讀回來
+    assert grid.disk == {(date(2026, 11, 10), 'base'): 0.125} and cell(grid, 11, 'actual').text() == '20.5%'
+    out = grid.folders['output'] / 'x.xlsx'
+    monthly_book.write_month(out, grid.profile, grid.data, grid.report)
+    from openpyxl import load_workbook
+    assert not any(c.value for c in load_workbook(out).active['T'])
+    grid.click(10, 'actual')
+    grid.keys('', Qt.Key.Key_Delete)
+    assert cell(grid, 10, 'actual').text() == '17%' and not grid.report.days[9].manual
+
+
+def test_typed_total_from_before_becomes_base(grid):
+    from PySide6.QtCore import Qt
+    grid.set_value(date(2026, 11, 10), 'actual', 0.3)
+    grid.click(10, 'actual')
+    grid.keys('', Qt.Key.Key_F2)
+    assert grid.table.editor.text() == '22'
+    grid.keys('', Qt.Key.Key_Escape)
+    grid.keys('10', Qt.Key.Key_Return)
+    assert cell(grid, 10, 'actual').text() == '18%' and grid.report.days[9].manual == {'base'}
+
+
+def test_update_refills_cleared_cells(grid):
+    from PySide6.QtCore import Qt
+    grid.win.scan_site_inspect_dates = lambda **_k: None
+    before = value(grid, 3, 'work'), value(grid, 3, 'am')
+    grid.set_value(date(2026, 11, 4), 'am', 8)
+    for name in ('work', 'am'):
+        grid.click(3, name)
+        grid.keys('', Qt.Key.Key_Delete)
+    grid.summary_edit.setPlainText('')
+    assert value(grid, 3, 'work') is None and grid.flush() and value(grid, 3, 'work') is None      # 沒按更新前維持空白
+    grid.scan()
+    assert (value(grid, 3, 'work'), value(grid, 3, 'am')) == before and grid.report.summary
+    assert value(grid, 4, 'am') == 8 and grid.disk == {(date(2026, 11, 4), 'am'): 8}

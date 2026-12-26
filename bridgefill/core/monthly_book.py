@@ -17,7 +17,7 @@ from .monthly_profile import government_name, roc_text, parse_day
 from .storage import safe_segment
 
 LOG_SHEET = '程式紀錄'
-COLUMNS = {'am': 2, 'pm': 3, 'cal': 6, 'work': 7, 'abnormal': 11, 'action': 12, 'plan': 13, 'actual': 14, 'remark': 15}
+COLUMNS = {'am': 2, 'pm': 3, 'cal': 6, 'work': 7, 'abnormal': 11, 'action': 12, 'plan': 13, 'actual': 14, 'remark': 15, 'base': 20}
 FIRST_ROW = 7
 WIDTHS = (5.4, 8.9, 8.7, 8.6, 8.7, 8.9, 13.7, 14.6, 15.6, 14.7, 12.3, 12.3, 12.3, 12.3, 31.1, 4, 16, 16, 16)
 _THIN, _MEDIUM = Side(style='thin'), Side(style='medium')
@@ -151,6 +151,7 @@ def _fill(sheet, profile: dict, data: dict, report: MonthReport, *, plain: bool,
     sheet['D3'], sheet['K3'], sheet['K4'] = profile['title'], profile['contractor'], profile['phone']
     sheet['H3'], sheet['I3'] = profile['sign_label'], roc_text(parse_day(profile['sign_date']))
     sheet['H4'], sheet['I4'] = ('工程期限', profile['term_text']) if profile['term_text'] else (None, None)
+    sheet['T6'] = '基本進度'
     digits = '0.' + '0' * int(profile['decimals']) + '%' if profile['decimals'] else '0%'
     for index, day in enumerate(report.days):
         row = FIRST_ROW + index
@@ -162,6 +163,7 @@ def _fill(sheet, profile: dict, data: dict, report: MonthReport, *, plain: bool,
             sheet.cell(row, hours).value = (number * HOURS if isinstance(number, (int, float)) else None) if plain \
                 else f'={"BC"[people - 2]}{row}*{HOURS}'
         sheet.cell(row, 13).number_format = sheet.cell(row, 14).number_format = digits
+        sheet.cell(row, 20).number_format = '0.00##%'
         sheet.row_dimensions[row].height = _height(day)
         if not plain:
             for column in range(1, 16):
@@ -227,7 +229,7 @@ def write_month(path: str | Path, profile: dict, data: dict, report: MonthReport
     _layout(sheet, len(report.days))
     _fill(sheet, profile, data, report, plain=True)
     for row in range(5, FIRST_ROW + 31):
-        for column in (17, 18, 19):
+        for column in (17, 18, 19, 20):
             sheet.cell(row, column).value, sheet.cell(row, column).border = None, Border()
     path = Path(path)
     _save(book, path)

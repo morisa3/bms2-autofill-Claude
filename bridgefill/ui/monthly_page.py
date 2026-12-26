@@ -24,7 +24,7 @@ from ..core.monthly_profile import (
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
 from ..core.storage import safe_segment
 from . import theme
-from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, ReportTable, TagPopup
+from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, PARTS_ROLE, ReportTable, TagPopup
 from .monthly_settings import MonthlySettingsDialog
 from .ui_constants import SCAN_DIR, run_bg
 
@@ -46,7 +46,7 @@ def parse_cell(name: str, text: str):
     text = str(text or '').strip()
     if not text:
         return None
-    if name in PERCENTS:
+    if name in PERCENTS or name == 'base':
         value = float(text.rstrip('%％ '))
         if not 0 <= value <= 100:
             raise ValueError
@@ -108,7 +108,7 @@ class MonthlyPage(QWidget):
         self.month_label = QLabel()
         self.month_label.setMinimumWidth(100)
         self.month_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.scan_button = self._button('更新檢測進度', self.scan, '掃描網站檢測日期與檢測人員、讀取總表的系統填寫完成日期，\n自動帶入人數與主要工作項目（使用「工作進度」目前選擇的總表）')
+        self.scan_button = self._button('更新檢測進度', self.scan, '掃描網站檢測日期與檢測人員、讀取總表的系統填寫完成日期，\n自動帶入人數與主要工作項目；清空的格子會重新帶入，有填內容的不會覆蓋')
         self.settings_button = self._button('合約設定…', self.open_settings)
         self.import_button = self._button('匯入舊月報…', self.import_old, '讀取以前手工做的 .xlsx 月報：帶入工程名稱等表頭，以及這個年度各月的內容')
         self.book_button = self._button('開啟年度報表', self.open_book, '用 Excel 開啟整年度報表；在 Excel 改的內容，回到這一頁會讀進來')
@@ -347,14 +347,28 @@ class MonthlyPage(QWidget):
             return
         day, name = item.data(KEY_ROLE)
         day = date.fromisoformat(day)
+        row = self.report.days[item.row()]
         try:
+            if name == 'actual' and row.share is not None:  # 只改基本進度，檢測進度照完成座數算
+                self._set_base(row, parse_cell('base', item.text()))
+                return
             value = parse_cell(name, item.text())
         except ValueError:
             self.table.rejected = True
-            QMessageBox.information(self, '工作月報', '人數與天數請填整數，進度請填 0～100（例：35.5）。')
+            QMessageBox.information(self, '工作月報', '人數與天數請填整數，進度請填 0～100（例：35.5），檢測進度加基本進度不能超過 100。')
             self.draw()
             return
         self.set_value(day, name, value)
+
+    def _set_base(self, row, value):
+        if value is not None and row.share + value > 1 + 1e-6:
+            raise ValueError
+        self.pending[row.day, 'actual'] = RESTORE           # 以前直接改總數的，改用檢測＋基本
+        self.set_value(row.day, 'base', RESTORE if value is None else value)
+
+    def _names(self, name) -> tuple:
+        """一格對應的欄位：實際進度依完成座數計算時，連同基本進度。"""
+        return ('actual', 'base') if name == 'actual' else (name,)
 
     # ---------------------------------------------------------------- 快速標籤與換格
     def _direction_changed(self, _index=0):
@@ -407,7 +421,9 @@ class MonthlyPage(QWidget):
     def clear_selected(self):
         keys = [i.data(KEY_ROLE) for i in self.table.selectedItems() if i.data(KEY_ROLE)]
         for day, name in keys:
-            self.pending[date.fromisoformat(day), name] = None
+            row = self.report.days[date.fromisoformat(day).day - 1]
+            for field in self._names(name):
+                self.pending[row.day, field] = RESTORE if name == 'actual' and row.share is not None or field == 'base' else None
         if keys:
             self.save_timer.start(SAVE_DELAY)
             self.recalc()
@@ -424,7 +440,8 @@ class MonthlyPage(QWidget):
     def restore_selected(self):
         keys = [i.data(KEY_ROLE) for i in self.table.selectedItems() if i.data(KEY_ROLE)]
         for day, name in keys:
-            self.pending[date.fromisoformat(day), name] = RESTORE
+            for field in self._names(name):
+                self.pending[date.fromisoformat(day), field] = RESTORE
         if keys:
             self.save_timer.start(SAVE_DELAY)
             self.recalc()
@@ -503,8 +520,14 @@ class MonthlyPage(QWidget):
                 else:
                     value = day.value[name]
                     text = percent(value, self.profile['decimals']) if name in PERCENTS else '' if value is None else value
-                    self._put(row, column, text, self.tone('manual') if name in day.manual else base, (day.day.isoformat(), name),
+                    self._put(row, column, text, self.tone('manual') if day.manual.intersection(self._names(name)) else base, (day.day.isoformat(), name),
                               left=name in TEXTS)
+                    if name == 'actual' and day.share is not None and value is not None:
+                        level = day.value['base'] if 'actual' not in day.manual else max(0, value - day.share)
+                        parts = percent(day.share, self.profile['decimals']), percent(level, 4).rstrip('%')
+                        item = self.table.item(row, column)
+                        item.setData(PARTS_ROLE, parts)
+                        item.setToolTip(f'檢測進度 {parts[0]}＋基本進度 {parts[1]}%\n修改時只改基本進度，並從這一天起沿用')
         for offset, (title, people) in enumerate((('本頁合計', self.report.people), ('彙計', self.report.people_total))):
             values = {'day': title, 'am': people[0], 'pm': people[1], 'hours': f'{people[0] * HOURS}／{people[1] * HOURS}'}
             for column, (name, _title, _width) in enumerate(COLUMNS):
@@ -560,6 +583,15 @@ class MonthlyPage(QWidget):
         self.win.scan_site_inspect_dates(paper_job=paper_records.scan_job(
             self.folders['paper'], self.win._active_schedule_dir(), self.government, self.books()[1], contract_begin(self.profile)))
         self.reload()
+        self.refill_blanks()
+
+    def refill_blanks(self):
+        """清空的格子重新採用程式內容；有填內容的人工格子不動。"""
+        blanks = [key for key, value in self.manual().items() if value in (None, '') and key[0].year == self.year]
+        if blanks:
+            self.pending.update(dict.fromkeys(blanks, RESTORE))
+            self.recalc()
+            self.flush()
 
     def open_settings(self):
         if not self._leave():

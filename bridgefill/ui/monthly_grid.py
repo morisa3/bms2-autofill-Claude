@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer, Signal
 from PySide6.QtGui import QRegularExpressionValidator, QTextCursor
 from PySide6.QtWidgets import (
-    QAbstractItemDelegate, QAbstractItemView, QApplication, QFrame, QLineEdit, QPlainTextEdit, QPushButton, QStyledItemDelegate,
+    QAbstractItemDelegate, QAbstractItemView, QApplication, QFrame, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStyledItemDelegate,
     QTableWidget, QVBoxLayout, QWidget,
 )
 
@@ -14,6 +14,7 @@ DOWN, RIGHT, PEOPLE = 'down', 'right', 'people'
 DIRECTIONS = ((DOWN, '往下（同 Excel）'), (RIGHT, '往右'), (PEOPLE, '先填人數（上午→下午→隔天）'))
 MANUAL = ('am', 'pm', 'work', 'abnormal', 'action', 'remark')   # 往右填寫時停留的欄；其餘由程式換算
 KEY_ROLE = Qt.ItemDataRole.UserRole                         # (日期, 欄位)：有這個資料的格子可以輸入
+PARTS_ROLE = KEY_ROLE + 1                                    # (檢測進度, 基本進度) 文字：實際進度只改後面的基本進度
 ARROWS = {Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0), Qt.Key.Key_Left: (0, -1), Qt.Key.Key_Right: (0, 1)}
 ENTER = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 TEXT_WIDTH, GAP = 430, 4
@@ -34,10 +35,24 @@ class CellDelegate(QStyledItemDelegate):
         rule = r'\d{0,3}(\.\d{0,4})?\s?%?' if name in ('plan', 'actual') else r'\d{0,5}'
         editor.setValidator(QRegularExpressionValidator(QRegularExpression(rule), editor))
         self.parent().editor = editor
+        parts = index.data(PARTS_ROLE)
+        if parts:                                          # 前面固定顯示檢測進度，只輸入後面
+            label = QLabel(f'檢測 {parts[0]} ＋ 基本', editor)
+            label.move(5, 0)
+            label.setFixedSize(label.sizeHint().width(), option.rect.height())
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            editor.setTextMargins(label.width() + 6, 0, 0, 0)
+            editor.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            editor.setMinimumWidth(label.width() + 90)
         return editor
 
+    @staticmethod
+    def _text(index) -> str:
+        parts = index.data(PARTS_ROLE)
+        return parts[1] if parts else str(index.data(Qt.ItemDataRole.EditRole) or '')
+
     def setEditorData(self, editor, index):
-        text = str(index.data(Qt.ItemDataRole.EditRole) or '')
+        text = self._text(index)
         if isinstance(editor, QPlainTextEdit):
             editor.setPlainText(text)
             if self.parent().typing:                       # 直接打字：取代原內容；雙擊或 F2：接在後面修改
@@ -49,11 +64,17 @@ class CellDelegate(QStyledItemDelegate):
 
     def setModelData(self, editor, model, index):
         text = editor.toPlainText() if isinstance(editor, QPlainTextEdit) else editor.text()
-        if text != str(index.data(Qt.ItemDataRole.EditRole) or ''):
+        if index.data(PARTS_ROLE):
+            text = text.rstrip('% ')
+        if text != self._text(index):
             model.setData(index, text, Qt.ItemDataRole.EditRole)
 
     def updateEditorGeometry(self, editor, option, index):
         rect = option.rect
+        if index.data(PARTS_ROLE):
+            right = rect.right()
+            rect.setWidth(max(rect.width(), editor.minimumWidth()))
+            rect.moveRight(right)
         if isinstance(editor, QPlainTextEdit):
             rect.setWidth(max(rect.width(), 220))
             rect.setHeight(max(rect.height(), 58))

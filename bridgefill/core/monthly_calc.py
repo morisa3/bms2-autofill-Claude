@@ -11,7 +11,7 @@ from . import paper_records
 from .monthly_profile import COUNT, TOWNS, WORKDAY, contract_begin, full_town, missing_settings, parse_day, short_town
 from .progress_tracker import is_workday
 
-FIELDS = ('am', 'pm', 'cal', 'work', 'abnormal', 'action', 'plan', 'actual', 'remark')
+FIELDS = ('am', 'pm', 'cal', 'work', 'abnormal', 'action', 'plan', 'actual', 'remark', 'base')
 SUMMARY = 'summary'
 HOURS = 4                                                  # 上午、下午各 4 小時
 
@@ -25,6 +25,7 @@ class Day:
     manual: set = field(default_factory=set)
     done: int = 0
     total_done: int = 0
+    share: float | None = None                             # 實際進度裡的檢測進度；不是依完成座數計算時沒有
     records: list = field(default_factory=list)            # 當天檢測的橋
     fills: list = field(default_factory=list)              # 當天填寫系統的橋所在鄉鎮（每座一筆）
 
@@ -130,6 +131,7 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
     step = float(profile['plan_step']) / 100
     days: dict[date, Day] = {}
     cal = plan = None
+    count, level, fixed = profile['actual_mode'] == COUNT, float(profile['base']) / 100, False    # level：目前的基本進度
     finished = 0
     day = min(begin, date(year, 1, 1)) if begin else date(year, 1, 1)
     while day <= date(year, 12, 31):
@@ -157,6 +159,9 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
             else:
                 auto['plan'] = min(1.0, plan + (0 if row.off and profile['plan_mode'] == WORKDAY else step))
             auto['plan'] = round(auto['plan'], 6)
+        if count and start and day >= start and past:
+            auto['base'] = round(level, 6)
+            row.share = round(finished / total * float(profile['weight']) / 100, 6) if total else 0.0
         for name in FIELDS:
             if (day, name) in manual:
                 row.manual.add(name)
@@ -168,10 +173,10 @@ def compute_days(profile: dict, data: dict, manual: dict, year: int, today: date
         if isinstance(row.value['plan'], (int, float)):
             plan = float(row.value['plan'])
         if start and day >= start and past:
-            if profile['actual_mode'] == COUNT:              # 還沒開始檢測前跟著預定進度走，最多到基本值
-                base = float(profile['base']) / 100
-                auto['actual'] = (min(1.0, base + finished / total * float(profile['weight']) / 100)
-                                  if finished and total else min(plan or 0.0, base))
+            if count:                                        # 還沒開始檢測前跟著預定進度走，最多到基本值
+                if 'base' in row.manual and isinstance(row.value['base'], (int, float)):
+                    level, fixed = float(row.value['base']), True     # 改過基本進度：從這天起沿用
+                auto['actual'] = min(1.0, level + row.share) if fixed or row.share else min(plan or 0.0, level)
             else:
                 auto['actual'] = plan
             if auto['actual'] is not None:
