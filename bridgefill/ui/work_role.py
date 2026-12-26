@@ -8,7 +8,7 @@ from .background_rescan import ON_KEY
 
 KEY, LEAD, INSPECTOR = 'work_role', 'lead', 'inspector'
 LEAD_PAGES = (2, 5)                              # 滑軌的段位：工作進度、工作月報
-NAMES = ((INSPECTOR, '檢測員模式（隱藏工作進度與工作月報）'), (LEAD, '主管模式（開啟所有功能）'))
+NAMES = ((INSPECTOR, '檢測員模式（預設，隱藏工作進度與工作月報）'), (LEAD, '主管模式（開啟所有功能）'))
 
 
 class WorkRole(QObject):
@@ -17,8 +17,8 @@ class WorkRole(QObject):
         self.win, self.extra = window, []          # extra：只有主管模式顯示的其他按鈕
 
     def is_lead(self) -> bool:
-        """還沒選過：維持全部功能（與舊版相同）。"""
-        return self.win.layout_ratios().get(KEY) != INSPECTOR
+        """還沒選過時是檢測員模式；選過主管模式才顯示全部功能。"""
+        return self.win.layout_ratios().get(KEY) == LEAD
 
     def build_menu(self, settings_menu):
         menu = settings_menu.addMenu('使用模式')

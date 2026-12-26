@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .errors import FILE_ERRORS
 from .scheduler import display_township
+from .sheet_colors import EXEMPT_COLOR, hex_color, name_color
 from .storage import atomic_write_json
 
 SUFFIX = '-系統填寫完成.json'
@@ -54,6 +55,7 @@ def build_index(bridges, schedule_cache=None):
     serial_id, serial_name = {}, {}                    # 總表序號（歷史紀錄單一鄉鎮顯示用）：全部橋都收
     exempt_id, exempt_name = {}, {}                    # 免檢／異動（重複建檔、已拆除…）：歷史紀錄不算進度
     listed = []                                        # 總表全部橋（歷史紀錄列出未掃描的橋）
+    color_id, color_name = {}, {}                      # 總表橋名底色：歷史紀錄用同樣的顏色
     name_ids, active = {}, set()                       # 鄉鎮＋橋名 → 總表各列的 ID（缺 ID 記空白）；仍要檢測的橋名
     for b in bridges or []:
         reason = exempt_reason(b) if isinstance(b, dict) and str(b.get('name') or '').strip() else ''
@@ -70,6 +72,11 @@ def build_index(bridges, schedule_cache=None):
             name_ids.setdefault(key, []).append(str(b.get('inventory_id') or b.get('id') or '').strip())
             if not reason:
                 active.add(key)
+            color = (hex_color(b.get('name_bg')) or EXEMPT_COLOR) if reason else name_color(b)
+            if color and name_ids[key][-1]:
+                color_id[name_ids[key][-1]] = color
+            if not reason or key not in active:        # 同名有免檢也有要檢測的：以要檢測的為準
+                color_name[key] = color
         serial = str((b or {}).get('serial') or '').strip() if isinstance(b, dict) else ''
         serial = serial[:-2] if serial.endswith('.0') and serial[:-2].isdigit() else serial   # Excel 數字 6.0 → 6
         if not serial:
@@ -81,7 +88,7 @@ def build_index(bridges, schedule_cache=None):
     exempt_name = {k: v for k, v in exempt_name.items() if k not in active}   # 同名還有要檢測的橋：只憑橋名分不出，不標免檢
     return {'by_id': by_id, 'by_name': by_name, 'serial_by_id': serial_id, 'serial_by_name': serial_name,
             'exempt_by_id': exempt_id, 'exempt_by_name': exempt_name, 'town_bridges': towns,
-            'name_ids': name_ids, 'bridges': listed}
+            'name_ids': name_ids, 'bridges': listed, 'color_by_id': color_id, 'color_by_name': color_name}
 
 
 def unscanned_by_town(items, index):
@@ -124,6 +131,7 @@ def unscanned_items(items, index, book=''):
 def mark(item, index):
     """歷史紀錄一筆補上總表資訊：填寫完成、序號、免檢原因。"""
     item['fill_done'], item['serial'], item['exempt'] = match_done(item, index), match_serial(item, index), match_exempt(item, index)
+    item['sheet_color'] = match_color(item, index)
     ids = (index.get('name_ids') or {}).get(_name_key(item.get('township'), item.get('bridge'))) or []
     item['list_id'] = ids[0] if len(ids) == 1 else ''  # 紀錄本身沒有 ID 時顯示總表的（同名多座分不出，不顯示）
     return item
@@ -155,6 +163,15 @@ def match_exempt(item, index):
     inv = str(item.get('inventory_id') or '').strip()
     found = (index.get('exempt_by_id') or {}).get(inv, '') if inv else ''
     return found or _by_name(item, index, 'exempt_by_name')
+
+
+def match_color(item, index):
+    """歷史紀錄一筆 → 總表橋名底色；沒有底色、索引還沒有顏色時回傳空白。"""
+    if not index:
+        return ''
+    inv = str(item.get('inventory_id') or '').strip()
+    found = (index.get('color_by_id') or {}).get(inv, '') if inv else ''
+    return found or _by_name(item, index, 'color_by_name')
 
 
 def match_serial(item, index):

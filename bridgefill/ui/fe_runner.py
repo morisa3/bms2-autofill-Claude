@@ -50,6 +50,8 @@ class FeJob:
     photos: list = field(default_factory=list)
     files: dict = field(default_factory=dict)       # 照片網址 → 本機檔
     local: dict | None = None                       # 本機已建檔的前期（scan_index 的清單項目）：讀檔即可，不必查網站
+    mode: str = ''                                  # 前期：這座橋用分跨 span／不分跨 flat；空白＝頁面預設
+    info: dict = field(default_factory=dict)        # 前期清單顯示用：總表的鄉鎮、跨數、下橋路徑（見 fe_prior_table）
 
     def key(self):
         return self.inventory_id or self.name
@@ -163,8 +165,12 @@ class FeRunner:
     def _resolve(self, job, unattended):
         win = self.win
         if job.local is not None and self.source == 'prior':
-            self._resolve_local(job)
-            return
+            try:
+                self._resolve_local(job)
+                return
+            except ValueError as error:                    # 本機檔壞了：改查網站
+                self.win.log(f'資料下載：{job.name}：{error}')
+                job.local = None
         if job.bridge is None:
             bridge = win.find_bridge(job.name or job.inventory_id, unattended=unattended,
                                      inventory_id=job.inventory_id, township=job.sheet)
@@ -188,7 +194,7 @@ class FeRunner:
         entry = job.local
         self.win._load_entry_full_data(entry)
         if entry.get('scan') is None:
-            raise ValueError('本機前期檔讀不到，請移除這座橋後改用橋名或二代系統ID 加入')
+            raise ValueError('本機前期檔讀不到，改查網站')
         header = entry['scan'].get('header') or {}
         job.dates['prior'] = entry.get('date') or ''
         job.code = job.code or entry.get('code') or str(header.get('橋梁編號') or '')
@@ -329,15 +335,15 @@ class FeRunner:
         scan, basic = job.scans[self.source]
         multi, _count = detect_multi_span(scan, basic)
         options = self.options if self.source == 'prior' else None
-        path, aux = options.access(scan, basic) if options else ('', '')
+        path, aux = options.access(scan, basic, job) if options else ('', '')
         if not path and not aux:
             path, aux = self.win._local_saved_access(job.name, job.dates.get(self.source, ''), job.inventory_id)
-        meta = options.meta(scan, basic) if options else {}
+        meta = options.meta(scan, basic, job) if options else {}
         if job.code or not meta.get('code'):
             meta['code'] = job.code
-        plan = build_prior_plan(scan, basic, mode=self.mode if multi else 'flat', access_path=path, access_aux=aux,
+        plan = build_prior_plan(scan, basic, mode=(job.mode if options and job.mode else self.mode) if multi else 'flat', access_path=path, access_aux=aux,
                                 inventory_id=job.inventory_id, list_meta=meta,
-                                fallback_township=(job.local or {}).get('township', '') if options else '',
+                                fallback_township=(job.info.get('town') or (job.local or {}).get('township', '')) if options else '',
                                 defects_only=bool(options and not photos and options.value('defects_only')))
         plan.period = '前期' if self.source == 'prior' else '最新'
         return plan

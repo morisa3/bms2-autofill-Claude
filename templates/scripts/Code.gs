@@ -1,5 +1,5 @@
 /**
- * 公路橋梁填報助手 v6.10.0 — Google 試算表直寫端點（Google Apps Script）
+ * 公路橋梁填報助手 v6.11.0 — Google 試算表直寫端點（Google Apps Script）
  *
  * 使用方式：
  * 1. 開啟《115年北雲林自檢橋梁總表(請每日更新)》→ 上方選單「擴充功能」→「Apps Script」
@@ -11,7 +11,7 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '6.10.0';
+const SCRIPT_VERSION = '6.11.0';
 
 
 const SECRET_TOKEN = 'yunlin-bridge-115';
@@ -352,6 +352,7 @@ function handleListBridges(onlySheet) {
         exempt_reason: st.exempt_reason,
         special_note: specialVal,
         name_strike: isStrike,
+        name_bg: bg || '',
         access_path: pathVal,
         access_aux: auxCol ? String(r[auxCol - 1] || '').trim() : '',
         crossover: crossCol ? String(r[crossCol - 1] || '').trim() : '',

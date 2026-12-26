@@ -2200,6 +2200,8 @@ class MainWindowTests(unittest.TestCase):
         """9.0：第 6 段「工作月報」；沒有合約設定時不建立年度報表，關閉時不受影響。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
+            window.remember_setting('work_role', 'lead')                    # 9.9：預設檢測員模式，工作月報要主管模式
+            window.work_role.apply()
             window.set_workspace_mode(5)
             self.assertIs(window.mode_stack.currentWidget(), window.monthly_page)
             self.assertTrue(str(window.monthly_page.folders['book']).startswith(str(Path(folder))))
@@ -2213,6 +2215,8 @@ class MainWindowTests(unittest.TestCase):
         """7.5：頂部滑軌第 3 段改名「工作進度」、第 4 段「照片核對」；結構尺寸卡移至 ③ 意見並移除原兩顆按鈕，改由欄杆至河床小窗副螢幕開啟拍攝照片。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
+            window.remember_setting('work_role', 'lead')
+            window.work_role.apply()
             self.assertEqual(window.mode_switch.labels(), ('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載', '工作月報'))
             # 四字格寬應小於六字格寬（不再四格硬性等寬）
             bounds = window.mode_switch._segment_bounds(0.0, float(window.mode_switch.width()))

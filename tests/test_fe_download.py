@@ -496,27 +496,24 @@ class PageTests(unittest.TestCase):
                 _discover_prior_entries = lambda self: [entry, other]
                 _load_entry_full_data = lambda self, e: e.update(scan=scan, basic={})
                 get_scheduled_bridges = lambda self: [{'inventory_id': '300', 'name': '丙橋', 'sheet': '01.斗六'}]
+                _read_bridge_catalog = lambda self, google, client, path, parent=None: {'bridges': [
+                    {'inventory_id': '100', 'name': '測試橋', 'sheet': '01.斗六', 'spans': '1', 'access_path': '由橋頭右側下橋', 'access_aux': '鋁梯'}]}
             win = Win()
             page = fe_page.FeDownloadPage(win)
             page.activate()
             self.assertEqual([b.text() for b in page.source_buttons.values()], ['橋梁所有資料(最新)', '現場檢測資料(前期)'])
             self.assertFalse(page.excel_btn.isHidden())
-            self.assertTrue(page.prior.isHidden() and page.other_btn.isHidden())
+            self.assertTrue(page.prior.isHidden() and page.scheduled_btn.isHidden() and page.prior.source_row.isHidden())
+            self.assertFalse(page.mode_row.isHidden())
             page.source_buttons['prior'].click()
-            self.assertTrue(page.excel_btn.isHidden())
-            self.assertFalse(page.prior.isHidden() or page.other_btn.isHidden() or page.guide_btn.isHidden())
+            self.assertTrue(page.excel_btn.isHidden() and page.guide_btn.isHidden() and page.mode_row.isHidden())
+            self.assertFalse(page.prior.isHidden() or page.scheduled_btn.isHidden() or page.prior.source_row.isHidden())
 
-            def choose(dialog):
-                dialog.multi.setChecked(True)
-                self.assertEqual(dialog.table.rowCount(), 1)
-                dialog.multi.setChecked(False)
-                dialog.search.setText('100')
-                dialog.table.item(0, 0).setCheckState(fe_page.Qt.CheckState.Checked)
-                dialog.search.setText('')
-                self.assertEqual([e['bridge'] for e in dialog.chosen()], ['測試橋'])
-                return dialog.DialogCode.Accepted
-            with mock.patch.object(fe_page.LocalPriorDialog, 'exec', choose):
-                page.add_from_local()
+            page.input.setPlainText('100')                                   # 只輸入 ID：總表與本機前期自動補齊
+            page.add_typed()
+            row = [page.table.item(0, x).text() for x in range(page.table.columnCount())]
+            self.assertEqual(row, ['斗六', '測試橋', '1 跨（單跨）', '', '由橋頭右側下橋', '2025-02-04', '2 筆', '○ 等待'])
+            self.assertIn('輔助設備：鋁梯', page.table.item(0, 4).toolTip())
             page.out_dir, page.formats = str(Path(folder) / 'out'), {'docx', 'xlsx'}
             page.orders['prior'] = [['inspect', True], ['defect_photo', True]]
             page.photo_u = {3, fe_page.PHOTO_GOOD}
@@ -537,6 +534,23 @@ class PageTests(unittest.TestCase):
             self.assertTrue(any(u.endswith('good.jpg') for u in page.jobs[0].files))   # 良好照片仍可附
             page.add_scheduled()
             self.assertEqual([j.name for j in page.jobs], ['測試橋', '丙橋'])
+            picked = {'inventory_id': '200', 'name': '乙橋', 'sheet': '02.斗南', 'spans': '3', 'access_path': '', 'access_aux': ''}
+            win.pick_from_bridge_list = mock.Mock(return_value=[picked])
+            page.add_from_list()
+            self.assertTrue(win.pick_from_bridge_list.call_args.kwargs['keep_list'])
+            self.assertEqual([page.table.item(2, x).text() for x in (0, 2, 4)], ['斗南', '3 跨（多跨）', '—'])
+            modes = lambda y: [(b.text(), b.isChecked(), b.isEnabled())
+                               for b in page.table.cellWidget(y, 3).findChildren(fe_page.QPushButton)]
+            self.assertEqual(modes(0), [('分跨', False, False), ('不分跨', True, False)])     # 單跨：固定不分跨
+            self.assertEqual(modes(2), [('分跨', True, True), ('不分跨', False, True)])
+            page.table.cellWidget(2, 3).findChildren(fe_page.QPushButton)[1].click()
+            self.assertEqual((page.jobs[2].mode, page.jobs[1].mode), ('flat', ''))
+            page.all_mode_btn.click()
+            self.assertEqual((page.jobs[2].mode, page.jobs[1].mode, page.jobs[0].mode), ('flat', 'flat', ''))
+            page.all_mode_btn.click()
+            self.assertEqual((page.jobs[2].mode, page.jobs[1].mode, page.jobs[0].mode), ('span', 'span', ''))
+            page.source_buttons['new'].click()
+            self.assertIsNone(page.table.cellWidget(2, 3))
             again = fe_page.FeDownloadPage(win)
             again.activate()
             self.assertTrue(again.prior.value('defects_only') and again.prior.value('check_col'))

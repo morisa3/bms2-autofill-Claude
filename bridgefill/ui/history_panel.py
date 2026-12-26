@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..core import fill_done
 from ..core.review import group_sessions_by_book, group_sessions_by_township
 from ..core.scheduler import display_township
+from ..core.sheet_colors import CORE, CUSTOM, DONE, EXEMPT_COLOR, MAIN, MEANING, PATH, TEXT
 from . import theme
 from .ui_constants import history_text
 
@@ -23,8 +24,9 @@ SERIAL_COL, NAME_COL, TOWN_COL, STATE_COL, DONE_COL = 0, 2, 3, 5, 6     # 選單
 ALL_TOWNS = '全部鄉鎮'
 ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
-COLORS = {'exempt': ('#f3f4f6', '#9ca3af'), 'done': ('#dcfce7', '#166534'), 'todo': ('#fef3c7', '#92400e'), 'ready': ('#dbeafe', '#1e40af'), 'new': ('#f1f5f9', '#475569'),
-          'unscanned': ('#ffedd5', '#9a3412')}
+# 狀態欄只用文字顏色；底色留給橋名欄（與總表的橋名顏色相同），同一個顏色不會有兩種意思
+COLORS = {'exempt': '#6b7280', 'done': '#166534', 'todo': '#92400e', 'ready': '#1e40af', 'new': '#475569', 'unscanned': '#9a3412'}
+DARK_SHEET = {DONE: '#2f6b2a', MAIN: '#25402c', CORE: '#1e4066', PATH: '#6b5a00', CUSTOM: '#3f4756', EXEMPT_COLOR: '#5f2a35'}   # 夜間模式：同色系壓暗
 ORDER = ('unscanned', 'new', 'todo', 'ready', 'done', 'exempt')            # 狀態欄排序
 
 
@@ -367,13 +369,13 @@ class HistoryPanel(QDialog):
                 cell.setToolTip(history_text(item))
                 if col == NAME_COL:
                     cell.setData(ITEM, item)
+                    self._paint_name(cell, item)
                 if col == SERIAL_COL:
                     cell.setToolTip('總表序號（做一次「檢測進度計算」後才會顯示）')
                 if col == DONE_COL:
                     cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
                 if col == STATE_COL:
-                    cell.setBackground(QColor(theme.adapt_bg(COLORS[code][0])))
-                    cell.setForeground(QColor(theme.adapt_fg(COLORS[code][1])))
+                    cell.setForeground(QColor(theme.adapt_fg(COLORS[code])))
                 table.setItem(row, col, cell)
         by_town = bool(self.town) and not searching and self.mode != 'recent'
         table.setColumnHidden(SERIAL_COL, not by_town)       # 單一鄉鎮：左側已有鄉鎮，改顯示總表序號
@@ -400,6 +402,20 @@ class HistoryPanel(QDialog):
         self.hint.setText(hint)
         self.hint.setVisible(bool(hint))
         self._selection_changed()
+
+    @staticmethod
+    def _paint_name(cell, item):
+        """橋名欄：與總表（Google 試算表）相同的底色；免檢／異動加刪除線。"""
+        color = item.get('sheet_color') or ''
+        if color:
+            dark = theme.is_dark()
+            cell.setBackground(QColor(DARK_SHEET.get(color, '#334155') if dark else color))
+            cell.setForeground(QColor('#f1f5f9' if dark else TEXT.get(color, '#1f2937')))
+            cell.setToolTip(f"{history_text(item)}\n總表橋名顏色：{MEANING.get(color, '總表手動標示的顏色')}")
+        if item.get('exempt'):
+            font = cell.font()
+            font.setStrikeOut(True)
+            cell.setFont(font)
 
     # ── 操作 ──
     def selected(self):

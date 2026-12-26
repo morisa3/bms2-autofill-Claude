@@ -52,7 +52,13 @@ class WindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             role, switch = window.work_role, window.mode_switch
-            self.assertEqual(len(switch.visible_labels()), 6)                 # 沒選過：全部功能，背景更新不開
+            self.assertEqual(switch.visible_labels(), ('填報作業', '並排檢核', '照片核對', '資料下載'))   # 沒選過：檢測員模式
+            self.assertTrue(role.actions['inspector'].isChecked())
+            window.set_workspace_mode(5)
+            self.assertEqual(switch.current_index(), 0)
+            window.remember_setting('work_role', 'lead')
+            role.apply()
+            self.assertEqual(len(switch.visible_labels()), 6)
             self.assertFalse(window.background.enabled())
             window.set_workspace_mode(5)
             role.choose('inspector')
@@ -106,6 +112,7 @@ class WindowTests(unittest.TestCase):
         path.write_text(json.dumps(scan, ensure_ascii=False), encoding='utf-8')
         index = {'by_id': {'8': TODAY}, 'by_name': {}}
         fill_done.write_index(window._active_schedule_dir(), BOOK, index)
+        window.remember_setting('work_role', 'lead')                            # 背景更新只有主管模式才有
         window.remember_setting(ON_KEY, True)
         return window, path, full
 

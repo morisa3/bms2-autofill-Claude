@@ -4,12 +4,12 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, Qt
+from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QCheckBox, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget,
-    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core import fe_store
@@ -21,21 +21,28 @@ from ..core.local_files import FE_OUTPUT_DIR, relocated_path, stored_path
 from ..core.picture_cache import human_size
 from ..site.session import LOGIN_URL
 from . import theme
-from .fe_local_pick import LocalPriorDialog
 from .fe_prior_options import PriorOptions
+from .fe_prior_table import HEADS, PATH_COL, PriorTable, list_info
 from .fe_runner import DONE, FAILED, GOING, NONE, PART, WAIT, FeJob, FeRunner
 from .ui_constants import is_bridge_id, run_bg
 
 FE_MODE = 4
+SITE_LEAST = 480                                     # 加寬這一頁時，左邊網站至少保留的寬度
 OPTIONS_KEY = 'fe_options'
 STATE_TEXT = {WAIT: '○ 等待', GOING: '● 下載中', DONE: '✓ 完成', PART: '△ 部分完成', FAILED: '✕ 失敗', NONE: '— 沒有資料'}
 SHORT = {'basic': '基本資料', 'basic_photo': '基本照片', 'member': '構件資料', 'inspect': '檢測資料', 'defect_photo': '缺失照片'}
 FORMATS = (('docx', 'Word'), ('pdf', 'PDF'), ('xlsx', 'Excel'))
 PHOTO_KEYS = (1, 2, 3, 4, PHOTO_GOOD, PHOTO_UNABLE)                 # 缺失照片：U 值，另可輸出良好 D=1／無法檢測 E=0
-PRIOR_GUIDE = ('下橋路徑與輔助設備預設取自目前的總表；要改用其他 Excel 時，表格第一列需有：\n\n'
+PRIOR_GUIDE = ('下橋路徑與輔助設備會自動取自總表；要改用前期總表時，表格第一列需有：\n\n'
                '・「二代系統ID」「橋梁編號」「橋梁名稱」至少一欄（依這個順序比對，同名橋請填二代系統ID）\n'
                '・「下橋路徑」與「輔助設備」\n\n橋梁總表可以直接使用，不必另外整理。')
 PHOTO_TEXT = {PHOTO_GOOD: 'D=1', PHOTO_UNABLE: 'E=0'}
+
+
+def state_colors() -> dict:
+    dark = theme.is_dark()
+    return {DONE: '#4ade80' if dark else '#15803d', FAILED: '#f87171' if dark else '#c42b1c',
+            PART: '#fbbf24' if dark else '#92400e', GOING: '#93c5fd' if dark else '#00549e'}
 
 
 class FeDownloadPage(QWidget):
@@ -52,6 +59,11 @@ class FeDownloadPage(QWidget):
         self.out_dir = str(FE_OUTPUT_DIR)
         self.open_after = False
         self._loaded = False
+        self._missing, self._room_timer = 0, QTimer(self)
+        self._room_timer.setSingleShot(True)               # 版面排好後再調整，避免在縮放途中改分隔位置
+        self._room_timer.timeout.connect(self._make_room)
+        self._room = None                                  # 前期清單加寬前後的分隔位置
+        self.prior, self.prior_table = PriorOptions(win), PriorTable(self)
         self._build()
         self._draw_all()
 
@@ -107,8 +119,6 @@ class FeDownloadPage(QWidget):
             self.keep_box.setValue(self.keep_days())
             self._loaded = True
             self._draw_all()
-        google = not hasattr(self.win, 'list_is_google') or self.win.list_is_google()
-        self.list_btn.setText('從 Google 試算表選橋…' if google else '從本機總表選橋…')
         self._draw_storage()
 
     # ---------------------------------------------------------------- 版面
@@ -152,12 +162,12 @@ class FeDownloadPage(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        wide = self.width() >= 700                             # 網站佔較寬時，內容與輸出改為上下排列
+        wide = self.width() >= 790                             # 網站佔較寬時，內容與輸出改為上下排列
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
         self._fit_name_column()
 
     def _build_bridges(self):
-        box = QGroupBox('① 選橋')
+        box = QGroupBox('① 從網站即時下載')
         lay = QVBoxLayout(box)
         row = QHBoxLayout()
         self.input = QPlainTextEdit()
@@ -177,18 +187,18 @@ class FeDownloadPage(QWidget):
         self.guide_btn = QPushButton('格式說明…')
         self.guide_btn.setToolTip('匯入 Excel 的欄位格式；可另存一份範本自己填')
         self.guide_btn.clicked.connect(self.show_import_guide)
-        self.list_btn = QPushButton('從 Google 試算表選橋…')
-        self.list_btn.setToolTip('從目前的橋梁總表勾選要下載的橋；只把橋加入清單，按「下載」才讀取網站')
+        self.list_btn = QPushButton('從試算表選橋…')
+        self.list_btn.setToolTip('從橋梁總表勾選要下載的橋，視窗內可切換試算表；只把橋加入清單，按「下載」才讀取網站')
         self.list_btn.clicked.connect(self.add_from_list)
         self.count_label = QLabel('')
-        self.other_btn = QToolButton()                       # 前期專用：不從總表選橋的兩種方式
-        self.other_btn.setText('其他選橋方式')
-        self.other_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(self.other_btn)
-        menu.addAction('本機已建檔的前期…', self.add_from_local)
-        menu.addAction('帶入排程中的橋', self.add_scheduled)
-        self.other_btn.setMenu(menu)
-        for widget in (self.guide_btn, self.excel_btn, self.list_btn, self.other_btn):
+        self.count_label.setWordWrap(True)
+        self.scheduled_btn = QPushButton('帶入排程中的橋')
+        self.scheduled_btn.setToolTip('加入排程掃描與監看清單內的橋')
+        self.scheduled_btn.clicked.connect(self.add_scheduled)
+        self.all_mode_btn = QPushButton('')
+        self.all_mode_btn.setToolTip('一次切換清單內所有多跨橋；單跨橋固定用不分跨')
+        self.all_mode_btn.clicked.connect(self.prior_table.switch_all)
+        for widget in (self.guide_btn, self.excel_btn, self.list_btn, self.scheduled_btn, self.all_mode_btn):
             more.addWidget(widget)
         more.addWidget(self.count_label, 1)
         lay.addLayout(more)
@@ -202,6 +212,11 @@ class FeDownloadPage(QWidget):
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         lay.addWidget(self.table, 1)
+        self.prior_guide_btn = QPushButton('格式說明…')
+        self.prior_guide_btn.setToolTip('導入的 Excel 需要哪些欄位')
+        self.prior_guide_btn.clicked.connect(self.show_import_guide)
+        self.prior.source_row.layout().addWidget(self.prior_guide_btn)
+        lay.addWidget(self.prior.source_row)
         foot = QHBoxLayout()
         self.remove_btn = QPushButton('移除選取的橋')
         self.remove_btn.clicked.connect(self.remove_selected)
@@ -229,7 +244,9 @@ class FeDownloadPage(QWidget):
         self.items_grid.setColumnStretch(0, 1)
         self.items_grid.setVerticalSpacing(3)
         lay.addWidget(self.items_box)
-        row = QHBoxLayout()
+        self.mode_row = QWidget()                             # 前期改在清單內逐橋切換
+        row = QHBoxLayout(self.mode_row)
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QLabel('檢測資料'))
         self.mode_buttons = {}
         group = QButtonGroup(self)
@@ -242,7 +259,7 @@ class FeDownloadPage(QWidget):
             row.addWidget(button)
         self.mode_buttons['span'].setToolTip('單跨橋沒有分跨版面，會自動用不分跨')
         row.addStretch(1)
-        lay.addLayout(row)
+        lay.addWidget(self.mode_row)
         row = QHBoxLayout()
         row.addWidget(QLabel('缺失照片'))
         self.u_buttons = {}
@@ -256,7 +273,6 @@ class FeDownloadPage(QWidget):
             row.addWidget(button)
         row.addStretch(1)
         lay.addLayout(row)
-        self.prior = PriorOptions(self.win)
         self.prior.changed.connect(self._changed)
         lay.addWidget(self.prior)
         lay.addStretch(1)
@@ -364,9 +380,11 @@ class FeDownloadPage(QWidget):
     def _draw_all(self):
         for key, button in self.source_buttons.items():
             button.setChecked(key == self.source)
-        for widget in (self.prior, self.other_btn):
-            widget.setVisible(self.source == 'prior')
-        self.excel_btn.setVisible(self.source == 'new')
+        prior = self.source == 'prior'
+        for widget in (self.prior, self.prior.source_row, self.scheduled_btn):
+            widget.setVisible(prior)
+        for widget in (self.guide_btn, self.excel_btn, self.mode_row):
+            widget.setVisible(not prior)
         for key, button in self.mode_buttons.items():
             button.setChecked(key == self.mode)
         for u, button in self.u_buttons.items():
@@ -408,33 +426,73 @@ class FeDownloadPage(QWidget):
                 self.items_grid.addWidget(button, n, col)
 
     def _draw_table(self):
-        items = self.chosen()
-        heads = ['二代ID', '橋名', '編號', '檢測日期'] + [SHORT[i] for i in items]
+        prior = self.source == 'prior'
+        heads = list(HEADS) if prior else ['二代ID', '橋名', '編號', '檢測日期'] + [SHORT[i] for i in self.chosen()]
+        self.table.clearContents()                         # 換來源時清掉前期的切換鈕
         self.table.setColumnCount(len(heads))
         self.table.setHorizontalHeaderLabels(heads)
         self.table.setRowCount(len(self.jobs))
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setMinimumSectionSize(64)
+        header.setMinimumSectionSize(40 if prior else 64)
         for y in range(len(self.jobs)):
             self._draw_row(y)
         self._fit_name_column()
+        self.draw_all_mode()
+
+    def draw_all_mode(self):
+        """「多跨橋全部改為…」：前期清單有多跨橋時才顯示。"""
+        self.all_mode_btn.setVisible(self.source == 'prior' and bool(self.jobs) and bool(self.prior_table.switchable()))
+        self.all_mode_btn.setText(self.prior_table.switch_text())
 
     def _fit_name_column(self):
-        """空間夠時橋名欄撐滿；太窄時固定寬度並改用水平捲動，橋名不會被擠成兩行。"""
+        """只有一欄會伸縮（最新：橋名；前期：下橋路徑），其他欄依內容完整顯示；太窄時改用水平捲動。"""
         header = self.table.horizontalHeader()
+        flex, least = (PATH_COL, 72) if self.source == 'prior' else (1, 104)
         others = sum(header.sectionSizeHint(c) if not self.jobs else max(header.sectionSizeHint(c), self.table.sizeHintForColumn(c))
-                     for c in range(self.table.columnCount()) if c != 1)
-        roomy = self.table.viewport().width() - others >= 104
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch if roomy else QHeaderView.ResizeMode.Interactive)
+                     for c in range(self.table.columnCount()) if c != flex)
+        if self.source == 'prior' and self.jobs:
+            self._missing = others + 140 - self.table.viewport().width()
+            self._room_timer.start()
+        roomy = self.table.viewport().width() - others >= least
+        header.setSectionResizeMode(flex, QHeaderView.ResizeMode.Stretch if roomy else QHeaderView.ResizeMode.Interactive)
         if not roomy:
-            self.table.setColumnWidth(1, 104)
+            self.table.setColumnWidth(flex, least)
+
+    def _make_room(self):
+        """前期清單欄位較多：這一頁暫時加寬（左邊網站至少留 SITE_LEAST），離開或換來源時還原；使用者自己拖過就不動。"""
+        splitter, missing = getattr(self.win, 'splitter', None), self._missing
+        if self.source != 'prior' or missing <= 0 or splitter is None or not self.isVisible():
+            return
+        sizes = splitter.sizes()
+        give = min(missing, sizes[0] - SITE_LEAST)
+        if give <= 0 or (self._room and abs(sizes[0] - self._room[1][0]) > 2 and sum(sizes) == sum(self._room[1])):
+            return
+        before = self._room[0] if self._room else sizes
+        self._room = (before, [sizes[0] - give, sizes[1] + give])
+        splitter.setSizes(self._room[1])
+        self._room = (before, splitter.sizes())
+
+    def _give_back(self):
+        room, self._room = self._room, None
+        if not room:
+            return
+        before, after = room
+        sizes = self.win.splitter.sizes()
+        share = lambda s: s[0] / max(sum(s), 1)
+        if abs(share(sizes) - share(after)) < 0.02:           # 視窗大小改變時依比例還原；自己拖過分隔線就不動
+            left = round(sum(sizes) * share(before))
+            self.win.splitter.setSizes([left, sum(sizes) - left])
+
+    def hideEvent(self, event):
+        self._give_back()
+        super().hideEvent(event)
 
     def _draw_row(self, y):
-        job, dark = self.jobs[y], theme.is_dark()
-        colors = {DONE: '#4ade80' if dark else '#15803d', FAILED: '#f87171' if dark else '#c42b1c',
-                  PART: '#fbbf24' if dark else '#92400e', GOING: '#93c5fd' if dark else '#00549e'}
+        if self.source == 'prior':
+            self.prior_table.draw_row(y)
+            return
+        job, colors = self.jobs[y], state_colors()
         texts = [job.inventory_id or '待查詢', job.name or '待查詢', job.code, job.dates.get(self.source, '')]
         for x, value in enumerate(texts):
             self.table.setItem(y, x, QTableWidgetItem(value))
@@ -463,7 +521,7 @@ class FeDownloadPage(QWidget):
         self.remove_btn.setEnabled(has)
         self.clear_btn.setEnabled(has)
         for widget in (self.input, self.add_btn, self.excel_btn, self.list_btn, self.items_box, self.clean_btn, self.out_btn,
-                       self.other_btn, self.prior, *self.source_buttons.values(), *self.mode_buttons.values(),
+                       self.scheduled_btn, self.prior, self.prior.source_row, self.all_mode_btn, *self.source_buttons.values(), *self.mode_buttons.values(),
                        *self.u_buttons.values(), *self.format_boxes.values(), *self.merge_buttons.values()):
             widget.setEnabled(idle)
         kinds = '／'.join(text for key, text in FORMATS if key in self.formats) or '請至少選一種格式'
@@ -483,7 +541,7 @@ class FeDownloadPage(QWidget):
 
     # ---------------------------------------------------------------- 選橋
     def add_entries(self, entries) -> tuple[int, int]:
-        """加入清單（去重複）。entries：[{'id', 'name', 'sheet'}]；回傳 (加入, 略過)。"""
+        """加入清單（去重複）。entries：[{'id', 'name', 'sheet', 'row'（總表那一列，可省略）}]；回傳 (加入, 略過)。"""
         ids = {j.inventory_id for j in self.jobs if j.inventory_id}
         names = {(j.name, j.sheet) for j in self.jobs if j.name}
         added = skipped = 0
@@ -491,17 +549,29 @@ class FeDownloadPage(QWidget):
             ident, name, sheet = (str(entry.get(k) or '').strip() for k in ('id', 'name', 'sheet'))
             if not ident and not name:
                 continue
+            info = list_info(entry['row']) if entry.get('row') else {}
             if (ident and ident in ids) or (not ident and (name, sheet) in names):
                 skipped += 1
+                for job in self.jobs:                      # 重複的橋：補上這次選的總表資料
+                    if info and (job.inventory_id == ident if ident else (job.name, job.sheet) == (name, sheet)):
+                        job.info.update(info)
                 continue
             ids.add(ident)
             names.add((name, sheet))
-            self.jobs.append(FeJob(inventory_id=ident, name=name, sheet=sheet))
+            self.jobs.append(FeJob(inventory_id=ident, name=name, sheet=sheet, info=info))
             added += 1
+        self.message.setText(f'加入 {added} 座' + (f'，略過重複 {skipped} 座' if skipped else ''))
         self._draw_table()
         self._draw_state()
-        self.message.setText(f'加入 {added} 座' + (f'，略過重複 {skipped} 座' if skipped else ''))
+        self._fill_prior()
         return added, skipped
+
+    def _fill_prior(self):
+        """前期：補上總表與本機已建檔的資料後重畫清單。"""
+        if self.source == 'prior' and self.jobs:
+            self.prior_table.fill_info()
+            self._draw_table()
+            self._draw_state()
 
     def add_typed(self):
         tokens = fe_store.parse_tokens(self.input.toPlainText())
@@ -560,30 +630,10 @@ class FeDownloadPage(QWidget):
         self.message.setText(f'已存範本：{path}')
 
     def add_from_list(self):
-        picked = self.win.pick_from_bridge_list(self, title='從橋梁總表選擇要下載的橋')
+        picked = self.win.pick_from_bridge_list(self, title='從橋梁總表選擇要下載的橋', keep_list=True)
         if picked:
-            self.add_entries([{'id': e.get('inventory_id'), 'name': e.get('name'), 'sheet': e.get('sheet')} for e in picked])
-
-    def add_from_local(self):
-        """前期：從這台電腦已建檔的前期選橋，輸出檢測資料不必連網站。"""
-        entries = run_bg(self.win._discover_prior_entries)
-        if not entries:
-            QMessageBox.information(self, '本機已建檔的前期', '這台電腦還沒有建檔的前期資料，請用橋名或總表選橋。')
-            return
-        dialog = LocalPriorDialog(self, entries)
-        chosen = dialog.chosen() if dialog.exec() == LocalPriorDialog.DialogCode.Accepted else []
-        dialog.deleteLater()
-        if not chosen:
-            return
-        self.add_entries([{'id': e.get('inventory_id'), 'name': e.get('bridge'), 'sheet': e.get('township')} for e in chosen])
-        by_id = {str(e.get('inventory_id') or ''): e for e in chosen}
-        by_name = {(e.get('bridge'), e.get('township') or ''): e for e in chosen if not e.get('inventory_id')}
-        for job in self.jobs:                                # 新加入與原本就在清單的都改用本機檔；已下載完成的不動
-            entry = by_id.get(job.inventory_id) if job.inventory_id else by_name.get((job.name, job.sheet))
-            if entry is not None and job.bridge is None:
-                job.local, job.name = entry, job.name or entry['bridge']
-                job.dates['prior'] = entry.get('date') or ''
-        self._draw_table()
+            self.add_entries([{'id': e.get('inventory_id'), 'name': e.get('name'), 'sheet': e.get('sheet'), 'row': e}
+                              for e in picked])
 
     def add_scheduled(self):
         rows = self.win.get_scheduled_bridges()
@@ -615,7 +665,10 @@ class FeDownloadPage(QWidget):
 
     def set_source(self, source):
         self.source = source
+        if source != 'prior':
+            self._give_back()
         self._changed()
+        self._fill_prior()
 
     def set_mode(self, mode):
         self.mode = mode
@@ -691,7 +744,8 @@ class FeDownloadPage(QWidget):
     def download_again(self):
         for job in self.jobs:
             job.reset(self.source)
-            job.bridge = job.local = None                  # 歷史紀錄也重新讀，才會抓到新的一期
+            job.bridge = job.local = None
+            job.info['local'] = False                  # 歷史紀錄也重新讀，才會抓到新的一期
             job.scans.pop(self.source, None)
             job.sheets, job.photos = [], []
         self.start(export=False)
@@ -714,7 +768,7 @@ class FeDownloadPage(QWidget):
                 self._draw_row(self.jobs.index(job))
             self.bar.setValue(sum(j.state(self.source, i) not in (WAIT, GOING) for j in jobs for i in items))
 
-        runner = FeRunner(self.win, self.source, items, self.photo_u, self.mode,
+        runner = FeRunner(self.win, self.source, items, self.photo_u, 'span' if self.source == 'prior' else self.mode,
                           include_mark=self.source == 'new' or self.prior.value('include_mark'), options=self.prior,
                           changed=changed, say=self.message.setText)
         each = export and self.each_export()

@@ -2,30 +2,15 @@
 
 （由 list_picker_mixin.py 的 ListPickerMixin.pick_from_bridge_list 拆出：內部函式搬成方法，原位置留同名轉接函式，行為不變。）
 """
-from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QTableWidgetItem
+from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
 from ..core.errors import FILE_ERRORS
-from ..core.local_files import APP_DIR
 from ..core.scheduler import FILL_DONE, FILL_FIELD_PENDING, FILL_MANUAL, display_township, fill_status
 from . import theme
 
 
 class ListPickerActionsMixin:
-    def _pick_from_bridge_list_read_catalog(
-        self,
-        path_override,
-        force_refresh,
-        *,
-        client,
-        local_path,
-        parent,
-        use_cloud,
-    ):
-        target = path_override if path_override is not None else local_path
-        return self._read_bridge_catalog(use_cloud, client, target, force_refresh=force_refresh, parent=parent)
-
     def _pick_from_bridge_list_entry_key(self, entry):
         return (entry['sheet'], entry['name'], entry['inventory_id'])
 
@@ -208,39 +193,43 @@ class ListPickerActionsMixin:
         populate_sheets()
         rebuild()
 
-    def _pick_from_bridge_list_change_excel(
+    def _pick_from_bridge_list_change_source(
         self,
+        key,
         *,
         checked_keys,
         dlg,
-        local_path,
         populate_sheets,
         read_catalog,
         rebuild,
-        source_lbl,
+        refresh_cloud_btn,
+        source,
+        source_box,
         state,
     ):
-        start = str(Path(local_path).parent if local_path else APP_DIR)
-        chosen, _ = QFileDialog.getOpenFileName(dlg, '選擇橋梁總表 Excel', start, 'Excel 檔 (*.xlsx)')
-        if not chosen:
+        """切換總表來源；讀不到或沒有橋時維持原本那一份。"""
+        key, before = tuple(key), source.key()                 # Qt 的下拉資料會把 tuple 轉成 list
+        if key == before:
             return
+        source.use(key)
+        problem, new_cat = '', {}
         try:
-            new_cat = read_catalog(Path(chosen))
+            new_cat = read_catalog()
+            if not new_cat.get('bridges'):
+                problem = '這份總表沒有讀到橋梁（工作表需有「橋梁名稱」欄）。'
         except PermissionError:
-            QMessageBox.warning(dlg, '換選總表', '該檔案正在 Excel 中開啟，請先關閉 Excel 後再試。')
-            return
+            problem = '該檔案正在 Excel 中開啟，請先關閉 Excel 後再試。'
         except FILE_ERRORS as error:
-            QMessageBox.warning(dlg, '換選總表', f'無法讀取：{error}')
+            problem = f'無法讀取：{error}'
+        if problem:
+            source.use(before)
+            source.fill(source_box)
+            QMessageBox.warning(dlg, '切換總表', problem + '\n\n已維持原本的總表。')
             return
-        if not new_cat.get('bridges'):
-            QMessageBox.information(dlg, '換選總表', '該 Excel 中沒有讀到橋梁名稱欄位。')
-            return
-        self.remember_setting('list_path', str(chosen))
-        self.refresh_list_status()
-        state['bridges'] = new_cat['bridges']
-        state['sheets'] = new_cat['sheets']
+        state['bridges'], state['sheets'] = new_cat['bridges'], new_cat.get('sheets') or []
         checked_keys.clear()
-        source_lbl.setText(f'<b>總表來源</b>：{Path(chosen).name}')
+        refresh_cloud_btn.setVisible(source.google)
+        source.fill(source_box)
         populate_sheets()
         rebuild()
 

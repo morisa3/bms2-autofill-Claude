@@ -23,7 +23,7 @@ class GoogleSyncError(bl.ListError):
     """Google 試算表連線、權限或寫入錯誤。"""
 
 
-SCRIPT_VERSION = '6.10.0'       # templates/scripts/Code.gs 至少要這個版本（含 6 色完整度標註、U=1/2/3 無新增劣化回填與雙向高度公式）
+SCRIPT_VERSION = '6.11.0'       # templates/scripts/Code.gs 至少要這個版本（含 6 色完整度標註、U=1/2/3 無新增劣化回填與雙向高度公式）
 RULES_SCRIPT_VERSION = '6.9.0'  # templates/scripts/RulesCode.gs 至少要這個版本（含規則版號與管理員發佈）
 
 

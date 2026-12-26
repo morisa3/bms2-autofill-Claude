@@ -211,6 +211,7 @@ def load_list_bridges(local_path=None, google_client=None):
                 'exempt_reason': exempt_reason,
                 'special_note': special_note,
                 'name_strike': name_strike,
+                'name_bg': b.get('name_bg') if 'name_bg' in b else None,      # None：舊版 Code.gs 沒有回傳
                 'access_path': access_path,
                 'access_aux': str(b.get('access_aux') or '').strip(),
                 'crossover': str(b.get('crossover') or '').strip(),
@@ -345,6 +346,7 @@ def load_list_bridges(local_path=None, google_client=None):
                     'exempt_reason': st['exempt_reason'],
                     'special_note': special_txt,
                     'name_strike': name_strike,
+                    'name_bg': _cell_rgb(name_cell) or None,             # 條件式格式的顏色讀不到，改用規則判斷
                     'access_path': str(_val(pi) or '').strip(),
                     'access_aux': str(_val(aux_i) or '').strip(),
                     'crossover': str(_val(cross_i) or '').strip(),

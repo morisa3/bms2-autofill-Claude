@@ -479,6 +479,9 @@ QPushButton:hover {{ background: {t['surface_hover']}; border-color: {t['accent'
 QPushButton:pressed {{ background: {t['surface_pressed']}; }}
 QPushButton:checked {{ background: {t['accent_soft']}; border-color: {t['accent']}; color: {t['accent_fg']}; }}
 QPushButton:disabled {{ color: {t['text_disabled']}; background: {t['disabled_bg']}; border-color: {t['disabled_bd']}; }}
+QPushButton#ModeCell {{ padding: 1px 4px; min-height: 18px; border-radius: 3px; }}
+QPushButton#ModeCell:checked {{ background: {t['accent']}; border-color: {t['accent']}; color: #ffffff; font-weight: bold; }}
+QPushButton#ModeCell:checked:disabled {{ background: {t['disabled_bg']}; border-color: {t['disabled_bd']}; color: {t['text_disabled']}; }}
 QPushButton[primary="true"] {{
     background: {t['accent']}; color: #ffffff; border: 1px solid {t['accent_pressed']};
     font-weight: bold; font-size: 9.5pt; padding: 4px 14px; min-height: 22px;
