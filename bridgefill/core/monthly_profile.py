@@ -17,6 +17,7 @@ TOWNS = {
             '泰安鄉'.split(),
     '南投': '南投市 埔里鎮 草屯鎮 竹山鎮 集集鎮 名間鄉 鹿谷鄉 中寮鄉 魚池鄉 國姓鄉 水里鄉 信義鄉 仁愛鄉'.split(),
 }
+PEOPLE_FILE = '工作月報檢測人員設定'
 DAILY, WORKDAY = 'daily', 'workday'                       # 預定進度：每日增加／只在工作日增加
 SAME, COUNT = 'same', 'count'                             # 實際進度：同預定／依完成座數
 ATTACH = {'雲林': '附件、定期檢測進度報告', '苗栗': '附件一、橋梁定期檢測報表', '南投': ''}
@@ -125,6 +126,31 @@ def save_profile(folder: str | Path, profile: dict) -> Path:
     path = profile_path(folder, profile['county'])
     path.parent.mkdir(parents=True, exist_ok=True)
     return atomic_write_json(path, profile)
+
+
+def export_people(path: str | Path, profile: dict, people: list[str]) -> Path:
+    """檢測人員設定（含人名）存成單獨的檔案，換電腦或給同事匯入。"""
+    return atomic_write_json(Path(path), {'kind': PEOPLE_FILE, 'county': profile['county'], 'team_size': int(profile['team_size']),
+                                          'outsource': list(profile['outsource']), 'people': list(people)})
+
+
+def read_people(path: str | Path) -> dict:
+    """讀取匯出的檢測人員設定；不是這種檔案或內容不對時拋出 ValueError。"""
+    try:
+        raw = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    except ValueError:
+        raw = None
+    if not isinstance(raw, dict) or raw.get('kind') != PEOPLE_FILE:
+        raise ValueError('這不是由「合約設定」匯出的檢測人員設定檔')
+    size, names = raw.get('team_size'), {}
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 <= size <= 20:
+        raise ValueError('檔案裡每個姓名的人數不正確')
+    for key in ('outsource', 'people'):
+        values = raw.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise ValueError('檔案裡的檢測人員名單不正確')
+        names[key] = list(dict.fromkeys(v.strip() for v in values if v.strip()))
+    return {'team_size': size, **names}
 
 
 def parse_day(text) -> date | None:

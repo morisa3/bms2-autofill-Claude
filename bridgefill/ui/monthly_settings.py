@@ -5,11 +5,12 @@ from copy import deepcopy
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from ..core.monthly_profile import COUNT, DAILY, SAME, TOWNS, WORKDAY, parse_day, roc_text
+from ..core.errors import FILE_ERRORS
+from ..core.monthly_profile import COUNT, DAILY, SAME, TOWNS, WORKDAY, export_people, parse_day, read_people, roc_text
 from . import theme
 
 DATES = ('sign_date', 'start_date')
@@ -19,7 +20,7 @@ class MonthlySettingsDialog(QDialog):
     def __init__(self, parent, profile: dict, books: list[str], chosen: list[str], sheet_totals: dict[str, int], people=()):
         super().__init__(parent)
         self.setWindowTitle(f'{profile["county"]}工作月報：合約設定')
-        self.resize(720, 680)
+        self.resize(720, 750)
         self.profile, self.fields, self.people = deepcopy(profile), {}, sorted({*people, *profile['outsource']})
         tabs = QTabWidget()
         tabs.addTab(self._contract_tab(), '合約')
@@ -87,13 +88,20 @@ class MonthlySettingsDialog(QDialog):
         self._number(form, 'people', '工作日人數（上午、下午各）', 99, ' 人', hint='工作日的預設人數；當天檢測人員換算後較多時用換算的人數')
         self._number(form, 'team_size', '自行檢測：每個檢測人員姓名算', 20, ' 人', hint='網站通常只登錄一位，一組 2 人作業就填 2')
         self.outsource_list = QListWidget()
-        self.outsource_list.setMaximumHeight(96)
+        self.outsource_list.setFixedHeight(120)
         self.outsource_list.setToolTip('勾選的人員每個姓名算 1 人')
-        for name in self.people:
-            item = QListWidgetItem(name, self.outsource_list)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if name in self.profile['outsource'] else Qt.CheckState.Unchecked)
-        form.addRow('委外人員（勾選者每人算 1 人）', self.outsource_list if self.people else QLabel('更新檢測進度後，這裡會列出檢測人員'))
+        self._list_people(self.profile['outsource'])
+        form.addRow('委外人員（勾選者每人算 1 人）', self.outsource_list)
+        row = QHBoxLayout()
+        for text, slot, tip in (('匯出人員設定…', self.export_people, '把委外勾選與每個姓名的人數存成檔案（含人名），給其他電腦匯入'),
+                                ('匯入人員設定…', self.import_people, '帶入匯出的設定；按「儲存」才會套用')):
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.setAutoDefault(False)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        row.addWidget(QLabel('' if self.people else '更新檢測進度後會列出檢測人員，也可以匯入'), 1)
+        form.addRow('', row)
         self._number(form, 'holiday_people', '休假日人數', 99, ' 人', hint='休假日有出勤時，直接在表格改當天人數')
         self._number(form, 'carry_people', '前期彙計人數', 99999, ' 人', hint='程式沒有的更早月份，上午（下午）人數累計')
         self._pick(form, 'plan_mode', '預定進度', ((DAILY, '每天增加'), (WORKDAY, '只在工作日增加')))
@@ -108,6 +116,39 @@ class MonthlySettingsDialog(QDialog):
         note.setWordWrap(True)
         form.addRow(note)
         return page
+
+    def _list_people(self, outsource):
+        self.outsource_list.clear()
+        for name in self.people:
+            item = QListWidgetItem(name, self.outsource_list)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if name in outsource else Qt.CheckState.Unchecked)
+
+    def _outsource(self) -> list[str]:
+        return [name for i, name in enumerate(self.people) if self.outsource_list.item(i).checkState() == Qt.CheckState.Checked]
+
+    def export_people(self, _checked=False):
+        path, _kind = QFileDialog.getSaveFileName(self, '匯出人員設定', f'{self.profile["county"]}檢測人員設定.json', '檢測人員設定 (*.json)')
+        if not path:
+            return
+        current = {**self.profile, 'team_size': self.fields['team_size'].value(), 'outsource': self._outsource()}
+        try:
+            export_people(path if path.lower().endswith('.json') else path + '.json', current, self.people)
+        except FILE_ERRORS as error:
+            QMessageBox.warning(self, '匯出人員設定', f'沒有存成：{error}')
+
+    def import_people(self, _checked=False):
+        path, _kind = QFileDialog.getOpenFileName(self, '匯入人員設定', '', '檢測人員設定 (*.json)')
+        if not path:
+            return
+        try:
+            found = read_people(path)
+        except FILE_ERRORS as error:
+            QMessageBox.warning(self, '匯入人員設定', str(error))
+            return
+        self.people = sorted({*self.people, *found['people'], *found['outsource']})
+        self._list_people(found['outsource'])
+        self.fields['team_size'].setValue(found['team_size'])
 
     def _text_tab(self):
         page = QWidget()
@@ -197,8 +238,7 @@ class MonthlySettingsDialog(QDialog):
             if saved:
                 towns[town] = saved
         result['towns'] = towns
-        result['outsource'] = [name for i, name in enumerate(self.people)
-                               if self.outsource_list.item(i).checkState() == Qt.CheckState.Checked]
+        result['outsource'] = self._outsource()
         items = [self.book_list.item(i) for i in range(self.book_list.count())]
         picked = [i.text() for i in items if i.checkState() == Qt.CheckState.Checked]
         if picked != self._chosen:                         # 沒有改過就維持自動選擇（新年度的總表會自動換）

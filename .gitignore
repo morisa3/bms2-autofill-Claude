@@ -42,3 +42,4 @@ fixtures/private/
 
 # Claude Code 本機設定與第三方 skill（非專案程式）
 .claude/
+*檢測人員設定*.json

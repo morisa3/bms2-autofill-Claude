@@ -350,3 +350,24 @@ def test_update_refills_cleared_cells(grid):
     grid.scan()
     assert (value(grid, 3, 'work'), value(grid, 3, 'am')) == before and grid.report.summary
     assert value(grid, 4, 'am') == 8 and grid.disk == {(date(2026, 11, 4), 'am'): 8}
+
+
+def test_people_settings_move_to_another_computer(page, tmp_path, monkeypatch):  # noqa: F811
+    from bridgefill.ui import monthly_settings
+    path, shown = tmp_path / '檢測人員設定', []
+    monkeypatch.setattr(monthly_settings.QFileDialog, 'getSaveFileName', lambda *_a: (str(path), ''))
+    monkeypatch.setattr(monthly_settings.QFileDialog, 'getOpenFileName', lambda *_a: (f'{path}.json', ''))
+    monkeypatch.setattr(monthly_settings.QMessageBox, 'warning', lambda *a: shown.append(a[-1]))
+
+    def dialog(people, **extra):
+        return monthly_settings.MonthlySettingsDialog(page, {**page.profile, **extra}, [], [], {}, people)
+    dialog({'王測試'}, outsource=['外測試'], team_size=3).export_people()
+    other = dialog({'李測試', '王測試'}, outsource=['王測試'])
+    other.import_people()
+    values = other.values()
+    assert (values['outsource'], values['team_size'], other.people) == (['外測試'], 3, ['外測試', '李測試', '王測試'])
+    assert other.profile['outsource'] == ['王測試'] and not shown                         # 按儲存才套用
+    for text in ('{"outsource": ["王測試"]}', '不是 JSON', '{"kind": "工作月報檢測人員設定", "team_size": 2, "outsource": "王測試"}'):
+        (tmp_path / '檢測人員設定.json').write_text(text, encoding='utf-8')
+        other.import_people()
+    assert len(shown) == 3 and other.values() == values
