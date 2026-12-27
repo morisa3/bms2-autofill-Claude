@@ -335,3 +335,26 @@ def test_settings_dialog_round_trip(page):
     dialog.town_table.item(9, 3).setText('二')
     with pytest.raises(ValueError):
         dialog.values()
+
+
+def test_page_cleans_only_its_own_photos(page, monkeypatch):
+    from bridgefill.core.picture_cache import clean
+    from bridgefill.ui import monthly_photos
+    store, boxes = page.photos, monthly_photos.QMessageBox
+    assert store.label.text() == '護欄照片暫存 0 張' and not store.button.isEnabled()
+    mine, other = store.root() / '2026-11-03-1' / 'a.jpg', store.root().parent / '雲林縣政府' / 'b.jpg'
+    for path in (mine, other):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'x' * 2048)
+    page.reload()
+    assert '1 張（2.0 KB）' in store.label.text() and store.button.isEnabled()
+    monkeypatch.setattr(boxes, 'question', lambda *_a: boxes.StandardButton.No)
+    store.button.click()
+    assert mine.is_file()
+    monkeypatch.setattr(boxes, 'question', lambda *_a: boxes.StandardButton.Yes)
+    store.button.click()
+    assert not mine.exists() and other.is_file() and not store.button.isEnabled()
+    assert any('清理護欄照片 1 張' in line for line in page.win.lines)
+    assert clean(other.parent) == (0, 0) and other.is_file()                 # 其他資料夾一律不清
+    page.export()
+    assert store.isEnabled()

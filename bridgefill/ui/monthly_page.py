@@ -23,12 +23,13 @@ from ..core.monthly_details import load_details
 from ..core.monthly_profile import (
     COUNT, COUNTIES, SAME, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
 )
-from ..core.picture_cache import picture_root, touch
+from ..core.picture_cache import monthly_photo_root, touch
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
 from ..core.storage import safe_segment, temp_root_of
 from . import theme
 from .fetcher import FetchError, SessionExpiredError
 from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, PARTS_ROLE, ReportTable, TagPopup
+from .monthly_photos import MonthlyPhotoStore
 from .monthly_settings import MonthlySettingsDialog
 from .ui_constants import SCAN_DIR, run_bg
 
@@ -140,6 +141,8 @@ class MonthlyPage(QWidget):
         self.numbers.setWordWrap(True)
         left_lay.addWidget(self.numbers)
         left_lay.addStretch(1)
+        self.photos = MonthlyPhotoStore(self.win)
+        left_lay.addWidget(self.photos)
 
         middle, middle_lay, self.table_title = self._panel('工作月報表')
         self.legend = QLabel()
@@ -242,6 +245,7 @@ class MonthlyPage(QWidget):
         self.reload()
 
     def reload(self):
+        self.photos.refresh()
         self.message, self._details = '', {}
         self.profile = load_profile(self.folders['profile'], self.county)
         self.data = paper_records.load_county(self.folders['paper'], self.win._active_schedule_dir(), self.government, self.books()[1])
@@ -673,7 +677,7 @@ class MonthlyPage(QWidget):
         """下載護欄文件要用的照片（唯讀）到照片暫存，已有的沿用；回傳沒有取得的橋名。"""
         found = monthly_rail.pick([(r, self.details().get(str(r.get('key')), {})) for r in self.report.records]) if any(
             a.optional for a in self.attachments) else []
-        root = picture_root(getattr(self.win, 'store_dir', self.win.scan_dir)) / '工作月報護欄照片'
+        root = monthly_photo_root(getattr(self.win, 'store_dir', self.win.scan_dir))
         lost, tried = [], True
         for record, detail in found:
             rail = detail['rail']
@@ -803,6 +807,7 @@ class MonthlyPage(QWidget):
         if notes and QMessageBox.question(self, '產出本月文件', '\n\n'.join(notes) + '\n\n仍要產出嗎？') != QMessageBox.StandardButton.Yes:
             return
         self.flush()
+        self.photos.setEnabled(False)                      # 產出途中不能清理正要放進附件的照片
         try:
             monthly_book.write_month(files[0], self.profile, self.data, self.report)
             lost = self._need_photos()
@@ -811,6 +816,9 @@ class MonthlyPage(QWidget):
         except FILE_ERRORS as error:
             QMessageBox.warning(self, '產出本月文件', f'沒有產出：{error}\n\n檔案若正在 Excel 或 Word 開啟，請先關閉。')
             return
+        finally:
+            self.photos.setEnabled(True)
+            self.photos.refresh()
         words = [p for p in files if p.suffix == '.docx']
         if words and self.pdf_check.isChecked():
             start_batch()

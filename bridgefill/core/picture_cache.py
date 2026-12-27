@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 PICTURE_FOLDER = 'picture'
+MONTHLY_FOLDER = '工作月報護欄照片'
 PHOTO_DIR_SUFFIX = '-劣化照片'
 DEFAULT_KEEP_DAYS = 3
 SETTING_KEY = 'picture_keep_days'
@@ -19,6 +20,11 @@ SETTING_KEY = 'picture_keep_days'
 def picture_root(store_dir: str | Path) -> Path:
     """照片暫存根目錄：與 scan（store_dir）同層的 picture。"""
     return Path(store_dir).parent / PICTURE_FOLDER
+
+
+def monthly_photo_root(store_dir: str | Path) -> Path:
+    """工作月報護欄附件下載的照片。"""
+    return picture_root(store_dir) / MONTHLY_FOLDER
 
 
 def mirror_folder(store_dir: str | Path, scan_folder: str | Path) -> Path | None:
@@ -93,9 +99,10 @@ def stats(root: str | Path) -> tuple[int, int]:
 
 def clean(root: str | Path, older_than_days: float | None = None, now: float | None = None) -> tuple[int, int]:
     """刪除照片暫存：older_than_days=None 全部刪除，否則只刪超過天數沒有更新的檔案；順手移除空資料夾。
-    回傳 (刪除檔案數, 釋放位元組)。只動 picture 資料夾內的東西。"""
+    回傳 (刪除檔案數, 釋放位元組)。只動 picture 資料夾（或其中的月報護欄照片）內的東西。"""
     root = Path(root)
-    if not root.is_dir() or root.name != PICTURE_FOLDER:
+    ours = root.name == PICTURE_FOLDER or (root.name == MONTHLY_FOLDER and root.parent.name == PICTURE_FOLDER)
+    if not root.is_dir() or not ours:
         return 0, 0
     limit = None if older_than_days is None else (now or time.time()) - float(older_than_days) * 86400
     removed = freed = 0
