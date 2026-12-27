@@ -28,7 +28,8 @@ class SiteHiddenLayoutMixin:
         self._site_hidden_layout = hidden
         self.check_parts.setOrientation(Qt.Orientation.Horizontal if hidden else Qt.Orientation.Vertical)
         total = sum(self.check_parts.sizes()) or 800
-        self.check_parts.setSizes([int(total * (0.46 if hidden else 0.38)), int(total * (0.54 if hidden else 0.62))])
+        self.check_parts.setSizes([int(total * (0.52 if hidden else 0.38)), int(total * (0.48 if hidden else 0.62))])
+        self.card_fitter.reset()
         self._move_chips(hidden)
         self._move_check_toolbar(hidden)
         self.update_list_title()
@@ -66,20 +67,26 @@ class SiteHiddenLayoutMixin:
                     lay.takeAt(0)
                 line.hide()
             self.filter_card.show()
+            self._update_chips_corner()
         self.status_cards_layout.invalidate()
 
+    def _chips_need(self):
+        """全部狀態膠囊＋確認全部排成一行（網站隱藏時再加步驟分頁）需要的寬度。"""
+        shown = [b for key, b in self.status_buttons.items() if key != U_CHANGE or not b.isHidden()]
+        need = sum(b.sizeHint().width() + 5 for b in (*shown, self.confirm_all_button)) + 30
+        return need + (self.tabs.tabBar().sizeHint().width() if getattr(self, '_site_hidden_layout', False) else 0)
+
     def _update_chips_corner(self, *_):
+        hidden_layout, on_check = getattr(self, '_site_hidden_layout', False), self.tabs.currentWidget() is self.check_page
         line = getattr(self, '_chips_corner', None)
-        if line is None:
-            return
-        in_plan_b = getattr(self, '_site_hidden_layout', False) and self.tabs.currentWidget() is self.check_page
-        line.setVisible(in_plan_b)
-        if in_plan_b:
-            narrow = self.tabs.width() > 0 and self.tabs.width() < 1180
+        if line is not None:
+            line.setVisible(hidden_layout and on_check)
+        if on_check:
+            narrow = self._chips_need() > (self.tabs.width() if hidden_layout else self.filter_card.width())
             for key in (SENT, SEND_ISSUE, NOTHING):
                 btn = self.status_buttons.get(key)
                 if btn is not None:
-                    # 窄視窗且該狀態為 0 件（非選中）時暫時隱藏，避免擠壓左側 ①～⑤ 步驟分頁
+                    # 窄視窗且該狀態為 0 件（非選中）時暫時隱藏，避免擠壓 ①～⑤ 步驟分頁或折成第二行
                     zero = btn.text().endswith(' 0')
                     btn.setVisible(not (narrow and zero and not btn.isChecked()))
 

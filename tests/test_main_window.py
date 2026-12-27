@@ -1750,6 +1750,47 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn('無需修改', window.summary.text())
             self.close(window)
 
+    def test_check_page_needs_no_scrolling_at_1080p(self):
+        """1080P（顯示比例 100%、125%）：上下與左右兩種排列，清單不用左右捲、編輯區不用上下捲。"""
+        from dataclasses import replace
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            window.scan_and_match()
+            last = window.pairs[-1]                                  # U 升等：橫幅、改回按鈕、較長的確認按鈕都出現
+            last.prior = replace(window.pairs[0].prior, deru='2221')
+            last.current.deru = '2223'
+            window.build_fill_plan()
+            for pair in window.pairs:
+                for defect in filter(None, (pair.prior, pair.current)):
+                    defect.fields['remark'] = 'S1/G1-L,R 混凝土剝落鋼筋外露銹蝕。(12.5m*0.45m)'
+            window.set_overall_filter('全部')
+            card, scroll = window.card, window.card_fitter.scroll
+            for size in ((1920, 1009), (1536, 793)):
+                for site in (True, False):
+                    window.resize(*size)
+                    self.wait(40)
+                    window.show_site(site)
+                    for index in range(len(window.pairs)):
+                        window.index = index
+                        window.show_card()
+                        for editing in (False, True):
+                            card.set_editing(editing)
+                            self.wait(40)
+                            with self.subTest(size=size, site=site, index=index, editing=editing):
+                                self.assertEqual(window.table.horizontalScrollBar().maximum(), 0)
+                                self.assertEqual((scroll.verticalScrollBar().maximum(), scroll.horizontalScrollBar().maximum()), (0, 0))
+                                self.assertEqual(bool(card.u_alert.change.changed), index == len(window.pairs) - 1)
+                                self.assertGreaterEqual(window.table.height(), 110)
+            window.show_site(True)                                   # 自己拖過分隔線：不再自動調整
+            self.wait(40)
+            window.check_parts.setSizes([300, 200])
+            window.check_parts.splitterMoved.emit(300, 1)
+            sizes = window.check_parts.sizes()
+            card.set_editing(False)
+            self.wait(40)
+            self.assertEqual(window.check_parts.sizes(), sizes)
+            self.close(window)
+
     def test_codes_columns_and_photo_tab(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
@@ -1760,14 +1801,14 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(headers[:2], ['構件', '編號'])
             self.assertNotIn('狀態', headers)
             self.assertNotIn('將填寫的變更', headers)                 # 看 ② 送出
-            self.assertLessEqual(window.table.columnWidth(0), screen.TABLE_WIDTHS[0])   # 構件名稱長時折成兩行
+            self.assertEqual(headers, ['構件', '編號', '前期備註', '本期備註', '判定'])     # 信心、理由不佔欄位
             codes = {window.table.item(r, 1).text() for r in range(window.table.rowCount())}
             self.assertTrue(codes <= {p.code or '—' for p in window.pairs})
             self.assertFalse(any('：' in c for c in codes))
             row = next(r for r in range(window.table.rowCount()) if window.visible[r].current)
-            self.assertIn('\n', window.table.item(row, 3).text())
-            height = window.table.rowHeight(row)
-            self.assertEqual(height, window.table.fontMetrics().lineSpacing() * 2 + 10)
+            line = window.table.fontMetrics().lineSpacing()
+            one = '\n' not in window.table.item(row, 3).text()                  # 放得下時位置與樣態合成一行
+            self.assertEqual(window.table.rowHeight(row), line + 12 if one else line * 2 + 6)
             # 外觀方案 A：主要按鈕藍色實心
             for button in (window.start_button, window.card.accept_button):
                 self.assertTrue(button.property('primary'))
@@ -2394,6 +2435,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(screen.site_width(1450, 'both'), int(1450 * 0.73))
             self.assertEqual(screen.site_width(3840, 'both'), 2 * (860 + 40))
             self.assertEqual(screen.site_width(3840, 'current'), 900)
+            self.assertEqual(screen.site_width(1536, 'current'), 706)             # 125% 顯示比例：工作區留 830
             # 拖動分隔線後記住比例
             total = sum(window.splitter.sizes())
             window.splitter.setSizes([int(total * 0.4), total - int(total * 0.4)])

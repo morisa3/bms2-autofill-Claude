@@ -15,10 +15,10 @@ from ..core.review import ACCEPTED, CHANGED, PENDING, site_value
 from ..core.u_change import banner_text, u_change
 from . import theme
 from .fetcher import FetchError
-from .u_alert import TAG_ROLE, U_FILTERS, matches, warning_lines, widen_tag_column
+from .u_alert import TAG_ROLE, U_FILTERS, matches, warning_lines
 from .ui_constants import (
     CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, RECORD_ISSUE, SENDABLE,
-    SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TABLE_WIDTHS, TODO, U_CHANGE, component_label, fit_columns,
+    SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TODO, U_CHANGE, component_label,
     open_photos, remark_lines, row_detail_url,
 )
 
@@ -439,7 +439,7 @@ class ReviewTableMixin:
         if self.overall_filter == GOOD_UNABLE:
             # 獨立照片管理檢視：僅列本期良好／無法檢測構件，不參與送出判斷
             self.visible = []
-            self.table.setHorizontalHeaderLabels(('構件', '編號／位置', 'DERU', '本期狀態', '明細／照片數', '備註', '操作提示'))
+            self.defect_columns.set_names(('構件', '編號／位置', 'DERU', '本期狀態', '明細／照片數', '備註'))     # 點選列＝開網站頁（滑鼠提示有說明）
             self.table.setRowCount(len(good_rows))
             for r_idx, row_data in enumerate(good_rows):
                 cnt = row_data.get('expected')
@@ -451,7 +451,6 @@ class ReviewTableMixin:
                     str(row_data.get('status', '') or ''),
                     cnt_txt,
                     str(row_data.get('check', '') or ''),
-                    '點選此列即在左側開啟網站頁管理照片（不影響送出）',
                 )
                 bg = theme.adapt_bg('#e8f4f8' if row_data.get('status') == '良好' else '#f3f0fa')
                 if theme.is_dark():
@@ -460,15 +459,14 @@ class ReviewTableMixin:
                     item = QTableWidgetItem(value)
                     item.setBackground(QColor(bg))
                     item.setForeground(QColor(theme.tokens()['text']))
-                    item.setToolTip(f'{vals[0]} {vals[1]}｜{vals[3]}｜點選開啟網站頁面處理照片')
+                    item.setToolTip(f'{vals[0]} {vals[1]}｜{vals[3]}｜點選即在左側開啟網站頁面管理照片（不影響送出）')
                     self.table.setItem(r_idx, col, item)
             self.table.blockSignals(False)
-            self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().lineSpacing() + 14)
-            fit_columns(self.table, TABLE_WIDTHS)
+            self.defect_columns.fit()
         elif self.overall_filter == RECORD_ISSUE:
             self._fill_record_issues(issue_rows)
         else:
-            self.table.setHorizontalHeaderLabels(TABLE_COLUMNS)
+            self.defect_columns.set_names(TABLE_COLUMNS)
             def _matches_pill(p):
                 st = statuses[id(p)][0]
                 if self.overall_filter == '全部':
@@ -493,14 +491,14 @@ class ReviewTableMixin:
                 status, detail = statuses[id(pair)]
                 values = (component_label(pair) + (' ✎' if edits else ''), pair.code or '—',
                           remark_lines(pair.prior.remark) if pair.prior else '—',
-                          ('✎ ' if 'remark' in edits else '') + remark_lines(remark), kind, pair.confidence, detail)
+                          ('✎ ' if 'remark' in edits else '') + remark_lines(remark), kind)
                 color = theme.adapt_bg(OVERALL_COLORS.get(CONFIRMED_SENDABLE if (status == SENDABLE and self.confirmed(pair)) else status))
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(value)
                     if color:
                         item.setBackground(QColor(color))
                     item.setForeground(QColor(theme.tokens()['text']))
-                    item.setToolTip(f'{status}：{detail}' if col == 0 else f'{status}\n{value}')
+                    item.setToolTip(f'{status}：{detail}' if col in (0, 4) else f'{status}\n{value}')
                     if col == 1 and u_changes[id(pair)].changed:
                         item.setData(TAG_ROLE, u_changes[id(pair)])
                         item.setToolTip(f'{value}\n{banner_text(u_changes[id(pair)])}')
@@ -509,9 +507,8 @@ class ReviewTableMixin:
             if current in self.visible:
                 self.table.setCurrentCell(self.visible.index(current), 0)
             self.table.blockSignals(False)
-            self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().lineSpacing() * 2 + 10)  # 依實際字型
-            fit_columns(self.table, TABLE_WIDTHS)
-            widen_tag_column(self.table, 1)
+            self.defect_columns.fit()
+        self.card_fitter.timer.start(0)                      # 筆數變了：清單與編輯區重新分配高度
         waiting = len(self.unconfirmed_sendable())
         self.confirm_all_button.setText(f'確認全部（{waiting}）')
         self.confirm_all_button.setEnabled(waiting > 0 and not self.busy)
@@ -525,20 +522,19 @@ class ReviewTableMixin:
     def _fill_record_issues(self, rows):
         """「漏檢／重複」檢視：網站上檢測紀錄本身有問題的構件（不參與送出判斷），處理方式與比對 Excel 的提醒工作表相同。"""
         self.visible = []
-        self.table.setHorizontalHeaderLabels(('構件', '編號／位置', '處理方式', '網站上的紀錄', '問題', 'DERU', '操作提示'))
+        self.defect_columns.set_names(('構件', '編號／位置', '處理方式', '網站上的紀錄', '問題', 'DERU'))
         self.table.setRowCount(len(rows))
         bg, fg = QColor(theme.adapt_bg(OVERALL_COLORS[RECORD_ISSUE])), QColor(theme.tokens()['text'])
         for r_idx, row in enumerate(rows):
             for col, value in enumerate((row['component'], row['label'] or '—', row['todo'], row['records'], row['kind'],
-                                         row['deru'] or '—', '點此列開啟網站頁面')):
+                                         row['deru'] or '—')):
                 item = QTableWidgetItem(value)
                 item.setBackground(bg)
                 item.setForeground(fg)
                 item.setToolTip(f"{row['component']} {row['label']}：{row['words']}\n{row['todo']}\n點一下在左側開啟網站頁面")
                 self.table.setItem(r_idx, col, item)
         self.table.blockSignals(False)
-        self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().lineSpacing() * 2 + 10)
-        fit_columns(self.table, TABLE_WIDTHS)
+        self.defect_columns.fit()
 
     def open_record_issue(self, row_index):
         """在左側開啟這個構件的網站頁：重複紀錄開第一級明細清單（看得到每一筆），漏檢開本期缺失主頁面。"""
@@ -853,7 +849,7 @@ class ReviewTableMixin:
         return status == TODO or (status == SENDABLE and not self.confirmed(pair))
 
     def move(self, step):
-        """移到上／下一筆。勾「只在待處理之間移動」時，只在還要處理的項目之間移動：
+        """移到上／下一筆。勾「只看待處理」時，只在還要處理的項目之間移動：
         目前篩選是「可送出」→ 可送出中未確認的；「待處理」→ 待處理；其他 → 兩者都算。到底會從頭找；全部處理完提示。"""
         if not self.pairs:
             return

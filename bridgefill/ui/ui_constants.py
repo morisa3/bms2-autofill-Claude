@@ -19,6 +19,7 @@ REVIEW_DIR = REVIEW_CACHE_DIR         # user_data\review（下橋路徑／照片
 OUTPUT_DIR = REPORTS_DIR              # output\reports（⑤ 前後期比對 Excel）
 SITE_MODES = {'current': '只顯示本期網站', 'prior': '只顯示前期網站', 'both': '前期＋本期網站並排'}
 SITE_SHARE = {'both': 0.73, 'current': 0.58, 'prior': 0.58}     # 網站區佔左右寬度的比例（其餘為工作區）
+WORK_MIN = 830
 SITE_LABELS = {'current': '網站：本期', 'prior': '網站：前期', 'both': '網站：前期＋本期', 'none': '網站：已隱藏'}
 STEPS = ('① 核對缺失', '② 回填網站', '③ 填寫意見', '④ 基本照片', '⑤ 下橋路徑／匯出')
 # 合併狀態（審查＋填寫）：清單上方的數字膠囊，點了就篩選（v4.7 區分「程式建議(待確認)」與「已確認可送出」並新增「良好／無法檢測照片」）
@@ -78,10 +79,9 @@ NO_CURRENT_TIP = ('{bridge}：網站上還沒有 {year} 年的定期檢測紀錄
                   '已先把最新一期（{date}）當作前期掃描建檔，本期暫不掃描。\n'
                   '請在網站新增本年度的定期檢測紀錄並填入缺失後，再輸入橋名按「開始」：'
                   '程式會沿用已建檔的前期（不重新掃描），只掃描本期並配對。')
-TABLE_COLUMNS = ('構件', '編號', '前期備註', '本期備註', '判定', '信心', '理由')   # 清單與詳細左右並排時優先看到構件、編號、前後期備註
+TABLE_COLUMNS = ('構件', '編號', '前期備註', '本期備註', '判定')   # 理由在下方編輯區；清單與詳細左右並排時優先看到構件、編號、前後期備註
 FIELDS = (('DERU', None), ('劣化類型', 'deterioration'), ('損壞位置', 'd_location'), ('維修工法', 'method'),
           ('數量', 'amount'), ('單位', 'unit'), ('單價', 'price'), ('備註', 'remark'))
-TABLE_WIDTHS = (100, 130, 220, 220, 150, 50, 0)    # 各欄上限（0：不限，最後一欄填滿）；構件較長時折成兩行
 FILL_COLUMNS = ('狀態', '構件／編號', '將填寫的變更（原值 ➜ 新值）', '來源／結果')
 FILL_COLORS = {READY: '#e2efda', REVIEW: '#fff2cc', DONE: '#ddebf7', FILL_PENDING: '#f8cbad', FAILED: '#f8cbad',
                KEPT: '#e4dfec'}
@@ -287,25 +287,6 @@ def remark_lines(remark):
         lines.append(f'{location}\n{description}{tail}' if location and (description or tail) else line.strip())
     return '\n'.join(lines) or '—'
 
-def fit_columns(table, widest):
-    """欄寬依最寬的內容：每格最多兩行——單行太寬（超過上限）的折成兩行，已分行的取最長那行；欄寬不超過上限。"""
-    metrics = table.fontMetrics()
-    pad = 14
-    for col, limit in enumerate(widest):
-        if not limit:
-            continue
-        header = table.horizontalHeaderItem(col)
-        need = metrics.horizontalAdvance(header.text() if header else '') + pad
-        for row in range(table.rowCount()):
-            item = table.item(row, col)
-            lines = (item.text() if item else '').split('\n')
-            widths = [metrics.horizontalAdvance(line) for line in lines]
-            width = max(widths, default=0)
-            if len(lines) == 1 and width + pad > limit:
-                width = (width + 1) // 2 + metrics.horizontalAdvance('字')    # 折成兩行（中文可在任一字斷行）
-            need = max(need, width + pad)
-        table.setColumnWidth(col, min(need, limit))
-
 def component_label(pair):
     """清單用的構件名稱：「其他」不加設施類別（編號欄已寫鋪面等）；位置變更寫「前期 → 本期」。"""
     if pair.moved:
@@ -319,9 +300,10 @@ def fit_zoom(width):
 
 def site_width(total, mode):
     """網站區預設寬度：依比例分配，但每個網站最多到網頁 100% 縮放所需的寬度；多出的空間給工作區
-    （4K 等大螢幕網站不會留白，工作區變寬）。"""
+    （4K 等大螢幕網站不會留白，工作區變寬）。只顯示一個網站時，工作區至少留 WORK_MIN，按鈕才不會折成多行。"""
     count = 2 if mode == 'both' else 1
-    return int(min(total * SITE_SHARE[mode], count * (PAGE_WIDTH * ZOOM_RANGE[1] + 40)))
+    width = min(total * SITE_SHARE[mode], count * (PAGE_WIDTH * ZOOM_RANGE[1] + 40))
+    return int(width if count == 2 else min(width, max(total - WORK_MIN, total * 0.46)))
 
 def row_detail_url(row):
     """由掃描檔的一列構件取得「詳細資料」第一級頁網址（良好／無法檢測照片處理用；舊掃描檔無 detail_url 時由 keys 組合）。"""

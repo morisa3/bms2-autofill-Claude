@@ -59,7 +59,7 @@ from .window_layout_mixin import WindowLayoutMixin
 from .work_role import WorkRole
 from .ui_constants import (
     APP_RELEASE, BASIC_FOLDER, COMPARE_SHARE, FILL_BUTTONS, OUTPUT_DIR, PRIOR_FOLDER, REVIEW_DIR, SCAN_DIR,
-    SITE_LABELS, STEPS, STORE_DIR, TABLE_WIDTHS, VERSION, changed_rows, fit_zoom, is_bridge_id, open_photos,
+    SITE_LABELS, STEPS, STORE_DIR, VERSION, changed_rows, fit_zoom, is_bridge_id, open_photos,
     repaired_note, site_width, split_names,
 )
 

@@ -172,18 +172,36 @@ class ReviewCard(QWidget):
         self.stacks = []                     # 本期欄：網站值 ⇄ 修改欄位（按「修改本期」直接在原位置換成修改介面）
         row_height = 26                      # 統一列高（26px）：標籤、前期欄、本期欄與修改輸入框完全對齊
         self._row_height = row_height
-        for row, (label, key) in enumerate(FIELDS, 1):
+        rows, boxes = {}, {}                 # 數量、單位、單價共用一列：1080p 上下排列時不必捲動
+        for label, _key in FIELDS:
+            rows[label] = rows['數量'] if label in ('單位', '單價') else len(set(rows.values())) + 1
+        for col in (1, 2):
+            boxes[col] = QHBoxLayout()
+            boxes[col].setSpacing(4)
+            grid.addLayout(boxes[col], rows['數量'], col)
+
+        def place(widget, label, col):
+            if label not in ('數量', '單位', '單價'):
+                grid.addWidget(widget, rows[label], col)
+                return
+            if label != '數量':
+                boxes[col].addWidget(QLabel(label))
+            widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            widget.setMinimumWidth(36)
+            boxes[col].addWidget(widget, {'數量': 3, '單位': 5, '單價': 4}[label])
+        for label, key in FIELDS:
             row_lbl = QLabel(label)
             row_lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             row_lbl.setFixedHeight(row_height)
-            grid.addWidget(row_lbl, row, 0)
+            if label not in ('單位', '單價'):
+                grid.addWidget(row_lbl, rows[label], 0)
             for col in (1, 2):
                 cell = OneLineLabel('')
                 cell.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 cell.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 cell.setFixedHeight(row_height)
                 if col == 1:
-                    grid.addWidget(cell, row, col)
+                    place(cell, label, col)
                 self.cells[(label, col)] = cell
 
         # 修改後：DERU 四格、類型與單位下拉、其餘文字框
@@ -210,14 +228,14 @@ class ReviewCard(QWidget):
         for widget in [*self.editors.values(), *self.deru]:
             widget.setFixedHeight(row_height)
         deru_box.setFixedHeight(row_height)
-        for row, (label, key) in enumerate(FIELDS, 1):
+        for label, key in FIELDS:
             stack = AutoHeightStack()
             stack.setFixedHeight(row_height)
             stack.addWidget(self.cells[(label, 2)])
             stack.addWidget(deru_box if key is None else self.editors[key])
-            grid.addWidget(stack, row, 2)
+            place(stack, label, 2)
             self.stacks.append(stack)
-        extra = len(FIELDS) + 1
+        extra = max(rows.values()) + 1
         # 相容保留隱藏的 self.rule 下拉（供舊呼叫／測試），畫面整併成單一「★ 套用樣態／Excel 規則 ▾」按鈕
         self.rule = WheelSafeCombo()
         self.rule.setVisible(False)
@@ -277,7 +295,7 @@ class ReviewCard(QWidget):
         back.setToolTip('切換至上一筆（快捷鍵 Alt+↑）')
         back.clicked.connect(lambda: self.moved.emit(-1))
         forward.clicked.connect(lambda: self.moved.emit(1))
-        self.pending_only = QCheckBox('只在待處理之間移動')
+        self.pending_only = QCheckBox('只看待處理')
         self.pending_only.setToolTip('只在還要處理的項目之間移動：篩選「可送出」時為未確認的可送出，篩選「待處理」時為待處理')
         self.pending_only.setChecked(True)
         # 判定與移動改用 FlowLayout 自動換行，避免清單與詳細左右並排、工作區較窄時將「確認並下一筆／上一筆／改配對」截字
@@ -638,14 +656,15 @@ class ReviewCard(QWidget):
         text, tip, color, fg, edge = '', '', '', t['text'], ''
         if item is not None and item.status in (REVIEW, KEPT, READY, DONE):
             color = theme.adapt_bg({REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status])
-            text = {REVIEW: f'需確認：{item.reason}。本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」',
+            tip = '本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」' if item.status == REVIEW else ''
+            text = {REVIEW: f'需確認：{item.reason}',
                     KEPT: '已確認維持網站現值',
                     READY: f'將修改網站：{item.reason}',
                     DONE: f'已送出：{item.message}'}[item.status]
         if change.changed:
             fg, color, border, _solid = u_colors(change)
             edge = f' border-left:4px solid {border};'
-            tip, text = text, banner_text(change) + (f'\n{text}' if item is not None and item.status == REVIEW else '')
+            tip, text = text or tip, banner_text(change) + (f'\n{text}' if item is not None and item.status == REVIEW else '')
         if not text:
             self.fill_banner.hide()
             return

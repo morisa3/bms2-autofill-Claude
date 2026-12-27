@@ -18,6 +18,7 @@ from ..core.rule_add import migrate_auto_rules
 from ..core.scheduler import WatchQueue
 from . import theme
 from .account_switch import AccountSwitch
+from .check_layout import CardFitter, DefectColumns
 from .browser import SHORTCUTS
 from .side_compare_dialog import ModeSliderSwitch
 from .layout_widgets import (
@@ -209,22 +210,23 @@ class WindowBarsMixin:
         ns_lay.addWidget(self.next_step_label, 1)
         ns_lay.addWidget(self.next_step_btn)
         self.next_step_banner.hide()
-        self.table = QTableWidget(0, len(TABLE_COLUMNS))
-        self.table.setHorizontalHeaderLabels(TABLE_COLUMNS)
+        self.table = QTableWidget()
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setWordWrap(True)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
+        self.defect_columns = DefectColumns(self.table)      # 欄寬、列高依視窗寬度與內容調整
+        self.defect_columns.set_names(TABLE_COLUMNS)
         self.table.setAlternatingRowColors(True)    # 斑馬紋（沒有狀態底色的列）
-        rows = self.table.verticalHeader()          # 每列固定兩行高；完整內容看滑鼠提示或下方工作區
+        rows = self.table.verticalHeader()          # 每列一或兩行；完整內容看滑鼠提示或下方工作區
         rows.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         rows.setDefaultSectionSize(self.table.fontMetrics().lineSpacing() * 2 + 10)
         self.table.currentCellChanged.connect(lambda row, *_: self.select_row(row))
-        self.filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)   # 篩選文字不省略
-        self.filter.setMinimumWidth(60)        # 空間足夠時完整顯示；視窗很窄時才縮（不撐寬工作區）
+        self.filter.setFixedWidth(108)          # 工具列維持一行；較長的篩選名稱在展開的清單與滑鼠提示看得到
+        self.filter.view().setMinimumWidth(190)
+        self.filter.currentTextChanged.connect(self.filter.setToolTip)
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerItem)        # 捲動一次一列（分段）
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setItemDelegateForColumn(4, KindBadgeDelegate(self.table))
@@ -316,6 +318,7 @@ class WindowBarsMixin:
         check_parts.setChildrenCollapsible(False)
         check_parts.setSizes([290, 560])
         self.check_parts = check_parts
+        self.card_fitter = CardFitter(check_parts, card_scroll, self.card, self.table)
 
         # 未掃描前的三步驟引導頁（v4.6：合併總表選橋掃描與排程監看）
         welcome = QWidget()

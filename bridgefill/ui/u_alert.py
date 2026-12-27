@@ -150,13 +150,3 @@ class UTagDelegate(QStyledItemDelegate):
         painter.setPen(QColor(fg))
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, words)
         painter.restore()
-
-
-def widen_tag_column(table, column):
-    """有短標時「編號」欄至少放得下短標。"""
-    if any(isinstance(table.item(row, column).data(TAG_ROLE), uc.UChange) for row in range(table.rowCount())
-           if table.item(row, column) is not None):
-        font = QFont(table.font())
-        font.setBold(True)
-        need = table.fontMetrics().horizontalAdvance('▲U 1→2') + 26
-        table.setColumnWidth(column, max(table.columnWidth(column), need))
