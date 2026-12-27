@@ -4,7 +4,7 @@
 """
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout
-from ..core import bridge_list
+from ..core import batch_report, bridge_list
 from ..core.google_sync import GoogleSyncError
 from ..core.local_files import APP_DIR, BACKUP_DIR
 from ..core.review import saved_sessions
@@ -28,19 +28,20 @@ class BatchSyncMixin:
         opened = next((i['path'] for i in sessions if (i['bridge'], i['date']) == (self.review.bridge, self.review.current_date)),
                       None)
         results = {}
+        labels = batch_report.unique_labels([i['bridge'] for i in items], [i.get('township') or '' for i in items])
         done_count = failed_count = processed_count = 0
         self.stop_requested = False
         self._begin_batch_progress('批次同步已掃描的橋', len(items))
-        for idx, item in enumerate(items, 1):
+        for idx, (item, label) in enumerate(zip(items, labels), 1):
             if self.stop_requested:
-                results[item['bridge']] = '已停止'
+                results[label] = '已停止'
                 continue
             self._update_batch_progress(
                 idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
                 detail=f"目前同步：{item['bridge']}", completed=processed_count,
             )
             if self.prior_for_current(item['path']) is None:
-                results[item['bridge']] = '失敗：找不到前期掃描檔'
+                results[label] = '失敗：找不到前期掃描檔'
                 failed_count += 1
                 processed_count += 1
                 self._update_batch_progress(
@@ -50,7 +51,7 @@ class BatchSyncMixin:
                 continue
             self.load_saved(item['path'])
             ok = self.sync_bridge_list(ask=False)
-            results[item['bridge']] = '完成' if ok else '失敗（見紀錄）'
+            results[label] = '完成' if ok else '失敗（見紀錄）'
             if ok:
                 done_count += 1
             else:
@@ -58,16 +59,16 @@ class BatchSyncMixin:
             processed_count += 1
             self._update_batch_progress(
                 idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
-                detail=f"剛同步：{item['bridge']}（{results[item['bridge']]}）", completed=processed_count,
+                detail=f"剛同步：{item['bridge']}（{results[label]}）", completed=processed_count,
             )
         if opened:
             self.load_saved(opened)                    # 回到原本開著的橋
         done = sum(v == '完成' for v in results.values())
         summary = f'批次同步：完成 {done}／{len(items)} 座'
         self._finish_batch_progress(summary, stopped=bool(self.stop_requested))
-        self.log(summary + '；' + '、'.join(f'{k}：{v}' for k, v in results.items()))
+        self.log('批次同步：' + batch_report.log_text(results))
         if ask:
-            QMessageBox.information(self, '橋梁總表', summary)
+            QMessageBox.information(self, '橋梁總表', '批次同步：' + batch_report.body(results))
         return results
 
     def choose_sessions(self, sessions, title, text):
@@ -141,14 +142,15 @@ class BatchSyncMixin:
                 return {}
 
         results = {}
+        labels = batch_report.unique_labels([i['bridge'] for i in items], [i.get('township') or '' for i in items])
         done_count = failed_count = processed_count = 0
         self.stop_requested = False
         self._begin_batch_progress('批次同步完成檔到 Google', len(items))
         self.set_busy(True)
         try:
-            for idx, item in enumerate(items, 1):
+            for idx, (item, label) in enumerate(zip(items, labels), 1):
                 if self.stop_requested:
-                    results[item['bridge']] = '已停止'
+                    results[label] = '已停止'
                     continue
                 self.statusBar().showMessage(f"批次同步完成檔到 Google {idx}／{len(items)}：{item['bridge']}")
                 self._update_batch_progress(
@@ -159,18 +161,18 @@ class BatchSyncMixin:
                     data = item.get('data') or read_completed_output(item['path'])
                     sources = sources_from_completed(data, current_only=True)
                     report = client.sync_bridge(sources, sheet=item.get('township', ''))
-                    results[item['bridge']] = '完成'
+                    results[label] = '完成'
                     done_count += 1
                     for line in report:
                         self.log(f'Google 批次同步：{line}')
                 except (GoogleSyncError, OSError, ValueError) as error:
-                    results[item['bridge']] = f'失敗：{error}'
+                    results[label] = f'失敗：{error}'
                     failed_count += 1
                     self.log(f"Google 批次同步失敗（{item['bridge']}）：{error}")
                 processed_count += 1
                 self._update_batch_progress(
                     idx, len(items), bridge=item['bridge'], done=done_count, failed=failed_count,
-                    detail=f"剛同步：{item['bridge']}（{results[item['bridge']]}）", completed=processed_count,
+                    detail=f"剛同步：{item['bridge']}（{results[label]}）", completed=processed_count,
                 )
         finally:
             self.set_busy(False)
@@ -183,8 +185,7 @@ class BatchSyncMixin:
         self.log(summary)
         self.statusBar().showMessage(summary, 10000)
         if ask:
-            details = '\n'.join(f'・{k}：{v}' for k, v in results.items())
-            QMessageBox.information(self, 'Google 批次同步', f'{summary}\n\n{details}')
+            QMessageBox.information(self, 'Google 批次同步', 'Google 批次同步完成檔：' + batch_report.body(results))
         return results
 
     def open_completed_output_dialog(self, path=None):

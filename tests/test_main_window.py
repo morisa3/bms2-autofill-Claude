@@ -711,7 +711,7 @@ class MainWindowTests(unittest.TestCase):
                 self.assertTrue(window.pairs)                                     # 第一座成功的橋已開啟
                 self.assertEqual(shown[-1][0], '多橋掃描')
                 self.assertIn('查無此橋：失敗', shown[-1][1])
-                self.assertIn('測試橋：已掃描', shown[-1][1])
+                self.assertIn('已掃描 1 座', shown[-1][1])
                 # 排程：每 30 分鐘讀一次網站保持登入；時間到自動掃描（無人值守，不跳對話框）
                 window.set_schedule(['測試橋'], screen.QTime(23, 59))
                 self.assertIn('測試橋', window.schedule_label.text())

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from .list_picker_mixin import ListPickerMixin
 from .schedule_dialog_mixin import ScheduleDialogMixin
+from ..core import batch_report
 from ..core.review import saved_sessions
 from ..core.scheduler import STATUS_DONE, disambiguate_bridge, display_township, page_fingerprint
 from ..core.list_loader import load_list_bridges
@@ -84,7 +85,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         if self.busy:
             return {}
         results = {}
-        self.log(f"開始{'排程' if unattended else '多橋'}掃描：{'、'.join(names)}")
+        self.log(f"開始{'排程' if unattended else '多橋'}掃描（{len(names)} 座）：{batch_report.names_text(names)}")
         paused = False
         for number, name in enumerate(names, 1):
             if self.stop_requested:
@@ -118,8 +119,8 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                              'failed': '失敗（見紀錄）'}[outcome]
         if paused:
             return results
-        summary = '、'.join(f'{k}：{v}' for k, v in results.items())
-        self.log(f'多橋掃描完成：{summary}')
+        summary = batch_report.brief(results)
+        self.log(f'多橋掃描完成：{batch_report.log_text(results)}')
         self.statusBar().showMessage('多橋掃描完成', 8000)
         scanned = [n for n, v in results.items() if v == '已掃描']
         sessions = saved_sessions(self.scan_dir, self.review_dir)
@@ -128,7 +129,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             self.resume(first['path'])                 # 先打開第一座，其他從歷史紀錄開啟
         self.summary.setText(f'多橋掃描完成：{summary}。從「歷史紀錄」點選橋名開始審查。')
         if not unattended:
-            QMessageBox.information(self, '多橋掃描', '多橋掃描完成：\n' + '\n'.join(f'・{k}：{v}' for k, v in results.items())
+            QMessageBox.information(self, '多橋掃描', '多橋掃描完成：' + batch_report.body(results)
                                     + '\n\n第一座已開啟；其他從「歷史紀錄」點選開始審查。')
         return results
 
@@ -199,8 +200,12 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         if self.busy or not entries:
             return {}
         results = {}
-        labels = [str(e.get('name') or e.get('inventory_id') or '').strip() for e in entries]
-        self.log(f"開始依總表掃描（{len(entries)} 座）：{'、'.join(labels)}")
+        labels = batch_report.unique_labels(
+            [str(e.get('name') or e.get('inventory_id') or '').strip() for e in entries],
+            [display_township(str(e.get('sheet') or '')) for e in entries])
+        label_of = {id(e): label for e, label in zip(entries, labels)}       # 同名橋分開記，補掃後蓋掉同一座的結果
+        scanned = []                                                         # 掃描成功的 (橋名, 二代系統ID)
+        self.log(f"開始依總表掃描（{len(entries)} 座）：{batch_report.names_text(labels)}")
         self.stop_requested = False
         prev_sheet = self.list_sheet
         paused = False
@@ -211,12 +216,13 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 pass_failed = []
                 for number, entry in enumerate(pass_entries, 1):
                     name = str(entry.get('name') or entry.get('inventory_id') or '').strip()
+                    label = label_of[id(entry)]
                     inv = str(entry.get('inventory_id') or '').strip()
                     sheet = str(entry.get('sheet') or '').strip()
                     self.list_sheet = sheet
                     self._sheet_book = None
                     if self.stop_requested:
-                        results[name] = '已停止'
+                        results[label] = '已停止'
                         continue
                     self.statusBar().showMessage(f'依總表掃描{pass_tag} {number}／{len(pass_entries)}：{name}')
                     self.set_busy(True)
@@ -228,17 +234,17 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                         break
                     except FetchError as error:
                         self.log(f'依總表掃描{pass_tag}：{name} 連線逾時／失敗：{error}')
-                        results[name] = f'失敗：{error}'
+                        results[label] = f'失敗：{error}'
                         pass_failed.append(entry)
                         continue
                     except (PermissionError, ValueError) as error:
                         self.log(f'依總表掃描{pass_tag}：{name}：{error}')
-                        results[name] = f'失敗：{error}'
+                        results[label] = f'失敗：{error}'
                         continue
                     finally:
                         self.set_busy(False)
                     if bridge is None:
-                        results[name] = '已取消'
+                        results[label] = '已取消'
                         continue
                     self.agency, self.place = bridge.agency or '', bridge.place or ''
                     try:
@@ -247,10 +253,11 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                         self.pause_for_session_expired('batch_entries', remaining=pass_entries[number - 1:], context=f'依總表掃描（剩餘 {len(pass_entries) - number + 1} 座）')
                         paused = True
                         break
-                    b_label = bridge.name or name
                     if outcome == 'failed':
                         pass_failed.append(entry)
-                    results[b_label] = {
+                    elif outcome == 'scanned':
+                        scanned.append((bridge.name or name, str(bridge.inventory_id or '')))
+                    results[label] = {
                         'scanned': '已掃描',
                         'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
                         'failed': '失敗（見紀錄）',
@@ -259,8 +266,8 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
 
             retry_entries = _scan_one_pass(entries)
             if retry_entries and not paused and not self.stop_requested:
-                retry_names = '、'.join(str(e.get('name') or e.get('inventory_id') or '') for e in retry_entries)
-                self.log(f'依總表掃描：有 {len(retry_entries)} 座連線逾時或失敗（{retry_names}），3 秒後自動進行尾段補掃…')
+                retry_names = [label_of[id(e)] for e in retry_entries]
+                self.log(f'依總表掃描：有 {len(retry_entries)} 座連線逾時或失敗（{batch_report.names_text(retry_names)}），3 秒後自動進行尾段補掃…')
                 if hasattr(self, 'fetcher') and hasattr(self.fetcher, 'pause'):
                     self.fetcher.pause(3000)
                 retry_entries = _scan_one_pass(retry_entries, pass_tag='（自動重試）')
@@ -270,12 +277,12 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             return results
         if retry_entries:
             self._schedule_mode_a_entries = list(retry_entries)
-        summary = '、'.join(f'{k}：{v}' for k, v in results.items())
-        self.log(f'依總表掃描完成：{summary}')
+        summary = batch_report.brief(results)
+        self.log(f'依總表掃描完成：{batch_report.log_text(results)}')
         self.statusBar().showMessage('依總表掃描完成', 8000)
-        scanned = [n for n, v in results.items() if v == '已掃描']
         sessions = saved_sessions(self.scan_dir, self.review_dir)
-        first = next((i for i in sessions if scanned and i['bridge'] == scanned[0]), None)
+        first = next((i for i in sessions if scanned and i['bridge'] == scanned[0][0]
+                      and str(i.get('inventory_id') or scanned[0][1]) == scanned[0][1]), None)
         if first is not None:
             self.resume(first['path'])
         self.summary.setText(f'依總表掃描完成：{summary}。從「歷史紀錄」點選橋名開始審查。')
@@ -284,10 +291,10 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             msg_box = QMessageBox(self)
             msg_box.setIcon(QMessageBox.Icon.Warning if retry_entries else QMessageBox.Icon.Information)
             msg_box.setWindowTitle('依總表掃描完成')
-            body = '依總表掃描完成：\n' + '\n'.join(f'・{k}：{v}' for k, v in results.items())
+            body = '依總表掃描完成：' + batch_report.body(results)
             if retry_entries:
                 body += f'\n\n⚠ 經自動補掃後仍有 {len(retry_entries)} 座未完成（已自動保留於模式 A 清單，免重新挑橋）。'
-            else:
+            elif first is not None:
                 body += '\n\n第一座已自動開啟；其餘可從「歷史紀錄」點選開始核對。'
             msg_box.setText(body)
             retry_btn = msg_box.addButton(f'🔄 僅重掃失敗的 {len(retry_entries)} 座', QMessageBox.ButtonRole.AcceptRole) if retry_entries else None

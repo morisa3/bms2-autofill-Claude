@@ -27,8 +27,11 @@ def load_state(folder, book) -> dict:
 
 
 def remember(folder, book, inventory, done):
-    state = load_state(folder, book)
-    state[str(inventory)] = done
+    remember_all(folder, book, {str(inventory): done})
+
+
+def remember_all(folder, book, found):
+    state = {**load_state(folder, book), **found}
     atomic_write_json(state_path(folder, book), state, ensure_ascii=False, indent=1)
 
 

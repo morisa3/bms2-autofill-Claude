@@ -42,6 +42,7 @@ class BackgroundRescan(QObject):
         self.running, self.paused = '', False      # running：正在更新的橋名
         self.queue, self.fails, self.done = [], {}, 0
         self._stamp, self._wait_until, self._read_at = None, None, None
+        self._listed_at = 0.0                      # 排出目前清單的時間
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.tick)
@@ -112,6 +113,7 @@ class BackgroundRescan(QObject):
             return                                 # 使用者正在作業
         self._read_list()
         self._fill_queue()
+        self._drop_fresh()
         now = datetime.now()
         if not self.queue or (self._wait_until and now < self._wait_until):
             self.show_state()
@@ -146,12 +148,32 @@ class BackgroundRescan(QObject):
             return
         if stamp == self._stamp:
             return
-        self._stamp = stamp
+        self._stamp, self._listed_at = stamp, datetime.now().timestamp()
         sessions, _current = self.win.history_sessions()
         self.queue = [i for i in refresh_due.due_items(sessions, refresh_due.load_state(folder, book), self.win.is_this_period, book)
                       if self.fails.get(i['inventory_id'], 0) < MAX_FAILS]
         if self.queue:
             self.win.log(f'背景更新本期資料：總表「{book}」有 {len(self.queue)} 座橋在上次掃描後填寫完成，開始在背景重新下載')
+
+    def _drop_fresh(self):
+        """排入清單之後，使用者自己又下載過的橋（例如全表掃描）已是最新，不再下載一次。"""
+        fresh = []
+        for item in self.queue:
+            try:
+                if Path(item['path']).stat().st_mtime > self._listed_at:
+                    fresh.append(item)
+            except OSError:
+                pass                               # 檔案不在：留在清單，下載時再處理
+        if not fresh:
+            return
+        done = {id(i) for i in fresh}
+        self.queue = [i for i in self.queue if id(i) not in done]
+        folder, book = self._where()
+        try:
+            refresh_due.remember_all(folder, book, {str(i['inventory_id']): i['fill_done'] for i in fresh})
+        except FILE_ERRORS as error:
+            self.win.log(f'背景更新本期資料：更新紀錄沒有存成：{error}')
+        self.win.log(f'背景更新本期資料：{len(fresh)} 座剛才已經下載過，不再重複下載')
 
     def show_state(self, text=''):
         left = len(self.queue)

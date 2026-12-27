@@ -33,6 +33,7 @@ from ..site.session import LOGIN_URL
 from . import credentials, theme
 from .auto_refresh_mixin import AutoRefreshMixin
 from .background_rescan import BackgroundRescan
+from .stall_watch import StallWatch
 from .bridge_list_mixin import BridgeListMixin
 from .browser import PROFILE_DIR, make_profile, set_lite
 from .custom_fields_mixin import CustomFieldsMixin
@@ -98,6 +99,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.unsent = UnsentGuard(self)
         self.idle_close = IdleClose(self)
         self.work_role, self.background = WorkRole(self), BackgroundRescan(self)
+        self.stall_watch = StallWatch(self, self.day_log.write)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站
         self.prior_view = FitView(self.profile, self)       # 前期網站（照片比對、查看前期資料）
@@ -880,6 +882,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 event.ignore()
                 return
             self.monthly_page.pending.clear()
+        self.stall_watch.close()
         self.stop_auto_refresh()
         if hasattr(self, 'cleanup_photo_previews'):
             self.cleanup_photo_previews(clear_slots=False, all_bridges=True)

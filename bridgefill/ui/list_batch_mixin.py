@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .batch_sync_mixin import BatchSyncMixin
 from ..core.errors import BATCH_ITEM_ERRORS, FILE_ERRORS, brief_trace
-from ..core import bridge_list, list_template, store_organize
+from ..core import batch_report, bridge_list, list_template, store_organize
 from ..core.bridge_files import owner_of
 from ..core.local_files import BACKUP_DIR
 from ..core.matching import defects_from_scan
@@ -724,8 +724,7 @@ class ListBatchMixin(BatchSyncMixin):
         for sheet, ident, name in jobs:
             self.log(f'{title}：已拆除檢核：{sheet} {name} 已修正（ID {ident or "空白"}），重新掃描')
             results.update(self.run_list_batch([(ident, name)], f'{title}（已拆除檢核）', False, path, None, sheet, basic))
-        QMessageBox.information(self, '已拆除的橋梁', '重新掃描完成：\n' +
-                                '\n'.join(f'・{k}：{v}' for k, v in results.items()))
+        QMessageBox.information(self, '已拆除的橋梁', '重新掃描完成：' + batch_report.body(results))
         return results
 
     def match_by_hand(self, unmatched, book, only, title, basic=False):
