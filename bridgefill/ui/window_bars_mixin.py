@@ -3,7 +3,7 @@
 （由 window_layout_mixin.py 拆出；WindowLayoutMixin 繼承本類別，方法名稱與用法不變。）
 """
 from pathlib import Path
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QSize, QTimer, Qt
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea,
@@ -20,23 +20,27 @@ from . import theme
 from .account_switch import AccountSwitch
 from .check_layout import CardFitter, DefectColumns
 from .browser import SHORTCUTS
+from .fold_menu import FoldMenu
 from .side_compare_dialog import ModeSliderSwitch
 from .layout_widgets import (
-    KindBadgeDelegate, SiteRail, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
+    KindBadgeDelegate, SiteRail, StripeDelegate, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
 )
+from .progress_widgets import ElidedLabel
 from .review_card import ReviewCard
 from .rule_writer import RuleWriter
+from .step_bar import CardGrid, StatusCard
 from .u_alert import UTagDelegate
 from .ui_constants import (
-    FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES, TABLE_COLUMNS, U_CHANGE, VERSION,
+    FILTERS, NOTHING, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SEND_ISSUE, SENT, SITE_MODES, TABLE_COLUMNS, U_CHANGE, VERSION,
 )
 
 
 class WindowBarsMixin:
     def _build_top_bar(self, supervisor_path):
         """上方工具列：橋名、開始掃描、總表選橋／排程、歷史紀錄、網站顯示、副螢幕、停止、其他功能與操作速查。"""
-        # 上方：橋名 → 開始；網站選單（含精簡網頁）；常用捷徑與 ？操作速查
-        bar = QHBoxLayout()
+        # 兩排：第一排切換功能與共用按鈕（回傳的 bar）；第二排是橋梁與網站（bridge_row）
+        bar, bridge_row = QHBoxLayout(), QHBoxLayout()
+        self.bridge_row = bridge_row
         self.bridge_name = QLineEdit()
         self.bridge_name.setPlaceholderText('🔍 橋名或二代系統ID，Enter 掃描')
         self.bridge_name.setToolTip('輸入橋名（例：範例一號橋）或二代系統ID（同名橋請用 ID 區分），按 Enter 或「▶ 開始掃描」')
@@ -52,19 +56,17 @@ class WindowBarsMixin:
         schedule_btn = QPushButton('排程掃描')
         schedule_btn.setToolTip('從橋梁總表勾選多座橋立即依序掃描（模式 A），或設定監看時段自動輪詢（模式 B）')
         schedule_btn.clicked.connect(self.schedule_dialog)
-        self.app_title = QLabel('橋梁搜尋')
+        self.app_title = QLabel('公路橋梁填報助手')
         self.app_title.setObjectName('AppTitle')
         bar.addWidget(self.app_title)
-        bar.addSpacing(6)
-        bar.addWidget(self.bridge_name)
-        bar.addWidget(self.start_button)
-        bar.addWidget(schedule_btn)
-        bar.addWidget(history)
+        for widget in (self.bridge_name, self.start_button, schedule_btn, history):
+            bridge_row.addWidget(widget)
         self.buttons = {'history': history, 'schedule': schedule_btn}
         # 網站顯示：一個選單，整合本期／前期／並排與精簡網頁切換
         site = QToolButton()
         site.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.site_menu = QMenu(self)
+        theme.round_menu(self.site_menu)
         self.site_actions = {}
         group = QActionGroup(self)
         for key, text in SITE_MODES.items():
@@ -99,44 +101,43 @@ class WindowBarsMixin:
         self.buttons['stop'] = stop_btn
         self._top_right = (site, hide, screens_btn, stop_btn)
 
-        # 其他功能：進階查詢直接置頂，系統設定一組，除錯工具收入「開發人員選項」；總表相關工具在「工作進度 → 總表工具」（fill_list_tools）
-        self.more = QMenu(self)
+        # 其他功能：查詢直接置頂，其餘依分類收合（滑過去才展開）；總表相關工具在「工作進度 → 總表工具」（fill_list_tools）
+        self.more = FoldMenu(self)
         self.menu_actions = {}
         for text, target in SHORTCUTS.items():
             self.menu_actions[text] = self.more.addAction(text, lambda u=target: self.view.open(u))
+        self.menu_actions['jump'] = self.more.addAction('快速跳轉…\tCtrl+K', lambda: self.quick_jump.popup())
         self.more.addSeparator()
 
-        settings_menu = self.more.addMenu('⚙ 設定')
-        self.menu_actions['login'] = settings_menu.addAction('記住帳號密碼…（可存多組，登入頁自動填入）', self.login_dialog)
-        self.account_switch = AccountSwitch(self)
-        settings_menu.addMenu(self.account_switch.menu)
-        self.menu_actions['logout'] = settings_menu.addAction('登出 BMS2 網站', self.logout_site)
-        settings_menu.addSeparator()
-        self.work_role.build_menu(settings_menu)
-        self.menu_actions['cloud_list'] = settings_menu.addAction('同步設定（Google 試算表）…', self.google_settings_dialog)
-        self.menu_actions['rules'] = settings_menu.addAction('劣化規則與維修單價管理…', self.rules_dialog)
-        self.menu_actions['chiefs'] = settings_menu.addAction('單位主管設定…', self.edit_supervisors)
-        self.menu_actions['work_year'] = settings_menu.addAction('作業年度…（判斷哪一筆是本期）', self.work_year_dialog)
-        self.menu_actions['pictures'] = settings_menu.addAction('照片暫存管理…', self.picture_cache_dialog)
-        settings_menu.addSeparator()
-        self.menu_actions['keys_folder'] = settings_menu.addAction('開啟金鑰資料夾（user_data\\keys）', self.open_keys_folder)
-        self.menu_actions['keys_reload'] = settings_menu.addAction(
-            '重新掃描金鑰資料夾…', lambda: self.autoload_key_files(force=True, interactive=True)
-        )
+        self.account_switch = AccountSwitch(self)            # 頂欄「切換帳號」
+        settings = self.more.section('設定與管理')
+        for key, text, tip, slot in (
+                ('login', '記住帳號密碼…', '可存多組，登入頁自動填入', self.login_dialog),
+                ('cloud_list', '同步設定（Google 試算表）…', '', self.google_settings_dialog),
+                ('rules', '劣化規則與維修單價管理…', '', self.rules_dialog),
+                ('chiefs', '單位主管設定…', '', self.edit_supervisors),
+                ('work_year', '作業年度…', '判斷哪一筆檢測是本期', self.work_year_dialog),
+                ('pictures', '照片暫存管理…', '', self.picture_cache_dialog),
+                ('keys_reload', '重新掃描金鑰資料夾…', '把新的連線檔放進金鑰資料夾後，不重開程式直接載入',
+                 lambda: self.autoload_key_files(force=True, interactive=True))):
+            self.menu_actions[key] = settings.addAction(text, slot)
+            self.menu_actions[key].setToolTip(tip or text)
+        self.more.addSeparator()
+        self.work_role.build_menu(self.more.section('使用模式'))
+        self.more.addSeparator()
+        dev = self.more.section('開發人員選項')
+        self.menu_actions['open'] = dev.addAction('開啟掃描檔…', self.open_saved)
+        self.menu_actions['open_completed'] = dev.addAction('開啟核對完成檔（離線檢視／同步）…', lambda: self.open_completed_output_dialog())
+        dev.addSeparator()
+        for key, text, tip, slot in (('keys_folder', '開啟金鑰資料夾', 'user_data\\keys', self.open_keys_folder),
+                                     ('schedule_dir', '開啟排程快取資料夾', 'user_data\\schedule', self.open_schedule_dir),
+                                     ('temp', '開啟暫存資料夾', '開啟暫存資料夾', self.open_folder)):
+            self.menu_actions[key] = dev.addAction(text, slot)
+            self.menu_actions[key].setToolTip(tip)
         self.photo_titles_path = (Path(supervisor_path).parent if supervisor_path else RULES_DIR) / 'photo_titles.json'
         load_custom(self.photo_titles_path)                  # 各縣市政府自訂的六張照片標題（設定入口在 ④ 基本照片頁）
         self.init_custom_schema(Path(supervisor_path).parent if supervisor_path else RULES_DIR)
         self.site_window = None                              # 副螢幕獨立網站視窗
-        self.more.addSeparator()
-
-        dev_menu = self.more.addMenu('開發人員選項')
-        self.menu_actions['open'] = dev_menu.addAction('開啟掃描檔…', self.open_saved)
-        self.menu_actions['open_completed'] = dev_menu.addAction('開啟核對完成檔（now-output 離線檢視／同步）…',
-                                                                 lambda: self.open_completed_output_dialog())
-        dev_menu.addSeparator()
-        self.menu_actions['temp'] = dev_menu.addAction('開啟暫存資料夾', self.open_folder)
-        self.more.addSeparator()
-        self.menu_actions['theme_toggle'] = self.more.addAction('🌙 切換為夜間模式（目前日間）', self.toggle_theme_mode)
 
         self.schedules, self.schedule_alive = [], True       # 排程清單：[{at: 時間, names: [橋名…]}]（可多筆累加）
         self.watch_queue = WatchQueue()                      # 監看時段輪詢佇列（從總表勾選、上傳穩定緩衝）
@@ -153,24 +154,30 @@ class WindowBarsMixin:
         more.setText('其他功能')
         more.setMenu(self.more)
         more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        help_btn = QPushButton('？操作速查')
+        help_btn = QPushButton('操作速查')
         help_btn.setToolTip('查看 30 秒作業流程圖與顏色意義速查表')
         help_btn.clicked.connect(self.show_quick_guide)
         self.buttons['help'] = help_btn
         self.buttons['account'] = self.account_switch.button
+        theme_btn = QPushButton('夜間模式')
+        theme_btn.setToolTip('切換日間／夜間模式')
+        theme_btn.clicked.connect(self.toggle_theme_mode)
+        self.buttons['theme'] = theme_btn
         self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載', '工作月報'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
-        # 方案 A：左（搜尋與掃描）｜中（模式滑軌）｜右（網站顯示與其他）
         bar.addStretch(1)
         bar.addWidget(self.mode_switch)
         bar.addStretch(1)
-        for widget in self._top_right:
-            bar.addWidget(widget)
-        bar.addWidget(more)
-        bar.addWidget(self.account_switch.button)
-        bar.addWidget(help_btn)
-        self.summary = QLabel('登入網站後，輸入橋名按「開始」：程式自動查詢、找出本期與前期、掃描並配對。目前全程唯讀，不修改網站。')
-        self.summary.setWordWrap(True)
+        more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.top_icons = ((more, 'gear'), (self.account_switch.button, 'user'), (theme_btn, 'moon'), (help_btn, 'help'))
+        tools = QHBoxLayout()
+        tools.setSpacing(6)
+        for button, _icon in self.top_icons:
+            button.setFixedHeight(28)                    # 與功能滑軌畫出來的高度相同
+            button.setIconSize(QSize(14, 14))
+            tools.addWidget(button)
+        bar.addLayout(tools)
+        self.summary = ElidedLabel('登入網站後，輸入橋名按「開始」：程式自動查詢、找出本期與前期、掃描並配對。目前全程唯讀，不修改網站。')
         self.summary.setObjectName('SummaryBar')
         return bar
 
@@ -183,13 +190,14 @@ class WindowBarsMixin:
         self.overall_filter = '待處理'
         self.status_buttons = {}
         cards_widget = QWidget()
-        cards_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        cards = theme.FlowLayout(cards_widget, hspacing=5, vspacing=4)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)                       # 高度依實際寬度算；不設上限，最後一列才不會被切掉
+        cards_widget.setSizePolicy(policy)
+        cards = CardGrid(cards_widget)
         self.status_cards_layout = cards
         for key in OVERALL_CARDS:
-            button = QPushButton(OVERALL_LABELS.get(key, key))
-            button.setCheckable(True)
-            button.setMinimumHeight(26)
+            button = StatusCard(OVERALL_LABELS.get(key, key))
+            button.optional = key in (SENT, SEND_ISSUE, NOTHING)
             button.setToolTip(OVERALL_TIPS[key])
             button.clicked.connect(lambda _=False, k=key: self.set_overall_filter(k))
             cards.addWidget(button)
@@ -229,6 +237,7 @@ class WindowBarsMixin:
         self.filter.currentTextChanged.connect(self.filter.setToolTip)
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerItem)        # 捲動一次一列（分段）
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setItemDelegateForColumn(0, StripeDelegate(self.table))
         self.table.setItemDelegateForColumn(4, KindBadgeDelegate(self.table))
         self.table.setItemDelegateForColumn(1, UTagDelegate(self.table))
         # 工具列：照片選項收進下拉、次要動作收進「⋯」，方案 A 與方案 B 皆維持清爽單行
@@ -247,7 +256,7 @@ class WindowBarsMixin:
         photo_group = QFrame()
         photo_group.setObjectName('ToolbarGroup')
         pg_lay = QHBoxLayout(photo_group)
-        pg_lay.setContentsMargins(2, 1, 2, 1)
+        pg_lay.setContentsMargins(2, 0, 2, 0)
         pg_lay.setSpacing(2)
         pg_lay.addWidget(self.card.photo_buttons['open'])
         self.photo_options_btn = make_photo_options_button(
@@ -277,6 +286,8 @@ class WindowBarsMixin:
         more_check = QToolButton()
         more_check.setText('⋯')
         more_check.setToolTip('更多操作（重新整理）')
+        more_check.setStyleSheet('QToolButton { padding: 0; } QToolButton::menu-indicator { image: none; }')
+        more_check.setFixedSize(34, 30)                       # 125% 顯示比例時整條工具列仍排得進一行
         more_check.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_check_menu = QMenu(more_check)
         act_plan = more_check_menu.addAction('重新整理')
@@ -371,17 +382,17 @@ class WindowBarsMixin:
         check_work = QWidget()
         cw_box = QVBoxLayout(check_work)
         cw_box.setContentsMargins(0, 0, 0, 0)
-        cw_box.setSpacing(5)
+        cw_box.setSpacing(3)
         cw_box.addWidget(self.next_step_banner)
-        self.filter_card = QFrame()                      # 方案 A：狀態膠囊＋確認全部＋工具列收成一張卡片
+        self.filter_card = QFrame()                      # 狀態數字卡＋確認全部；網站顯示時工具列也在這裡
         self.filter_card.setObjectName('ToolbarCard')
         fc_box = QVBoxLayout(self.filter_card)
-        fc_box.setContentsMargins(10, 7, 10, 7)
-        fc_box.setSpacing(6)
+        fc_box.setContentsMargins(10, 3, 10, 3)
+        fc_box.setSpacing(4)
         chips_row = QHBoxLayout()
         chips_row.setSpacing(8)
         chips_row.addWidget(cards_widget, 1)
-        chips_row.addWidget(self.confirm_all_button, 0, Qt.AlignmentFlag.AlignTop)
+        chips_row.addWidget(self.confirm_all_button, 0, Qt.AlignmentFlag.AlignVCenter)
         fc_box.addLayout(chips_row)
         fc_box.addWidget(toolbar_widget)
         self.chips_row, self.filter_card_box, self.check_toolbar = chips_row, fc_box, toolbar_widget

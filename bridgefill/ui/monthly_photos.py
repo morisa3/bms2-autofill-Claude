@@ -1,4 +1,4 @@
-"""工作月報左下角：護欄照片暫存的用量與清理（獨立元件，不是 Mixin）。只動月報自己下載的照片，不碰其他暫存與已產出的文件。"""
+"""工作月報右下角：護欄照片暫存的用量與清理（獨立元件，不是 Mixin）。只動月報自己下載的照片，不碰其他暫存與已產出的文件。"""
 from __future__ import annotations
 
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget

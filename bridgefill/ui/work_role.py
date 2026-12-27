@@ -8,7 +8,7 @@ from .background_rescan import ON_KEY
 
 KEY, LEAD, INSPECTOR = 'work_role', 'lead', 'inspector'
 LEAD_PAGES = (2, 5)                              # 滑軌的段位：工作進度、工作月報
-NAMES = ((INSPECTOR, '檢測員模式（預設，隱藏工作進度與工作月報）'), (LEAD, '主管模式（開啟所有功能）'))
+NAMES = ((INSPECTOR, '檢測員模式', '預設；隱藏工作進度與工作月報'), (LEAD, '主管模式', '開啟所有功能'))
 
 
 class WorkRole(QObject):
@@ -20,21 +20,19 @@ class WorkRole(QObject):
         """還沒選過時是檢測員模式；選過主管模式才顯示全部功能。"""
         return self.win.layout_ratios().get(KEY) == LEAD
 
-    def build_menu(self, settings_menu):
-        menu = settings_menu.addMenu('使用模式')
+    def build_menu(self, menu):
+        """menu：其他功能選單的「使用模式」分類。"""
         group, self.actions = QActionGroup(self), {}
-        for key, text in NAMES:
+        for key, text, tip in NAMES:
             action = self.actions[key] = menu.addAction(text)
             action.setCheckable(True)
+            action.setToolTip(tip)
             group.addAction(action)
             action.triggered.connect(lambda _=False, k=key: self.choose(k))
-        menu.addSeparator()
-        self.background = menu.addAction('背景更新本期資料（主管模式）')
+        self.background = menu.addAction('背景更新本期資料')
         self.background.setCheckable(True)
-        self.background.setToolTip('總表有新的「系統填寫完成」日期時，在背景重新下載那座橋的本期資料；只讀取網站')
+        self.background.setToolTip('總表有新的「系統填寫完成」日期時，在背景重新下載那座橋的本期資料；只讀取網站（主管模式才能使用）')
         self.background.triggered.connect(lambda on: self.win.background.set_enabled(on))
-        menu.setToolTipsVisible(True)
-        return menu
 
     def choose(self, role):
         win = self.win

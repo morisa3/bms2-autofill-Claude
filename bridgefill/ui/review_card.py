@@ -395,10 +395,9 @@ class ReviewCard(QWidget):
         for button in self.photo_buttons.values():
             button.setEnabled(False)
 
-    def show_pair(self, pair, decision, position, edits=None, planned=None):
-        """planned：這一筆將填寫的值（程式依規則修正的結果＋人工修改）；本期欄直接顯示，不另外用文字說明。"""
+    def _paint_title(self):
         from html import escape
-        self.pair, self._last_fill_item = pair, None
+        pair, position = self.pair, self._position
         component = component_label(pair)
         t = theme.tokens()
         pill_bg = theme.adapt_bg('#e0f2fe' if pair.confidence == '高' else '#fef3c7')
@@ -410,6 +409,13 @@ class ReviewCard(QWidget):
             f' font-size:8.8pt; font-weight:bold;">程式判定：{escape(pair.kind)}（{escape(pair.confidence)}）</span>',
             f'　<span style="color:{t["text_muted"]}; font-size:9pt; font-weight:normal;">{escape(position)}</span>'
         )
+
+    def show_pair(self, pair, decision, position, edits=None, planned=None):
+        """planned：這一筆將填寫的值（程式依規則修正的結果＋人工修改）；本期欄直接顯示，不另外用文字說明。"""
+        self.pair, self._last_fill_item = pair, None
+        self._position = position
+        self._paint_title()
+        t = theme.tokens()
         reason_text = ('理由：' + '；'.join(pair.reasons)) if pair.reasons else ''
         self.reasons.setText(reason_text)
         self.reasons.setToolTip(reason_text)
@@ -695,6 +701,8 @@ class ReviewCard(QWidget):
             cell.setStyleSheet(
                 f"QLabel{{background:{bg}; color:{fg}; border:{bd}; border-radius:4px; padding:0 6px;}}"
             )
+        if getattr(self, 'pair', None) is not None:
+            self._paint_title()                              # 判定標籤的底色跟著日間／夜間換
         self.u_alert.update()
         if getattr(self, 'site_values', None):
             self.mark()

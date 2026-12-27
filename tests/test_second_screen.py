@@ -27,7 +27,7 @@ class Host(DialogsMixin, OwnPhotosMixin, QMainWindow):
         self.mode_switch = ModeSliderSwitch(ALL, parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         self.mode_stack = QStackedWidget(self)
-        self.splitter, self.summary = QStackedWidget(), QStackedWidget()
+        self.splitter, self.summary, self.current_bridge_bar = QStackedWidget(), QStackedWidget(), QStackedWidget()
         self.mode_stack.addWidget(self.splitter)
         self.side_compare_view = SideCompareWidget(self)
         self.side_compare_page = self.make_second_page(COMPARE, self.side_compare_view)
@@ -93,12 +93,12 @@ class SecondScreenTests(unittest.TestCase):
         full = switch.width()
         host.set_workspace_mode(1)
         host.move_to_second(COMPARE, True)
-        self.assertEqual(switch.visible_labels(), ('填報作業', '工作進度', '照片核對', '資料下載', '工作月報'))
+        self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '照片核對', '工作進度', '工作月報'))
         self.assertLess(switch.width(), full)
         self.assertEqual(switch.current_index(), 0)                        # 原本停在該頁：切回填報作業
         self.assertIs(host.mode_stack.currentWidget(), host.splitter)
         host.move_to_second(PHOTOS, True)
-        self.assertEqual(switch.visible_labels(), ('填報作業', '工作進度', '資料下載', '工作月報'))
+        self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '工作進度', '工作月報'))
         picked = []
         switch.modeChanged.disconnect()
         switch.modeChanged.connect(picked.append)
@@ -106,7 +106,7 @@ class SecondScreenTests(unittest.TestCase):
             switch.mousePressEvent(QMouseEvent(QMouseEvent.Type.MouseButtonPress, QPointF(x, 15), QPointF(x, 15),
                                                Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
                                                Qt.KeyboardModifier.NoModifier))
-        self.assertEqual(picked, [2, 4, 5])
+        self.assertEqual(picked, [4, 0, 2, 5])                              # 由左到右點，送出的是頁面編號
         switch.grab()
         host.set_workspace_mode(1)                                         # 程式叫用：只切副螢幕分頁
         self.assertEqual(switch.current_index(), 5)
@@ -115,7 +115,7 @@ class SecondScreenTests(unittest.TestCase):
             host.open_own_photos()
         self.assertIs(host.second_window.tabs.currentWidget(), host.own_photo_viewer)
         host.reattach_all()
-        self.assertEqual(switch.visible_labels(), ALL)
+        self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '並排檢核', '照片核對', '工作進度', '工作月報'))
         self.assertEqual(switch.width(), full)
 
     def test_follows_current_bridge(self):

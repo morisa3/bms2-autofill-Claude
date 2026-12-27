@@ -325,6 +325,22 @@ class V55CloudRulesTest(unittest.TestCase):
         self.assertEqual(host._cloud_reported_rules, set())
         self.assertTrue(any('失敗' in m for m in host.logs))
 
+    def test_undone_confirm_is_never_written(self):
+        """按了復原：雲端沒有寫入，合併到本機的規則收回，下次確認仍會再記錄。"""
+        client = mock.Mock()
+        host, pair, _ = self._one(client, write=False)
+        count = len(host.rules)
+        self.assertTrue(host.rule_writer.forget([pair]))
+        host.apply_merged_rules(rebuild_plan=False)
+        self.assertEqual((len(host.rules), host._cloud_reported_rules, host.rule_writer.confirmed), (count - 1, set(), []))
+        host.rule_writer.flush()
+        client.append_rules.assert_not_called()
+        self.assertEqual(host.settings[SETTING], [])                    # 關閉程式後也不會補寫
+        self.assertTrue(host.record_confirmed_rules([pair]))
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
+            host.rule_writer.flush()
+        self.assertEqual(client.append_rules.call_count, 1)
+
     def test_change_within_wait_replaces_the_rule(self):
         """8 秒內改過再確認：只寫改過的內容；改成既有規則就完全不寫。"""
         client = mock.Mock()

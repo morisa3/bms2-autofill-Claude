@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton
 
 from ..core.county import county_in
 from ..site.session import LOGIN_URL, LOGOUT_URL
-from . import credentials
+from . import credentials, theme
 
 LOGIN_PATH = '/public/public/login'
 
@@ -18,10 +18,10 @@ class AccountSwitch(QObject):
         self.target = ''                        # 正在切換到哪個標籤；登入頁填好後清空
         self._sent_to_login = False
         self.menu = QMenu('切換登入帳號', window)
+        theme.round_menu(self.menu)
         self.menu.aboutToShow.connect(self.fill_menu)
         self.button = QPushButton('切換帳號')
         self.button.setToolTip('選擇帳號：自動登出目前帳號、開登入頁並填好帳號密碼；也可以只登出')
-        self.button.setStyleSheet('QPushButton { padding-left: 6px; padding-right: 6px; }')     # 有下拉箭頭：收窄邊距，工具列不變寬
         self.button.setMenu(self.menu)
 
     def at_login_page(self):

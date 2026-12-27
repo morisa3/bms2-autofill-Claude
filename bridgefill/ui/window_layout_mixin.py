@@ -21,6 +21,7 @@ from .photo_panel import PhotoPanel
 from .progress_ui import InlineProgressBanner
 from .second_screen import COMPARE
 from .side_compare_dialog import SideCompareWidget
+from .step_bar import StepBar, StepTabs
 from .layout_widgets import (
     KindBadgeDelegate, SiteRail, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
 )
@@ -405,8 +406,8 @@ class WindowLayoutMixin(WindowBarsMixin):
         """右側工作區：六個步驟分頁、紀錄區，以及左側網站與工作區的分隔視窗。"""
         self.output = QPlainTextEdit(readOnly=True)
         self.output.setFont(QFont('Consolas', 9))
-        self.tabs = QTabWidget()
-        self.tabs.setObjectName('StepTabs')               # 方案 A：①～⑤ 以步驟列（圓角膠囊）呈現
+        self.tabs = StepTabs()
+        self.tabs.setObjectName('StepTabs')               # ①～⑤ 由上方的 StepBar 顯示名稱與剩餘數量
         self.tabs.setDocumentMode(True)
         self.progress_dashboard = self.build_list_tab()
         self.fill_list_tools(self.progress_dashboard.list_tools_menu)
@@ -414,7 +415,7 @@ class WindowLayoutMixin(WindowBarsMixin):
         for widget, text in zip((self.check_page, fill, self.opinion_tab, self.photo_panel, export_scroll), STEPS):
             self.tabs.addTab(widget, text)
         self.tabs.currentChanged.connect(self.tab_changed)
-        self.tabs.currentChanged.connect(self._update_chips_corner)
+        self.step_bar = StepBar(self.tabs)
         self.log_toggle = QToolButton()
         self.log_toggle.setText('紀錄')
         self.log_toggle.setCheckable(True)
@@ -432,6 +433,7 @@ class WindowLayoutMixin(WindowBarsMixin):
         self.current_bridge_label = QLabel('尚未開啟橋梁')
         self.current_bridge_label.setStyleSheet('color:#0f2c4c; font-weight:bold; font-size:9.3pt; border:none;')
         self.current_bridge_label.setWordWrap(False)       # 資訊列：橋名一行顯示，不被摘要擠成多行
+        self.current_bridge_label.setMinimumWidth(170)              # 視窗較窄時先縮短這裡，完整內容看滑鼠提示
         cb_lay.addWidget(self.current_bridge_label, 1)
         self.current_bridge_bar.hide()
         self.current_bridge_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
@@ -442,6 +444,7 @@ class WindowLayoutMixin(WindowBarsMixin):
         th_lay.setSpacing(4)
         self.task_banner = InlineProgressBanner(tabs_host)
         th_lay.addWidget(self.task_banner)
+        th_lay.addWidget(self.step_bar)
         th_lay.addWidget(self.tabs, 1)
 
         work_row = QWidget()                               # 方案 B：網站隱藏時左側出現窄邊，點一下展開網站
@@ -551,20 +554,28 @@ class WindowLayoutMixin(WindowBarsMixin):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        top = QFrame()                                    # 方案 A：白底頂部工具列
+        top = QFrame()                                    # 第一排：功能切換；第二排：橋梁搜尋、本橋資訊與網站
         top.setObjectName('TopBar')
         bar.setContentsMargins(12, 6, 12, 6)
         top.setLayout(bar)
         self.top_bar = top
         layout.addWidget(top)
-        self.info_strip = QFrame()                        # 資訊列：📌 本橋（ID／期別）＋審查摘要
+        self.info_strip = QFrame()                        # 本橋（ID／期別）＋審查摘要；放不下時摘要以「…」省略
         self.info_strip.setObjectName('InfoStrip')
         info = QHBoxLayout(self.info_strip)
-        info.setContentsMargins(12, 3, 12, 3)
-        info.setSpacing(12)
+        info.setContentsMargins(10, 1, 10, 1)
+        info.setSpacing(10)
         info.addWidget(self.current_bridge_bar)
         info.addWidget(self.summary, 1)
-        layout.addWidget(self.info_strip)
+        info.addStretch(0)                                # 其他頁面不顯示摘要時，橋名仍靠左
+        second = QFrame()
+        second.setObjectName('BridgeBar')
+        self.bridge_row.setContentsMargins(12, 5, 12, 5)
+        self.bridge_row.addWidget(self.info_strip, 1)
+        for widget in self._top_right:
+            self.bridge_row.addWidget(widget)
+        second.setLayout(self.bridge_row)
+        layout.addWidget(second)
         body = QWidget()
         body_lay = QVBoxLayout(body)
         body_lay.setContentsMargins(8, 6, 8, 4)

@@ -250,6 +250,39 @@ class V60UITests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_six_segment_slider_shows_display_order_but_keeps_page_numbers(self):
+        """滑軌由左到右為資料下載、填報作業…；送出與查詢的仍是原本的頁面編號，啟動停在填報作業。"""
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from bridgefill.ui.side_compare_dialog import ModeSliderSwitch
+
+        sw = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載', '工作月報'))
+        self.assertEqual((sw.current_index(), sw.get_offset()), (0, 1.0))
+        self.assertEqual(sw.labels()[4], '資料下載')
+        order = '資料下載 ⇄ 填報作業 ⇄ 並排檢核 ⇄ 照片核對 ⇄ 工作進度 ⇄ 工作月報'
+        self.assertIn(order, sw.toolTip())
+        bounds = sw._segment_bounds(0.0, float(sw.width()))
+        self.assertEqual(sorted(range(6), key=lambda i: bounds[i][0]), [4, 0, 1, 3, 2, 5])
+
+        def click(x):
+            sw.mousePressEvent(QMouseEvent(QMouseEvent.Type.MouseButtonPress, QPointF(x, 15), QPointF(x, 15),
+                                           Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                                           Qt.KeyboardModifier.NoModifier))
+        seen = []
+        sw.modeChanged.connect(seen.append)
+        for page in (4, 0, 1, 3, 2, 5):
+            click(bounds[page][0] + bounds[page][1] / 2)
+            sw.grab()
+        self.assertEqual(seen, [4, 0, 1, 3, 2, 5])
+        sw.set_index(0, animate=False)
+        for page in (2, 5):                                   # 檢測員模式：最右側邊緣也不會點到隱藏的工作月報
+            sw.set_segment_visible(page, False)
+        seen.clear()
+        click(sw.width() - 1)
+        self.assertEqual(seen, [3])
+        self.assertTrue(sw.toolTip().startswith('滑軌切換：資料下載 ⇄ 填報作業 ⇄ 並排檢核 ⇄ 照片核對（'))
+        sw.deleteLater()
+
     def test_three_segment_mode_slider_and_progress_bar(self):
         from bridgefill.ui.progress_widgets import SmoothBar
         from bridgefill.ui.side_compare_dialog import ModeSliderSwitch
@@ -307,7 +340,7 @@ class V60UITests(unittest.TestCase):
         dash.render_metrics(metrics, source_label='115年北雲林自檢橋梁總表', updated_at='11:05')
         self.assertEqual(dash.kpi_insp_big.text(), '75.0%')
         self.assertEqual(dash.kpi_fill_big.text(), '50.0%')
-        self.assertEqual(dash.kpi_gap_big.text(), '1 座')
+        self.assertEqual(dash.btn_view_backlog.text(), '待填寫 1')
         self.assertEqual(dash.town_table.rowCount(), 3)     # 2 鄉鎮 + 全案合計
         self.assertEqual(dash.week_table.rowCount(), 3)
         self.assertEqual(dash.backlog_table.rowCount(), 1)
@@ -624,7 +657,7 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         self.assertEqual(dash.current_stats_scope(), ('monthly', '2026-11'))
         self.assertEqual(dash.kpi_insp_big.text(), '3 座')
         self.assertEqual(dash.kpi_fill_big.text(), '2 座')
-        self.assertEqual(dash.kpi_gap_big.text(), '1 座')
+        self.assertEqual(dash.btn_view_backlog.text(), '待填寫 1')
         self.assertEqual(dash.town_table.columnCount(), 7)
         self.assertEqual(dash.town_table.rowCount(), 4)  # 3 鄉鎮 + 合計
         self.assertEqual(dash.town_table.item(0, 2).text(), '2 座｜10 孔')
@@ -709,10 +742,10 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         self.assertEqual(dash.current_center_view(), 'backlog')
         self.assertEqual(dash.center_stack.currentIndex(), 1)
         self.assertEqual(dash.backlog_table.rowCount(), 3)
-        dash.set_backlog_sheet_filter('13.莿桐')
+        dash.set_sheet_filter('13.莿桐')
         self.assertEqual(dash.backlog_table.rowCount(), 1)
-        self.assertEqual(dash.backlog_table.item(0, 2).text(), '莿桐待填')
-        dash.set_backlog_sheet_filter('')
+        self.assertEqual(dash.backlog_table.item(0, 0).text(), '莿桐待填')
+        dash.set_sheet_filter('')
         self.assertEqual(dash.backlog_table.rowCount(), 3)
 
         # 4) 中央視圖直接切換「尚未檢測橋梁清單」、鄉鎮篩選與 A/B 裝備／缺 ID 篩選
@@ -720,22 +753,19 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         self.assertEqual(dash.current_center_view(), 'uninspected')
         self.assertEqual(dash.center_stack.currentIndex(), 2)
         self.assertEqual(dash.uninsp_table.rowCount(), 4)
-        dash.set_uninspected_sheet_filter('98.加強')
+        dash.set_sheet_filter('98.加強')
         self.assertEqual(dash.uninsp_table.rowCount(), 2)
-        dash.set_uninspected_sheet_filter('')
+        dash.set_sheet_filter('')
         dash.chk_uninsp_ab.setChecked(True)
         self.assertEqual(dash.uninsp_table.rowCount(), 2)
         dash.chk_uninsp_ab.setChecked(False)
         dash.chk_uninsp_noid.setChecked(True)
         self.assertEqual(dash.uninsp_table.rowCount(), 1)
-        self.assertEqual(dash.uninsp_table.item(0, 2).text(), '西螺未檢無ID')
+        self.assertEqual(dash.uninsp_table.item(0, 0).text(), '西螺未檢無ID')
         dash.chk_uninsp_noid.setChecked(False)
 
         # 5) 收合與展開資料區
-        dash.center_collapse_btn.setChecked(False)
-        self.assertTrue(dash.center_stack.isHidden())
-        dash.set_center_view('overview', expand=True)
-        self.assertFalse(dash.center_stack.isHidden())
+        dash.set_center_view('overview')
         self.assertEqual(dash.center_stack.currentIndex(), 0)
         dash.deleteLater()
 

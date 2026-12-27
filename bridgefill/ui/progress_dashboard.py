@@ -1,8 +1,8 @@
 """工作進度共用介面（主視窗頂部滑軌的「工作進度」頁）。
 
-1. 頂部兩列工具列：選總表（Google 試算表／本機 Excel）、統計範圍（全案累計／單月明細）；掃描、計算、輸出等動作。
-2. 四張 KPI 卡：外業檢測、系統填寫、落差、預估完成；點卡片直接切換下方檢視。
-3. 底線分頁：各鄉鎮進度與週產能／已填寫／已檢測未填寫／尚未檢測。鄉鎮表紅色的「落差」可直接看該鄉鎮的待填清單。
+1. 頂部工具列：選總表（Google 試算表／本機 Excel）與掃描、計算、總表工具，放不下自動換行；右側是新橋待建置。
+2. 左欄：全案進度（全案累計／單月明細）、預估完成、各鄉鎮（點鄉鎮，右邊只看那個鄉鎮；「明細表」看完整數字）。
+3. 右邊大卡：現在要處理的橋（待填寫，預設）、已填寫、尚未檢測、週產能，每列「開啟」直接到填報作業；表格填滿高度。
 4. 底部「紀錄」：平時收成一行（顯示最新一則），掃描中或出錯時自動展開。
 """
 from __future__ import annotations
@@ -10,18 +10,16 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSplitter, QTableWidget,
-    QToolButton, QVBoxLayout, QWidget,
+    QBoxLayout, QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .new_bridges import NewBridgeBar
+from . import theme
+from .feedback import mark
 from .progress_dashboard_build import ProgressDashboardBuildMixin
 from .progress_dashboard_style import _DashboardStyleMixin
 from .progress_dashboard_render import _DashboardRenderMixin
+from .progress_widgets import GAP_ROLE, ITEM_ROLE, WEEK_PAGE_SIZE, ElidedLabel
 from ..core.progress_tracker import DashboardMetrics
-
-
-from .progress_widgets import GAP_ROLE, WEEK_PAGE_SIZE, ElidedLabel
 
 
 class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin, _DashboardRenderMixin, QWidget):
@@ -35,18 +33,13 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         self._last_updated_at: str = ''
         self._stats_mode: str = 'overall'       # 'overall' | 'monthly'
         self._selected_month: str = ''          # 'YYYY-MM'
-        self._center_view: str = 'overview'     # 'overview' | 'filled' | 'backlog' | 'uninspected'
-        self._center_expanded: bool = True
+        self._center_view: str = 'backlog'      # 'backlog'（預設，待辦優先）| 'filled' | 'uninspected' | 'week' | 'overview'
         self._week_page: int = 0
         self._week_show_all: bool = False
-        self._filled_sheet_filter: str = ''     # '' = 全部
+        self._sheet_filter: str = ''            # 目前選的鄉鎮，三個清單共用；'' = 全部
         self._filled_issue_filter: str = ''     # '' | 'incomplete' | 'complete' | 'path' | 'defect' | 'height' | 'custom' | 'flags'
-        self._backlog_sheet_filter: str = ''    # '' = 全部
-        self._uninsp_sheet_filter: str = ''     # '' = 全部
-        self._filled_filter_btns: list[QPushButton] = []
-        self._filled_issue_btns: list[QPushButton] = []
-        self._backlog_filter_btns: list[QPushButton] = []
-        self._uninsp_filter_btns: list[QPushButton] = []
+        self._shown: dict[str, list[dict]] = {}  # 各清單目前列出的橋（標題與數字由此計算）
+        self._totals: dict[str, int] = {}
         self._segments: list[QFrame] = []
         self._log_auto_opened = False             # 掃描或出錯自動展開的紀錄：成功結束後自動收回
         self._build_ui()
@@ -87,7 +80,7 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         log_head.addWidget(self.log_clear_btn)
         self.log_output = QPlainTextEdit(readOnly=True)
         self.log_output.setFont(QFont('Consolas', 9))
-        self.log_output.setPlaceholderText('執行「🔍 更新最新檢測進度」或「📊 檢測進度計算」時，每頁掃描進度與錯誤訊息將即時記錄於此…')
+        self.log_output.setPlaceholderText('執行「更新最新檢測進度」或「檢測進度計算」時，每頁掃描進度與錯誤訊息將即時記錄於此…')
         log_lay.addLayout(log_head)
         log_lay.addWidget(self.log_output, 1)
 
@@ -109,15 +102,52 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         root.setSpacing(6)
 
         self._build_ui_top_bar(page, root)
-        self.new_bridge_bar = NewBridgeBar(self.owner)      # 總表新增、還沒建置基本資料的橋（平時隱藏）
-        root.addWidget(self.new_bridge_bar)
         self._build_ui_batch_panel(root)
-        self._build_ui_kpi_cards(root)
-        self._build_ui_center_switch(page, root)
-        self._build_ui_overview_view(root)
-        self._build_ui_backlog_view()
-        self._build_ui_uninspected_view()
-        self._build_ui_filled_view(root)
+        self._build_side_cards(page)
+        self._build_work_card(page)
+        self._build_town_page()
+        self._build_backlog_page()
+        self._build_uninspected_page()
+        self._build_filled_page()
+        self._build_week_page()
+        columns = QHBoxLayout()
+        columns.setSpacing(12)
+        columns.addWidget(self.side)
+        columns.addWidget(self.work_card, 1)
+        root.addLayout(columns, 1)
+        self._fit_columns()
+        self.set_center_view('backlog')                     # 打開先看待填寫的橋
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_columns()
+
+    def _fit_columns(self):
+        """左欄 300～400；右邊放不下標題與切換鈕時改成上下兩排。"""
+        side = max(300, min(400, self.width() * 27 // 100))
+        self.side.setFixedWidth(side)
+        down = self.width() - side < 960
+        self.work_head.setDirection(QBoxLayout.Direction.TopToBottom if down else QBoxLayout.Direction.LeftToRight)
+
+    # ── 開啟清單中的橋 ──
+    def _open_row(self, table, row):
+        cell = table.item(row, 0)
+        if cell is not None:
+            self._open_bridge(cell.data(ITEM_ROLE))
+
+    def _open_bridge(self, item):
+        """本期掃描過的直接開啟紀錄；還沒掃描的把 ID 填入搜尋欄，由使用者按「開始掃描」。"""
+        number, name = str(item.get('inventory_id') or ''), str(item.get('name') or '')
+        sessions, book = self.owner.history_sessions()
+        year = str(self.owner.this_year())
+        same = [s for s in sessions if str(s.get('date') or '')[:4] >= year
+                and (str(s.get('inventory_id') or '') == number if number and s.get('inventory_id') else s.get('bridge') == name)]
+        if same:
+            self.owner.open_scanned_bridge(max(same, key=lambda s: (s.get('book') == book, str(s.get('date') or ''))))
+            return
+        self.owner.bridge_name.setText(number or name)
+        self.owner.set_workspace_mode(0)
+        theme.show_toast(self.owner, f'「{name}」本期還沒掃描：已填入搜尋欄，按「開始掃描」讀取網站', kind='info')
 
     # ── 底部紀錄：平時一行，掃描中或出錯時自動展開 ──
     def _show_log(self, visible: bool):
@@ -146,87 +176,34 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         if self._log_auto_opened:
             self.log_toggle.setChecked(False)
 
-    # ── 中央視圖與收合控制 ──
+    # ── 右邊大卡的切換 ──
     def current_center_view(self) -> str:
         return self._center_view
 
-    def _sync_overview_height(self):
-        """讓雙欄進度總覽依左右兩表實際內容精準貼合高度，不擠壓亦不留底部多餘空白。"""
-        split = getattr(self, '_overview_split', None)
-        if split is None:
-            return
-        self.town_box.adjustSize()
-        self.week_box.adjustSize()
-        th = self.town_box.sizeHint().height()
-        wh = self.week_box.sizeHint().height()
-        target = max(120, th, wh)
-        split.setMinimumHeight(target)
-        split.setMaximumHeight(target)
+    def set_center_view(self, view: str):
+        """切換右邊大卡的內容：backlog 待填寫、filled 已填寫、uninspected 尚未檢測、week 週產能、overview 各鄉鎮明細表。"""
+        pages = {'overview': 0, 'backlog': 1, 'uninspected': 2, 'filled': 3, 'week': 4}
+        self._center_view = view if view in pages else 'backlog'
+        self.center_stack.setCurrentIndex(pages[self._center_view])
+        self.view_buttons[self._center_view].setChecked(True)
+        self._sync_head()
 
-    def _refit_overview(self):
-        """視窗變寬或變窄後，鄉鎮表多了或少了左右捲軸：重算總覽高度（不用 adjustSize，以免把寬度也縮掉）。"""
-        height = max(120, self.town_box.sizeHint().height(), self.week_box.sizeHint().height())
-        self._overview_split.setMinimumHeight(height)
-        self._overview_split.setMaximumHeight(height)
+    def set_sheet_filter(self, sheet: str):
+        """只看一個鄉鎮（空字串＝全部）；三個清單與左邊的鄉鎮選取一起更新。"""
+        self._sheet_filter = str(sheet or '')
+        for row in self.town_rows():
+            row.setChecked(row.sheet == self._sheet_filter)
+        if self._last_metrics is not None:
+            self._render_lists()
 
-    def _sync_stack_size_policies(self, active_idx: int):
-        """讓 QStackedWidget 只依目前顯示頁自動調整高度，避免受其他隱藏頁影響產生多餘留白。"""
-        if active_idx == 0:
-            self._sync_overview_height()
-        for i in range(self.center_stack.count()):
-            w = self.center_stack.widget(i)
-            if w is None:
-                continue
-            if i == active_idx:
-                w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            else:
-                w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.center_stack.adjustSize()
-        self.center_stack.updateGeometry()
+    def town_rows(self):
+        return [self.town_list.itemAt(i).widget() for i in range(self.town_list.count() - 1)]
 
-    def set_center_view(self, view: str, *, expand: bool = True):
-        """切換畫面正中央展示的統計／清單視圖（'overview' | 'filled' | 'backlog' | 'uninspected'），免捲動找資料。"""
-        idx_map = {'overview': 0, 'backlog': 1, 'uninspected': 2, 'filled': 3}
-        if view not in idx_map:
-            view = 'overview'
-        self._center_view = view
-        idx = idx_map[view]
-        self.center_stack.setCurrentIndex(idx)
-        self._sync_stack_size_policies(idx)
-        btn_map = {
-            'overview': self.btn_view_overview,
-            'filled': self.btn_view_filled,
-            'backlog': self.btn_view_backlog,
-            'uninspected': self.btn_view_uninspected,
-        }
-        target_btn = btn_map[view]
-        if not target_btn.isChecked():
-            target_btn.blockSignals(True)
-            target_btn.setChecked(True)
-            target_btn.blockSignals(False)
-        for key, card in self._kpi_cards.items():
-            card.set_active(key == view)
-        if expand and not self._center_expanded:
-            self.center_collapse_btn.setChecked(True)
-        # 確保切換後捲動條停在最上方（直接看到中央資料）
-        if self.scroll.verticalScrollBar() is not None:
-            self.scroll.verticalScrollBar().setValue(0)
-
-    def _on_center_expand_toggled(self, expanded: bool):
-        self._center_expanded = bool(expanded)
-        self.center_stack.setVisible(self._center_expanded)
-        self.center_collapse_btn.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-        self.center_collapse_btn.setText('收合資料區' if expanded else '展開資料區')
-
-    # ── 表格自動貼合內容高度（消除底部多餘留白） ──
-    @staticmethod
-    def _fit_table_height(table: QTableWidget, row_count: int, *, row_h: int = 28, max_h: int = 380):
-        header_h = max(28, table.horizontalHeader().sizeHint().height() or 28)
-        rows = max(1, int(row_count))
-        content_h = header_h + rows * row_h + 4
-        target = min(max_h, content_h)
-        table.setMinimumHeight(target)
-        table.setMaximumHeight(target)
+    def _on_town_row(self, sheet):
+        """點左邊的鄉鎮：右邊只看它；再點一次恢復全部。"""
+        self.set_sheet_filter('' if sheet == self._sheet_filter else sheet)
+        if self._center_view in ('week', 'overview'):
+            self.set_center_view('backlog')
 
     # ── 週次 6 週分頁控制 ──
     def _step_week_page(self, delta: int):
@@ -354,25 +331,13 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         item = self.town_table.item(row, col)
         sheet = item.data(GAP_ROLE) if item is not None else None
         if sheet is not None:
-            self.set_backlog_sheet_filter(sheet)
+            self.set_sheet_filter(sheet)
             self.set_center_view('backlog')
 
     def show_incomplete(self):
         """「表單缺項」標籤：已填寫清單只看有缺漏的橋。"""
-        self._filled_sheet_filter = ''
         self.set_filled_issue_filter('incomplete')
         self.set_center_view('filled')
-
-    def set_backlog_sheet_filter(self, sheet: str):
-        self._backlog_sheet_filter = str(sheet or '')
-        if self._last_metrics is not None:
-            blist, scope_lbl = self._current_backlog_info()
-            self._render_backlog_section(blist, scope_label=scope_lbl)
-
-    def set_uninspected_sheet_filter(self, sheet: str):
-        self._uninsp_sheet_filter = str(sheet or '')
-        if self._last_metrics is not None:
-            self._render_uninspected_section(self._last_metrics)
 
     def _current_backlog_info(self) -> tuple[list[dict], str]:
         if self._last_metrics is None:
@@ -391,6 +356,8 @@ class ProgressDashboardWidget(ProgressDashboardBuildMixin, _DashboardStyleMixin,
         self._style_feedback_bar(kind)
         self.scan_feedback_label.setText(text)
         self.scan_feedback_frame.show()
+        if kind in ('ok', 'error'):
+            mark(self.btn_scan_dates, 'done' if kind == 'ok' else 'failed')
         if kind == 'ok':
             self.close_auto_log()
         else:

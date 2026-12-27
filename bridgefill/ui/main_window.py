@@ -30,7 +30,7 @@ from ..core.review import Review, saved_sessions, site_value
 from ..core.settings_file import SettingsFile
 from ..core.storage import atomic_write_json, temp_root_of
 from ..site.session import LOGIN_URL
-from . import credentials, theme
+from . import credentials, icons, theme
 from .auto_refresh_mixin import AutoRefreshMixin
 from .background_rescan import BackgroundRescan
 from .stall_watch import StallWatch
@@ -54,6 +54,8 @@ from .review_card import FitView, ReviewCard, WheelSafeCombo
 from .schedule_mixin import ScheduleMixin
 from .idle_close import IdleClose
 from .single_instance import SingleInstance, raise_window
+from .quick_jump import QuickJump
+from .undo import Undo
 from .unsent_guard import UnsentGuard
 from .window_layout_mixin import WindowLayoutMixin
 from .work_role import WorkRole
@@ -96,7 +98,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.current_header, self.prior_header = {}, {}
         self.index = -1
         self.busy = self.stop_requested = False
-        self.unsent = UnsentGuard(self)
+        self.unsent, self.undo = UnsentGuard(self), Undo(self)
+        self.quick_jump = QuickJump(self)
         self.idle_close = IdleClose(self)
         self.work_role, self.background = WorkRole(self), BackgroundRescan(self)
         self.stall_watch = StallWatch(self, self.day_log.write)
@@ -172,6 +175,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             ('Ctrl+Return', self._shortcut_save_accept_next),
             ('Ctrl+Enter', self._shortcut_save_accept_next),
             ('Alt+Left', self._shortcut_open_photos),
+            ('Ctrl+K', self.quick_jump.popup),
         ):
             sc = QShortcut(QKeySequence(seq), self)
             sc.activated.connect(handler)
@@ -236,7 +240,9 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
 
     def set_busy(self, busy):
         self.busy = busy
+        self.start_button.setText('作業中…' if busy else '▶ 開始掃描')
         if busy:
+            self.undo.flush()                    # 開始掃描或送出：前一次確認不能再復原
             self.background.interrupt()          # 背景更新立刻讓出網站
         for key in ('open',):
             if key in self.menu_actions:
@@ -306,6 +312,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if not bname:
             if hasattr(self, 'current_bridge_bar'):
                 self.current_bridge_bar.hide()
+                self.sync_summary()
             if hasattr(self, 'opinion_target_label'):
                 self.opinion_target_label.setText('寫入對象：尚未載入橋梁')
             return
@@ -313,22 +320,15 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         township = str(header.get('所在鄉區') or header.get('鄉鎮市區') or getattr(self, 'list_sheet', '') or '').strip()
         pdate = str((getattr(self, 'prior_header', None) or {}).get('檢測日期') or '').strip()
         cdate = str(header.get('檢測日期') or '').strip()
-        t = theme.tokens()
-        parts = [f'<b>{bname}</b>']
-        if inv_id:
-            id_bg = theme.adapt_bg('#dbeafe')
-            id_fg = theme.adapt_fg('#1e40af')
-            parts.append(
-                f'<span style="background:{id_bg}; color:{id_fg}; padding:1px 6px; border-radius:4px;'
-                f' font-size:8.5pt; font-weight:bold;">ID {inv_id}</span>'
-            )
-        if township:
-            parts.append(township)
-        if pdate or cdate:
-            parts.append(f'<span style="color:{t["text_muted"]}; font-weight:normal;">前期 {pdate or "—"} → 本期 {cdate or "—"}</span>')
         if hasattr(self, 'current_bridge_label'):
-            self.current_bridge_label.setText('📌 ' + '  '.join(parts))
+            dates = f'前期 {pdate or "—"}　→　本期 {cdate or "—"}' if pdate or cdate else ''
+            rest = [x for x in (f'ID {inv_id}' if inv_id else '', township, dates) if x]
+            ink = theme.tokens()['text']                 # 字級全部相同，只有橋名加粗
+            self.current_bridge_label.setText(f'<b>{bname}</b>' + ''.join(
+                f'<span style="color:{ink}; font-weight:normal;">&nbsp;&nbsp;&nbsp;&nbsp;{x}</span>' for x in rest))
+            self.current_bridge_label.setToolTip('　'.join([bname, *rest]))
             self.current_bridge_bar.show()
+            self.sync_summary()
         if hasattr(self, 'opinion_target_label'):
             date_txt = f'（{cdate}）' if cdate else ''
             self.opinion_target_label.setText(f'寫入對象：{bname}{date_txt}')
@@ -383,7 +383,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.prior_veil.begin((self.current_header or {}).get('橋梁名稱', ''), self.prior_main or 'about:blank')
 
     def toggle_theme_mode(self):
-        """頂部工具列／設定選單：一鍵即時切換日間模式 ↔ 夜間模式。"""
+        """頂部工具列：一鍵即時切換日間模式 ↔ 夜間模式。"""
         next_mode = 'light' if theme.is_dark() else 'dark'
         self.apply_theme_mode(next_mode, save=True)
         label = '夜間模式' if next_mode == 'dark' else '日間模式'
@@ -395,12 +395,6 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         """套用日間／夜間雙主題（Fusion＋QPalette＋QSS），同步更新所有動態色塊、表格與橫幅。"""
         actual = theme.apply(QApplication.instance(), mode)
         t = theme.tokens(actual)
-        if hasattr(self, 'buttons') and 'theme' in self.buttons:
-            self.buttons['theme'].setText('☀ 日間' if actual == 'dark' else '🌙 夜間')
-        if hasattr(self, 'menu_actions') and 'theme_toggle' in self.menu_actions:
-            self.menu_actions['theme_toggle'].setText(
-                '☀ 切換為日間模式（目前夜間）' if actual == 'dark' else '🌙 切換為夜間模式（目前日間）'
-            )
         # 1) 全視窗靜態局部 QSS 自動轉譯（保留原日間樣式以便切回）
         for window in (self, self.second_window, self.site_window):      # 副螢幕視窗不是主視窗的子元件，要另外轉換
             theme.retheme_tree(window)
@@ -408,6 +402,14 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if hasattr(self, 'summary'):                  # 方案 A：本橋資訊與摘要同在一條資訊列（底色由 #InfoStrip 提供）
             self.summary._skip_retheme = True
             self.summary.setStyleSheet(f"background:transparent; color:{t['text_muted']}; border:none; padding:3px 0;")
+        self.update_current_bridge_banner()
+        for button, name in getattr(self, 'top_icons', ()):
+            if name == 'moon':                        # 顯示按下去會換成哪一種
+                name = 'sun' if actual == 'dark' else 'moon'
+                button.setText('日間模式' if actual == 'dark' else '夜間模式')
+            button.setIcon(icons.icon(name, t['text']))
+        if hasattr(self, 'step_bar'):
+            self.step_bar.update()
         if hasattr(self, 'current_bridge_bar'):
             self.current_bridge_bar._skip_retheme = True
             self.current_bridge_bar.setStyleSheet('QFrame{background:transparent; border:none;}')
@@ -685,8 +687,6 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
     def eventFilter(self, obj, event):
         if obj is getattr(self, 'check_page', None) and event.type() == QEvent.Type.Resize:
             self.fit_toolbar()
-            if hasattr(self, '_update_chips_corner'):
-                self._update_chips_corner()
             self._update_log_title()
         return super().eventFilter(obj, event)
 
@@ -885,6 +885,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 event.ignore()
                 return
             self.monthly_page.pending.clear()
+        self.undo.flush()
         self.stall_watch.close()
         self.rule_writer.close()
         self.stop_auto_refresh()

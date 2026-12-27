@@ -43,6 +43,40 @@ def legend_html(dark=False, note=''):
     return '圖例：' + '&nbsp;&nbsp;&nbsp;'.join(chips) + (f'&nbsp;&nbsp;&nbsp;（{note}）' if note else '')
 
 
+def photo_href(side: str, prior_row: CompareRow | None, curr_row: CompareRow | None, section_name: str) -> str:
+    p_url = prior_row.damage_url if prior_row else ''
+    c_url = curr_row.damage_url if curr_row else ''
+    ref = curr_row if side == 'current' else prior_row
+    title = f'{section_name} {ref.position} {ref.remark[:24]}'.strip() if ref else section_name
+    return (
+        f'photo://{side}'
+        f'?p={quote(p_url, safe="")}'
+        f'&c={quote(c_url, safe="")}'
+        f'&t={quote(title, safe="")}'
+    )
+
+
+def visible_sections(model: SideCompareModel, only_diff: bool, show_good_unable: bool, search: str):
+    """依畫面上的勾選與搜尋字，逐一回傳（構件序號, 構件, 要顯示的列）；A、B 兩種檢視共用。"""
+    q = str(search or '').strip().casefold()
+    for idx, sec in enumerate(model.sections):
+        if only_diff and not sec.has_diff:
+            continue
+        if not show_good_unable and not sec.has_any_defect and not sec.has_diff:
+            continue
+        visible_rows = [
+            ar for ar in sec.aligned_rows
+            if (show_good_unable or ar.is_defect or (ar.left and ar.left.row_kind == 'uninspected') or (ar.right and ar.right.row_kind == 'uninspected'))
+        ]
+        if q:
+            comp_hit = q in sec.display_name.casefold()
+            if not comp_hit:
+                visible_rows = [ar for ar in visible_rows if _aligned_matches_search(ar, q)]
+            if not comp_hit and not visible_rows:
+                continue
+        yield idx, sec, visible_rows
+
+
 def render_side_compare_html(
     model: SideCompareModel,
     *,
@@ -54,8 +88,6 @@ def render_side_compare_html(
     with_photo_links: bool = True,
 ) -> str:
     """產出前期（左）與本期（右）1 對 1 水平切齊的並排比對檢核 HTML。"""
-    q = str(search or '').strip().casefold()
-
     if dark:
         bg = '#11161d'
         surface = '#18202b'
@@ -108,18 +140,6 @@ def render_side_compare_html(
         placeholder_bg = '#f8fafc'
         placeholder_fg = '#64748b'
         link_fg = '#005fb8'
-
-    def _photo_href(side: str, prior_row: CompareRow | None, curr_row: CompareRow | None, section_name: str) -> str:
-        p_url = prior_row.damage_url if prior_row else ''
-        c_url = curr_row.damage_url if curr_row else ''
-        ref = curr_row if side == 'current' else prior_row
-        title = f'{section_name} {ref.position} {ref.remark[:24]}'.strip() if ref else section_name
-        return (
-            f'photo://{side}'
-            f'?p={quote(p_url, safe="")}'
-            f'&c={quote(c_url, safe="")}'
-            f'&t={quote(title, safe="")}'
-        )
 
     cell_bd = f'border:1px solid {border};'
     gap_td = f'<td style="border:none; background:{bg}; padding:0;" width="1.6%"></td>'
@@ -187,7 +207,7 @@ def render_side_compare_html(
         if with_photo_links and r.damage_url:
             p_row = r if side == 'prior' else other
             c_row = r if side == 'current' else other
-            href = _photo_href(side, p_row, c_row, section_name)
+            href = photo_href(side, p_row, c_row, section_name)
             photo_html = f' <a href="{html.escape(href, quote=True)}" style="color:{link_fg}; text-decoration:none;">[照片]</a>'
 
         arrow = ''
@@ -213,22 +233,7 @@ def render_side_compare_html(
     th_lbl_st = f'{cell_bd} background:{comp_bg}; color:{comp_fg}; font-weight:bold; text-align:center;'
     th_name_st = f'{cell_bd} background:{comp_bg}; color:{comp_fg}; font-weight:bold; font-size:9.8pt; text-align:left; padding-left:8px;'
 
-    for idx, sec in enumerate(model.sections):
-        if only_diff and not sec.has_diff:
-            continue
-        if not show_good_unable and not sec.has_any_defect and not sec.has_diff:
-            continue
-        visible_rows = [
-            ar for ar in sec.aligned_rows
-            if (show_good_unable or ar.is_defect or (ar.left and ar.left.row_kind == 'uninspected') or (ar.right and ar.right.row_kind == 'uninspected'))
-        ]
-        if q:
-            comp_hit = q in sec.display_name.casefold()
-            if not comp_hit:
-                visible_rows = [ar for ar in visible_rows if _aligned_matches_search(ar, q)]
-            if not comp_hit and not visible_rows:
-                continue
-
+    for idx, sec, visible_rows in visible_sections(model, only_diff, show_good_unable, search):
         is_water = sec.component == '河道'
         pos_head = '河川名稱' if is_water else '位置'
         badge_txt, badge_kind = sec.badge_text()

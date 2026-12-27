@@ -124,8 +124,6 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         steps.addSeparator()
         actions['list_ids'] = steps.addAction('步驟二-1. 比對橋梁ID與基本資料', lambda: self.batch_basic_ids())
         actions['list_prior'] = steps.addAction('步驟二-2. 建立前期劣化資料', lambda: self.batch_prior_only())
-        menu.addSeparator()
-        actions['schedule_dir'] = menu.addAction('開啟排程快取資料夾（user_data\\schedule）', self.open_schedule_dir)
 
     def _active_schedule_dir(self) -> Path:
         custom = getattr(self, 'schedule_dir', None)

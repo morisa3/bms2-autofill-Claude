@@ -80,3 +80,29 @@ def test_confirm_all_lists_the_changes():
     assert warning_lines([]) == ''
     text = warning_lines([('伸縮縫 A2', up)] * 8)
     assert '其中 8 筆' in text and '▲U 1→2' in text and '另有 2 筆' in text
+
+
+def test_u_change_blinks_when_shown_and_when_edited(card, monkeypatch):
+    """換到 U 異動的一筆、或手動把 U 改成異動時連閃三次；同一筆重新整理不重複閃。"""
+    from bridgefill.ui import feedback
+    monkeypatch.setattr(feedback, 'animated', lambda: True)
+    alert = card.u_alert
+    card.resize(700, 500)
+    card.show()
+    changed, same = pair('1', '2'), pair('2', '2')
+    show(card, changed)
+    assert alert.timer.isActive()
+    alert.timer.stop()
+    alert.pulse()
+    assert alert.effect.geometry().contains(card.fill_banner.geometry().center())
+    assert alert.effect._anim.duration() == feedback.BLINK_MS * 3 and feedback.BLINK_MS > 334      # 每秒不到 3 次
+    show(card, changed)
+    assert not alert.timer.isActive()
+    show(card, same)
+    assert not alert.timer.isActive() and alert.effect is None
+    card.set_editing(True)
+    card.deru[3].setCurrentText('3')
+    assert alert.timer.isActive()
+    card.show_done('核對完成')
+    assert not alert.timer.isActive()
+    card.hide()

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
@@ -23,22 +23,13 @@ TITLE = '新橋建置'
 NO_ID = '缺二代系統ID'
 
 
-class NewBridgeBar(QFrame):
-    """工作進度頂部的提示列：有待建置的新橋才出現。"""
+class NewBridgeBar(QPushButton):
+    """工作進度頂部的「N 座新橋待建置」按鈕：有待建置的新橋才出現。"""
 
     def __init__(self, owner, parent=None):
         super().__init__(parent)
         self.owner, self.rows = owner, []
-        self.setObjectName('NewBridgeBar')
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 7, 8, 7)
-        self.label = QLabel('')
-        self.label.setWordWrap(True)
-        self.button = QPushButton('選橋掃描…')
-        theme.primary(self.button)
-        self.button.clicked.connect(self.open_dialog)
-        lay.addWidget(self.label, 1)
-        lay.addWidget(self.button)
+        self.clicked.connect(lambda: self.open_dialog())
         self.hide()
 
     def _where(self):
@@ -60,11 +51,14 @@ class NewBridgeBar(QFrame):
 
     def _show(self):
         dark = theme.is_dark()
-        back, line, text = ('#451a03', '#f59e0b', '#fde68a') if dark else ('#fff4d6', '#e08a00', '#7a4100')
-        self.setStyleSheet(f'QFrame#NewBridgeBar{{background:{back}; border:2px solid {line}; border-radius:6px;}}')
-        self.label.setStyleSheet(f'color:{text}; font-weight:bold; border:none;')
-        shown = '、'.join(f"{display_township(r['sheet'])} {r['name'] or r['id']}" for r in self.rows[:4])
-        self.label.setText(f'總表有 {len(self.rows)} 座新橋尚未建置基本資料：{shown}' + ('…' if len(self.rows) > 4 else ''))
+        back, line, ink = ('#451a03', '#f59e0b', '#fde68a') if dark else ('#fff4d6', '#e08a00', '#7a4100')
+        self._skip_retheme = True
+        self.setStyleSheet(f'QPushButton{{background:{back}; border:1px solid {line}; border-radius:6px; color:{ink};'
+                           ' font-weight:bold; padding:4px 12px;}')
+        self.setText(f'⚠ {len(self.rows)} 座新橋待建置')
+        shown = '、'.join(f"{display_township(r['sheet'])} {r['name'] or r['id']}" for r in self.rows[:12])
+        self.setToolTip(f'總表有 {len(self.rows)} 座新橋尚未建置基本資料，按這裡選橋掃描：\n{shown}'
+                        + ('…' if len(self.rows) > 12 else ''))
         self.setVisible(bool(self.rows))
 
     def open_dialog(self):

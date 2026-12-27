@@ -15,9 +15,11 @@ from ..core.review import ACCEPTED, CHANGED, PENDING, site_value
 from ..core.u_change import banner_text, u_change
 from . import theme
 from .fetcher import FetchError
+from .feedback import flash, flash_row
+from .layout_widgets import STRIPE_ROLE
 from .u_alert import TAG_ROLE, U_FILTERS, matches, warning_lines
 from .ui_constants import (
-    CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_COLORS, OVERALL_LABELS, OVERALL_SHORT_LABELS, RECORD_ISSUE, SENDABLE,
+    CONFIRMED_SENDABLE, GOOD_UNABLE, NOTHING, OVERALL_INK, OVERALL_LABELS, OVERALL_SHORT_LABELS, RECORD_ISSUE, SENDABLE,
     SEND_ISSUE, SENT, STEPS, TABLE_COLUMNS, TODO, U_CHANGE, component_label,
     open_photos, remark_lines, row_detail_url,
 )
@@ -30,6 +32,7 @@ class ReviewTableMixin:
         self.pairs = sorted(pairs, key=lambda p: (self.order.get(p.row, 9999), p.prior is None, p.current is None))
         self.review.sync(self.pairs)
         self.review.save(self.review_file)
+        self.undo.flush()                              # 換橋或改配對後，前一次確認不能再復原
 
     def relink(self):
         """改配對：列出候選（同一構件列 → 同構件其他列 → 其他構件未配對 → 已配給其他缺失），可一對多、可拆開。"""
@@ -286,6 +289,7 @@ class ReviewTableMixin:
         if ask and QMessageBox.question(self, '確認全部', f'將確認「可送出」中 {len(pairs)} 筆程式高信心判定（判定與將填寫的值不變）。'
                                         '\n確認後即可在「② 送出資料」送出。' + warning_lines(changed) + '\n\n確定？') != QMessageBox.StandardButton.Yes:
             return 0
+        self.undo.begin(pairs)
         for pair in pairs:
             self.review.decide(pair, self.review.decision(pair).kind, self.review.decision(pair).note)
         self.review.save(self.review_file)
@@ -296,7 +300,8 @@ class ReviewTableMixin:
         self.update_summary()
         if 0 <= self.index < len(self.pairs):
             self.show_card(select=False)
-        theme.show_toast(self, f'✓ 已確認全部 {len(pairs)} 筆可送出項目')
+        self.undo.offer(f'已確認全部 {len(pairs)} 筆')
+        flash(self.status_buttons[CONFIRMED_SENDABLE])
         return len(pairs)
 
     def only_confirmed(self, items, title):
@@ -402,7 +407,6 @@ class ReviewTableMixin:
             GOOD_UNABLE: len(good_rows),
             RECORD_ISSUE: len(issue_rows),
         }
-        t = theme.tokens()
         for key, button in self.status_buttons.items():
             number = pill_counts.get(key, 0)
             label = OVERALL_SHORT_LABELS.get(key, OVERALL_LABELS.get(key, key))
@@ -411,28 +415,8 @@ class ReviewTableMixin:
             button.setChecked(checked)
             if key == U_CHANGE:                           # 沒有 U 值異動時不佔位
                 button.setVisible(bool(number) or checked)
-            muted = (number == 0 and not checked and key != '全部')
-            if muted:
-                color = 'transparent'
-                border = t['border']
-                fg = t['text_muted']
-                weight = 'normal'
-            else:
-                color = theme.adapt_bg(OVERALL_COLORS.get(key, '#f3f5f8'))
-                border = '#ef4444' if key == U_CHANGE else '#6aa6bd' if key == GOOD_UNABLE else ('#70b883' if key == CONFIRMED_SENDABLE else t['border_strong'])
-                fg = theme.adapt_fg('#c42b1c' if key == U_CHANGE else '#0b536b' if key == GOOD_UNABLE else ('#1b5e20' if key == CONFIRMED_SENDABLE else '#1f2328'))
-                weight = 'bold'
-            checked_bd = t['accent']
-            checked_fg = t['accent_fg']
-            button._skip_retheme = True
-            button.setStyleSheet(
-                f'QPushButton{{background:{color}; border:1px solid {border}; border-radius:12px;'
-                f' padding:2px 8px; font-weight:{weight}; font-size:8.8pt; color:{fg};}}'
-                f' QPushButton:checked{{background:{theme.adapt_bg(OVERALL_COLORS.get(key, "#eff6ff"))};'
-                f' border:2px solid {checked_bd}; font-weight:bold; color:{checked_fg};}}'
-            )
-        if hasattr(self, '_update_chips_corner'):
-            self._update_chips_corner()
+            button.show_count(label, number, OVERALL_INK.get(key, '#1f2328'))
+        self.status_cards_layout.invalidate()              # 「U值異動」顯示或隱藏時重排
         self._update_next_step_banner(counts, unconfirmed_send)
 
         self.table.blockSignals(True)
@@ -452,12 +436,11 @@ class ReviewTableMixin:
                     cnt_txt,
                     str(row_data.get('check', '') or ''),
                 )
-                bg = theme.adapt_bg('#e8f4f8' if row_data.get('status') == '良好' else '#f3f0fa')
-                if theme.is_dark():
-                    bg = '#153243' if row_data.get('status') == '良好' else '#2a2040'
+                ink = OVERALL_INK[GOOD_UNABLE] if row_data.get('status') == '良好' else OVERALL_INK[RECORD_ISSUE]
                 for col, value in enumerate(vals):
                     item = QTableWidgetItem(value)
-                    item.setBackground(QColor(bg))
+                    if col == 0:
+                        item.setData(STRIPE_ROLE, ink)
                     item.setForeground(QColor(theme.tokens()['text']))
                     item.setToolTip(f'{vals[0]} {vals[1]}｜{vals[3]}｜點選即在左側開啟網站頁面管理照片（不影響送出）')
                     self.table.setItem(r_idx, col, item)
@@ -492,11 +475,11 @@ class ReviewTableMixin:
                 values = (component_label(pair) + (' ✎' if edits else ''), pair.code or '—',
                           remark_lines(pair.prior.remark) if pair.prior else '—',
                           ('✎ ' if 'remark' in edits else '') + remark_lines(remark), kind)
-                color = theme.adapt_bg(OVERALL_COLORS.get(CONFIRMED_SENDABLE if (status == SENDABLE and self.confirmed(pair)) else status))
+                ink = OVERALL_INK.get(CONFIRMED_SENDABLE if (status == SENDABLE and self.confirmed(pair)) else status, '#64748b')
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(value)
-                    if color:
-                        item.setBackground(QColor(color))
+                    if col == 0:
+                        item.setData(STRIPE_ROLE, ink)
                     item.setForeground(QColor(theme.tokens()['text']))
                     item.setToolTip(f'{status}：{detail}' if col in (0, 4) else f'{status}\n{value}')
                     if col == 1 and u_changes[id(pair)].changed:
@@ -524,12 +507,13 @@ class ReviewTableMixin:
         self.visible = []
         self.defect_columns.set_names(('構件', '編號／位置', '處理方式', '網站上的紀錄', '問題', 'DERU'))
         self.table.setRowCount(len(rows))
-        bg, fg = QColor(theme.adapt_bg(OVERALL_COLORS[RECORD_ISSUE])), QColor(theme.tokens()['text'])
+        fg = QColor(theme.tokens()['text'])
         for r_idx, row in enumerate(rows):
             for col, value in enumerate((row['component'], row['label'] or '—', row['todo'], row['records'], row['kind'],
                                          row['deru'] or '—')):
                 item = QTableWidgetItem(value)
-                item.setBackground(bg)
+                if col == 0:
+                    item.setData(STRIPE_ROLE, OVERALL_INK[RECORD_ISSUE])
                 item.setForeground(fg)
                 item.setToolTip(f"{row['component']} {row['label']}：{row['words']}\n{row['todo']}\n點一下在左側開啟網站頁面")
                 self.table.setItem(r_idx, col, item)
@@ -833,6 +817,7 @@ class ReviewTableMixin:
         if not 0 <= self.index < len(self.pairs):
             return
         pair = self.pairs[self.index]
+        self.undo.begin([pair])
         self.confirm_values(pair)
         decision = self.review.decide(pair, kind, note)
         self.review.save(self.review_file)
@@ -841,7 +826,12 @@ class ReviewTableMixin:
             self.build_fill_plan()                 # 同樣的劣化後面不必再逐筆輸入
         self.refresh_table()
         self.update_summary()
+        status = self.overall(pair)[0]
+        flash(self.status_buttons.get(CONFIRMED_SENDABLE if status == SENDABLE else status))     # 這一筆歸到哪一類
+        if pair in self.visible:
+            flash_row(self.table, self.visible.index(pair))
         self.move(1)
+        self.undo.offer(f'已確認「{component_label(pair)} {pair.code or ""}」為{kind}'.replace(' 」', '」'))
 
     def needs_attention(self, pair):
         """還要處理的：待處理，或「可送出」中尚未確認的（程式高信心判定）。"""

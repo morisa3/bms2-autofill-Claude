@@ -52,7 +52,7 @@ class WindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             role, switch = window.work_role, window.mode_switch
-            self.assertEqual(switch.visible_labels(), ('填報作業', '並排檢核', '照片核對', '資料下載'))   # 沒選過：檢測員模式
+            self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '並排檢核', '照片核對'))   # 沒選過：檢測員模式
             self.assertTrue(role.actions['inspector'].isChecked())
             window.set_workspace_mode(5)
             self.assertEqual(switch.current_index(), 0)
@@ -62,7 +62,7 @@ class WindowTests(unittest.TestCase):
             self.assertFalse(window.background.enabled())
             window.set_workspace_mode(5)
             role.choose('inspector')
-            self.assertEqual(switch.visible_labels(), ('填報作業', '並排檢核', '照片核對', '資料下載'))
+            self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '並排檢核', '照片核對'))
             self.assertEqual(switch.current_index(), 0)
             window.set_workspace_mode(2)                                      # 其他入口也不會進到隱藏的頁面
             self.assertEqual(switch.current_index(), 0)
@@ -76,7 +76,7 @@ class WindowTests(unittest.TestCase):
             self.assertFalse(window.background.enabled())
             role.choose('lead')                                               # 自己關掉的不再自動打開
             self.assertFalse(window.background.enabled())
-            self.assertIn('橋梁搜尋', [x.text() for x in window.findChildren(QLabel)])
+            self.assertIn('公路橋梁填報助手', [x.text() for x in window.findChildren(QLabel)])
             self.close(window)
 
     def test_history_panel_tools(self):

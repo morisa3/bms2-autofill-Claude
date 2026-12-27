@@ -20,6 +20,9 @@ THEMES = {
     'light': {
         'mode': 'light',
         'bg': '#f3f5f8',
+        'topbar': '#e8f1f9',
+        'topbar_bd': '#bcd6ee',
+        'nav_track': '#d3e4f4',
         'surface': '#ffffff',
         'surface_alt': '#fafbfd',
         'surface_subtle': '#f5f8fc',
@@ -83,6 +86,9 @@ THEMES = {
     'dark': {
         'mode': 'dark',
         'bg': '#0f172a',
+        'topbar': '#0b1220',
+        'topbar_bd': '#334155',
+        'nav_track': '#1e293b',
         'surface': '#1e293b',
         'surface_alt': '#172033',
         'surface_subtle': '#162032',
@@ -214,6 +220,7 @@ _DARK_FG_MAP = {
     '#166534': '#4ade80',
     '#2e7d32': '#4ade80',
     '#8a4500': '#fbbf24',
+    '#c26a00': '#fbbf24',
     '#8a4b00': '#fbbf24',
     '#8a5a00': '#fbbf24',
     '#9a4d00': '#fbbf24',
@@ -549,11 +556,13 @@ QStatusBar {{ background: {t['surface']}; color: {t['text_muted']}; border-top: 
 QStatusBar::item {{ border: none; }}
 QToolButton {{ color: {t['text']}; border: 1px solid transparent; padding: 4px 10px; min-height: 22px; border-radius: 6px; font-size: 9.5pt; }}
 QToolButton:hover {{ background: {t['surface_hover']}; border-color: {t['border']}; }}
-QMenu {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border_strong']}; border-radius: 6px; padding: 4px 0; }}
-QMenu::item {{ padding: 5px 16px; color: {t['text']}; }}
-QMenu::item:selected {{ background: {t['sel_bg']}; color: {t['sel_fg']}; }}
-QMenu::item:disabled {{ color: {t['text_disabled']}; }}
-QMenu::separator {{ height: 1px; background: {t['border']}; margin: 4px 8px; }}
+QToolButton::menu-indicator, QPushButton::menu-indicator {{ subcontrol-origin: padding; subcontrol-position: right center; right: 4px; }}
+QMenu {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border_strong']}; border-radius: 9px; padding: 5px; }}
+QMenu::item {{ padding: 7px 26px 7px 12px; color: {t['text']}; border-radius: 6px; }}
+QMenu::item:selected {{ background: {t['surface_hover']}; color: {t['accent_fg']}; }}
+QMenu::item:disabled {{ color: {t['text_disabled']}; background: transparent; }}
+QMenu::item:checked {{ color: {t['accent_fg']}; font-weight: bold; }}
+QMenu::separator {{ height: 1px; background: {t['border']}; margin: 4px; }}
 QToolTip, QWidget QToolTip {{ background: {t['tooltip_bg']}; color: {t['tooltip_fg']}; border: 1px solid {t['border_strong']}; padding: 6px 9px; border-radius: 5px; font-size: 9pt; }}
 QProgressBar {{ border: 1px solid {t['border']}; border-radius: 6px; background: {t['surface']}; color: {t['text']}; text-align: center; height: 14px; }}
 QProgressBar::chunk {{ background: {t['accent']}; border-radius: 5px; }}
@@ -573,19 +582,18 @@ QFrame#BasicBar {{ background: {t['basic_bg']}; border: 1px solid {t['border']};
 QFrame#ChoiceCard {{ background: {t['choice_bg']}; border: 1.5px solid {t['choice_bd']}; border-radius: 8px; }}
 QFrame#ExportCard {{ background: {t['export_bg']}; border: 1.5px solid {t['export_bd']}; border-radius: 8px; }}
 QFrame#ToolbarGroup {{ background: {t['toolbar_bg']}; border: none; border-radius: 6px; }}
-QFrame#TopBar {{ background: {t['surface']}; border: none; border-bottom: 1px solid {t['border']}; }}
+QFrame#TopBar {{ background: {t['topbar']}; border: none; border-bottom: 1px solid {t['topbar_bd']}; }}
+QFrame#TopBar QPushButton, QFrame#TopBar QToolButton {{ background: {t['nav_track']}; border: 1px solid {t['topbar_bd']}; border-radius: 7px; padding: 0 10px; min-height: 0; font-size: 8.8pt; }}
+QFrame#TopBar QToolButton {{ padding-right: 20px; }}
+QFrame#TopBar QPushButton:hover, QFrame#TopBar QToolButton:hover {{ background: {t['surface']}; border-color: {t['accent']}; }}
+QFrame#TopBar QPushButton:pressed, QFrame#TopBar QToolButton:pressed {{ background: {t['surface_pressed']}; }}
+QFrame#DrawerHead {{ background: {t['topbar']}; border: none; border-left: 3px solid {t['accent']}; border-bottom: 1px solid {t['topbar_bd']}; }}
+QDialog[drawer="true"] {{ border: 1px solid {t['border_strong']}; border-left: 3px solid {t['accent']}; }}
+QFrame#BridgeBar {{ background: {t['surface']}; border: none; border-bottom: 1px solid {t['border']}; }}
 QLabel#AppTitle {{ color: {t['accent_fg']}; font-weight: bold; font-size: 11pt; }}
-QFrame#InfoStrip {{ background: {t['accent_soft']}; border: none; border-bottom: 1px solid {t['border']}; }}
+QFrame#InfoStrip {{ background: {t['accent_soft']}; border: 1px solid {t['topbar_bd']}; border-radius: 6px; }}
 QFrame#ToolbarCard {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 8px; }}
 QTabWidget#StepTabs::pane {{ border: none; background: transparent; }}
-QTabWidget#StepTabs > QTabBar::tab {{
-    background: transparent; color: {t['tab_fg']}; border: 1px solid transparent; border-radius: 14px;
-    padding: 5px 14px; margin: 2px 4px 6px 0; font-size: 9.8pt;
-}}
-QTabWidget#StepTabs > QTabBar::tab:selected {{
-    background: {t['accent_soft']}; color: {t['accent_fg']}; border: 1px solid {t['accent']}; font-weight: bold;
-}}
-QTabWidget#StepTabs > QTabBar::tab:hover:!selected {{ background: {t['surface_hover']}; border-color: {t['border']}; }}
 """
 
 
@@ -757,6 +765,13 @@ def apply(app, mode='light'):
             _DIALOG_FILTER.deleteLater()
             _DIALOG_FILTER = None
     return _CURRENT_MODE
+
+
+def round_menu(menu):
+    """選單四角透明，圓角外不露出方形底色（要在第一次顯示前呼叫）。"""
+    menu.setWindowFlags(menu.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+    menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    return menu
 
 
 def primary(*buttons):

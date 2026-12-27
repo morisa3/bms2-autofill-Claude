@@ -27,6 +27,8 @@ from ..core.picture_cache import monthly_photo_root, touch
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
 from ..core.storage import safe_segment, temp_root_of
 from . import theme
+from .drawer import slide_from_right
+from .feedback import mark
 from .fetcher import FetchError, SessionExpiredError
 from .monthly_contracts import ContractBox
 from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, PARTS_ROLE, ReportTable, TagPopup
@@ -139,20 +141,18 @@ class MonthlyPage(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
 
-        left, left_lay, _title = self._panel('本月文件')
+        documents, doc_lay, _title = self._panel('本月文件')
         self.doc_buttons = []
         for index in range(1 + max(map(len, monthly_attach.ATTACHMENTS.values()))):
             button = QPushButton()
             button.setCheckable(True)
             button.clicked.connect(lambda _=False, i=index: self.set_doc(i))
-            left_lay.addWidget(button)
+            doc_lay.addWidget(button)
             self.doc_buttons.append(button)
         self.numbers = QLabel()
         self.numbers.setWordWrap(True)
-        left_lay.addWidget(self.numbers)
-        left_lay.addStretch(1)
+        doc_lay.addWidget(self.numbers)
         self.photos = MonthlyPhotoStore(self.win)
-        left_lay.addWidget(self.photos)
 
         middle, middle_lay, self.table_title = self._panel('工作月報表')
         self.legend = QLabel()
@@ -199,7 +199,7 @@ class MonthlyPage(QWidget):
         box.addWidget(self.summary_edit)
         middle_lay.addWidget(self.summary_box)
 
-        right, right_lay, _title = self._panel('產出前檢查')
+        checks, check_lay, _title = self._panel('產出前檢查')
         self.check_label = QLabel()
         self.check_label.setWordWrap(True)
         self.check_label.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -207,13 +207,21 @@ class MonthlyPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self.check_label)
-        right_lay.addWidget(scroll, 1)
+        check_lay.addWidget(scroll, 1)
+
+        side = QWidget()                                   # 右側由上往下：檢查 → 文件 → 照片暫存
+        side_lay = QVBoxLayout(side)
+        side_lay.setContentsMargins(0, 0, 0, 0)
+        side_lay.setSpacing(6)
+        side_lay.addWidget(checks, 1)
+        side_lay.addWidget(documents)
+        side_lay.addWidget(self.photos)
 
         parts = QSplitter(Qt.Orientation.Horizontal)
-        for widget in (left, middle, right):
+        for widget in (middle, side):
             parts.addWidget(widget)
-        parts.setStretchFactor(1, 1)
-        parts.setSizes([190, 900, 260])
+        parts.setStretchFactor(0, 1)
+        parts.setSizes([1090, 280])
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 8)
         lay.setSpacing(6)
@@ -766,7 +774,7 @@ class MonthlyPage(QWidget):
             totals[town] = totals.get(town, 0) + count
         people = {name for r in self.data['records'] for name in paper_records.people_of(r.get('inspectors', ''))}
         dialog = MonthlySettingsDialog(self, self.profile, names, chosen, totals, people)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        if slide_from_right(dialog, dialog.width()).exec() == QDialog.DialogCode.Accepted:
             save_profile(self.folders['profile'], dialog.profile)
             self.reload()
 
@@ -855,6 +863,7 @@ class MonthlyPage(QWidget):
             for path, attach in zip(files[1:], self._wanted()):
                 attach.write(path, self.profile, self.data, self.report, self.details())
         except FILE_ERRORS as error:
+            mark(self.output_button, 'failed')
             QMessageBox.warning(self, '產出本月文件', f'沒有產出：{error}\n\n檔案若正在 Excel 或 Word 開啟，請先關閉。')
             return
         finally:
@@ -874,5 +883,6 @@ class MonthlyPage(QWidget):
             QMessageBox.information(self, '產出本月文件', f'{len(lost)} 座的護欄照片沒有取得，文件裡留了空格，請自行補上：' + '、'.join(lost[:12])
                                     + ('…' if len(lost) > 12 else '') + '\n\n照片取自「護欄高度不足」那筆缺失；登入網站後重新產出會再下載一次。')
         self.win.log(f'[工作月報] 已產出 {self.government} {self.year - 1911} 年 {self.month} 月：{files[0].parent}')
+        mark(self.output_button, 'done')
         theme.show_toast(self, f'已產出 {len(files)} 份文件')
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(files[0].parent)))

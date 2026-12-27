@@ -52,6 +52,19 @@ class BatchInterruptTests(unittest.TestCase):
         self.win.process_bridge = lambda *a, **k: 'scanned'
         self.assertEqual(self.win.run_batch(['乙橋'], unattended=True), {'乙橋': '已掃描'})
 
+    def test_run_remaining_ignores_an_old_stop(self):
+        """先前按過停止，之後按「立即掃描剩餘排程」仍要掃監看的橋；這次執行中按的停止才算。"""
+        win, passes = self.win, []
+        win.watch_queue.add_items([{'name': '乙橋', 'inventory_id': '2', 'sheet': '02.乙鄉'}])
+        win.run_watch_pass = lambda **k: passes.append(k)
+        win.stop()
+        win.run_remaining_schedule_now()
+        self.assertEqual(passes, [{'force_immediate': True}])
+        win.schedules = [{'names': ['丙橋']}]
+        win.run_batch = lambda *_a, **_k: win.stop()
+        win.run_remaining_schedule_now()
+        self.assertEqual(len(passes), 1)
+
     def test_stop_while_searching_counts(self):
         """查詢橋梁的當下按停止：這一座與後面的都停，沒掃完的留在模式 A。"""
         win, asked = self.win, []

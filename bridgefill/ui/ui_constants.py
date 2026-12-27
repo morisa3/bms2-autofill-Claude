@@ -53,7 +53,7 @@ OVERALL_SHORT_LABELS = {
     GOOD_UNABLE: '良好／無法檢測',
 }
 OVERALL_TIPS = {
-    TODO: '程式不確定或有規則缺漏，必須人工檢查修改（理由欄寫明原因）',
+    TODO: '程式不確定或有規則缺漏，必須人工檢查修改（編輯區的「理由」寫明原因）',
     SENDABLE: '程式高信心判定的新增／沿用劣化（尚未人工確認）：請快速檢視照片與內容後按「確認並下一筆」或「確認全部」',
     CONFIRMED_SENDABLE: '已人工確認，可至「② 回填網站」送出至網站',
     SENT: '已送出並回讀核對一致',
@@ -74,6 +74,18 @@ OVERALL_COLORS = {
     U_CHANGE: '#fee2e2',
     RECORD_ISSUE: '#ede7f6',
     GOOD_UNABLE: '#e8f4f8',
+}
+# 數字卡的數字與清單左側色條（同一狀態同一顏色）
+OVERALL_INK = {
+    TODO: '#c26a00',
+    SENDABLE: '#107c41',
+    CONFIRMED_SENDABLE: '#0067c0',
+    SENT: '#0f766e',
+    SEND_ISSUE: '#c42b1c',
+    NOTHING: '#64748b',
+    U_CHANGE: '#c42b1c',
+    RECORD_ISSUE: '#6d28d9',
+    GOOD_UNABLE: '#0b7285',
 }
 NO_CURRENT_TIP = ('{bridge}：網站上還沒有 {year} 年的定期檢測紀錄。\n\n'
                   '已先把最新一期（{date}）當作前期掃描建檔，本期暫不掃描。\n'

@@ -37,10 +37,10 @@ class DialogsMixin:
             self.mode_switch.set_index(idx, animate=True, emit=False)
         if not hasattr(self, 'mode_stack'):
             return
+        self.sync_summary()
         if hasattr(self, 'work_stack'):                   # 資料下載頁保留左側網站，只換右邊
             self.work_stack.setCurrentWidget(self.fe_page if idx == 4 else self.work)
         if idx == 4 and hasattr(self, 'fe_page'):
-            self.summary.hide()
             self.mode_stack.setCurrentWidget(self.splitter)
             self.fe_page.activate()
             return
@@ -49,28 +49,24 @@ class DialogsMixin:
                 self.side_compare_view.sync_from_main(quiet=True)
             else:
                 self.side_compare_view.render_view()
-            if hasattr(self, 'summary'):
-                self.summary.hide()
             self.mode_stack.setCurrentWidget(self.side_compare_page)
         elif idx == 2 and hasattr(self, 'progress_dashboard'):
-            if hasattr(self, 'summary'):
-                self.summary.hide()
             self.mode_stack.setCurrentWidget(self.progress_dashboard)
             if hasattr(self, 'refresh_list_status'):
                 self.refresh_list_status()
         elif idx == 5 and hasattr(self, 'monthly_page'):
-            self.summary.hide()
             self.mode_stack.setCurrentWidget(self.monthly_page)
             self.monthly_page.activate()
         elif idx == 3 and hasattr(self, 'own_photo_page'):
-            if hasattr(self, 'summary'):
-                self.summary.hide()
             self.mode_stack.setCurrentWidget(self.own_photo_page)
             self.show_own_photos()
         else:
-            if hasattr(self, 'summary'):
-                self.summary.show()
             self.mode_stack.setCurrentWidget(self.splitter)
+
+    def sync_summary(self):
+        """操作提示只在填報作業、還沒開啟橋梁時顯示；開了橋只留橋名、ID、鄉鎮、前期、本期。"""
+        if hasattr(self, 'summary'):
+            self.summary.setVisible(self.mode_switch.current_index() == 0 and self.current_bridge_bar.isHidden())
 
     def work_year_dialog(self):
         """設定作業年度：預設依目前總表名稱自動判斷；跨年後仍在做去年度的橋、總表名稱又沒有年度時手動指定。"""
@@ -267,6 +263,7 @@ class DialogsMixin:
             ('Alt + → / F2', '① 核對缺失：開啟／關閉「修改本期」編輯模式（單手方向鍵順手切換，亦保留 Ctrl + E）'),
             ('Ctrl + Enter', '① 核對缺失（編輯中）：直接儲存修改、確認本筆並跳下一筆'),
             ('Alt + ←', '① 核對缺失：依目前勾選期別快速開啟缺失照片'),
+            ('Ctrl + K', '快速跳轉：輸入幾個字，直接到頁面、步驟、缺失或已掃描的橋'),
         )
         for r, (ktxt, desc) in enumerate(shortcuts):
             cap = QLabel(ktxt)
@@ -294,7 +291,7 @@ class DialogsMixin:
             '<b>• 頂部「排程掃描」</b>：模式 A 從總表勾選多座橋立即批次掃描；模式 B 出外檢設定監看時段自動輪詢（四層防半成品保護）。',
             '<b>• 頂部「網站移至副螢幕」</b>：接上雙螢幕時一鍵把左側網站彈出到副螢幕最大化，主視窗專注核對工作區。',
             '<b>• 並排檢核、照片核對的「⇱ 移到副螢幕」</b>：兩項都移過去時共用一個視窗、以上方分頁切換；移走的功能在頂部滑軌先隱藏，收回或關閉該視窗後恢復。',
-            '<b>• 劣化規則與維修單價管理</b>（其他功能 → ⚙ 設定）：可直接在程式新增規則並自動同步團隊 Google 規則管理表；遇未命中規則劣化時也會智慧推薦既有規則「補充關鍵字」。',
+            '<b>• 劣化規則與維修單價管理</b>（其他功能 → 設定與管理）：可直接在程式新增規則並自動同步團隊 Google 規則管理表；遇未命中規則劣化時也會智慧推薦既有規則「補充關鍵字」。',
         )
         if self.work_role.is_lead():
             tips += (
@@ -340,7 +337,7 @@ class DialogsMixin:
             self.update_schedule_label()
 
     def logout_site(self):
-        """其他功能 → ⚙ 設定 → 登出 BMS2 網站：開啟網站的登出頁（與網站頁首「登出」相同），不刪除任何本機資料。
+        """切換帳號 → 只登出網站：開啟網站的登出頁（與網站頁首「登出」相同），不刪除任何本機資料。
         掃描、送出等作業進行中不登出；監看排程會先暫停（網站登出後無法輪詢）。"""
         from ..site.session import LOGOUT_URL
         if self.busy:
@@ -476,13 +473,8 @@ class DialogsMixin:
         return sessions, current
 
     def open_history(self):
-        """歷史紀錄選橋面板（不擋主視窗）；再次開啟時保留上次的總表、鄉鎮與篩選。"""
-        panel = getattr(self, '_history_panel', None)
-        if panel is None:
-            panel = self._history_panel = HistoryPanel(self, self.open_history_item, self._clear_from_panel,
-                                                       self._clear_dates_from_panel)
-            panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.calculate_from_history,
-                                 self.open_bridge_list_target)
+        """歷史紀錄選橋視窗（在畫面中間開啟，不擋主視窗）；再次開啟時保留上次的總表、鄉鎮與篩選。"""
+        panel = self._ensure_history_panel()
         self.refresh_history_panel()
         panel.show()
         panel.raise_()
@@ -491,11 +483,25 @@ class DialogsMixin:
         panel.search.selectAll()
         return panel
 
+    def open_scanned_bridge(self, item):
+        """快速跳轉選了一座橋：和在歷史紀錄裡開啟相同（同樣檢查未送出的內容與總表）。"""
+        self._ensure_history_panel()
+        self.open_history_item(item)
+
+    def _ensure_history_panel(self):
+        panel = getattr(self, '_history_panel', None)
+        if panel is None:
+            panel = self._history_panel = HistoryPanel(self, self.open_history_item, self._clear_from_panel,
+                                                       self._clear_dates_from_panel)
+            panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.calculate_from_history,
+                                 self.open_bridge_list_target)
+        return panel
+
     def calculate_from_history(self):
         """歷史紀錄的「檢測進度計算」：與工作進度同一個計算，完成後更新面板。"""
         if self.list_is_google() and self.google_client() is None:
             QMessageBox.information(self._history_panel, '檢測進度計算',
-                                    '尚未設定 Google 試算表連線，請到「其他功能 → ⚙ 設定 → 同步設定」設定。')
+                                    '尚未設定 Google 試算表連線，請到「其他功能 → 設定與管理 → 同步設定」設定。')
             return
         self.refresh_cloud_progress(force=True)
         self._history_panel.keep_place(self.refresh_history_panel)

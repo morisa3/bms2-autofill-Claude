@@ -6,74 +6,63 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QPushButton, QTableWidgetItem
-from .progress_dashboard_views import _DashboardViewsMixin
-from ..core.progress_tracker import DashboardMetrics
+from PySide6.QtWidgets import QTableWidgetItem
+
 from . import theme
-from .progress_widgets import WEEK_PAGE_SIZE, _SpanBarCell
+from .progress_dashboard_views import _DashboardViewsMixin
+from .progress_widgets import ITEM_ROLE, WEEK_PAGE_SIZE, _SpanBarCell
+from ..core.progress_tracker import DashboardMetrics
+
+WAIT_WARN, WAIT_BAD = 7, 20                      # 已等待天數：7 天以上提醒、超過 20 天標紅
+INKS = {'red': ('#c42b1c', '#f87171'), 'amber': ('#a14a00', '#fbbf24'), 'green': ('#107c10', '#4ade80')}     # （日間, 夜間）
+ISSUES = (('', '全部'), ('incomplete', '有缺漏'), ('complete', '資料完整'), ('path', '缺路徑/設備'), ('defect', '缺本期劣化'),
+          ('height', '缺本期淨高'), ('custom', '缺自訂資料'), ('flags', '缺基本檢核'))
+
+
+def ink(name):
+    return INKS[name][theme.is_dark()]
 
 
 class _DashboardRenderMixin(_DashboardViewsMixin):
-    # ── Card 4 預估完工渲染 ──
-    def _render_eta_card(self, metrics: DashboardMetrics, *, monthly_label: str = ''):
+    # ── 預估完成 ──
+    def _render_eta_card(self, metrics: DashboardMetrics):
         fc = metrics.forecast or {}
         work_date = str(fc.get('estimated_finish_date_workday') or '')
         cal_date = str(fc.get('estimated_finish_date') or '')
-        est_workdays = fc.get('estimated_workdays')
-        work_span = fc.get('workday_calendar_days')
-        est_days = fc.get('estimated_days')
-        est_wks = fc.get('estimated_weeks')
-        hol_skipped = int(fc.get('workday_holidays_skipped') or 0)
-        r_work = float(fc.get('recent_workday_rate') or 0.0)
-        o_work = float(fc.get('overall_workday_rate') or 0.0)
-        o_wk = float(fc.get('overall_spans_per_week') or 0.0)
-        lw = int(fc.get('latest_week_spans') or 0)
-        act_w = int(fc.get('active_weeks') or 0)
-        work_d = int(fc.get('work_days') or 0)
-        daily_rate = r_work or o_work
-
-        self.kpi_eta_title.setText('全案預估完成時間' if monthly_label else '預估檢測完成時間')
+        self.kpi_eta_work_meta.setText('工作日')
+        self.kpi_eta_cal_meta.setText('日曆天')
+        for label in (self.kpi_eta_work_meta, self.kpi_eta_cal_meta, self.kpi_eta_foot):
+            label.setToolTip('')
         if metrics.remaining_spans <= 0 and metrics.active_total > 0:
-            self.kpi_eta_remain_badge.setText('已全數完成')
             self.kpi_eta_work_date.setText('已完工')
-            self.kpi_eta_work_meta.setText('')
             self.kpi_eta_cal_date.setText('已完工')
-            self.kpi_eta_cal_meta.setText('')
-            self.kpi_eta_foot.setText(f'所有需檢橋梁皆已完成外業檢測（{act_w} 有效週・{work_d} 出勤天）')
+            self.kpi_eta_foot.setText('需檢測的橋都已完成外業檢測')
             return
-
-        self.kpi_eta_remain_badge.setText(f'剩 {metrics.remaining_bridges} 座 / {metrics.remaining_spans} 孔 →')
-        if cal_date or work_date:
-            self.kpi_eta_work_date.setText(work_date or '—')
-            if work_date and est_workdays is not None:
-                span_txt = f'跨 {work_span} 天' if work_span is not None else ''
-                hol_txt = f'含扣國定假 {hol_skipped} 天' if hol_skipped > 0 else '期間無平日國定假'
-                detail = '・'.join(p for p in (span_txt, hol_txt) if p)
-                self.kpi_eta_work_meta.setText(f'需 {est_workdays} 工作日')
-                self.kpi_eta_work_meta.setToolTip(f'需 {est_workdays} 工作日（{detail}）' if detail else '')
-            else:
-                self.kpi_eta_work_meta.setText('尚無工作天速率資料')
-
-            self.kpi_eta_cal_date.setText(cal_date or '—')
-            if cal_date and est_days is not None:
-                wk_txt = f' / {est_wks:.1f} 週' if est_wks is not None else ''
-                self.kpi_eta_cal_meta.setText(f'需 {est_days} 天')
-                self.kpi_eta_cal_meta.setToolTip(f'需 {est_days} 天{wk_txt}（{daily_rate:.1f} 孔/出勤日・最新週 {lw} 孔）')
-            else:
-                self.kpi_eta_cal_meta.setText('尚無出勤速率資料')
-
-            ab = metrics.ab_remaining_count
-            self.kpi_eta_foot.setText(
-                (f'A/B 裝備待檢 {ab} 座｜' if ab else '') + f'近 4 週 {daily_rate:.1f} 孔/日｜全期週均 {o_wk:.1f} 孔（{act_w} 週 {work_d} 出勤天）'
-            )
-        else:
+        left = f'剩 {metrics.remaining_bridges} 座／{metrics.remaining_spans} 孔'
+        if not (cal_date or work_date):
             self.kpi_eta_work_date.setText('待掃描')
-            self.kpi_eta_work_meta.setText('扣週六日與台灣國定假日推估')
             self.kpi_eta_cal_date.setText('待掃描')
-            self.kpi_eta_cal_meta.setText('每日連續推估（按「更新最新檢測進度」產生）')
-            self.kpi_eta_foot.setText('尚無有效週檢測紀錄')
+            self.kpi_eta_foot.setText(f'{left}，按「更新最新檢測進度」後推估')
+            return
+        self.kpi_eta_work_date.setText(work_date or '—')
+        self.kpi_eta_cal_date.setText(cal_date or '—')
+        if work_date and fc.get('estimated_workdays') is not None:
+            holidays = int(fc.get('workday_holidays_skipped') or 0)
+            self.kpi_eta_work_meta.setText(f'工作日（需 {fc["estimated_workdays"]} 天）')
+            self.kpi_eta_work_meta.setToolTip((f'跨 {fc["workday_calendar_days"]} 天・' if fc.get('workday_calendar_days') is not None else '')
+                                              + (f'已扣國定假 {holidays} 天' if holidays else '期間沒有平日國定假'))
+        if cal_date and fc.get('estimated_days') is not None:
+            self.kpi_eta_cal_meta.setText(f'日曆天（需 {fc["estimated_days"]} 天）')
+            if fc.get('estimated_weeks') is not None:
+                self.kpi_eta_cal_meta.setToolTip(f'約 {fc["estimated_weeks"]:.1f} 週')
+        rate = float(fc.get('recent_workday_rate') or 0.0) or float(fc.get('overall_workday_rate') or 0.0)
+        ab = metrics.ab_remaining_count
+        self.kpi_eta_foot.setText(f'近 4 週 {rate:.1f} 孔/日，{left}' + (f'（A/B 裝備 {ab} 座）' if ab else ''))
+        self.kpi_eta_foot.setToolTip(
+            f'全期週均 {float(fc.get("overall_spans_per_week") or 0):.1f} 孔（{int(fc.get("active_weeks") or 0)} 週、'
+            f'{int(fc.get("work_days") or 0)} 出勤天）｜最新週 {int(fc.get("latest_week_spans") or 0)} 孔')
 
-    # ── 右表：週橋孔進度（超過 6 週自動分頁） ──
+    # ── 週橋孔進度（超過 6 週自動分頁） ──
     def _render_weekly_table(self, metrics: DashboardMetrics):
         weekly_all = list(reversed(metrics.weekly_spans or []))   # 最新週排最上
         total_weeks = len(weekly_all)
@@ -130,342 +119,169 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
                 it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.week_table.setItem(r_i, c_i, it)
 
-        self._fit_table_height(self.week_table, len(visible), row_h=28, max_h=380)
-        self._sync_overview_height()
+    # ── 三個橋梁清單 ──
+    def _render_lists(self):
+        m = self._last_metrics
+        backlog, _scope = self._current_backlog_info()
+        known = {str(s.get('sheet') or '') for s in m.by_sheet or []} | {
+            self._sheet_of(i) for i in [*backlog, *(m.uninspected_list or []), *(m.filled_list or [])]}
+        if self._sheet_filter not in known:                 # 換了總表：原本選的鄉鎮不存在
+            self._sheet_filter = ''
+        self._render_backlog_section(backlog)
+        self._render_uninspected_section(m)
+        self._render_filled_section(m)
+        self._sync_head()
 
-    # ── 視圖 1：已檢測未填寫清單（含鄉鎮篩選） ──
-    def _render_backlog_section(self, blist: list[dict], *, scope_label: str = ''):
-        dark = theme.is_dark()
-        sheet_order = [str(s.get('sheet') or '') for s in (self._last_metrics.by_sheet if self._last_metrics else [])]
-        scope_tag = f'{scope_label}：' if scope_label else ''
-        self.btn_view_backlog.setText(f'📝 已檢測未填寫清單（{scope_tag}{len(blist)} 座）')
+    @staticmethod
+    def _sheet_of(item):
+        return str(item.get('sheet') or '未分類')
 
-        self._backlog_sheet_filter, self._backlog_filter_btns = self._rebuild_town_pills(
-            self.backlog_town_flow,
-            blist,
-            sheet_order,
-            self._backlog_sheet_filter,
-            self.set_backlog_sheet_filter,
-        )
-        filtered = [
-            item for item in blist
-            if not self._backlog_sheet_filter or str(item.get('sheet') or '未分類') == self._backlog_sheet_filter
-        ]
+    def _in_town(self, items):
+        return [i for i in items if not self._sheet_filter or self._sheet_of(i) == self._sheet_filter]
 
-        if filtered:
-            tot_spans = sum(int(i.get('spans') or 0) for i in filtered)
-            max_wait = max(int(i.get('days_waiting') or 0) for i in filtered)
-            area_txt = f'【{self._backlog_sheet_filter}】' if self._backlog_sheet_filter else '全部鄉鎮'
-            self.backlog_summary_lbl.setText(
-                f'{scope_label + " " if scope_label else ""}{area_txt}共 {len(filtered)} 座（{tot_spans} 孔）已外業檢測上傳但尚未系統填寫｜最久等待 {max_wait} 天'
-            )
-            self.backlog_table.setRowCount(len(filtered))
-            self.backlog_table.show()
-            for r_i, item in enumerate(filtered):
-                serial_txt = str(item.get('serial') or (r_i + 1))
-                for c_i, txt in (
-                    (0, serial_txt),
-                    (1, str(item.get('sheet') or '')),
-                    (2, str(item.get('name') or '')),
-                    (3, str(item.get('inventory_id') or '—')),
-                    (4, f"{item.get('spans', 0)} 孔"),
-                    (5, str(item.get('inspect_date') or '')),
-                    (6, f"{item.get('days_waiting', 0)} 天"),
-                ):
-                    it = QTableWidgetItem(txt)
-                    if c_i in (0, 3, 4, 5, 6):
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    if c_i == 6 and int(item.get('days_waiting', 0)) >= 7:
-                        f = QFont()
-                        f.setBold(True)
-                        it.setFont(f)
-                        it.setForeground(QColor('#f87171' if dark else '#dc2626'))
-                    self.backlog_table.setItem(r_i, c_i, it)
-            self._fit_table_height(self.backlog_table, len(filtered), row_h=27, max_h=400)
-        else:
-            msg = f'{scope_label}目前沒有已檢測但未填寫的積壓橋梁。' if scope_label else '目前沒有已檢測但未填寫的積壓橋梁。'
-            self.backlog_summary_lbl.setText(msg)
-            self.backlog_table.setRowCount(0)
-            self.backlog_table.hide()
+    @staticmethod
+    def _fill_list(table, items, cells_of):
+        """cells_of(item) → 各欄（文字, 顏色或 None, 滑鼠提示）；有顏色的字加粗，橋名一律加粗。"""
+        bold = QFont(table.font())
+        bold.setBold(True)
+        table.clearContents()
+        table.setRowCount(len(items))
+        for row, item in enumerate(items):
+            cells = [*cells_of(item), ('開啟', None, '本期掃描過就直接開啟；還沒掃描會把 ID 填入搜尋欄')]
+            for col, (text, color, tip) in enumerate(cells):
+                cell = QTableWidgetItem(text)
+                if color:
+                    cell.setForeground(QColor(color))
+                if color or col == 0:
+                    cell.setFont(bold)
+                if tip:
+                    cell.setToolTip(tip)
+                if col == 0:
+                    cell.setData(ITEM_ROLE, item)
+                table.setItem(row, col, cell)
+        table.setVisible(bool(items))
 
-    # ── 視圖 2：尚未檢測橋梁清單（含鄉鎮篩選＋A/B 裝備與缺 ID 篩選） ──
+    @staticmethod
+    def _basic(item, tip=''):
+        """每個清單共用的前四欄。"""
+        number = str(item.get('inventory_id') or '')
+        serial = f'總表序號 {item["serial"]}' if item.get('serial') else ''
+        return [(str(item.get('name') or ''), None, tip or serial), (str(item.get('sheet') or ''), None, tip),
+                (number or '缺 ID', None if number else ink('red'), tip), (str(item.get('spans') or 0), None, tip)]
+
+    def _render_backlog_section(self, blist: list[dict]):
+        rows = self._in_town(blist)
+        self._shown['backlog'] = rows
+
+        def cells(item):
+            wait = int(item.get('days_waiting') or 0)
+            return [*self._basic(item), (str(item.get('inspect_date') or ''), None, ''),
+                    (f'{wait} 天', ink('red') if wait > WAIT_BAD else ink('amber') if wait >= WAIT_WARN else None, '')]
+        self._fill_list(self.backlog_table, rows, cells)
+        self.backlog_note.setText('' if rows else '沒有已檢測、還沒填寫的橋。')
+        self.backlog_note.setVisible(not rows)
+
     def _render_uninspected_table_only(self, *_args):
         if self._last_metrics is not None:
             self._render_uninspected_section(self._last_metrics)
+            self._sync_head()
 
     def _render_uninspected_section(self, metrics: DashboardMetrics):
-        dark = theme.is_dark()
-        ulist = list(metrics.uninspected_list or [])
-        sheet_order = [str(s.get('sheet') or '') for s in (metrics.by_sheet or [])]
-        self.btn_view_uninspected.setText(f'🚧 尚未檢測橋梁清單（{len(ulist)} 座）')
+        everything = list(metrics.uninspected_list or [])
+        town = self._in_town(everything)
+        rows = [i for i in town if (i.get('is_ab') or not self.chk_uninsp_ab.isChecked())
+                and (i.get('missing_id') or not self.chk_uninsp_noid.isChecked())]
+        self._shown['uninspected'], self._totals['uninspected'] = rows, len(town)
 
-        self._uninsp_sheet_filter, self._uninsp_filter_btns = self._rebuild_town_pills(
-            self.uninsp_town_flow,
-            ulist,
-            sheet_order,
-            self._uninsp_sheet_filter,
-            self.set_uninspected_sheet_filter,
-        )
-        only_ab = self.chk_uninsp_ab.isChecked()
-        only_noid = self.chk_uninsp_noid.isChecked()
-        filtered = []
-        for item in ulist:
-            if self._uninsp_sheet_filter and str(item.get('sheet') or '未分類') != self._uninsp_sheet_filter:
-                continue
-            if only_ab and not item.get('is_ab'):
-                continue
-            if only_noid and not item.get('missing_id'):
-                continue
-            filtered.append(item)
-
-        if filtered:
-            tot_spans = sum(int(i.get('spans') or 0) for i in filtered)
-            ab_cnt = sum(1 for i in filtered if i.get('is_ab'))
-            noid_cnt = sum(1 for i in filtered if i.get('missing_id'))
-            area_txt = f'【{self._uninsp_sheet_filter}】' if self._uninsp_sheet_filter else '全部鄉鎮'
-            extra = []
-            if ab_cnt:
-                extra.append(f'A/B 特殊裝備 {ab_cnt} 座')
-            if noid_cnt:
-                extra.append(f'缺 ID {noid_cnt} 座')
-            extra_txt = ('｜' + '、'.join(extra)) if extra else ''
-            self.uninsp_summary_lbl.setText(
-                f'{area_txt}尚未外業檢測共 {len(filtered)} 座（剩餘 {tot_spans} 孔）{extra_txt}'
-            )
-            self.uninsp_table.setRowCount(len(filtered))
-            self.uninsp_table.show()
-            amber_fg = QColor('#fbbf24' if dark else '#b45309')
-            red_fg = QColor('#f87171' if dark else '#dc2626')
-            muted_fg = QColor(theme.tokens()['text_muted'])
-
-            for r_i, item in enumerate(filtered):
-                serial_txt = str(item.get('serial') or (r_i + 1))
-                apath = str(item.get('access_path') or '—')
-                tags = []
-                if item.get('is_ab'):
-                    tags.append('A/B 裝備')
-                if item.get('missing_id'):
-                    tags.append('缺 ID')
-                if item.get('manual_hint'):
-                    tags.append('已手填、系統尚無檢測')
-                note_txt = '／'.join(tags) if tags else '一般待檢'
-
-                for c_i, txt in (
-                    (0, serial_txt),
-                    (1, str(item.get('sheet') or '')),
-                    (2, str(item.get('name') or '')),
-                    (3, str(item.get('inventory_id') or '（缺 ID）')),
-                    (4, f"{item.get('spans', 0)} 孔"),
-                    (5, apath),
-                    (6, note_txt),
-                ):
-                    it = QTableWidgetItem(txt)
-                    if c_i in (0, 3, 4, 6):
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    if c_i == 3 and item.get('missing_id'):
-                        f = QFont()
-                        f.setBold(True)
-                        it.setFont(f)
-                        it.setForeground(red_fg)
-                    elif c_i == 6 and tags:
-                        f = QFont()
-                        f.setBold(True)
-                        it.setFont(f)
-                        it.setForeground(red_fg if item.get('missing_id') else amber_fg)
-                    elif c_i == 6:
-                        it.setForeground(muted_fg)
-                    if c_i == 6 and item.get('manual_hint'):
-                        it.setToolTip(f"總表已手填（{item['manual_hint']}），但網站尚無本期檢測紀錄"
-                                      '（系統檢測完成日期空白），仍列為尚未檢測')
-                    self.uninsp_table.setItem(r_i, c_i, it)
-            self._fit_table_height(self.uninsp_table, len(filtered), row_h=27, max_h=400)
-        else:
-            if not ulist:
-                self.uninsp_summary_lbl.setText('🎉 全案需檢橋梁皆已完成外業檢測！')
-            else:
-                self.uninsp_summary_lbl.setText('目前篩選條件下沒有符合的未檢測橋梁。')
-            self.uninsp_table.setRowCount(0)
-            self.uninsp_table.hide()
-
-    # ── 視圖 3：已填寫橋梁清單（表單完整性檢核＋鄉鎮市膠囊＋缺漏類型快篩） ──
-    def set_filled_sheet_filter(self, sheet: str):
-        self._filled_sheet_filter = str(sheet or '')
-        if self._last_metrics is not None:
-            self._render_filled_section(self._last_metrics)
+        def cells(item):
+            tags = [text for text, on in (('A/B 裝備', item.get('is_ab')), ('缺 ID', item.get('missing_id')),
+                                          ('已手填、系統尚無檢測', item.get('manual_hint'))) if on]
+            tip = (f"總表已手填（{item['manual_hint']}），但網站尚無本期檢測紀錄（系統檢測完成日期空白），仍列為尚未檢測"
+                   if item.get('manual_hint') else '')
+            color = ink('red') if item.get('missing_id') else ink('amber') if tags else None
+            path = str(item.get('access_path') or '—')
+            return [*self._basic(item), (path, None, path), ('／'.join(tags) or '未檢測', color, tip)]
+        self._fill_list(self.uninsp_table, rows, cells)
+        self.uninsp_note.setText('' if rows else '目前篩選條件下沒有符合的橋。' if everything else '需檢測的橋都已完成外業檢測！')
+        self.uninsp_note.setVisible(not rows)
 
     def set_filled_issue_filter(self, code: str):
         self._filled_issue_filter = str(code or '')
         if self._last_metrics is not None:
             self._render_filled_section(self._last_metrics)
+            self._sync_head()
 
     @staticmethod
     def _matches_filled_issue(item: dict, code: str) -> bool:
-        if not code:
-            return True
-        if code == 'complete':
-            return bool(item.get('complete'))
-        if code == 'incomplete':
-            return not bool(item.get('complete'))
+        if code in ('complete', 'incomplete'):
+            return bool(item.get('complete')) == (code == 'complete')
         codes = set(item.get('issue_codes') or ())
-        if code == 'path':
-            return bool(codes & {'path', 'aux'})
-        return code in codes
+        return not code or (bool(codes & {'path', 'aux'}) if code == 'path' else code in codes)
 
     def _render_filled_section(self, metrics: DashboardMetrics):
-        dark = theme.is_dark()
-        flist = list(metrics.filled_list or [])
-        sheet_order = [str(s.get('sheet') or '') for s in (metrics.by_sheet or [])]
-        inc_total = sum(1 for item in flist if not item.get('complete'))
-        if inc_total > 0:
-            self.btn_view_filled.setText(f'✅ 已填寫橋梁清單（{len(flist)} 座｜缺項 {inc_total}）')
-        else:
-            self.btn_view_filled.setText(f'✅ 已填寫橋梁清單（{len(flist)} 座）')
+        town = self._in_town(list(metrics.filled_list or []))
+        count = {code: sum(self._matches_filled_issue(i, code) for i in town) for code, _label in ISSUES}
+        self.issue_pick.clear()
+        for code, label in ISSUES:
+            self.issue_pick.addItem(f'{label}（{count[code]}）', code)
+        self.issue_pick.setCurrentIndex(self.issue_pick.findData(self._filled_issue_filter))
+        rows = [i for i in town if self._matches_filled_issue(i, self._filled_issue_filter)]
+        self._shown['filled'], self._totals['filled'] = rows, len(town)
+        self._totals['incomplete'] = count['incomplete'] if metrics.completeness_available else 0      # 雲端程式太舊時不知道缺項
+        program = sum(i.get('done_kind') == 'program' for i in town)
+        self.filled_note.setText(f'程式填寫 {program} 座｜手動填寫 {len(town) - program} 座｜目前列出 {len(rows)} 座'
+                                 + ('' if metrics.completeness_available else '｜雲端請更新 Code.gs v6.6.0 以啟用完整欄位檢核'))
 
-        known = bool(inc_total and metrics.completeness_available)      # 雲端程式太舊時不知道缺項，不顯示
-        self.kpi_missing_btn.setText(f"⚠ {'全案' if self._stats_mode == 'monthly' else ''}表單缺項 {inc_total} 座")
-        self.kpi_missing_btn.setVisible(known)
-        self.kpi_fill_hint.setVisible(not known)
+        def cells(item):
+            tip = str(item.get('tooltip') or '')
+            if item.get('non_water'):
+                height, bad = '非跨水免檢', False
+            else:
+                height, bad = str(item.get('height_now') or '缺淨高')[:14], not item.get('height_now')
+            if item.get('photos_no'):
+                height, bad = f'{height}｜照片:否', True
+            done = str(item.get('done_date') or '') or ('程式' if item.get('done_kind') == 'program' else '手動填寫')
+            return [*self._basic(item, tip), (str(item.get('inspect_date') or '—'), None, tip), (done, None, tip),
+                    (str(item.get('summary') or ''), ink('green' if item.get('complete') else 'amber'), tip),
+                    (height, ink('amber') if bad else None, tip)]
+        self._fill_list(self.filled_table, rows, cells)
 
-        # 鄉鎮市膠囊按鈕（每鄉鎮同步顯示缺漏座數）
-        while self.filled_town_flow.count():
-            it = self.filled_town_flow.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-        t_tot: dict[str, int] = {}
-        t_inc: dict[str, int] = {}
-        for item in flist:
-            sh = str(item.get('sheet') or '未分類')
-            t_tot[sh] = t_tot.get(sh, 0) + 1
-            if not item.get('complete'):
-                t_inc[sh] = t_inc.get(sh, 0) + 1
-        ordered_sheets = [s for s in sheet_order if t_tot.get(s, 0) > 0]
-        for s in t_tot:
-            if s not in ordered_sheets:
-                ordered_sheets.append(s)
-        if self._filled_sheet_filter and self._filled_sheet_filter not in t_tot:
-            self._filled_sheet_filter = ''
-        self._filled_filter_btns = []
-        town_specs = [('', f'全部（{len(flist)}）')]
-        for sh in ordered_sheets:
-            inc = t_inc.get(sh, 0)
-            lbl = f'{sh}（{t_tot[sh]}｜缺{inc}）' if inc else f'{sh}（{t_tot[sh]}✓）'
-            town_specs.append((sh, lbl))
-        for sk, lbl in town_specs:
-            btn = QPushButton(lbl)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(self._pill_style(sk == self._filled_sheet_filter))
-            btn.clicked.connect(lambda _=False, s=sk: self.set_filled_sheet_filter(s))
-            self.filled_town_flow.addWidget(btn)
-            self._filled_filter_btns.append(btn)
-
-        # 依目前鄉鎮統計各類缺漏數量，建立第二排完整性快篩膠囊
-        by_town = [
-            item for item in flist
-            if not self._filled_sheet_filter or str(item.get('sheet') or '未分類') == self._filled_sheet_filter
-        ]
-        c_comp = sum(1 for i in by_town if i.get('complete'))
-        c_inc = len(by_town) - c_comp
-        c_path = sum(1 for i in by_town if set(i.get('issue_codes') or ()) & {'path', 'aux'})
-        c_def = sum(1 for i in by_town if 'defect' in (i.get('issue_codes') or ()))
-        c_hgt = sum(1 for i in by_town if 'height' in (i.get('issue_codes') or ()))
-        c_cus = sum(1 for i in by_town if 'custom' in (i.get('issue_codes') or ()))
-        c_flg = sum(1 for i in by_town if 'flags' in (i.get('issue_codes') or ()))
-
-        while self.filled_issue_flow.count():
-            it = self.filled_issue_flow.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-        self._filled_issue_btns = []
-        issue_specs = [
-            ('', f'全部（{len(by_town)}）'),
-            ('incomplete', f'⚠ 有缺漏（{c_inc}）'),
-            ('complete', f'✓ 資料完整（{c_comp}）'),
-            ('path', f'缺路徑/設備（{c_path}）'),
-            ('defect', f'缺本期劣化（{c_def}）'),
-            ('height', f'缺本期淨高（{c_hgt}）'),
-            ('custom', f'缺自訂資料（{c_cus}）'),
-            ('flags', f'缺基本檢核（{c_flg}）'),
-        ]
-        for code, lbl in issue_specs:
-            btn = QPushButton(lbl)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(self._pill_style(code == self._filled_issue_filter))
-            btn.clicked.connect(lambda _=False, c=code: self.set_filled_issue_filter(c))
-            self.filled_issue_flow.addWidget(btn)
-            self._filled_issue_btns.append(btn)
-
-        filtered = [item for item in by_town if self._matches_filled_issue(item, self._filled_issue_filter)]
-        area_txt = f'【{self._filled_sheet_filter}】' if self._filled_sheet_filter else '全部鄉鎮'
-        legacy_note = '' if metrics.completeness_available else '｜ℹ 雲端請更新 Code.gs v6.6.0 以啟用完整欄位檢核'
-        self.filled_summary_lbl.setText(
-            f'{area_txt}已填寫 {len(by_town)} 座（✓ 資料完整 {c_comp} 座｜⚠ 有缺漏 {c_inc} 座）｜目前顯示 {len(filtered)} 座{legacy_note}'
-        )
-
-        if filtered:
-            self.filled_table.setRowCount(len(filtered))
-            self.filled_table.show()
-            green_fg = QColor('#4ade80' if dark else '#15803d')
-            amber_fg = QColor('#fbbf24' if dark else '#b45309')
-            red_fg = QColor('#f87171' if dark else '#dc2626')
-            muted_fg = QColor(theme.tokens()['text_muted'])
-
-            for r_i, item in enumerate(filtered):
-                serial_txt = str(item.get('serial') or (r_i + 1))
-                src_txt = '程式' if item.get('done_kind') == 'program' else '手動填寫'
-                tip = str(item.get('tooltip') or '')
-                if item.get('non_water'):
-                    h_note = '非跨水免檢'
-                elif item.get('height_now'):
-                    h_note = str(item.get('height_now'))[:14]
-                else:
-                    h_note = '缺淨高'
-                if item.get('photos_no'):
-                    h_note = f'{h_note}｜照片:否'
-
-                for c_i, txt in (
-                    (0, serial_txt),
-                    (1, str(item.get('sheet') or '')),
-                    (2, str(item.get('name') or '')),
-                    (3, str(item.get('inventory_id') or '（缺 ID）')),
-                    (4, f"{item.get('spans', 0)} 孔"),
-                    (5, src_txt),
-                    (6, str(item.get('summary') or '')),
-                    (7, h_note),
-                ):
-                    it = QTableWidgetItem(txt)
-                    it.setToolTip(tip)
-                    if c_i in (0, 3, 4, 5, 7):
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    if c_i == 6:
-                        f = QFont()
-                        f.setBold(True)
-                        it.setFont(f)
-                        if item.get('complete'):
-                            it.setForeground(green_fg)
-                        else:
-                            it.setForeground(amber_fg)
-                    elif c_i == 3 and not item.get('inventory_id'):
-                        f = QFont()
-                        f.setBold(True)
-                        it.setFont(f)
-                        it.setForeground(red_fg)
-                    elif c_i == 7:
-                        if item.get('non_water'):
-                            it.setForeground(muted_fg)
-                        elif '缺淨高' in h_note or '照片:否' in h_note:
-                            it.setForeground(amber_fg)
-                    self.filled_table.setItem(r_i, c_i, it)
-            self._fit_table_height(self.filled_table, len(filtered), row_h=27, max_h=400)
-        else:
-            self.filled_table.setRowCount(0)
-            self.filled_table.hide()
-        self._sync_stack_size_policies(self.center_stack.currentIndex())
+    # ── 右邊大卡的標題、標籤、鄉鎮選單與數字 ──
+    def _sync_head(self):
+        view, m = self._center_view, self._last_metrics
+        backlog, scope = self._current_backlog_info()
+        rows = self._shown.get(view, [])
+        lead = f'{scope} ' if scope else ''
+        self.btn_view_backlog.setText(f'待填寫 {len(self._shown.get("backlog", []))}')
+        self.btn_view_filled.setText(f'已填寫 {self._totals.get("filled", 0)}')
+        self.btn_view_uninspected.setText(f'尚未檢測 {self._totals.get("uninspected", 0)}')
+        self.btn_view_week.setText('各月產能' if scope else '週產能')
+        self.view_title.setText({
+            'backlog': f'現在要處理：{lead}已檢測、還沒填寫 {len(rows)} 座', 'filled': f'已填寫 {self._totals.get("filled", 0)} 座',
+            'uninspected': f'尚未檢測 {len(rows)} 座', 'overview': f'{lead}各鄉鎮明細',
+            'week': '各月份檢測進度（點月份可切換）' if scope else '週橋梁檢測進度（橋孔）'}[view])
+        tag = ''
+        if view == 'backlog' and rows:
+            tag = f'最久等待 {max(int(i.get("days_waiting") or 0) for i in rows)} 天'
+        elif view == 'uninspected' and any(i.get('is_ab') for i in rows):
+            tag = f'A/B 裝備 {sum(bool(i.get("is_ab")) for i in rows)} 座'
+        self.view_tag.setText(tag)
+        self.view_tag.setVisible(bool(tag))
+        missing = self._totals.get('incomplete', 0)
+        self.kpi_missing_btn.setText(f'⚠ 表單缺項 {missing} 座')
+        self.kpi_missing_btn.setVisible(view == 'filled' and missing > 0)
+        source = {'backlog': backlog, 'uninspected': m.uninspected_list if m else [], 'filled': m.filled_list if m else []}.get(view)
+        self.town_pick.setVisible(source is not None)
+        if source is not None:
+            count = {}
+            for item in source or []:
+                count[self._sheet_of(item)] = count.get(self._sheet_of(item), 0) + 1
+            sheets = [str(s.get('sheet') or '') for s in (m.by_sheet if m else [])]
+            self.town_pick.clear()
+            self.town_pick.addItem('全部鄉鎮', '')
+            for sheet in dict.fromkeys([*sheets, *count]):
+                self.town_pick.addItem(f'{sheet}（{count.get(sheet, 0)}）', sheet)
+            self.town_pick.setCurrentIndex(max(0, self.town_pick.findData(self._sheet_filter)))
 
     # ── 主渲染入口 ──
     def render_metrics(self, metrics: DashboardMetrics | None, *, source_label: str = '', updated_at: str = ''):
@@ -476,46 +292,32 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
         self.list_status.set_quiet(metrics is not None and metrics.total > 0)
 
         if metrics is None or metrics.total <= 0:
-            self.kpi_insp_title.setText('外業檢測完成（網站上傳）')
-            self.kpi_fill_title.setText('系統填寫完成（總表登錄）')
-            self.kpi_gap_title.setText('檢測與填寫落差（已檢未填）')
-            for big, bar, sub, foot, foot2 in (
-                (self.kpi_insp_big, self.kpi_insp_bar, self.kpi_insp_sub, self.kpi_insp_foot, self.kpi_insp_foot2),
-                (self.kpi_fill_big, self.kpi_fill_bar, self.kpi_fill_sub, self.kpi_fill_foot, self.kpi_fill_foot2),
-                (self.kpi_gap_big, self.kpi_gap_bar, self.kpi_gap_sub, self.kpi_gap_foot, self.kpi_gap_foot2),
-            ):
+            for big, bar, sub in ((self.kpi_insp_big, self.kpi_insp_bar, self.kpi_insp_sub),
+                                  (self.kpi_fill_big, self.kpi_fill_bar, self.kpi_fill_sub)):
                 big.setText('—')
                 bar.set_pct(0.0)
                 sub.setText('尚未計算')
-                foot.setText('')
-                foot2.setText('')
-            self.kpi_insp_foot.setText('按「檢測進度計算」或「更新最新檢測進度」')
-            self.kpi_missing_btn.hide()
-            self.kpi_fill_hint.show()
-            self.kpi_eta_title.setText('預估檢測完成時間')
-            self.kpi_eta_remain_badge.setText('待計算')
+            self.kpi_foot.setText('按「檢測進度計算」或「更新最新檢測進度」')
+            self.scan_meta_badge.setText('')
+            self.kpi_eta_work_meta.setText('工作日')
+            self.kpi_eta_cal_meta.setText('日曆天')
             self.kpi_eta_work_date.setText('—')
-            self.kpi_eta_work_meta.setText('尚無檢測速率資料')
             self.kpi_eta_cal_date.setText('—')
-            self.kpi_eta_cal_meta.setText('尚無週橋孔統計')
             self.kpi_eta_foot.setText('')
-            self.scan_meta_badge.setText('尚無排程快取')
-            self.town_table.setRowCount(0)
-            self.town_table.hide()
+            self._render_towns([], '')
+            for table in (self.town_table, self.week_table, self.filled_table, self.backlog_table, self.uninsp_table):
+                table.setRowCount(0)
+                table.hide()
             self.town_empty_lbl.show()
             self.week_pager_bar.hide()
-            self.week_table.setRowCount(0)
-            self.week_table.hide()
             self.week_empty_lbl.show()
-            self.btn_view_filled.setText('✅ 已填寫橋梁清單（0 座）')
-            self.btn_view_backlog.setText('📝 已檢測未填寫清單（0 座）')
-            self.btn_view_uninspected.setText('🚧 尚未檢測橋梁清單（0 座）')
-            self.filled_table.setRowCount(0)
-            self.filled_table.hide()
-            self.backlog_table.setRowCount(0)
-            self.backlog_table.hide()
-            self.uninsp_table.setRowCount(0)
-            self.uninsp_table.hide()
+            for note in (self.backlog_note, self.uninsp_note):
+                note.setText('尚未計算。選好總表後按上方「檢測進度計算」。')
+                note.show()
+            self.issue_pick.clear()
+            self.filled_note.setText('尚未計算。')
+            self._shown, self._totals = {}, {}
+            self._sync_head()
             return
 
         meta_parts = []
@@ -525,14 +327,12 @@ class _DashboardRenderMixin(_DashboardViewsMixin):
             meta_parts.append(f'上次掃描 {metrics.last_scan_date}')
         if updated_at:
             meta_parts.append(f'更新 {updated_at}')
-        self.scan_meta_badge.setText('｜'.join(meta_parts) if meta_parts else '已計算總表統計')
+        self.scan_meta_badge.setText('｜'.join(meta_parts))
         self.scan_meta_badge.setToolTip(source_label)
 
         if self._stats_mode == 'monthly' and self._selected_month in metrics.by_month:
             self._render_monthly_view(metrics, self._selected_month)
         else:
             self._render_overall_view(metrics)
-        self._render_uninspected_section(metrics)
-        self._render_filled_section(metrics)
-        self._sync_stack_size_policies(self.center_stack.currentIndex())
+        self._render_lists()
 

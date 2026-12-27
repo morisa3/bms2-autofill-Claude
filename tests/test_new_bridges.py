@@ -156,7 +156,7 @@ class ScanTests(unittest.TestCase):
             bar.refresh()
         self.assertEqual(toast.call_count, 1)
         self.assertFalse(bar.isHidden())
-        self.assertIn('2 座新橋', bar.label.text())
+        self.assertIn('2 座新橋', bar.text())
         return host, bar
 
     def run_dialog(self, bar, act):

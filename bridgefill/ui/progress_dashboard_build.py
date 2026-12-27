@@ -6,28 +6,28 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMenu,
-    QProgressBar, QPushButton, QRadioButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QToolButton,
-    QVBoxLayout, QWidget,
+    QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QProgressBar,
+    QPushButton, QRadioButton, QSizePolicy, QStackedWidget, QTableWidget, QVBoxLayout, QWidget,
 )
 from .auto_refresh_mixin import CHOICES
 from . import theme
+from .new_bridges import NewBridgeBar
 from .progress_ui import InlineProgressBanner
-from .progress_widgets import BarTable, ElidedLabel, GapDelegate, NoticeLabel
+from .progress_widgets import BarTable, ElidedLabel, GapDelegate, NoticeLabel, OpenDelegate, SmoothBar, TownScroll
 
 
 class ProgressDashboardBuildMixin:
     def _build_ui_top_bar(self, page, root):
-        # ── 1. 頂部兩列工具列：第一列選總表與統計範圍，第二列是動作按鈕 ──
+        # ── 1. 頂部工具列：總表來源與動作按鈕同一排，放不下自動換行 ──
         source_box = QFrame()
         source_box.setObjectName('ToolbarCard')
         s_lay = QVBoxLayout(source_box)
-        s_lay.setContentsMargins(12, 7, 12, 7)
+        s_lay.setContentsMargins(12, 8, 12, 8)
         s_lay.setSpacing(6)
 
-        self.list_mode_google = QRadioButton('☁ Google 試算表')
+        self.list_mode_google = QRadioButton('Google 試算表')
         self.list_mode_google.setToolTip('寫入 Google 試算表（多人共用不鎖檔）')
-        self.list_mode_local = QRadioButton('📄 本機 Excel')
+        self.list_mode_local = QRadioButton('本機 Excel')
         self.list_mode_local.setToolTip('寫入本機 Excel 檔（.xlsx）')
         self.list_mode_group = QButtonGroup(page)
         self.list_mode_group.addButton(self.list_mode_local)
@@ -36,30 +36,14 @@ class ProgressDashboardBuildMixin:
         self.list_mode_local.toggled.connect(self.owner.list_mode_changed)
 
         self.list_label = ElidedLabel('尚未選擇總表檔')
+        self.list_label.setFixedWidth(240)                  # 路徑較長時省略，完整內容看滑鼠提示
         self.google_pick = QComboBox()
         self.google_pick.setMinimumWidth(180)
         self.google_pick.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.google_pick.setToolTip('切換要寫入的 Google 試算表（在「同步設定」新增多組）')
         self.google_pick.activated.connect(lambda _i: self.owner.use_google_profile(self.google_pick.currentText()))
-        self.scan_meta_badge = QLabel('尚無網站檢測日期快取')
-        self.scan_meta_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
-        target_row = QHBoxLayout()
-        target_row.setSpacing(8)
-        target_row.addWidget(self._segment(self.list_mode_google, self.list_mode_local))
-        target_row.addWidget(self.google_pick)
-        target_row.addWidget(self.list_label, 1)
-        target_row.addWidget(self.scan_meta_badge)
-        target_row.addStretch()
-        self._build_scope_controls(page, target_row)
-        s_lay.addLayout(target_row)
-
-        # 精簡動作按鈕列（批次同步、歸類、導入等低頻工具收在「總表工具」選單）
-        btn_host = QWidget()
-        btn_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        btn_flow = theme.FlowLayout(btn_host, hspacing=6, vspacing=5)
-
-        self.btn_scan_dates = QPushButton('🔍 更新最新檢測進度')
+        self.btn_scan_dates = QPushButton('更新最新檢測進度')
         self.btn_scan_dates.setToolTip(
             '於 BMS2 定期檢測進階查詢增量掃描最新已檢測橋梁，\n'
             '自動更新排程快取並批次寫入總表最後一欄「系統檢測完成日期」'
@@ -72,7 +56,7 @@ class ProgressDashboardBuildMixin:
         self.chk_full_rescan = QCheckBox('重新掃描')
         self.chk_full_rescan.setToolTip('預設採增量掃描（從上次最後掃描日～今日）；勾選此項則由今年 01-01 重新完整掃描')
 
-        self.btn_calc_progress = QPushButton('📊 檢測進度計算')
+        self.btn_calc_progress = QPushButton('檢測進度計算')
         self.btn_calc_progress.setToolTip('依目前總表與既有掃描快取即時重算工作進度（不查詢網站）')
         self.btn_calc_progress.clicked.connect(lambda: self.owner.refresh_cloud_progress(force=True))
 
@@ -103,22 +87,32 @@ class ProgressDashboardBuildMixin:
 
         self.btn_list_tools = QPushButton('總表工具')
         self.btn_list_tools.setToolTip('批次同步、依總表歸類檔案、本機 Excel 導入 Google 試算表、建立新總表的各步驟')
-        self.list_tools_menu = QMenu(self.btn_list_tools)      # 內容由主視窗 fill_list_tools 填入
+        self.list_tools_menu = theme.round_menu(QMenu(self.btn_list_tools))      # 內容由主視窗 fill_list_tools 填入
         self.btn_list_tools.setMenu(self.list_tools_menu)
 
         self.btn_rules_help = QPushButton('？規則與顏色說明')
         self.btn_rules_help.setToolTip('檢視總表黃／綠／橘底色意義、動態末欄「系統檢測完成日期」與增量快取規則')
         self.btn_rules_help.clicked.connect(self.show_rules_help_dialog)
 
-        for w in (
-            self.btn_scan_dates, self.chk_full_rescan, self.btn_calc_progress, self.chk_auto_refresh, self.auto_minutes,
-            self.btn_open_target, self.btn_choose_local,
-            self.btn_cloud_export, self.btn_list_tools, self.btn_cloud_cfg, self.btn_rules_help,
-        ):
-            w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            btn_flow.addWidget(w)
+        self.new_bridge_bar = NewBridgeBar(self.owner)      # 總表新增、還沒建置基本資料的橋（平時隱藏）
 
-        s_lay.addWidget(btn_host)
+        btn_host = QWidget()
+        btn_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        btn_flow = theme.FlowLayout(btn_host, hspacing=6, vspacing=6)
+        for w in (
+            self._segment(self.list_mode_google, self.list_mode_local), self.google_pick, self.list_label,
+            self.btn_choose_local, self.btn_scan_dates, self.chk_full_rescan, self.btn_calc_progress,
+            self.chk_auto_refresh, self.auto_minutes, self.btn_open_target, self.btn_cloud_cfg, self.btn_list_tools,
+            self.btn_cloud_export, self.btn_rules_help,
+        ):
+            if w is not self.google_pick:
+                w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            btn_flow.addWidget(w)
+        first = QHBoxLayout()
+        first.setSpacing(10)
+        first.addWidget(btn_host, 1)
+        first.addWidget(self.new_bridge_bar, 0, Qt.AlignmentFlag.AlignTop)
+        s_lay.addLayout(first)
 
         self.list_status = NoticeLabel()
         s_lay.addWidget(self.list_status)
@@ -192,8 +186,7 @@ class ProgressDashboardBuildMixin:
         return box
 
     def _build_scope_controls(self, page, row):
-        # ── 統計範圍（全案累計 ⇄ 單月明細）：放在第一列右側 ──
-        self._scope_prefix = QLabel('統計範圍')
+        # ── 統計範圍（全案累計 ⇄ 單月明細） ──
         self.scope_overall_rb = QRadioButton('全案累計')
         self.scope_monthly_rb = QRadioButton('單月明細')
         self.scope_monthly_rb.setToolTip('單月的外業與填寫完成數，以及各鄉鎮當月明細')
@@ -208,114 +201,169 @@ class ProgressDashboardBuildMixin:
         self.month_combo.setToolTip('選擇要檢視的檢測月份（自動依各鄉鎮統計該月外業檢測與系統填寫完成數量）')
         self.month_combo.addItem('尚無月份資料', '')
         self.month_combo.hide()                      # 選「單月明細」才顯示
-        row.addWidget(self._scope_prefix)
         row.addWidget(self._segment(self.scope_overall_rb, self.scope_monthly_rb))
-        row.addWidget(self.month_combo)
 
         self.scope_overall_rb.toggled.connect(self._on_scope_toggled)
         self.month_combo.activated.connect(self._on_month_selected)
 
-    def _build_ui_kpi_cards(self, root):
-        # ── 3. 四張 KPI 卡：點卡片直接切換下方檢視 ──
-        host = QWidget()
-        host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)      # 不隨視窗高度拉長
-        kpi_grid = QGridLayout(host)
-        kpi_grid.setContentsMargins(0, 0, 0, 0)
-        kpi_grid.setHorizontalSpacing(10)
-        kpi_grid.setVerticalSpacing(8)
-        self._kpi_cards = {}
+    @staticmethod
+    def _card(title=''):
+        card = QFrame()
+        card.setObjectName('ToolbarCard')
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(7)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        label = QLabel(title)
+        head.addWidget(label)
+        head.addStretch(1)
+        lay.addLayout(head)
+        return card, lay, head, label
 
-        c1, self.kpi_insp_title, self.kpi_insp_big, self.kpi_insp_sub, self.kpi_insp_foot, self.kpi_insp_foot2, \
-            self.kpi_insp_bar, self.kpi_insp_hint = self._make_kpi_card('外業檢測完成（網站上傳）', 'blue', '看總覽 →')
-        c2, self.kpi_fill_title, self.kpi_fill_big, self.kpi_fill_sub, self.kpi_fill_foot, self.kpi_fill_foot2, \
-            self.kpi_fill_bar, self.kpi_fill_hint = self._make_kpi_card('系統填寫完成（總表登錄）', 'status', '看清單 →')
-        c3, self.kpi_gap_title, self.kpi_gap_big, self.kpi_gap_sub, self.kpi_gap_foot, self.kpi_gap_foot2, \
-            self.kpi_gap_bar, self.kpi_gap_hint = self._make_kpi_card('檢測與填寫落差（已檢未填）', 'red', '看清單 →')
-        self.kpi_missing_btn = QPushButton('')          # 已填寫但表單有缺項：點了直接看有缺漏的橋
+    def _build_side_cards(self, page):
+        # ── 3. 左欄三張卡：全案進度、預估完成、各鄉鎮 ──
+        self.side = QWidget()
+        side = QVBoxLayout(self.side)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(10)
+
+        card, lay, head, self.progress_title = self._card('全案進度')
+        self._build_scope_controls(page, head)
+        lay.addWidget(self.month_combo)
+        self.kpi_insp_big, self.kpi_insp_sub, self.kpi_insp_bar = self._big_number(lay, 'blue')
+        self.kpi_fill_big, self.kpi_fill_sub, self.kpi_fill_bar = self._big_number(lay, 'green')
+        self.kpi_foot, self.scan_meta_badge = QLabel(''), QLabel('')
+        for label in (self.kpi_foot, self.scan_meta_badge):
+            label.setWordWrap(True)
+            lay.addWidget(label)
+        side.addWidget(card)
+
+        card, lay, head, self.kpi_eta_title = self._card('預估完成')
+        self.btn_eta_help = QPushButton('？說明')
+        self.btn_eta_help.setFixedHeight(22)
+        self.btn_eta_help.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_eta_help.setToolTip('檢視「工作日版（扣例假與國定假）」與「日曆天版（每日工作）」計算方式說明')
+        self.btn_eta_help.clicked.connect(self.show_eta_help_dialog)
+        head.addWidget(self.btn_eta_help)
+        self.kpi_eta_work_meta, self.kpi_eta_cal_meta = QLabel('工作日'), QLabel('日曆天')
+        self.kpi_eta_work_date, self.kpi_eta_cal_date = QLabel('—'), QLabel('—')
+        for meta, day in ((self.kpi_eta_work_meta, self.kpi_eta_work_date), (self.kpi_eta_cal_meta, self.kpi_eta_cal_date)):
+            row = QHBoxLayout()
+            row.addWidget(meta, 1)
+            row.addWidget(day)
+            lay.addLayout(row)
+        self.kpi_eta_foot = QLabel('')
+        self.kpi_eta_foot.setWordWrap(True)
+        lay.addWidget(self.kpi_eta_foot)
+        side.addWidget(card)
+
+        card, lay, head, self.towns_title = self._card('各鄉鎮')
+        lay.setContentsMargins(9, 12, 9, 9)
+        head.setContentsMargins(7, 0, 7, 0)
+        self.btn_view_overview = QPushButton('明細表')
+        self.btn_view_overview.setFixedHeight(22)
+        self.btn_view_overview.setToolTip('在右邊顯示各鄉鎮的完整數字（橋孔、程式／手動填寫、落差、免檢、路徑）')
+        head.addWidget(self.btn_view_overview)
+        self.town_host = QWidget()
+        self.town_host.setObjectName('TownHost')
+        self.town_list = QVBoxLayout(self.town_host)
+        self.town_list.setContentsMargins(0, 0, 0, 0)
+        self.town_list.setSpacing(2)
+        self.town_list.addStretch(1)
+        self.town_scroll = TownScroll()
+        self.town_scroll.setWidget(self.town_host)
+        lay.addWidget(self.town_scroll, 1)
+        side.addWidget(card, 1)
+
+    @staticmethod
+    def _big_number(lay, tone):
+        """大百分比、右邊座數，下面一條進度。"""
+        big, sub, bar = QLabel('—'), ElidedLabel('尚未計算'), SmoothBar(0.0, tone=tone)
+        sub.setAlignment(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft)
+        sub.setContentsMargins(0, 0, 0, 8)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(big)
+        row.addWidget(sub, 1)
+        lay.addLayout(row)
+        lay.addWidget(bar)
+        return big, sub, bar
+
+    def _build_work_card(self, page):
+        # ── 4. 右邊大卡：標題寫明要處理什麼，右上切換鄉鎮與清單，表格填滿高度 ──
+        self.work_card = QFrame()
+        self.work_card.setObjectName('ToolbarCard')
+        lay = QVBoxLayout(self.work_card)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(8)
+
+        title_box = QWidget()
+        title_lay = QHBoxLayout(title_box)
+        title_lay.setContentsMargins(0, 0, 0, 0)
+        title_lay.setSpacing(10)
+        self.view_title = QLabel('')
+        self.view_tag = QLabel('')
+        self.view_tag.hide()
+        self.kpi_missing_btn = QPushButton('')          # 已填寫但表單有缺項：點了只看有缺漏的橋
         self.kpi_missing_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.kpi_missing_btn.setToolTip('已填寫的橋中，表單仍有缺漏的座數；點一下只看有缺漏的橋')
         self.kpi_missing_btn.clicked.connect(self.show_incomplete)
         self.kpi_missing_btn.hide()
-        head = c2.layout().itemAt(0).layout()
-        head.insertWidget(head.count() - 1, self.kpi_missing_btn)
-        c4 = self._make_eta_card()
-        for idx, (card, view, stretch) in enumerate((
-            (c1, 'overview', 10), (c2, 'filled', 10), (c3, 'backlog', 10), (c4, 'uninspected', 12),
-        )):
-            self._kpi_cards[view] = card
-            card.clicked.connect(lambda v=view: self.set_center_view(v))
-            kpi_grid.addWidget(card, 0, idx)
-            kpi_grid.setColumnStretch(idx, stretch)
-        root.addWidget(host)
+        for widget in (self.view_title, self.view_tag, self.kpi_missing_btn):
+            title_lay.addWidget(widget)
+        title_lay.addStretch(1)
 
-    def _build_ui_center_switch(self, page, root):
-        # ── 4. 中央主視圖切換條（免捲動即可在畫面正中央切換 進度總覽 ／ 已檢測未填寫 ／ 尚未檢測清單，並可收合） ──
-        self.center_nav_bar = QFrame()
-        self.center_nav_bar.setObjectName('TabLine')
-        nav_lay = QHBoxLayout(self.center_nav_bar)
-        nav_lay.setContentsMargins(4, 0, 4, 0)
-        nav_lay.setSpacing(4)
-
-        self._gap_hint = ElidedLabel('💡 點表格內紅色的「落差」座數，可直接看該鄉鎮的待填清單')
-        self._gap_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.btn_view_overview = QPushButton('📊 各鄉鎮進度與週產能')
-        self.btn_view_filled = QPushButton('✅ 已填寫橋梁清單（0 座）')
-        self.btn_view_backlog = QPushButton('📝 已檢測未填寫清單（0 座）')
-        self.btn_view_uninspected = QPushButton('🚧 尚未檢測橋梁清單（0 座）')
+        pick_box = QWidget()
+        pick_lay = QHBoxLayout(pick_box)
+        pick_lay.setContentsMargins(0, 0, 0, 0)
+        pick_lay.setSpacing(8)
+        self.town_pick = QComboBox()
+        self.town_pick.setMinimumWidth(130)
+        self.town_pick.setToolTip('只看一個鄉鎮（也可以點左邊的鄉鎮）')
+        self.town_pick.activated.connect(lambda _i: self.set_sheet_filter(self.town_pick.currentData()))
+        pick_lay.addWidget(self.town_pick)
+        self.btn_view_backlog, self.btn_view_filled = QPushButton('待填寫 0'), QPushButton('已填寫 0')
+        self.btn_view_uninspected, self.btn_view_week = QPushButton('尚未檢測 0'), QPushButton('週產能')
+        self.view_segment = self._segment(self.btn_view_backlog, self.btn_view_filled, self.btn_view_uninspected, self.btn_view_week)
+        pick_lay.addWidget(self.view_segment)
+        self.view_buttons = {'backlog': self.btn_view_backlog, 'filled': self.btn_view_filled,
+                             'uninspected': self.btn_view_uninspected, 'week': self.btn_view_week,
+                             'overview': self.btn_view_overview}
         self._center_view_group = QButtonGroup(page)
         self._center_view_group.setExclusive(True)
-        for btn, key in (
-            (self.btn_view_overview, 'overview'),
-            (self.btn_view_filled, 'filled'),
-            (self.btn_view_backlog, 'backlog'),
-            (self.btn_view_uninspected, 'uninspected'),
-        ):
-            btn.setCheckable(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._center_view_group.addButton(btn)
-            btn.clicked.connect(lambda _chk=False, k=key: self.set_center_view(k, expand=True))
-        self.btn_view_overview.setChecked(True)
+        for view, button in self.view_buttons.items():
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._center_view_group.addButton(button)
+            button.clicked.connect(lambda _chk=False, v=view: self.set_center_view(v))
 
-        self.center_collapse_btn = QToolButton()
-        self.center_collapse_btn.setText('收合資料區')
-        self.center_collapse_btn.setCheckable(True)
-        self.center_collapse_btn.setChecked(True)
-        self.center_collapse_btn.setArrowType(Qt.ArrowType.DownArrow)
-        self.center_collapse_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.center_collapse_btn.setAutoRaise(True)
-        self.center_collapse_btn.setToolTip('收合／展開中央明細區塊')
-        self.center_collapse_btn.toggled.connect(self._on_center_expand_toggled)
-
-        nav_lay.addWidget(self.btn_view_overview)
-        nav_lay.addWidget(self.btn_view_filled)
-        nav_lay.addWidget(self.btn_view_backlog)
-        nav_lay.addWidget(self.btn_view_uninspected)
-        nav_lay.addWidget(self._gap_hint, 1)
-        nav_lay.addWidget(self.center_collapse_btn)
-        root.addWidget(self.center_nav_bar)
-
-    def _build_ui_overview_view(self, root):
-        # ── 5. 中央資料區（QStackedWidget：切換時立即在正中央展示，不必往下找） ──
+        self.work_head = QBoxLayout(QBoxLayout.Direction.LeftToRight)       # 視窗窄時改成上下兩排
+        self.work_head.setSpacing(8)
+        self.work_head.addWidget(title_box, 1)
+        self.work_head.addWidget(pick_box, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addLayout(self.work_head)
         self.center_stack = QStackedWidget()
-        self.center_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        root.addWidget(self.center_stack)
+        lay.addWidget(self.center_stack, 1)
 
-        # [視圖 0] 雙欄進度總覽（左：各鄉鎮市進度 63%｜右：週／月橋孔產能 37%）
-        overview_page = QWidget()
-        ov_lay = QVBoxLayout(overview_page)
-        ov_lay.setContentsMargins(0, 0, 0, 0)
-        ov_lay.setSpacing(0)
+    def _page(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.center_stack.addWidget(page)
+        return lay
 
-        split = QSplitter(Qt.Orientation.Horizontal)
-        split.setChildrenCollapsible(False)
+    @staticmethod
+    def _hint(text=''):
+        label = QLabel(text)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setWordWrap(True)
+        return label
 
-        # 左欄：各鄉鎮市進度表
-        self.town_box = QGroupBox('各鄉鎮市工作進度（外業檢測／系統填寫）')
-        self.town_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        tb_lay = QVBoxLayout(self.town_box)
-        tb_lay.setContentsMargins(10, 8, 10, 8)
-        tb_lay.setSpacing(4)
-
+    def _build_town_page(self):
+        # [視圖 0] 各鄉鎮明細表
+        lay = self._page()
         self.town_table = BarTable(0, 8)
         self.town_table.setHorizontalHeaderLabels([
             '鄉鎮市', '外業檢測進度', '檢測(座/孔)',
@@ -325,45 +373,30 @@ class ProgressDashboardBuildMixin:
         self.town_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.town_table.setAlternatingRowColors(True)
         self.town_table.verticalHeader().setVisible(False)
-        self.town_table.verticalHeader().setDefaultSectionSize(28)
+        self.town_table.verticalHeader().setDefaultSectionSize(32)
         self.town_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.town_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.town_table.setItemDelegate(GapDelegate(self.town_table))
         self.town_table.cellClicked.connect(self._on_town_table_clicked)
-        self.town_table.height_changed.connect(self._refit_overview, Qt.ConnectionType.QueuedConnection)
-        tb_lay.addWidget(self.town_table)
-
-        self.town_empty_lbl = QLabel('點擊上方「📊 檢測進度計算」或「🔍 更新最新檢測進度」，即可繪製總體與各鄉鎮市進度表。')
-        self.town_empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.town_empty_lbl.setWordWrap(True)
-        tb_lay.addWidget(self.town_empty_lbl)
-        tb_lay.addStretch(1)
+        lay.addWidget(self.town_table, 1)
+        self.town_empty_lbl = self._hint('點擊上方「檢測進度計算」或「更新最新檢測進度」，即可列出各鄉鎮市進度。')
+        lay.addWidget(self.town_empty_lbl)
         self.town_table.hide()
-        split.addWidget(self.town_box)
 
-        # 右欄：週／月橋梁檢測進度（超過 6 週自動分頁切換）
-        self.week_box = QGroupBox('週橋梁檢測進度（橋孔統計）')
-        self.week_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        wb_lay = QVBoxLayout(self.week_box)
-        wb_lay.setContentsMargins(10, 8, 10, 8)
-        wb_lay.setSpacing(6)
-
-        # 超過 6 週時的精簡分頁切換列（平時隱藏）
+    def _build_week_page(self):
+        # [視圖 4] 週／月橋梁檢測進度（超過 6 週自動分頁切換）
+        lay = self._page()
         self.week_pager_bar = QFrame()
         wp_lay = QHBoxLayout(self.week_pager_bar)
         wp_lay.setContentsMargins(4, 2, 4, 2)
         wp_lay.setSpacing(6)
         self.btn_week_prev = QPushButton('◀ 較新 6 週')
-        self.btn_week_prev.setFixedHeight(24)
         self.btn_week_prev.clicked.connect(lambda: self._step_week_page(-1))
         self.week_page_lbl = QLabel('')
         self.week_page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.btn_week_next = QPushButton('較舊 6 週 ▶')
-        self.btn_week_next.setFixedHeight(24)
         self.btn_week_next.clicked.connect(lambda: self._step_week_page(1))
         self.btn_week_show_all = QPushButton('全部')
         self.btn_week_show_all.setCheckable(True)
-        self.btn_week_show_all.setFixedHeight(24)
         self.btn_week_show_all.setToolTip('切換顯示全部週次或每頁 6 週精簡檢視')
         self.btn_week_show_all.toggled.connect(self._on_week_show_all_toggled)
         wp_lay.addWidget(self.btn_week_prev)
@@ -371,7 +404,7 @@ class ProgressDashboardBuildMixin:
         wp_lay.addWidget(self.btn_week_next)
         wp_lay.addWidget(self.btn_week_show_all)
         self.week_pager_bar.hide()
-        wb_lay.addWidget(self.week_pager_bar)
+        lay.addWidget(self.week_pager_bar)
 
         self.week_table = QTableWidget(0, 5)
         self.week_table.setHorizontalHeaderLabels(['週次（區間）', '本週橋孔產能', '座數', '累計孔', '累計%'])
@@ -380,8 +413,7 @@ class ProgressDashboardBuildMixin:
         self.week_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.week_table.setAlternatingRowColors(True)
         self.week_table.verticalHeader().setVisible(False)
-        self.week_table.verticalHeader().setDefaultSectionSize(28)
-        self.week_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.week_table.verticalHeader().setDefaultSectionSize(34)
         self.week_table.cellClicked.connect(self._on_week_table_clicked)
         wh = self.week_table.horizontalHeader()
         wh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -389,174 +421,81 @@ class ProgressDashboardBuildMixin:
         wh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         wh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         wh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.week_table.setColumnWidth(0, 134)
-        self.week_table.setColumnWidth(2, 46)
-        self.week_table.setColumnWidth(3, 54)
-        self.week_table.setColumnWidth(4, 54)
-        wb_lay.addWidget(self.week_table)
-
-        self.week_empty_lbl = QLabel('執行一次「更新最新檢測進度」後，將自動按 ISO 週次彙整每週橋孔數並推估完工日。')
-        self.week_empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.week_empty_lbl.setWordWrap(True)
-        wb_lay.addWidget(self.week_empty_lbl)
-        wb_lay.addStretch(1)
+        self.week_table.setColumnWidth(0, 170)
+        self.week_table.setColumnWidth(2, 70)
+        self.week_table.setColumnWidth(3, 80)
+        self.week_table.setColumnWidth(4, 80)
+        lay.addWidget(self.week_table, 1)
+        self.week_empty_lbl = self._hint('執行一次「更新最新檢測進度」後，將自動按 ISO 週次彙整每週橋孔數並推估完工日。')
+        lay.addWidget(self.week_empty_lbl)
         self.week_table.hide()
-        split.addWidget(self.week_box)
 
-        split.setStretchFactor(0, 63)
-        split.setStretchFactor(1, 37)
-        split.setSizes([840, 480])
-        self._overview_split = split
-        ov_lay.addWidget(split)
-        self.center_stack.addWidget(overview_page)
+    def _list_table(self, headers, widths):
+        """橋梁清單：第一欄橋名、最後一欄「開啟」；widths 沒給寬度的欄平分剩餘空間。"""
+        table = QTableWidget(0, len(headers) + 1)
+        table.setHorizontalHeaderLabels([*headers, ''])
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        table.setShowGrid(False)
+        table.setMouseTracking(True)
+        table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(34)
+        head = table.horizontalHeader()
+        head.setHighlightSections(False)
+        head.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        last = len(headers)
+        for col in range(last + 1):
+            width = 78 if col == last else widths.get(col)
+            head.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed if width else QHeaderView.ResizeMode.Stretch)
+            if width:
+                table.setColumnWidth(col, width)
+        table.setItemDelegateForColumn(last, OpenDelegate(table))
+        table.cellClicked.connect(lambda row, col: self._open_row(table, row) if col == last else None)
+        table.cellActivated.connect(lambda row, col: self._open_row(table, row) if col != last else None)     # Enter 或連點兩下
+        return table
 
-    def _build_ui_backlog_view(self):
-        # [視圖 1] 已檢測未填寫清單（含鄉鎮市快速切換膠囊）
-        self.backlog_panel = QGroupBox('📝 已檢測未填寫待辦積壓清單（依鄉鎮市快速篩選）')
-        bp_lay = QVBoxLayout(self.backlog_panel)
-        bp_lay.setContentsMargins(10, 8, 10, 8)
-        bp_lay.setSpacing(6)
+    def _build_backlog_page(self):
+        # [視圖 1] 已檢測、還沒填寫（等最久的在前）
+        lay = self._page()
+        self.backlog_table = self._list_table(['橋梁名稱', '鄉鎮', 'ID', '跨數', '檢測完成', '等待'],
+                                              {2: 96, 3: 62, 4: 112, 5: 92})
+        lay.addWidget(self.backlog_table, 1)
+        self.backlog_note = self._hint()
+        lay.addWidget(self.backlog_note)
 
-        bp_head = QHBoxLayout()
-        bp_head.setSpacing(8)
-        self.backlog_summary_lbl = QLabel('目前無待填寫積壓橋梁。')
-        self.backlog_summary_lbl.setWordWrap(True)
-        bp_head.addWidget(self.backlog_summary_lbl, 1)
-        bp_lay.addLayout(bp_head)
-
-        self.backlog_town_host = QWidget()
-        self.backlog_town_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.backlog_town_flow = theme.FlowLayout(self.backlog_town_host, hspacing=6, vspacing=5)
-        bp_lay.addWidget(self.backlog_town_host)
-
-        self.backlog_table = QTableWidget(0, 7)
-        self.backlog_table.setHorizontalHeaderLabels(['序號', '鄉鎮市', '橋梁名稱', '二代系統ID', '橋孔', '網站檢測日', '已等待天數'])
-        self.backlog_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.backlog_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        self.backlog_table.setAlternatingRowColors(True)
-        self.backlog_table.verticalHeader().setVisible(False)
-        self.backlog_table.verticalHeader().setDefaultSectionSize(27)
-        self.backlog_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        bh = self.backlog_table.horizontalHeader()
-        bh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        bh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        bh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        bh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        bh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        bh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        bh.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        self.backlog_table.setColumnWidth(0, 56)
-        self.backlog_table.setColumnWidth(3, 96)
-        self.backlog_table.setColumnWidth(4, 58)
-        self.backlog_table.setColumnWidth(5, 102)
-        self.backlog_table.setColumnWidth(6, 88)
-        bp_lay.addWidget(self.backlog_table)
-        bp_lay.addStretch(1)
-        self.center_stack.addWidget(self.backlog_panel)
-
-    def _build_ui_uninspected_view(self):
-        # [視圖 2] 尚未檢測橋梁清單（含鄉鎮市快速切換膠囊＋A/B 裝備與缺 ID 篩選）
-        self.uninsp_panel = QGroupBox('🚧 尚未檢測橋梁清單（依鄉鎮市快速篩選與派工檢視）')
-        up_lay = QVBoxLayout(self.uninsp_panel)
-        up_lay.setContentsMargins(10, 8, 10, 8)
-        up_lay.setSpacing(6)
-
-        up_head = QHBoxLayout()
-        up_head.setSpacing(10)
-        self.uninsp_summary_lbl = QLabel('目前無尚未檢測橋梁。')
-        self.uninsp_summary_lbl.setWordWrap(True)
+    def _build_uninspected_page(self):
+        # [視圖 2] 尚未檢測（可只看 A/B 裝備、缺 ID）
+        lay = self._page()
+        tools = QHBoxLayout()
+        tools.setSpacing(12)
         self.chk_uninsp_ab = QCheckBox('只看 A/B 特殊裝備')
         self.chk_uninsp_ab.setToolTip('只顯示需要空拍機（A 級）或橋檢車／特殊裝備（B 級）的未檢橋梁')
-        self.chk_uninsp_ab.toggled.connect(self._render_uninspected_table_only)
         self.chk_uninsp_noid = QCheckBox('只看缺 ID')
         self.chk_uninsp_noid.setToolTip('只顯示總表尚未補齊「二代系統ID」的未檢橋梁')
-        self.chk_uninsp_noid.toggled.connect(self._render_uninspected_table_only)
-        up_head.addWidget(self.uninsp_summary_lbl, 1)
-        up_head.addWidget(self.chk_uninsp_ab)
-        up_head.addWidget(self.chk_uninsp_noid)
-        up_lay.addLayout(up_head)
+        for box in (self.chk_uninsp_ab, self.chk_uninsp_noid):
+            box.toggled.connect(self._render_uninspected_table_only)
+            tools.addWidget(box)
+        tools.addStretch(1)
+        lay.addLayout(tools)
+        self.uninsp_table = self._list_table(['橋梁名稱', '鄉鎮', 'ID', '跨數', '下橋路徑／裝備', '狀態'], {2: 96, 3: 62})
+        lay.addWidget(self.uninsp_table, 1)
+        self.uninsp_note = self._hint()
+        lay.addWidget(self.uninsp_note)
 
-        self.uninsp_town_host = QWidget()
-        self.uninsp_town_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.uninsp_town_flow = theme.FlowLayout(self.uninsp_town_host, hspacing=6, vspacing=5)
-        up_lay.addWidget(self.uninsp_town_host)
-
-        self.uninsp_table = QTableWidget(0, 7)
-        self.uninsp_table.setHorizontalHeaderLabels(['序號', '鄉鎮市', '橋梁名稱', '二代系統ID', '橋孔', '下橋路徑／裝備', '狀態提醒'])
-        self.uninsp_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.uninsp_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        self.uninsp_table.setAlternatingRowColors(True)
-        self.uninsp_table.verticalHeader().setVisible(False)
-        self.uninsp_table.verticalHeader().setDefaultSectionSize(27)
-        self.uninsp_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        uh = self.uninsp_table.horizontalHeader()
-        uh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        uh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        uh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        uh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        uh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        uh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        uh.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        self.uninsp_table.setColumnWidth(0, 56)
-        self.uninsp_table.setColumnWidth(3, 96)
-        self.uninsp_table.setColumnWidth(4, 58)
-        self.uninsp_table.setColumnWidth(6, 118)
-        up_lay.addWidget(self.uninsp_table)
-        up_lay.addStretch(1)
-        self.center_stack.addWidget(self.uninsp_panel)
-
-    def _build_ui_filled_view(self, root):
-        # [視圖 3] 已填寫橋梁清單（含鄉鎮市膠囊＋表單完整性快篩＋游標懸停檢核明細）
-        self.filled_panel = QGroupBox('✅ 已填寫橋梁清單與表單完整性檢核（游標移至狀態欄顯示逐項明細）')
-        fp_lay = QVBoxLayout(self.filled_panel)
-        fp_lay.setContentsMargins(10, 8, 10, 8)
-        fp_lay.setSpacing(6)
-
-        fp_head = QHBoxLayout()
-        fp_head.setSpacing(8)
-        self.filled_summary_lbl = QLabel('目前尚無已填寫橋梁。')
-        self.filled_summary_lbl.setWordWrap(True)
-        fp_head.addWidget(self.filled_summary_lbl, 1)
-        fp_lay.addLayout(fp_head)
-
-        self.filled_town_host = QWidget()
-        self.filled_town_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.filled_town_flow = theme.FlowLayout(self.filled_town_host, hspacing=6, vspacing=5)
-        fp_lay.addWidget(self.filled_town_host)
-
-        self.filled_issue_host = QWidget()
-        self.filled_issue_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.filled_issue_flow = theme.FlowLayout(self.filled_issue_host, hspacing=6, vspacing=4)
-        fp_lay.addWidget(self.filled_issue_host)
-
-        self.filled_table = QTableWidget(0, 8)
-        self.filled_table.setHorizontalHeaderLabels([
-            '序號', '鄉鎮市', '橋梁名稱', '二代系統ID', '橋孔', '來源', '表單完整性（游標看明細）', '淨高／備註',
-        ])
-        self.filled_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.filled_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        self.filled_table.setAlternatingRowColors(True)
-        self.filled_table.verticalHeader().setVisible(False)
-        self.filled_table.verticalHeader().setDefaultSectionSize(27)
-        self.filled_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        fh = self.filled_table.horizontalHeader()
-        fh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        fh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        fh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        fh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        fh.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        fh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        fh.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        fh.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
-        self.filled_table.setColumnWidth(0, 52)
-        self.filled_table.setColumnWidth(3, 92)
-        self.filled_table.setColumnWidth(4, 54)
-        self.filled_table.setColumnWidth(5, 56)
-        self.filled_table.setColumnWidth(7, 110)
-        fp_lay.addWidget(self.filled_table)
-        fp_lay.addStretch(1)
-        self.center_stack.addWidget(self.filled_panel)
-
-        self._sync_stack_size_policies(0)
-
-        root.addStretch()
+    def _build_filled_page(self):
+        # [視圖 3] 已填寫與表單完整性（游標移到任一欄看逐項明細）
+        lay = self._page()
+        tools = QHBoxLayout()
+        tools.setSpacing(12)
+        self.issue_pick = QComboBox()
+        self.issue_pick.setMinimumWidth(170)
+        self.issue_pick.setToolTip('依表單缺漏的項目篩選')
+        self.issue_pick.activated.connect(lambda _i: self.set_filled_issue_filter(self.issue_pick.currentData()))
+        self.filled_note = ElidedLabel('')
+        tools.addWidget(self.issue_pick)
+        tools.addWidget(self.filled_note, 1)
+        lay.addLayout(tools)
+        self.filled_table = self._list_table(['橋梁名稱', '鄉鎮', 'ID', '跨數', '檢測完成', '填寫完成', '表單完整性', '淨高／備註'],
+                                             {2: 84, 3: 56, 4: 100, 5: 100, 7: 116})
+        lay.addWidget(self.filled_table, 1)

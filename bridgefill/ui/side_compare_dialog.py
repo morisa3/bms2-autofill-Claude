@@ -26,7 +26,9 @@ from ..core.matching import match_scans
 from ..core.review import Review, saved_sessions
 from ..core.side_compare import SideCompareModel, build_side_compare
 from ..core.side_compare_html import legend_html, render_side_compare_html
-from . import theme
+from ..core.side_compare_merged import render_merged_html
+from . import icons, theme
+from .feedback import mark
 from .history_panel import HistoryPanel
 from .second_screen import COMPARE, detach_button, show_detached
 from .ui_constants import open_photos
@@ -36,6 +38,11 @@ class ModeSliderSwitch(QWidget):
     """多段式圓角滑軌切換開關（支援 2～6 段，例：填報作業 | 並排檢核 | 工作進度 | 照片核對 | 資料下載 | 工作月報），依各段字寬緊貼配置、內建平滑滑動動畫與日間／夜間主題。"""
 
     modeChanged = Signal(int)
+    # 六段主滑軌由左到右的頁面編號（資料下載、填報作業、並排檢核、照片核對、工作進度、工作月報）；
+    # 只影響顯示位置，modeChanged、current_index 與 set_segment_visible 都使用原本的頁面編號
+    DISPLAY_ORDER = (4, 0, 1, 3, 2, 5)
+    ICONS = ('edit', 'compare', 'chart', 'image', 'download', 'calendar')      # 依頁面編號
+    ICON_ROOM = 18
 
     def __init__(self, left_label='填報作業', right_label: str = '並排檢核', parent=None):
         # 向下相容：支援 ModeSliderSwitch('A', 'B', parent) 或 ModeSliderSwitch(('A', 'B', 'C'), parent=parent)
@@ -51,14 +58,18 @@ class ModeSliderSwitch(QWidget):
         self._labels = labels
         self._left_label = labels[0]
         self._right_label = labels[-1]
+        self._order = self.DISPLAY_ORDER if len(labels) == len(self.DISPLAY_ORDER) else tuple(range(len(labels)))
         self._index = 0
-        self._offset = 0.0
+        self._offset = float(self._order.index(0))          # 滑塊位置（顯示順序，不是頁面編號）
         self._anim = QPropertyAnimation(self, b'offset', self)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         # 依各段文字長度配寬（四字左右緊貼不外擴，較長標籤依字數等比加寬）
         pad_x = 4 if len(labels) >= 6 else 9 if len(labels) >= 5 else 18 if len(labels) >= 3 else 22     # 五段以上收緊，視窗最小寬度不增加
         raw_widths = [max(len(s) * 13 + pad_x, 56 if len(labels) >= 6 else 60) for s in labels]
+        self._icons = self.ICONS if len(labels) == len(self.ICONS) else ()
+        if self._icons:
+            raw_widths = [w + self.ICON_ROOM + 8 for w in raw_widths]
         self._raw_widths, self._hidden = raw_widths, set()
         self._apply_widths()
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -75,15 +86,19 @@ class ModeSliderSwitch(QWidget):
         self._apply_widths()
 
     def visible_labels(self):
-        return tuple(s for i, s in enumerate(self._labels) if i not in self._hidden)
+        return tuple(self._labels[i] for i in self._visible_order())
+
+    def _visible_order(self):
+        """由左到右、目前看得到的頁面編號。"""
+        return [i for i in self._order if i not in self._hidden]
 
     def _segment_bounds(self, left: float, usable_w: float) -> list[tuple[float, float]]:
-        """回傳每段的 (x, width)，依各段字數比例配置。"""
+        """回傳各頁的 (x, width)：以頁面編號為索引，位置依顯示順序、寬度依字數比例配置。"""
         total = float(sum(self._seg_weights)) or 1.0
-        out, cur = [], left
-        for w in self._seg_weights:
-            sw = usable_w * (w / total)
-            out.append((cur, sw))
+        out, cur = [(left, 0.0)] * len(self._labels), left
+        for i in self._order:
+            sw = usable_w * (self._seg_weights[i] / total)
+            out[i] = (cur, sw)
             cur += sw
         return out
 
@@ -109,7 +124,7 @@ class ModeSliderSwitch(QWidget):
         idx = max(0, min(len(self._labels) - 1, int(index)))
         changed = idx != self._index
         self._index = idx
-        target = float(idx)
+        target = float(self._order.index(idx))
         self._anim.stop()
         if animate and self.isVisible():
             self._anim.setStartValue(self._offset)
@@ -126,11 +141,8 @@ class ModeSliderSwitch(QWidget):
             n = len(self._labels)
             x = event.position().x()
             bounds = self._segment_bounds(3.5, max(1.0, self.width() - 7.0))
-            clicked = n - 1
-            for i, (sx, sw) in enumerate(bounds):
-                if x < sx + sw:
-                    clicked = i
-                    break
+            shown = self._visible_order()
+            clicked = next((i for i in shown if x < sum(bounds[i])), shown[-1])
             if n == 2:
                 next_idx = clicked if clicked != self._index else (1 - self._index)
             else:
@@ -148,10 +160,10 @@ class ModeSliderSwitch(QWidget):
 
         n = len(self._labels)
         rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
-        radius = rect.height() / 2.0
+        radius = 7.0                                # 與旁邊的方形按鈕（圓角 6）一致，不做成膠囊
 
-        track_bg = QColor('#1e293b' if dark else '#e2e8f0')
-        track_bd = QColor(t['border_strong'])
+        track_bg = QColor(t['nav_track'])           # 與頂欄同色系、略深一階
+        track_bd = QColor(t['topbar_bd'])
         thumb_bg = QColor(t['accent'])
 
         track_path = QPainterPath()
@@ -165,11 +177,11 @@ class ModeSliderSwitch(QWidget):
 
         # 三段以上時在非選中格間畫淡色分隔線，提升段位辨識度
         if n >= 3:
-            div_color = QColor('#334155' if dark else '#cbd5e1')
+            div_color = QColor('#334155' if dark else '#a9c6e0')
             p.setPen(QPen(div_color, 1.0))
-            for i in range(1, n):
-                before = max((k for k in range(i) if k not in self._hidden), default=0)
-                if i in self._hidden or abs(self._offset - before) < 0.6 or abs(self._offset - i) < 0.6:
+            shown = self._visible_order()
+            for before, i in zip(shown, shown[1:]):
+                if any(abs(self._offset - self._order.index(k)) < 0.6 for k in (before, i)):
                     continue
                 dx = bounds[i][0]
                 p.drawLine(int(dx), int(rect.top() + 7), int(dx), int(rect.bottom() - 7))
@@ -177,10 +189,11 @@ class ModeSliderSwitch(QWidget):
         lo = max(0, min(n - 1, int(self._offset)))
         hi = max(0, min(n - 1, lo + 1))
         frac = max(0.0, min(1.0, self._offset - lo))
-        thumb_x = bounds[lo][0] + (bounds[hi][0] - bounds[lo][0]) * frac
-        thumb_w = bounds[lo][1] + (bounds[hi][1] - bounds[lo][1]) * frac
+        (lo_x, lo_w), (hi_x, hi_w) = bounds[self._order[lo]], bounds[self._order[hi]]
+        thumb_x = lo_x + (hi_x - lo_x) * frac
+        thumb_w = lo_w + (hi_w - lo_w) * frac
         thumb_rect = QRectF(thumb_x, rect.top() + pad, thumb_w, rect.height() - pad * 2)
-        thumb_r = thumb_rect.height() / 2.0
+        thumb_r = radius - pad + 0.5
         thumb_path = QPainterPath()
         thumb_path.addRoundedRect(thumb_rect, thumb_r, thumb_r)
         p.fillPath(thumb_path, thumb_bg)
@@ -195,12 +208,22 @@ class ModeSliderSwitch(QWidget):
                 continue
             sx, sw = bounds[i]
             seg_rect = QRectF(sx, rect.top(), sw, rect.height())
-            is_active = abs(self._offset - i) < 0.5
+            is_active = abs(self._offset - self._order.index(i)) < 0.5
             font.setBold(self._index == i)
             p.setFont(font)
             p.setPen(active_fg if is_active else inactive_fg)
+            if self._icons:
+                words = p.fontMetrics().horizontalAdvance(lbl)
+                left = sx + (sw - words - self.ICON_ROOM) / 2
+                icons.draw(p, self._icons[i], QRectF(left, rect.center().y() - 7, 14, 14), p.pen().color().name())
+                seg_rect = QRectF(left + self.ICON_ROOM, rect.top(), words + 4, rect.height())
+                p.drawText(seg_rect, Qt.AlignmentFlag.AlignVCenter, lbl)
+                continue
             p.drawText(seg_rect, Qt.AlignmentFlag.AlignCenter, lbl)
         p.end()
+
+
+VIEW_KEY = 'compare_view'                 # 並排檢核的檢視方式：A 左右雙表（預設）、B 合併差異表
 
 
 class SideCompareWidget(QWidget):
@@ -267,6 +290,12 @@ class SideCompareWidget(QWidget):
         filter_row = QHBoxLayout()
         filter_row.setSpacing(10)
 
+        self.view_switch = ModeSliderSwitch('左右雙表', '合併差異')
+        self.view_switch.setToolTip('左右雙表：前期在左、本期在右，同一列對齊\n合併差異：每個缺失一列，直接列出原值 → 新值\n（匯出報表固定用左右雙表；選擇會記住）')
+        saved = main_window.layout_ratios().get(VIEW_KEY) if hasattr(main_window, 'layout_ratios') else ''
+        self.view_switch.set_index(1 if saved == 'B' else 0, animate=False, emit=False)
+        self.view_switch.modeChanged.connect(self._view_changed)
+        filter_row.addWidget(self.view_switch)
         filter_row.addWidget(QLabel('跳至構件'))
         self.comp_combo = QComboBox()
         self.comp_combo.setMinimumWidth(190)
@@ -310,6 +339,12 @@ class SideCompareWidget(QWidget):
         root.addWidget(self.browser, 1)
 
         self._sync_header_and_combo()
+        self.render_view()
+
+    def _view_changed(self, index):
+        if hasattr(self.main_window, 'remember_setting'):
+            self.main_window.remember_setting(VIEW_KEY, 'B' if index else 'A')
+        self.browser.verticalScrollBar().setValue(0)         # 兩種檢視的高度不同，從頭看起
         self.render_view()
 
     def _go_back(self):
@@ -399,14 +434,14 @@ class SideCompareWidget(QWidget):
             )
             return
         vscroll = self.browser.verticalScrollBar().value()
-        html_doc = render_side_compare_html(
+        merged = self.view_switch.current_index() == 1
+        html_doc = (render_merged_html if merged else render_side_compare_html)(
             self.model,
             only_diff=self.only_diff_cb.isChecked(),
             show_good_unable=self.show_good_cb.isChecked(),
             highlight_diff=self.highlight_cb.isChecked(),
             search=self.search_edit.text(),
             dark=theme.is_dark(),
-            with_photo_links=True,
         )
         self.browser.setHtml(html_doc)
         self.browser.verticalScrollBar().setValue(min(vscroll, self.browser.verticalScrollBar().maximum()))
@@ -430,7 +465,7 @@ class SideCompareWidget(QWidget):
 
     def reload_from_main(self):
         if self.sync_from_main(quiet=False):
-            theme.show_toast(self.window(), '✓ 已同步主視窗最新填寫成果', kind='info')
+            mark(self.refresh_btn, 'done')
 
     def pick_other_bridge(self):
         mw = self.main_window

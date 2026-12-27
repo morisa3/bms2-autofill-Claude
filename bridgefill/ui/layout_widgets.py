@@ -2,7 +2,7 @@
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
-    QFrame, QMenu, QScrollArea, QStyle, QStyledItemDelegate, QToolButton, QWidget, QWidgetAction,
+    QFrame, QMenu, QScrollArea, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QWidget, QWidgetAction,
 )
 
 from . import theme
@@ -142,6 +142,30 @@ def make_photo_options_button(photo_checks, parent=None):
         cb.toggled.connect(_refresh_label)
     _refresh_label()
     return btn
+
+
+STRIPE_ROLE = Qt.ItemDataRole.UserRole + 22
+
+
+class StripeDelegate(QStyledItemDelegate):
+    """清單第一欄：左邊畫狀態色條（選取時仍看得到），其餘照一般儲存格。"""
+
+    WIDTH = 4
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if index.data(STRIPE_ROLE):
+            option.font.setBold(True)
+
+    def paint(self, painter, option, index):
+        color = index.data(STRIPE_ROLE)
+        if not color:
+            super().paint(painter, option, index)
+            return
+        inner = QStyleOptionViewItem(option)
+        inner.rect = option.rect.adjusted(self.WIDTH, 0, 0, 0)
+        super().paint(painter, inner, index)
+        painter.fillRect(option.rect.x(), option.rect.y(), self.WIDTH, option.rect.height(), QColor(theme.adapt_fg(color)))
 
 
 class KindBadgeDelegate(QStyledItemDelegate):

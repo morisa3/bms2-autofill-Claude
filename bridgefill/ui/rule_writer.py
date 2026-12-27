@@ -61,6 +61,12 @@ class RuleWriter:
         self._remember()
         return True
 
+    def forget(self, pairs):
+        """按了復原：收回還沒寫出去的，這幾筆也不再算確認過。"""
+        gone = self.withdraw(pairs)
+        self.confirmed = [q for q in self.confirmed if not any(q is p for p in pairs)]
+        return gone
+
     def flush(self):
         """寫入等待中的全部內容；結果寫在紀錄與狀態列。"""
         win, entries = self.win, self.waiting

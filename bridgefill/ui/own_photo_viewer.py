@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections import OrderedDict
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -88,8 +88,25 @@ class _PreviewWorker(QRunnable):
 MAX_PINNED = 12                 # 最多釘選幾個本橋資料夾
 
 
+class _Canvas(QLabel):
+    """放大超過原尺寸時只畫看得到的部分，不產生整張放大圖（大照片放大 8 倍會用掉數 GB 記憶體）。"""
+
+    image, scale = None, 1.0
+
+    def paintEvent(self, event):
+        if self.image is None:
+            super().paintEvent(event)
+            return
+        area = QRectF(event.rect())
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        z = self.scale
+        painter.drawImage(area, self.image, QRectF(area.x() / z, area.y() / z, area.width() / z, area.height() / z))
+        painter.end()
+
+
 class _Preview(QScrollArea):
-    """大圖預覽：適合視窗／實際大小、滾輪＋Ctrl 縮放，雙擊切換專注模式。"""
+    """大圖預覽：適合視窗／實際大小、滾輪縮放（以游標位置為中心）、按住左鍵拖曳移動，雙擊切換專注模式。"""
 
     double_clicked = Signal()
 
@@ -97,7 +114,8 @@ class _Preview(QScrollArea):
         super().__init__(parent)
         self.setWidgetResizable(False)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.label = QLabel('選擇左側資料夾後，點縮圖即可在此檢視大圖')
+        self.label = _Canvas('選擇左側資料夾後，點縮圖即可在此檢視大圖')
+        self._grab = None                                 # 拖曳起點：(滑鼠位置, 左右捲動, 上下捲動)
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setStyleSheet('color:#64748b;')
         self.setWidget(self.label)
@@ -105,7 +123,8 @@ class _Preview(QScrollArea):
         self.zoom = 0.0                                   # 0＝適合視窗
 
     def show_message(self, text):
-        self.image = QImage()
+        self.image, self.label.image = QImage(), None
+        self.viewport().unsetCursor()
         self.label.setPixmap(QPixmap())
         self.label.setText(text)
         self.label.adjustSize()
@@ -132,11 +151,47 @@ class _Preview(QScrollArea):
             return
         z = self.effective_zoom()
         size = QSize(max(1, int(self.image.width() * z)), max(1, int(self.image.height() * z)))
+        self.label.setText('')
+        if z > 1:
+            self.label.setPixmap(QPixmap())
+            self.label.image, self.label.scale = self.image, z
+            self.label.resize(size)
+            self.label.update()
+            self._show_hand()
+            return
+        self.label.image = None
         pix = QPixmap.fromImage(self.image).scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
                                                    Qt.TransformationMode.SmoothTransformation)
-        self.label.setText('')
         self.label.setPixmap(pix)
         self.label.resize(pix.size())
+        self._show_hand()
+
+    def _movable(self):
+        return not self.image.isNull() and (self.label.width() > self.viewport().width()
+                                            or self.label.height() > self.viewport().height())
+
+    def _show_hand(self):
+        if self._movable():
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._movable():
+            self._grab = (event.position(), self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self._grab is not None:
+            start, left, top = self._grab
+            moved = event.position() - start
+            self.horizontalScrollBar().setValue(round(left - moved.x()))
+            self.verticalScrollBar().setValue(round(top - moved.y()))
+
+    def mouseReleaseEvent(self, _event):
+        if self._grab is not None:
+            self._grab = None
+            self._show_hand()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -144,12 +199,18 @@ class _Preview(QScrollArea):
             self.render()
 
     def wheelEvent(self, event):
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier and not self.image.isNull():
-            step = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
-            self.set_zoom(self.effective_zoom() * step)
-            event.accept()
+        turn = event.angleDelta().y()
+        if self.image.isNull() or not turn:
+            super().wheelEvent(event)
             return
-        super().wheelEvent(event)
+        before = self.effective_zoom()
+        spot = self.label.mapFrom(self.viewport(), event.position().toPoint())
+        self.set_zoom(max(0.02, before * (1.15 if turn > 0 else 1 / 1.15)))
+        ratio = self.effective_zoom() / before              # 游標指著的地方縮放後仍在游標下
+        for bar, at, view in ((self.horizontalScrollBar(), spot.x(), event.position().x()),
+                              (self.verticalScrollBar(), spot.y(), event.position().y())):
+            bar.setValue(round(at * ratio - view))
+        event.accept()
 
     def mouseDoubleClickEvent(self, event):
         self.double_clicked.emit()
@@ -259,7 +320,7 @@ class OwnPhotoViewer(QWidget):
         self.actual_btn.clicked.connect(lambda: self.preview.set_zoom(1))
         self.zoom_in_btn = QToolButton()
         self.zoom_in_btn.setText('＋')
-        self.zoom_in_btn.setToolTip('放大（Ctrl＋滾輪）')
+        self.zoom_in_btn.setToolTip('放大（滾輪；放大後按住左鍵可拖曳移動）')
         self.zoom_in_btn.clicked.connect(lambda: self.preview.set_zoom(self.preview.effective_zoom() * 1.25))
         self.zoom_out_btn = QToolButton()
         self.zoom_out_btn.setText('－')

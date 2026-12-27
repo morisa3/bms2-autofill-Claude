@@ -9,17 +9,29 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QTableWidgetItem, QWidget
 from ..core.progress_tracker import DashboardMetrics
 from . import theme
-from .progress_widgets import GAP_ROLE, SmoothBar, _SpanBarCell, short_town
+from .progress_widgets import GAP_ROLE, SmoothBar, TownRow, _SpanBarCell
 
 
 class _DashboardViewsMixin:
-    def _render_gap_foot(self, backlog: list[dict], sheets: list[dict]):
-        """落差卡底部：最久等待天數，以及落差最多的三個鄉鎮。"""
-        wait = max((int(i.get('days_waiting') or 0) for i in backlog), default=0)
-        self.kpi_gap_foot.setText(f'最久等待 {wait} 天' if backlog else '')
-        worst = sorted((s for s in sheets if int(s.get('backlog') or 0) > 0), key=lambda s: -int(s['backlog']))
-        self.kpi_gap_foot2.setText('・'.join(f"{short_town(s['sheet'])} {s['backlog']}" for s in worst[:3]))
-        self.kpi_gap_foot2.setToolTip('\n'.join(f"{s['sheet']}：{s['backlog']} 座" for s in worst))
+    def _render_towns(self, sheets: list[dict], month: str):
+        """左邊的各鄉鎮：單月明細時座數是當月，兩條進度是截至月底的累計。"""
+        for row in self.town_rows():
+            self.town_list.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self.towns_title.setText(f'各鄉鎮（{month}）' if month else '各鄉鎮')
+        cum = 'cum_' if month else ''
+        for s in sheets:
+            total, name = int(s.get('active_total') or 0), str(s.get('sheet') or '')
+            done, filled = int(s.get(cum + 'inspected') or 0), int(s.get(cum + 'filled') or 0)
+            text = f'檢測 {s.get("inspected", 0)}／填寫 {s.get("filled", 0)}／共 {total}'
+            tip = (f'{name}\n' + (f'截至 {month} 底累計檢測 {done} 座、填寫 {filled} 座\n' if month else '')
+                   + f'檢測 {s.get("inspected_spans", 0)}／{s.get("total_spans", 0)} 孔｜已檢測還沒填寫 {s.get("backlog", 0)} 座'
+                   + '\n點一下只看這個鄉鎮')
+            row = TownRow(name, text, done / total * 100 if total else 0, filled / total * 100 if total else 0, tip)
+            row.setChecked(name == self._sheet_filter)
+            row.clicked.connect(lambda _on=False, n=name: self._on_town_row(n))
+            self.town_list.insertWidget(self.town_list.count() - 1, row)
 
     def _town_columns(self, stretch, widths):
         """鄉鎮表欄寬：進度條欄吃掉剩餘寬度，固定欄用給定寬度，其餘依內容。"""
@@ -47,54 +59,22 @@ class _DashboardViewsMixin:
         fill_pct = min(100.0, (metrics.filled_bridges / denom * 100.0) if denom else 0.0)
         span_pct = min(100.0, (metrics.inspected_spans / metrics.total_spans * 100.0) if metrics.total_spans else 0.0)
 
-        self.btn_view_overview.setText('📊 各鄉鎮進度與週產能')
-
-        # Card 1
-        self.kpi_insp_title.setText('外業檢測完成（網站上傳）')
         self.kpi_insp_big.setText(f'{insp_pct:.1f}%')
         self.kpi_insp_bar.set_pct(insp_pct, f'外業檢測：{metrics.inspected_bridges} / {denom} 座（{insp_pct:.1f}%）')
-        self.kpi_insp_sub.setText(f'{metrics.inspected_bridges} / {denom} 座')
-        self.kpi_insp_foot.setText(f'{metrics.inspected_spans} / {metrics.total_spans} 孔（{span_pct:.1f}%）')
-        self.kpi_insp_foot2.setText(
-            f'期間 {metrics.first_inspect_date[5:]} ～ {metrics.last_inspect_date[5:]}' if metrics.first_inspect_date
-            else '尚未掃描檢測日期'
-        )
-        self.kpi_insp_foot2.setToolTip(
-            f'檢測期間：{metrics.first_inspect_date} ～ {metrics.last_inspect_date}' if metrics.first_inspect_date
-            else '尚未掃描網站檢測日期（目前以已填寫橋梁推算）'
-        )
-
-        # Card 2
-        self.kpi_fill_title.setText('系統填寫完成（總表登錄）')
+        self.kpi_insp_sub.setText(f'外業檢測　{metrics.inspected_bridges} / {denom} 座')
         self.kpi_fill_big.setText(f'{fill_pct:.1f}%')
         self.kpi_fill_bar.set_pct(fill_pct, f'系統填寫：{metrics.filled_bridges} / {denom} 座（{fill_pct:.1f}%）')
-        self.kpi_fill_sub.setText(f'{metrics.filled_bridges} / {denom} 座')
-        self.kpi_fill_foot.setText(
-            f'程式 {metrics.filled_program}＋手動填寫 {metrics.filled_manual}' if metrics.filled_manual
-            else f'程式 {metrics.filled_program}')
-        self.kpi_fill_foot2.setText(f'路徑 {metrics.with_path}｜免檢 {metrics.exempt}')
-        self.kpi_fill_foot2.setToolTip(f'已填下橋路徑 {metrics.with_path} 座；免檢／異動 {metrics.exempt} 座')
-
-        # Card 3
-        self.kpi_gap_title.setText('檢測與填寫落差（已檢未填）')
-        gap = metrics.backlog_bridges
-        self.kpi_gap_big.setText(f'{gap} 座')
-        gap_color = ('#4ade80' if dark else '#15803d') if gap == 0 else (
-            ('#f87171' if dark else '#dc2626') if gap >= 15 else ('#fb923c' if dark else '#c2410c')
-        )
-        self.kpi_gap_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{gap_color};')
-        self.kpi_gap_bar.set_pct(gap / metrics.inspected_bridges * 100.0 if metrics.inspected_bridges else 0.0,
-                                 f'已檢測 {metrics.inspected_bridges} 座中，{gap} 座待核對填寫')
-        self.kpi_gap_sub.setText('待核對填寫' if gap else '沒有待填的橋')
-        self._render_gap_foot(metrics.backlog_list or [], metrics.by_sheet or [])
-        if metrics.missing_id_count > 0:
-            self.kpi_gap_foot.setText(f'缺 ID {metrics.missing_id_count} 座' + (f'｜{self.kpi_gap_foot.text()}' if gap else ''))
-
-        # Card 4
+        self.kpi_fill_sub.setText(f'系統填寫　{metrics.filled_bridges} / {denom} 座')
+        period = (f'期間 {metrics.first_inspect_date[5:]}～{metrics.last_inspect_date[5:]}' if metrics.first_inspect_date
+                  else '尚未掃描檢測日期')
+        self.kpi_foot.setText(f'{metrics.inspected_spans}／{metrics.total_spans} 孔｜{period}｜路徑 {metrics.with_path}｜免檢 {metrics.exempt}'
+                              + (f'｜缺 ID {metrics.missing_id_count} 座' if metrics.missing_id_count else ''))
+        self.kpi_foot.setToolTip(f'橋孔 {span_pct:.1f}%｜程式填寫 {metrics.filled_program} 座、手動填寫 {metrics.filled_manual} 座'
+                                 f'｜已填下橋路徑 {metrics.with_path} 座｜免檢或異動 {metrics.exempt} 座')
         self._render_eta_card(metrics)
+        self._render_towns(metrics.by_sheet or [], '')
 
-        # 左表：各鄉鎮市雙軌進度條表（精準貼合內容高度）
-        self.town_box.setTitle('各鄉鎮市工作進度（外業檢測／系統填寫）')
+        # 各鄉鎮明細表
         self.town_table.setRowCount(0)
         self.town_table.setColumnCount(8)
         self.town_table.setHorizontalHeaderLabels([
@@ -172,22 +152,18 @@ class _DashboardViewsMixin:
                         it.setToolTip('點一下看待填寫的橋')
                     self.town_table.setItem(r_i, c_i, it)
 
-            self._fit_table_height(self.town_table, len(rows_data), row_h=28, max_h=380)
             self.town_table.fit_bars()
         else:
             self.town_table.hide()
             self.town_empty_lbl.show()
 
-        # 右表：週橋梁檢測進度（橋孔統計＋超過 6 週分頁切換）
-        self.week_box.setTitle('週橋梁檢測進度（橋孔統計）')
+        # 週橋梁檢測進度（超過 6 週分頁切換）
         self.week_table.setHorizontalHeaderLabels(['週次（區間）', '本週橋孔產能', '座數', '累計孔', '累計%'])
-        self.week_table.setColumnWidth(0, 134)
-        self.week_table.setColumnWidth(2, 46)
-        self.week_table.setColumnWidth(3, 54)
-        self.week_table.setColumnWidth(4, 54)
+        self.week_table.setColumnWidth(0, 170)
+        self.week_table.setColumnWidth(2, 70)
+        self.week_table.setColumnWidth(3, 80)
+        self.week_table.setColumnWidth(4, 80)
         self._render_weekly_table(metrics)
-
-        self._render_backlog_section(metrics.backlog_list or [])
 
     def _render_monthly_view(self, metrics: DashboardMetrics, month_key: str):
         dark = theme.is_dark()
@@ -215,49 +191,24 @@ class _DashboardViewsMixin:
         cum_fill_pct = min(100.0, (cum_fill_total / denom * 100.0) if denom else 0.0)
         active_towns = sum(1 for s in m_sheets if int(s.get('inspected', 0)) > 0 or int(s.get('filled', 0)) > 0)
 
-        self.btn_view_overview.setText(f'📊 {mlabel} 各鄉鎮完成數與月份總覽')
-
-        # Card 1
-        self.kpi_insp_title.setText(f'{mlabel} 外業檢測完成')
         self.kpi_insp_big.setText(f'{m_insp} 座')
         self.kpi_insp_bar.set_pct(
             cum_insp_pct,
             f'截至 {mlabel} 底累計外業：{cum_insp_total}/{denom} 座（{cum_insp_pct:.1f}%）',
         )
-        self.kpi_insp_sub.setText(f'{m_isp} 孔｜{active_towns} 個鄉鎮有進度')
-        self.kpi_insp_foot.setText(f'出勤 {m_wd} 天（{m_rate:.1f} 孔/天）')
-        self.kpi_insp_foot2.setText(f'累計 {cum_insp_total}/{denom} 座（孔 {cum_pct:.1f}%）')
-        self.kpi_insp_foot2.setToolTip(f'截至 {mlabel} 底累計')
-
-        # Card 2
-        self.kpi_fill_title.setText(f'{mlabel} 系統填寫完成')
+        self.kpi_insp_sub.setText(f'當月檢測　{m_isp} 孔、{active_towns} 個鄉鎮')
         self.kpi_fill_big.setText(f'{m_fill} 座')
         self.kpi_fill_bar.set_pct(
             cum_fill_pct,
             f'截至 {mlabel} 底累計填寫：{cum_fill_total}/{denom} 座（{cum_fill_pct:.1f}%）',
         )
-        self.kpi_fill_sub.setText(f'{m_fsp} 孔')
-        self.kpi_fill_foot.setText(f'程式 {m_prog}＋手動填寫 {m_man}' if m_man else f'程式 {m_prog}')
-        self.kpi_fill_foot2.setText(f'累計 {cum_fill_total}/{denom} 座')
-        self.kpi_fill_foot2.setToolTip(f'截至 {mlabel} 底累計')
+        self.kpi_fill_sub.setText(f'當月填寫　{m_fsp} 孔')
+        self.kpi_foot.setText(f'出勤 {m_wd} 天（{m_rate:.1f} 孔/天）｜截至月底累計檢測 {cum_insp_total}、填寫 {cum_fill_total}／{denom} 座')
+        self.kpi_foot.setToolTip(f'程式填寫 {m_prog} 座、手動填寫 {m_man} 座｜累計橋孔 {cum_pct:.1f}%｜進度條是截至月底的累計')
+        self._render_eta_card(metrics)
+        self._render_towns(m_sheets, mlabel)
 
-        # Card 3
-        self.kpi_gap_title.setText(f'{mlabel} 已檢未填落差')
-        self.kpi_gap_big.setText(f'{m_gap} 座')
-        gap_color = ('#4ade80' if dark else '#15803d') if m_gap == 0 else (
-            ('#f87171' if dark else '#dc2626') if m_gap >= 10 else ('#fb923c' if dark else '#c2410c')
-        )
-        self.kpi_gap_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{gap_color};')
-        self.kpi_gap_bar.set_pct(m_gap / m_insp * 100.0 if m_insp else 0.0, f'{mlabel} 外業檢測 {m_insp} 座中，{m_gap} 座待填寫')
-        self.kpi_gap_sub.setText('待核對填寫' if m_gap else '沒有待填的橋')
-        self._render_gap_foot(list(entry.get('backlog_list') or []), m_sheets)
-        self.kpi_gap_foot.setText('｜'.join(x for x in (f'全案未填 {metrics.backlog_bridges} 座', self.kpi_gap_foot.text()) if x))
-
-        # Card 4
-        self._render_eta_card(metrics, monthly_label=mlabel)
-
-        # 左表：各鄉鎮市單月完成統計
-        self.town_box.setTitle(f'各鄉鎮市【{mlabel}】完成數量統計（含截至月底累計進度）')
+        # 各鄉鎮單月明細表
         self.town_table.setRowCount(0)
         self.town_table.setColumnCount(7)
         self.town_table.setHorizontalHeaderLabels([
@@ -347,14 +298,12 @@ class _DashboardViewsMixin:
                         it.setToolTip('點一下看待填寫的橋')
                     self.town_table.setItem(r_i, c_i, it)
 
-            self._fit_table_height(self.town_table, len(rows_data), row_h=28, max_h=380)
             self.town_table.fit_bars()
         else:
             self.town_table.hide()
             self.town_empty_lbl.show()
 
-        # 右表：各月份檢測進度總覽（點選月份列快速切換）
-        self.week_box.setTitle('各月份檢測進度總覽（點選月份可快速切換）')
+        # 各月份檢測進度（點月份列切換）
         self.week_pager_bar.hide()
         self.week_table.setRowCount(0)
         self.week_table.setHorizontalHeaderLabels(['月份', '單月橋孔產能', '外業座', '填寫座', '累計%'])
@@ -400,10 +349,6 @@ class _DashboardViewsMixin:
                         it.setBackground(sel_bg)
                     self.week_table.setItem(r_i, c_i, it)
 
-            self._fit_table_height(self.week_table, len(monthly_rows), row_h=28, max_h=380)
         else:
             self.week_table.hide()
             self.week_empty_lbl.show()
-
-        self._render_backlog_section(list(entry.get('backlog_list') or []), scope_label=mlabel)
-

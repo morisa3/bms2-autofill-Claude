@@ -1781,6 +1781,8 @@ class MainWindowTests(unittest.TestCase):
                                 self.assertEqual((scroll.verticalScrollBar().maximum(), scroll.horizontalScrollBar().maximum()), (0, 0))
                                 self.assertEqual(bool(card.u_alert.change.changed), index == len(window.pairs) - 1)
                                 self.assertGreaterEqual(window.table.height(), 110)
+                                cards = window.status_cards_layout.parentWidget()        # 數字卡沒有被切掉
+                                self.assertGreaterEqual(cards.height(), window.status_cards_layout.heightForWidth(cards.width()))
             window.show_site(True)                                   # 自己拖過分隔線：不再自動調整
             self.wait(40)
             window.check_parts.setSizes([300, 200])
@@ -1821,18 +1823,14 @@ class MainWindowTests(unittest.TestCase):
             window.toggle_site()
             self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Horizontal)
             self.assertTrue(window.site_rail.isVisibleTo(window))
-            # 方案 B 排版：狀態膠囊與確認全部在步驟列右側、工具列在清單標題列、詳細下方有照片區
-            corner = window.tabs.cornerWidget(screen.Qt.Corner.TopRightCorner)
-            self.assertIs(window.status_buttons['全部'].parent(), corner)
-            self.assertIs(window.confirm_all_button.parent(), corner)
-            self.assertTrue(window.filter_card.isHidden())
+            # 隱藏網站：數字卡與確認全部留在上方，工具列移到清單標題列
+            self.assertIs(window.status_buttons['全部'].parentWidget().parentWidget(), window.filter_card)
+            self.assertIs(window.confirm_all_button.parent(), window.filter_card)
+            self.assertFalse(window.filter_card.isHidden())
             self.assertIs(window.check_toolbar.parent(), window.defect_list_head)
             self.assertTrue(window.defect_list_head.isVisibleTo(window))
             self.assertFalse(hasattr(window, 'photo_dock'))                  # 7.3.001 取消詳細下方照片區
             self.assertIn('缺失清單', window.list_title.text())
-            window.tabs.setCurrentIndex(1)
-            self.assertTrue(corner.isHidden())                      # 膠囊只在 ① 顯示
-            window.tabs.setCurrentIndex(0)
             window.toggle_site()
             self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Vertical)
             self.assertFalse(window.site_rail.isVisibleTo(window))
@@ -2372,21 +2370,31 @@ class MainWindowTests(unittest.TestCase):
             window = self.open_window(folder)
             self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], list(screen.STEPS))   # 6.0：⑥ 移到頂部滑軌
             self.assertEqual(set(window.menu_actions), {'定期檢測資料進階查詢選項', '基本資料進階查詢',
-                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'work_year', 'login', 'logout',
+                                                         'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'work_year', 'login',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
-                                                         'excel_to_google', 'new_bridges', 'manual_fix', 'custom_schema', 'rules', 'cloud_list', 'theme_toggle',
-                                                         'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow'})
+                                                         'excel_to_google', 'new_bridges', 'manual_fix', 'custom_schema', 'rules', 'cloud_list',
+                                                         'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow', 'jump'})
             # 8.11：總表相關的低頻工具移到「工作進度 → 總表工具」
             def texts(menu):
                 return [t for a in menu.actions() for t in ([a.text()] + (texts(a.menu()) if a.menu() else []))]
             tools, more = texts(window.progress_dashboard.list_tools_menu), texts(window.more)
-            for key in ('new_bridges', 'batch_sync', 'manual_fix', 'list_organize', 'excel_to_google', 'schedule_dir', 'list_rebuild', 'list_prior', 'new_list_workflow'):
+            for key in ('new_bridges', 'batch_sync', 'manual_fix', 'list_organize', 'excel_to_google', 'list_rebuild', 'list_prior', 'new_list_workflow'):
                 self.assertIn(window.menu_actions[key].text(), tools)
                 self.assertNotIn(window.menu_actions[key].text(), more)
-            # 夜間模式在「其他功能」選單；頂部工具列是「切換帳號」（選單內可只登出）
-            self.assertNotIn('theme', window.buttons)
-            self.assertIn('account', window.buttons)
-            self.assertIn('theme_toggle', window.menu_actions)
+            # 開啟資料夾的選項都在「開發人員選項」；切換日夜間與登出網站在頂欄
+            settings, role, dev = window.more.sections
+            self.assertEqual([s.title for s in window.more.sections], ['設定與管理', '使用模式', '開發人員選項'])
+            for key in ('keys_folder', 'schedule_dir', 'temp'):
+                self.assertIn(window.menu_actions[key], dev.items)
+            self.assertFalse([x.text() for x in settings.items if '開啟' in x.text()])
+            self.assertEqual([icon for _b, icon in window.top_icons], ['gear', 'user', 'moon', 'help'])       # 登出在「切換帳號」選單內
+            self.assertEqual([x.text().strip() for x in role.items], ['檢測員模式', '主管模式', '背景更新本期資料'])
+            heights = {button.height() for button, _icon in window.top_icons}
+            self.assertEqual(heights, {window.mode_switch.height() - 2})
+            window.buttons['theme'].click()
+            self.assertEqual(window.buttons['theme'].text(), '日間模式')
+            window.buttons['theme'].click()
+            self.assertEqual(window.buttons['theme'].text(), '夜間模式')
             self.assertFalse(window.buttons['export'].isEnabled())      # 尚未配對不能輸出
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫
             self.close(window)

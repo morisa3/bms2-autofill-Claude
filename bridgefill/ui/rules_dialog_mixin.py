@@ -17,7 +17,7 @@ from .progress_ui import InlineProgressBanner
 
 class RulesDialogMixin(RulesDialogActionsMixin):
     def rules_dialog(self):
-        """其他功能 → ⚙ 設定 → 規則表（v4.9 雙分頁升級版）：
+        """其他功能 → 設定與管理 → 規則表（v4.9 雙分頁升級版）：
         - 分頁 1：規則表總覽（清晰摘要卡＋工作表條數表）＋ Google 試算表雲端新規則同步設定與範本產生；
         - 分頁 2：直接於程式輸入必要欄位寫入本機規則表（自動備份重載，並透過 Apps Script 自動匯入 Google 規則表）。"""
         from openpyxl import load_workbook

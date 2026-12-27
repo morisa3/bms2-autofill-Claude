@@ -1,4 +1,4 @@
-"""工作進度：說明彈窗與日間／夜間配色（KPI 卡、鄉鎮膠囊、掃描回饋列）。
+"""工作進度：說明彈窗與日間／夜間配色（左欄卡片、右邊大卡、掃描回饋列）。
 
 （由 progress_dashboard.py 拆出；ProgressDashboardWidget 繼承本類別，方法名稱與用法不變。）
 """
@@ -9,73 +9,11 @@ from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
 )
 from . import theme
-from .progress_widgets import ElidedLabel, KpiCard, SmoothBar
+from .drawer import slide_from_right
+from .progress_widgets import TONES
 
 
 class _DashboardStyleMixin:
-    def _make_kpi_card(self, title: str, tone: str, hint: str):
-        """標題＋右側提示｜大數字＋座數｜進度條｜左右兩段補充。"""
-        card = KpiCard()
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(13, 9, 13, 9)
-        lay.setSpacing(5)
-        t_lbl, big_lbl, sub_lbl = ElidedLabel(title), QLabel('—'), ElidedLabel('尚未計算')
-        foot_lbl, foot2_lbl, hint_lbl = ElidedLabel(''), QLabel(''), QLabel(hint)
-        bar = SmoothBar(0.0, tone=tone, parent=card)
-        sub_lbl.setAlignment(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft)
-        sub_lbl.setContentsMargins(0, 0, 0, 4)
-        foot2_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        for widgets in ((t_lbl, hint_lbl), (big_lbl, sub_lbl), (foot_lbl, foot2_lbl)):
-            row = QHBoxLayout()
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(8)
-            for widget in widgets:
-                row.addWidget(widget, 1 if isinstance(widget, ElidedLabel) else 0)
-            lay.addLayout(row)
-        lay.insertWidget(2, bar)
-        lay.addStretch()
-        return card, t_lbl, big_lbl, sub_lbl, foot_lbl, foot2_lbl, bar, hint_lbl
-
-    def _make_eta_card(self) -> KpiCard:
-        """第 4 張：預估檢測完成時間（工作日版、日曆天版各一行，算法看「？說明」與滑鼠提示）。"""
-        card = KpiCard()
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(13, 9, 13, 9)
-        lay.setSpacing(5)
-
-        head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
-        head.setSpacing(5)
-        self.kpi_eta_title = QLabel('預估檢測完成時間')
-        self.btn_eta_help = QPushButton('？說明')
-        self.btn_eta_help.setFixedHeight(20)
-        self.btn_eta_help.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_eta_help.setToolTip('檢視「工作日版（扣例假與國定假）」與「日曆天版（每日工作）」計算方式說明')
-        self.btn_eta_help.clicked.connect(self.show_eta_help_dialog)
-        self.kpi_eta_remain_badge = QLabel('待計算')
-        self.kpi_eta_remain_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        head.addWidget(self.kpi_eta_title)
-        head.addWidget(self.btn_eta_help)
-        head.addStretch(1)
-        head.addWidget(self.kpi_eta_remain_badge)
-        lay.addLayout(head)
-
-        self.eta_work_tag, self.kpi_eta_work_meta = QLabel('工作日（扣例假）'), ElidedLabel('尚無檢測速率資料')
-        self.eta_cal_tag, self.kpi_eta_cal_meta = QLabel('日曆天（不休假）'), ElidedLabel('尚無週橋孔統計')
-        self.kpi_eta_work_date, self.kpi_eta_cal_date = QLabel('—'), QLabel('—')
-        for tag, meta, day in ((self.eta_work_tag, self.kpi_eta_work_meta, self.kpi_eta_work_date),
-                               (self.eta_cal_tag, self.kpi_eta_cal_meta, self.kpi_eta_cal_date)):
-            row = QHBoxLayout()
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(8)
-            row.addWidget(tag)
-            row.addWidget(meta, 1)
-            row.addWidget(day)
-            lay.addLayout(row)
-        self.kpi_eta_foot = ElidedLabel('')
-        lay.addWidget(self.kpi_eta_foot)
-        lay.addStretch()
-        return card
 
     # ── 說明彈窗（工作日／日曆天說明、規則與顏色說明） ──
     def show_eta_help_dialog(self):
@@ -84,6 +22,7 @@ class _DashboardStyleMixin:
         dlg.setWindowTitle('預估檢測完成時間 — 工作日版與日曆天版計算說明')
         dlg.resize(560, 390)
         lay = QVBoxLayout(dlg)
+        slide_from_right(dlg, dlg.width())
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
 
@@ -135,6 +74,7 @@ class _DashboardStyleMixin:
         dlg.setWindowTitle('詳細規則與顏色說明')
         dlg.resize(640, 420)
         lay = QVBoxLayout(dlg)
+        slide_from_right(dlg, dlg.width())
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
 
@@ -179,7 +119,7 @@ class _DashboardStyleMixin:
         lay.addWidget(QLabel('<b>二、檢測完成日期（動態末欄）與增量排程快取</b>'))
         rules_lbl = QLabel(
             '• <b>系統檢測完成日期（末欄）</b>：與「系統填寫完成」區隔，記錄網站定期檢測列表之實際檢測日；首次寫入自動新增於各工作表最後一欄，不影響既有公式。<br>'
-            '• <b>低負擔增量掃描</b>：每張總表的開工第一天與最後掃描日期儲存在 <code>user_data\\schedule\\</code>（可由「總表工具 → 開啟排程快取資料夾」開啟，不上傳雲端，更換電腦可直接複製遷移）；預設僅查上次掃描日～今日，勾選「重新掃描」則重掃今年。<br>'
+            '• <b>低負擔增量掃描</b>：每張總表的開工第一天與最後掃描日期儲存在 <code>user_data\\schedule\\</code>（可由「其他功能 → 開發人員選項 → 開啟排程快取資料夾」開啟，不上傳雲端，更換電腦可直接複製遷移）；預設僅查上次掃描日～今日，勾選「重新掃描」則重掃今年。<br>'
             '• <b>Google 試算表單次批次寫入</b>：離線完成比對後，透過 Apps Script <code>batch_inspect_dates</code>（需 <code>Code.gs v6.0.0</code>）一次寫回全部匹配列並由 <code>LockService</code> 排隊鎖保護，不影響同事同時編輯。<br>'
             '• <b>前期保護與日常同步</b>：前期與維修格含「填報助手產生」識別附註，人工修改後不覆寫；日常單橋寫入總表整合在「<b>⑤ 下橋路徑／匯出</b>」區塊三。'
         )
@@ -197,15 +137,10 @@ class _DashboardStyleMixin:
     def apply_theme(self):
         t = theme.tokens()
         dark = theme.is_dark()
+        muted = f'color:{t["text_muted"]}; font-size:9pt; border:none; background:transparent;'
         self.list_label.setStyleSheet(f'font-weight:bold; color:{t["accent"] if dark else "#0f2c4c"};')
-        self.list_status.setStyleSheet(f'color:{t["text_muted"]}; font-size:9pt;')
-        self._scope_prefix.setStyleSheet(f'font-weight:bold; color:{t["header_fg"]}; font-size:9pt;')
-        self._gap_hint.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.6pt;')
-        self._style_segments(t, dark)
-        self.scan_meta_badge.setStyleSheet(
-            f'background:{t["surface_subtle"]}; color:{t["header_fg"]}; '
-            f'border:1px solid {t["border"]}; border-radius:10px; padding:2px 9px; font-size:8.4pt;'
-        )
+        self.list_status.setStyleSheet(muted)
+        self._style_segments(t)
         self.list_batch_frame.setStyleSheet(
             f'QFrame{{background:{"#172554" if dark else "#eff6ff"}; '
             f'border:1px solid {"#3b82f6" if dark else "#93c5fd"}; border-radius:6px;}}'
@@ -214,69 +149,44 @@ class _DashboardStyleMixin:
         self.list_batch_meta.setStyleSheet(f'color:{t["header_fg"]}; font-size:8.8pt; border:none;')
         self.list_batch_detail.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.6pt; border:none;')
 
-        for title_lbl in (self.kpi_insp_title, self.kpi_fill_title, self.kpi_gap_title, self.kpi_eta_title):
-            title_lbl.setStyleSheet(f'font-weight:bold; color:{t["header_fg"]}; font-size:9pt;')
-        for sub_lbl in (self.kpi_insp_sub, self.kpi_fill_sub, self.kpi_gap_sub):
-            sub_lbl.setStyleSheet(f'color:{t["text"]}; font-size:9.4pt; font-weight:bold;')
-        for foot_lbl in (self.kpi_insp_foot, self.kpi_insp_foot2, self.kpi_fill_foot, self.kpi_fill_foot2,
-                         self.kpi_gap_foot, self.kpi_gap_foot2, self.kpi_eta_foot):
-            foot_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.4pt;')
-        for hint_lbl in (self.kpi_insp_hint, self.kpi_fill_hint, self.kpi_gap_hint):
-            hint_lbl.setStyleSheet(f'color:{t["accent"]}; font-size:8.4pt;')
-        for card in self._kpi_cards.values():
-            card.restyle()
+        for label in (self.progress_title, self.kpi_eta_title, self.towns_title):
+            label.setStyleSheet(f'font-weight:bold; color:{t["text"]}; font-size:10.5pt;')
+        self.view_title.setStyleSheet(f'font-weight:bold; color:{t["text"]}; font-size:12pt;')
+        for label, tone in ((self.kpi_insp_big, 'blue'), (self.kpi_fill_big, 'green')):
+            label.setStyleSheet(f'font-weight:bold; font-size:29pt; color:{TONES[tone][dark]};')
+        for label in (self.kpi_insp_sub, self.kpi_fill_sub):
+            label.setStyleSheet(f'color:{t["text"]}; font-size:10pt;')
+        for label in (self.kpi_foot, self.scan_meta_badge, self.kpi_eta_foot, self.filled_note, self.town_empty_lbl,
+                      self.week_empty_lbl, self.backlog_note, self.uninsp_note):
+            label.setStyleSheet(muted)
+        for label in (self.kpi_eta_work_meta, self.kpi_eta_cal_meta):
+            label.setStyleSheet(f'color:{t["text"]}; font-size:9.5pt;')
+        for label in (self.kpi_eta_work_date, self.kpi_eta_cal_date):
+            label.setStyleSheet(f'font-weight:bold; font-size:14pt; color:{TONES["blue"][dark]};')
+        amber, red = (('#451a03', '#fde68a', '#b45309'), ('#451a1a', '#fca5a5', '#f87171')) if dark else (
+            ('#fff4d6', '#7a4100', '#f0c36d'), ('#fee2e2', '#b91c1c', '#f3a6a6'))
+        self.view_tag.setStyleSheet(f'background:{amber[0]}; color:{amber[1]}; border:1px solid {amber[2]}; border-radius:6px;'
+                                    ' padding:2px 8px; font-size:9pt; font-weight:bold;')
         self.kpi_missing_btn.setStyleSheet(
-            f'QPushButton{{background:{"#451a1a" if dark else "#fee2e2"}; color:{"#fca5a5" if dark else "#b91c1c"}; '
-            f'border:1px solid {"#f87171" if dark else "#ef4444"}; border-radius:4px; padding:0 6px; '
-            f'min-height:16px; font-size:8.2pt; font-weight:bold;}}'
-        )
-
-        self.kpi_insp_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{"#38bdf8" if dark else "#0284c7"};')
-        self.kpi_fill_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{"#4ade80" if dark else "#15803d"};')
-        self.kpi_gap_big.setStyleSheet(f'font-weight:bold; font-size:18pt; color:{"#fb923c" if dark else "#c2410c"};')
-
-        # Card 4 樣式
-        self.btn_eta_help.setStyleSheet(
-            f'QPushButton{{background:{t["surface_subtle"]}; color:{t["header_fg"]}; '
-            f'border:1px solid {t["border"]}; border-radius:9px; padding:0 7px; min-height:16px; font-size:7.9pt;}}'
-            f'QPushButton:hover{{border-color:{t["accent"]}; color:{t["accent"]};}}'
-        )
-        self.kpi_eta_remain_badge.setStyleSheet(
-            f'background:{"#312e81" if dark else "#eef2ff"}; color:{"#c7d2fe" if dark else "#4338ca"}; '
-            f'border:1px solid {"#4f46e5" if dark else "#c7d2fe"}; border-radius:9px; '
-            f'padding:1px 7px; font-size:8pt; font-weight:bold;'
-        )
-        for tag, meta, day, color in (
-            (self.eta_work_tag, self.kpi_eta_work_meta, self.kpi_eta_work_date, '#c084fc' if dark else '#6d28d9'),
-            (self.eta_cal_tag, self.kpi_eta_cal_meta, self.kpi_eta_cal_date, '#38bdf8' if dark else '#0284c7'),
-        ):
-            tag.setStyleSheet(f'color:{t["text"]}; font-size:8.8pt;')
-            meta.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.2pt;')
-            day.setStyleSheet(f'font-weight:bold; font-size:12pt; color:{color};')
-
-        # 中央視圖切換按鈕樣式
-        self.center_nav_bar.setStyleSheet(f'QFrame#TabLine{{border:none; border-bottom:1px solid {t["border"]};}}')
-        nav_btn_ss = (
-            f'QPushButton{{background:transparent; color:{t["text_muted"]}; border:none; border-bottom:3px solid transparent; '
-            f'border-radius:0; padding:5px 10px; font-size:9.2pt; font-weight:bold;}}'
-            f'QPushButton:hover{{color:{t["accent"]};}}'
-            f'QPushButton:checked{{color:{t["accent"]}; border-bottom:3px solid {t["accent"]};}}'
-        )
-        for btn in (self.btn_view_overview, self.btn_view_filled, self.btn_view_backlog, self.btn_view_uninspected):
-            btn.setStyleSheet(nav_btn_ss)
-        self.center_collapse_btn.setStyleSheet(
-            f'QToolButton{{font-weight:bold; color:{t["header_fg"]}; border:none; padding:2px 4px;}}'
-        )
-
+            f'QPushButton{{background:{red[0]}; color:{red[1]}; border:1px solid {red[2]}; border-radius:6px;'
+            ' padding:2px 8px; min-height:18px; font-size:9pt; font-weight:bold;}')
+        small = (f'QPushButton{{background:{t["surface"]}; color:{t["text"]}; border:1px solid {t["border_strong"]};'
+                 ' border-radius:5px; padding:0 9px; min-height:18px; font-size:8.6pt;}'
+                 f'QPushButton:hover{{border-color:{t["accent"]}; color:{t["accent"]};}}'
+                 f'QPushButton:checked{{background:{t["accent_soft"]}; border-color:{t["accent"]}; color:{t["accent_fg"]};}}')
+        for button in (self.btn_eta_help, self.btn_view_overview):
+            button.setStyleSheet(small)
+        table = (f'QTableWidget{{border:none; border-radius:0;}} QTableWidget::item{{border-bottom:1px solid {t["gridline"]}; padding:0 6px;}}'
+                 f'QTableWidget::item:selected{{background:{t["accent_soft"]}; color:{t["text"]};}}'
+                 'QHeaderView::section{border-right:none; padding:5px 9px;}')
+        for widget in (self.backlog_table, self.uninsp_table, self.filled_table):
+            widget.setStyleSheet(table)
+        for widget in (self.week_table, self.town_table):
+            widget.setStyleSheet('QTableWidget{border:none; border-radius:0;}')
         self.week_pager_bar.setStyleSheet(
             f'QFrame{{background:{t["surface_subtle"]}; border:1px solid {t["border"]}; border-radius:5px;}}'
         )
         self.week_page_lbl.setStyleSheet(f'color:{t["header_fg"]}; font-size:8.4pt; font-weight:bold; border:none;')
-        self.town_empty_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.8pt; padding:12px;')
-        self.week_empty_lbl.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.8pt; padding:12px;')
-        self.backlog_summary_lbl.setStyleSheet(f'color:{t["header_fg"]}; font-size:8.8pt; font-weight:bold;')
-        self.uninsp_summary_lbl.setStyleSheet(f'color:{t["header_fg"]}; font-size:8.8pt; font-weight:bold;')
-        self.filled_summary_lbl.setStyleSheet(f'color:{t["header_fg"]}; font-size:8.8pt; font-weight:bold;')
         if self._feedback_kind:
             self._style_feedback_bar(self._feedback_kind)
 
@@ -287,72 +197,15 @@ class _DashboardStyleMixin:
                 updated_at=self._last_updated_at,
             )
 
-    def _style_segments(self, t, dark):
+    def _style_segments(self, t):
         for box in self._segments:
             box.setStyleSheet(
-                f'QFrame#Segment{{background:{t["surface_subtle"]}; border:1px solid {t["border"]}; border-radius:6px;}}'
-                f'QRadioButton{{padding:3px 10px; border-radius:4px; color:{t["text_muted"]}; spacing:0; border:none;}}'
+                f'QFrame#Segment{{background:{t["surface_subtle"]}; border:1px solid {t["border"]}; border-radius:7px;}}'
+                f'QRadioButton, QPushButton{{padding:3px 10px; border-radius:5px; color:{t["text"]}; spacing:0; border:none; background:transparent;}}'
                 f'QRadioButton::indicator{{width:0; height:0; image:none; border:none;}}'
-                f'QRadioButton:hover{{color:{t["accent"]};}}'
-                f'QRadioButton:checked{{background:{"#0284c7" if dark else "#0067c0"}; color:#ffffff; font-weight:bold;}}'
+                f'QRadioButton:hover, QPushButton:hover{{color:{t["accent"]};}}'
+                f'QRadioButton:checked, QPushButton:checked{{background:{t["accent_soft"]}; color:{t["accent_fg"]}; font-weight:bold;}}'
             )
-
-    # ── 鄉鎮市篩選膠囊建置 ──
-    def _pill_style(self, active: bool) -> str:
-        t = theme.tokens()
-        dark = theme.is_dark()
-        if active:
-            bg = '#0284c7' if dark else '#0067c0'
-            bd = '#38bdf8' if dark else '#00549e'
-            return (
-                f'QPushButton{{background:{bg}; color:#ffffff; border:1px solid {bd}; '
-                f'border-radius:12px; padding:3px 10px; font-size:8.4pt; font-weight:bold;}}'
-            )
-        return (
-            f'QPushButton{{background:{t["surface_subtle"]}; color:{t["text"]}; border:1px solid {t["border"]}; '
-            f'border-radius:12px; padding:3px 10px; font-size:8.4pt;}}'
-            f'QPushButton:hover{{border-color:{t["accent"]};}}'
-        )
-
-    def _rebuild_town_pills(
-        self,
-        flow_layout,
-        items: list[dict],
-        sheet_order: list[str],
-        selected_sheet: str,
-        on_pick,
-    ) -> tuple[str, list[QPushButton]]:
-        while flow_layout.count():
-            it = flow_layout.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
-        counts: dict[str, int] = {}
-        for item in items:
-            sh = str(item.get('sheet') or '未分類')
-            counts[sh] = counts.get(sh, 0) + 1
-
-        ordered_sheets = [s for s in sheet_order if counts.get(s, 0) > 0]
-        for s in counts:
-            if s not in ordered_sheets:
-                ordered_sheets.append(s)
-
-        if selected_sheet and selected_sheet not in counts:
-            selected_sheet = ''
-
-        btns: list[QPushButton] = []
-        pill_specs = [('', f'全部（{len(items)}）')] + [(s, f'{s}（{counts[s]}）') for s in ordered_sheets]
-        for sheet_key, label in pill_specs:
-            btn = QPushButton(label)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(self._pill_style(sheet_key == selected_sheet))
-            btn.clicked.connect(lambda _=False, sk=sheet_key: on_pick(sk))
-            flow_layout.addWidget(btn)
-            btns.append(btn)
-        return selected_sheet, btns
 
     # ── 頂部回饋提示條與日誌 ──
     def _style_feedback_bar(self, kind: str):
