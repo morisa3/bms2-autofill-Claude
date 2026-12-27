@@ -2289,6 +2289,28 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫
             self.close(window)
 
+    def test_site_shown_from_another_page_keeps_layout(self):
+        """9.11.002：停在工作進度頁時掃描完成自動開橋：網站仍算顯示，清單與詳細維持上下，不變成左右並排。"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            window = self.open_window(folder)
+            for page in (window.progress_dashboard, window.monthly_page):
+                window.mode_stack.setCurrentWidget(page)
+                self.assertEqual(window.site_mode(), 'current')
+                window.show_site(True)
+                window.mode_stack.setCurrentWidget(window.splitter)
+                self.assertTrue(window.view.isVisible())
+                self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Vertical)
+                self.assertFalse(window.site_rail.isVisibleTo(window))
+                self.assertEqual(window.buttons['site'].text(), '隱藏網站')
+            window.toggle_site()                                     # 自己按隱藏：離開再回來仍是左右並排
+            window.mode_stack.setCurrentWidget(window.progress_dashboard)
+            window.mode_stack.setCurrentWidget(window.splitter)
+            self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Horizontal)
+            window.mode_stack.setCurrentWidget(window.progress_dashboard)
+            window.show_site(True)                                   # 掃描完成自動開橋
+            self.assertEqual(window.check_parts.orientation(), screen.Qt.Orientation.Vertical)
+            self.close(window)
+
     def test_site_panel_can_be_hidden(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)

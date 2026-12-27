@@ -378,7 +378,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         if self.prior_view.url().isEmpty():
             return                                        # 還沒用過前期網站：第一次顯示時才開
         self._prior_site_stale = True
-        if self.prior_site_box.isVisibleTo(self):
+        if not self.prior_site_box.isHidden():
             self._prior_site_stale = False
             self.prior_veil.begin((self.current_header or {}).get('橋梁名稱', ''), self.prior_main or 'about:blank')
 
@@ -490,8 +490,9 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.log('網站顯示：' + ('精簡網頁' if self.lite else '完整網頁'))
 
     def site_mode(self):
-        prior = self.prior_site_box.isVisibleTo(self) if hasattr(self, 'prior_site_box') else self.prior_view.isVisibleTo(self)
-        current = self.current_site_box.isVisibleTo(self) if hasattr(self, 'current_site_box') else self.view.isVisibleTo(self)
+        """網站區目前設定顯示哪些網站。只看有沒有被隱藏：停在工作進度等其他分頁時網站看不到，但不算隱藏。"""
+        prior = not getattr(self, 'prior_site_box', self.prior_view).isHidden()
+        current = not getattr(self, 'current_site_box', self.view).isHidden()
         return 'both' if prior and current else 'prior' if prior else 'current' if current else 'none'
 
     def set_site_mode(self, mode):
