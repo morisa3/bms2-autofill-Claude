@@ -17,12 +17,14 @@ from ..core.local_files import APP_DIR, KEYS_DIR, RULES_DIR, resolve_existing
 from ..core.rule_add import migrate_auto_rules
 from ..core.scheduler import WatchQueue
 from . import theme
+from .account_switch import AccountSwitch
 from .browser import SHORTCUTS
 from .side_compare_dialog import ModeSliderSwitch
 from .layout_widgets import (
     KindBadgeDelegate, SiteRail, _SteppedChoiceScrollArea, make_photo_options_button,  # noqa: F401
 )
 from .review_card import ReviewCard
+from .rule_writer import RuleWriter
 from .u_alert import UTagDelegate
 from .ui_constants import (
     FILTERS, OLD_RULES, OVERALL_CARDS, OVERALL_LABELS, OVERALL_TIPS, SITE_MODES, TABLE_COLUMNS, U_CHANGE, VERSION,
@@ -105,8 +107,8 @@ class WindowBarsMixin:
 
         settings_menu = self.more.addMenu('⚙ 設定')
         self.menu_actions['login'] = settings_menu.addAction('記住帳號密碼…（可存多組，登入頁自動填入）', self.login_dialog)
-        self.account_menu = settings_menu.addMenu('登入頁填入帳號')
-        self.account_menu.aboutToShow.connect(self.fill_account_menu)
+        self.account_switch = AccountSwitch(self)
+        settings_menu.addMenu(self.account_switch.menu)
         self.menu_actions['logout'] = settings_menu.addAction('登出 BMS2 網站', self.logout_site)
         settings_menu.addSeparator()
         self.work_role.build_menu(settings_menu)
@@ -154,10 +156,7 @@ class WindowBarsMixin:
         help_btn.setToolTip('查看 30 秒作業流程圖與顏色意義速查表')
         help_btn.clicked.connect(self.show_quick_guide)
         self.buttons['help'] = help_btn
-        logout_btn = QPushButton('登出網站')
-        logout_btn.setToolTip('登出 BMS2 網站並回到登入頁（不刪除任何本機資料；作業進行中不會登出）')
-        logout_btn.clicked.connect(self.logout_site)
-        self.buttons['logout'] = logout_btn
+        self.buttons['account'] = self.account_switch.button
         self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載', '工作月報'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         # 方案 A：左（搜尋與掃描）｜中（模式滑軌）｜右（網站顯示與其他）
@@ -167,7 +166,7 @@ class WindowBarsMixin:
         for widget in self._top_right:
             bar.addWidget(widget)
         bar.addWidget(more)
-        bar.addWidget(logout_btn)
+        bar.addWidget(self.account_switch.button)
         bar.addWidget(help_btn)
         self.summary = QLabel('登入網站後，輸入橋名按「開始」：程式自動查詢、找出本期與前期、掃描並配對。目前全程唯讀，不修改網站。')
         self.summary.setWordWrap(True)
@@ -412,6 +411,7 @@ class WindowBarsMixin:
         self._cloud_rules_cache = []
         self._cloud_rules_ts = 0.0
         self._cloud_reported_rules = set()
+        self.rule_writer = RuleWriter(self)
         self.cloud_rules_count = 0
         self.card.set_rules(self.rules)
 

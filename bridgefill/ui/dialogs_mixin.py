@@ -1,5 +1,4 @@
 """帳密、歷史紀錄、規則表、雙螢幕與操作速查等輔助視窗 Mixin。"""
-import json
 from datetime import datetime
 from pathlib import Path
 
@@ -79,8 +78,9 @@ class DialogsMixin:
         self.remember_setting(WORK_YEAR_KEY, '')
         auto, today = self.this_year(), datetime.now().year
         self.remember_setting(WORK_YEAR_KEY, saved)
-        choices = [f'自動（依總表名稱，目前是 {int(auto) - 1911} 年）'] + [f'{y - 1911} 年（{y}）' for y in (today + 1, today, today - 1)]
-        years = ['', str(today + 1), str(today), str(today - 1)]
+        listed = {today + 1, today, today - 1} | ({int(saved)} if saved.isdigit() else set())   # 每年自動往後；設定過的舊年度也列出來
+        years = ['', *(str(y) for y in sorted(listed, reverse=True))]
+        choices = [f'自動（依總表名稱，目前是 {int(auto) - 1911} 年）', *(f'{int(y) - 1911} 年（{y}）' for y in years[1:])]
         now = years.index(saved) if saved in years else 0
         picked, ok = QInputDialog.getItem(self, '作業年度', '這個年度（含之後）的檢測當作本期，更早的當作前期：', choices, now, False)
         if not ok:
@@ -330,6 +330,15 @@ class DialogsMixin:
         dlg.resize(740, 560)
         dlg.exec()
 
+    def watching(self):
+        return bool(self.watch_queue.enabled and self.watch_queue.pending_items())
+
+    def pause_watch(self):
+        """登出或切換帳號：網站登出後無法輪詢，監看先暫停（剩餘橋梁保留在佇列）。"""
+        if self.watching():
+            self.watch_queue.enabled = False
+            self.update_schedule_label()
+
     def logout_site(self):
         """其他功能 → ⚙ 設定 → 登出 BMS2 網站：開啟網站的登出頁（與網站頁首「登出」相同），不刪除任何本機資料。
         掃描、送出等作業進行中不登出；監看排程會先暫停（網站登出後無法輪詢）。"""
@@ -337,17 +346,13 @@ class DialogsMixin:
         if self.busy:
             QMessageBox.information(self, '登出 BMS2 網站', '目前有作業進行中（掃描、送出或寫入），請等完成或按停止後再登出。')
             return False
-        watch = getattr(self, 'watch_queue', None)
-        watching = bool(watch is not None and watch.enabled and watch.pending_items())
+        watching = self.watching()
         text = '確定登出 BMS2 網站？\n\n登出後左側網站回到登入頁，掃描與回填網站前需重新登入；本機資料（掃描檔、核對進度）不受影響。'
         if watching:
             text += '\n\n⚠ 監看排程會一併暫停（剩餘橋梁保留在佇列，重新登入後可在「排程掃描」重新啟用）。'
         if QMessageBox.question(self, '登出 BMS2 網站', text) != QMessageBox.StandardButton.Yes:
             return False
-        if watching:
-            watch.enabled = False
-            if hasattr(self, 'update_schedule_label'):
-                self.update_schedule_label()
+        self.pause_watch()
         self.show_site(True)
         self.view.open(LOGOUT_URL)
         self.log('已登出 BMS2 網站（左側網站回到登入頁）' + ('；監看排程已暫停' if watching else ''))
@@ -355,7 +360,7 @@ class DialogsMixin:
 
     def login_dialog(self):
         """其他功能 → 記住帳號密碼：可存多組（以標籤區分，例：雲林、嘉義），存在 Windows 認證管理員；
-        登入頁開啟時自動填入「預設」那組，其他組從「其他功能 → 登入頁填入帳號」選擇。驗證與登入仍由使用者操作。"""
+        登入頁開啟時自動填入「預設」那組，其他組從上方「切換帳號」選擇。驗證與登入仍由使用者操作。"""
         dialog = QDialog(self)
         dialog.setWindowTitle('記住帳號密碼')
         listing = QListWidget()
@@ -367,7 +372,7 @@ class DialogsMixin:
         tip = QLabel('可以記住多組帳號密碼，每組加一個標籤。帳號密碼存在 Windows「認證管理員」'
                      '（控制台 → 認證管理員 → Windows 認證 → BridgeFill:bms2:標籤），由 Windows 加密保存，'
                      '程式資料夾與紀錄都不會有密碼。登入頁開啟時自動填入「預設」那組；要用其他組，'
-                     '從「其他功能 → 登入頁填入帳號」選擇。「我不是機器人」與「確定登入」仍由你操作。')
+                     '從上方「切換帳號」選擇。「我不是機器人」與「確定登入」仍由你操作。')
         tip.setWordWrap(True)
         save, remove, default = QPushButton('儲存（新增或更新這組）'), QPushButton('刪除選取的帳號'), QPushButton('設為預設')
         theme.primary(save)
@@ -405,7 +410,7 @@ class DialogsMixin:
                 return
             self.log(f'已記住帳號 {user.text().strip()}（標籤 {name}；密碼存在 Windows 認證管理員）')
             refresh(name)
-            self.autofill_login()
+            self.account_switch.page_loaded()
 
         def delete():
             item = listing.currentItem()
@@ -452,32 +457,6 @@ class DialogsMixin:
             tip.setText(tip.text() + '\n\n這台電腦沒有 Windows 認證管理員，無法使用。')
         refresh(credentials.default_label())
         dialog.exec()
-
-    def fill_account_menu(self):
-        """其他功能 → 登入頁填入帳號：列出記住的帳號（標籤），選了就填入登入頁並設為預設。"""
-        self.account_menu.clear()
-        found = credentials.accounts()
-        if not found:
-            self.account_menu.addAction('（尚未記住帳號，請先到「記住帳號密碼…」新增）').setEnabled(False)
-        chosen = credentials.default_label()
-        for name, account in found:
-            action = self.account_menu.addAction(f"{name}（{account}）" + ('　★' if name == chosen else ''),
-                                                 lambda n=name: self.use_account(n))
-            action.setEnabled('/public/public/login' in self.view.url().toString())
-
-    def use_account(self, label):
-        credentials.set_default(label)
-        self.autofill_login(force=True)
-        self.log(f'登入頁已填入帳號（標籤 {label}），請勾選驗證後按「確定登入」')
-
-    def autofill_login(self, _ok=True, force=False):
-        """左側網站開到登入頁時填入預設帳號的帳號密碼（不勾驗證、不按登入）；force：覆蓋已填的值（換帳號）。"""
-        if '/public/public/login' not in self.view.url().toString():
-            return
-        saved = credentials.load()
-        if saved:
-            self.view.page().runJavaScript(credentials.LOGIN_FILL_JS % (json.dumps(saved[0]), json.dumps(saved[1]),
-                                                                        'true' if force else 'false'))
 
     def history_sessions(self):
         """全部歷史紀錄，並依「檢測進度計算」存下的系統填寫完成日期標示已填寫。"""

@@ -2138,6 +2138,45 @@ class MainWindowTests(unittest.TestCase):
             self.assertFalse(window.watch_queue.enabled)                 # 監看排程暫停
             self.close(window)
 
+    def test_switch_account(self):
+        """切換帳號：登出 → 登入頁自動填入選的帳號；不勾驗證、不按登入。作業中不能切換。"""
+        from unittest import mock
+        from PySide6.QtCore import QUrl
+        from bridgefill.ui import account_switch
+        saved = {'雲林縣': ('user1', 'pw1'), '苗栗縣': ('user2', 'pw2')}
+        chosen, opened, scripts, at = ['雲林縣'], [], [], ['https://example.invalid/bms3/home']
+        store = mock.Mock(accounts=lambda: [(k, v[0]) for k, v in saved.items()], default_label=lambda: chosen[0],
+                          set_default=lambda n: chosen.__setitem__(0, n), load=lambda: saved[chosen[0]], LOGIN_FILL_JS='%s|%s|%s')
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, mock.patch.object(account_switch, 'credentials', store):
+            window = self.open_window(folder)
+            switch = window.account_switch
+            window.view.open = opened.append
+            window.view.url = lambda: QUrl(at[0])
+            window.view.page = lambda: mock.Mock(runJavaScript=scripts.append)
+            switch.fill_menu()
+            texts = [a.text() for a in switch.menu.actions() if a.text()]
+            self.assertEqual(texts, ['雲林縣（user1）　★上次使用', '苗栗縣（user2）', '記住帳號密碼…', '只登出網站'])
+            window.busy = True
+            with mock.patch.object(account_switch.QMessageBox, 'information') as told:
+                self.assertFalse(switch.switch('苗栗縣'))
+            told.assert_called_once()
+            window.busy = False
+            self.assertTrue(switch.switch('苗栗縣'))
+            self.assertTrue(opened[-1].endswith('/public/public/logout/'))
+            switch.page_loaded(False)                                    # 原頁面被中斷：不動作
+            self.assertEqual((len(opened), scripts), (1, []))
+            switch.page_loaded(True)                                     # 登出後停在首頁：帶到登入頁
+            self.assertTrue(opened[-1].endswith('/public/public/login/'))
+            at[0] = opened[-1]
+            switch.page_loaded(True)
+            self.assertEqual(scripts, ['"user2"|"pw2"|true'])
+            switch.page_loaded(True)                                     # 之後重新整理：只補空白欄位
+            self.assertEqual(scripts[-1], '"user2"|"pw2"|false')
+            self.assertTrue(switch.switch('雲林縣'))                       # 已在登入頁：直接換填，不必再登出
+            self.assertEqual((len(opened), scripts[-1]), (2, '"user1"|"pw1"|true'))
+            del window.view.page, window.view.url, window.view.open
+            self.close(window)
+
     def test_auto_clean_pictures(self):
         """啟動自動清理：scan 內舊照片搬到 picture，超過保留天數（預設 3 天）的照片刪除；設 0 天不清。"""
         import os, time
@@ -2303,9 +2342,9 @@ class MainWindowTests(unittest.TestCase):
             for key in ('new_bridges', 'batch_sync', 'manual_fix', 'list_organize', 'excel_to_google', 'schedule_dir', 'list_rebuild', 'list_prior', 'new_list_workflow'):
                 self.assertIn(window.menu_actions[key].text(), tools)
                 self.assertNotIn(window.menu_actions[key].text(), more)
-            # v6.4.001：夜間模式收進「其他功能」選單，頂部工具列原位置改放「登出網站」按鈕
+            # 夜間模式在「其他功能」選單；頂部工具列是「切換帳號」（選單內可只登出）
             self.assertNotIn('theme', window.buttons)
-            self.assertIn('logout', window.buttons)
+            self.assertIn('account', window.buttons)
             self.assertIn('theme_toggle', window.menu_actions)
             self.assertFalse(window.buttons['export'].isEnabled())      # 尚未配對不能輸出
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫

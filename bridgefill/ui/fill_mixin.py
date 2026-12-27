@@ -18,7 +18,7 @@ from ..site.scan import Stopped, scan_inspection
 from . import theme
 from .fetcher import FetchError
 from .filler import FILL_STEPS, FillError, SiteFiller
-from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, short_fill_source, start_bg
+from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, short_fill_source
 
 
 class FillMixin:
@@ -160,10 +160,15 @@ class FillMixin:
         """人員確認後，規則表沒有的劣化才寫入雲端，內容用確認後的值（掃描、載入時不寫入）：
         - 無相似既有規則（score < 50）：寫入 Google 試算表「新增規則清單」，並即時合併至本機檢核規則生效；
         - 有相似既有規則（score >= 50）：寫入「既有規則擴建」，既有表單不更動。
-        在背景寫入，不讓使用者等；失敗的下次確認會再試。回傳是否有合併新規則（供重算填寫清單）。"""
+        等 8 秒才在背景寫入（rule_writer），這段時間內改過就以新的為準；失敗的下次確認會再試。回傳是否有合併新規則（供重算填寫清單）。"""
         from ..core.rule_cloud import build_cloud_expansion_row, build_cloud_rule_row, cloud_rows_to_rules
-        reported = self._cloud_reported_rules
-        additions = {}
+        reported, writer = self._cloud_reported_rules, self.rule_writer
+        withdrawn = writer.withdraw(pairs)                       # 還在等待寫入時又改過：舊的內容不寫，用這次的重新判斷
+        if withdrawn:
+            self.apply_merged_rules(rebuild_plan=False)
+            pairs = writer.confirmed_with(pairs)
+        writer.note(pairs)
+        additions, owners = {}, {}
         for pair in pairs:
             item = self.fill_item_for(pair)
             if item is None or item.status in (REVIEW, SKIP):
@@ -185,53 +190,37 @@ class FillMixin:
             if key in reported or key in additions:
                 continue
             rule['origin'] = f'{self.review.bridge} {self.review.current_date} ID {defect.method_id}「{defect.remark.strip()}」；'
-            additions[key] = rule
+            additions[key], owners[key] = rule, pair
         if not additions:
-            return False
+            return withdrawn
 
-        new_rows, exp_rows = [], []
-        for rule in additions.values():
+        entries = []
+        for key, rule in additions.items():
             best = next(iter(similar_existing_rules(rule, self.rules, limit=1)), None)
             if best and best.get('score', 0) >= 50:
-                exp_rows.append(build_cloud_expansion_row(
-                    best, rule, origin=rule['origin'], existing_keywords=self._existing_rule_keywords(best.get('rule_id', ''))))
+                kind, row, fresh = 'expand', build_cloud_expansion_row(
+                    best, rule, origin=rule['origin'], existing_keywords=self._existing_rule_keywords(best.get('rule_id', ''))), []
             else:
-                new_rows.append(build_cloud_rule_row('', self._rule_sheet_hint(rule['component']), rule, source_label='確認後新增'))
+                kind, row = 'new', build_cloud_rule_row('', self._rule_sheet_hint(rule['component']), rule, source_label='確認後新增')
+                fresh = cloud_rows_to_rules([row])
+            entries.append({'pair': owners[key], 'key': key, 'kind': kind, 'row': row, 'fresh': fresh})
 
         client = self.rules_cloud_client()
         if client is None or not self.rules_cloud_config().get('auto', True):
             why = '尚未設定 Google 規則管理表連線' if client is None else '已關閉雲端自動同步'
             self.log(f'確認了 {len(additions)} 條規則表沒有的劣化，因{why}未寫入雲端')
-            return False
+            return withdrawn
         reported.update(additions)
-        self._record_rules_later(client, new_rows, exp_rows, set(additions))
+        writer.add(entries)
+        self.log(f'確認了 {len(entries)} 條規則表沒有的劣化，{writer.SECONDS} 秒後寫入 Google 規則表；這段時間內改了內容會以新的為準')
 
-        fresh = cloud_rows_to_rules(new_rows) if new_rows else []
+        fresh = [rule for entry in entries for rule in entry['fresh']]
         if not fresh:
-            return False
+            return withdrawn
         self._cloud_rules_cache = [*(getattr(self, '_cloud_rules_cache', ()) or ()), *fresh]
         before = len(self.rules)
         self.apply_merged_rules(rebuild_plan=False)
-        return len(self.rules) > before
-
-    def _record_rules_later(self, client, new_rows, exp_rows, keys):
-        """在背景把新規則／既有規則擴建寫入 Google 規則表；結果寫在紀錄與狀態列。"""
-        def write():
-            if new_rows:
-                client.append_rules(new_rows)
-            if exp_rows:
-                client.append_expansions(exp_rows)
-
-        def done(_):
-            parts = [f'{label} {len(rows)} 條' for label, rows in (('新增規則清單', new_rows), ('既有規則擴建', exp_rows)) if rows]
-            message = f"☁ 已將確認的新劣化記錄至 Google 規則表（{'、'.join(parts)}；本機 Excel 未更動）"
-            self.log(message)
-            self.statusBar().showMessage(message, 8000)
-
-        def failed(error):
-            self._cloud_reported_rules -= keys              # 沒寫成功：下次確認同樣的劣化再試
-            self.log(f'寫入 Google 規則表失敗：{error}')
-        start_bg(self, write, done, failed)
+        return withdrawn or len(self.rules) > before
 
     def confirm_new_rules(self, additions):
         """舊版互動式確認接口（v5.5 起已改為靜默寫入 Google 試算表，不再彈窗）。"""

@@ -92,6 +92,21 @@ class BatchInterruptTests(unittest.TestCase):
         win.run_remaining_schedule_now()
         self.assertEqual((ran, win.watch_queue.enabled, win._paused_session), ([{'name': '乙橋'}, {'name': '丙橋'}], True, None))
 
+    def test_scan_remaining_now_after_stop(self):
+        """按過「停止」、只剩監看中的橋：按「立即掃描剩餘排程」要照常掃描。"""
+        win, ran = self.win, []
+        win.watch_queue.add_items([{'name': '乙橋', 'inventory_id': '1'}])
+        win.stop_requested = True
+        win.run_watch_pass = lambda force_immediate=False: ran.append(force_immediate)
+        win.run_remaining_schedule_now()
+        self.assertEqual(ran, [True])
+
+        win.schedules = [{'at': None, 'names': ['丙橋']}]               # 掃排程時才按停止：監看就不接著跑
+        win.run_batch = lambda *_a, **_k: setattr(win, 'stop_requested', True)
+        win.update_schedule_label = lambda: None
+        win.run_remaining_schedule_now()
+        self.assertEqual(ran, [True])
+
     def test_watch_interrupted_is_scanned_again(self):
         """監看掃到一半停止或登入逾時：放回等待，不會一直停在「掃描中」。"""
         def expired(*_a, **_k):

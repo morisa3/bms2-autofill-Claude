@@ -403,6 +403,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         if self.busy:
             QMessageBox.information(self, '立即掃描剩餘排程', '程式目前正在執行其他工作，請稍候再試。')
             return
+        self.stop_requested = False                       # 自己按的就是要跑：之前按過的「停止」不算
         paused = getattr(self, '_paused_session', None)
         if paused:
             self._paused_session = None

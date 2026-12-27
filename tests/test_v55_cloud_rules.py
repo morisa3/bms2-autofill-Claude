@@ -1,11 +1,15 @@
 """v5.5.000.0 測試：雲端優先劣化規則管理、既有規則擴建靜默分流、雲端新規則合併讀取與三工作表範本。"""
+import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from openpyxl import load_workbook
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QApplication
 
 from bridgefill.core.editing import load_rules_checked, rules_file
 from bridgefill.core.fill import KEPT, READY, REVIEW, SKIP
@@ -18,7 +22,11 @@ from bridgefill.core.rule_cloud import (
     cloud_rows_to_rules, generate_rules_cloud_template, merge_local_and_cloud_rules,
 )
 from bridgefill.ui.fill_mixin import FillMixin
+from bridgefill.ui.rule_writer import SETTING, RuleWriter
 from bridgefill.ui.rules_mixin import RulesMixin
+
+
+app = QCoreApplication.instance() or QApplication([])
 
 
 def _run_now(_owner, fn, done, failed=None):
@@ -56,6 +64,8 @@ class _FakeCloudHost(FillMixin, RulesMixin):
         self._cloud_rules_ts = 0.0
         self._cloud_reported_rules = set()
         self.declined_rules = set()
+        self.settings = {}
+        self.rule_writer = RuleWriter(self)
         self.cloud_rules_count = 0
         self.rules_path = rules_file()
         self.card = _FakeCard()
@@ -75,13 +85,15 @@ class _FakeCloudHost(FillMixin, RulesMixin):
         return self._client
 
     def layout_ratios(self):
-        return {'rules_sync': getattr(self, '_base', {})}
+        return {'rules_sync': getattr(self, '_base', {}), **self.settings}
 
     def remember_setting(self, key, val):
         if key == 'rules_cloud':
             self._cfg = dict(val)
         elif key == 'rules_sync':
             self._base = dict(val)
+        else:
+            self.settings[key] = val
 
     def log(self, msg):
         self.logs.append(msg)
@@ -249,8 +261,11 @@ class V55CloudRulesTest(unittest.TestCase):
             SimpleNamespace(key=pairs[1].key, status=READY, target=fixed),
         ]
 
-        with mock.patch('bridgefill.ui.fill_mixin.start_bg', _run_now):
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
             changed = host.record_confirmed_rules(pairs)
+            self.assertEqual((uploaded_new, uploaded_exp), ([], []))       # 先等 8 秒
+            self.assertEqual((host.rule_writer.timer.interval(), host.rule_writer.timer.isActive()), (8000, True))
+            host.rule_writer.flush()
         self.assertTrue(changed)
         self.assertFalse(host.dialog_called)
         self.assertEqual(rules_file().stat().st_mtime_ns, before_mtime)   # 本機 Excel 絕未被改動
@@ -268,12 +283,13 @@ class V55CloudRulesTest(unittest.TestCase):
         self.assertTrue(any(r.get('method') == '量子奈米鍍膜修復工法' for r in host.rules))
 
         # 同一工作階段重複呼叫不重複上傳
-        with mock.patch('bridgefill.ui.fill_mixin.start_bg', _run_now):
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
             self.assertFalse(host.record_confirmed_rules(pairs))
+            host.rule_writer.flush()
         self.assertEqual(len(uploaded_new), 1)
         self.assertEqual(len(uploaded_exp), 1)
 
-    def _one(self, client, status=None, **fields):
+    def _one(self, client, status=None, write=True, **fields):
         rules, _ = load_rules_checked(rules_file())
         host = _FakeCloudHost(rules, client)
         defect = Defect(period='本期', row=('other', '9'), component='其他', label='9', deru='2111', deterioration='外星雷射灼傷',
@@ -282,8 +298,11 @@ class V55CloudRulesTest(unittest.TestCase):
         pair = Pair(kind='新增', prior=None, current=defect)
         target = {**defect.fields, 'deterioration': defect.deterioration, **fields}
         host.fill_items = [SimpleNamespace(key=pair.key, status=status or READY, target=target)]
-        with mock.patch('bridgefill.ui.fill_mixin.start_bg', _run_now):
-            return host, pair, host.record_confirmed_rules([pair])
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
+            changed = host.record_confirmed_rules([pair])
+            if write:
+                host.rule_writer.flush()
+            return host, pair, changed
 
     def test_only_complete_confirmed_and_uncovered_values_are_recorded(self):
         """修正後已有規則、內容不完整、仍需確認或不填寫的，都不寫入雲端。"""
@@ -305,6 +324,58 @@ class V55CloudRulesTest(unittest.TestCase):
         self.assertEqual(client.append_rules.call_count, 1)
         self.assertEqual(host._cloud_reported_rules, set())
         self.assertTrue(any('失敗' in m for m in host.logs))
+
+    def test_change_within_wait_replaces_the_rule(self):
+        """8 秒內改過再確認：只寫改過的內容；改成既有規則就完全不寫。"""
+        client = mock.Mock()
+        host, pair, _ = self._one(client, write=False)
+        self.assertTrue(any(r.get('method') == '量子鍍膜' for r in host.rules))
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
+            host.fill_items[0].target['method'] = '正確工法'
+            self.assertTrue(host.record_confirmed_rules([pair]))
+            self.assertFalse(any(r.get('method') == '量子鍍膜' for r in host.rules))
+            host.rule_writer.flush()
+        rows = client.append_rules.call_args.args[0]
+        self.assertEqual((client.append_rules.call_count, len(rows)), (1, 1))
+        self.assertIn('正確工法', str(rows))
+        self.assertEqual(host.settings[SETTING], [])
+
+        client = mock.Mock()
+        host, pair, _ = self._one(client, write=False)
+        host.fill_items[0].target.update(deterioration='其他損傷', remark='S1 貓眼遺失。(1處)')
+        host.record_confirmed_rules([pair])
+        host.rule_writer.flush()
+        client.append_rules.assert_not_called()
+
+    def test_other_confirmed_item_keeps_the_rule(self):
+        """兩筆同樣的新劣化，第一筆又改掉：第二筆仍需要這條規則，不會一起消失。"""
+        client = mock.Mock()
+        host, first, _ = self._one(client, write=False)
+        second = Pair(kind='新增', prior=None, current=replace(first.current, row=('other', '10'), label='10', method_id='103'))
+        self.assertNotEqual(first.key, second.key)
+        target = dict(host.fill_items[0].target)
+        host.fill_items.append(SimpleNamespace(key=second.key, status=READY, target=target))
+        self.assertFalse(host.record_confirmed_rules([second]))
+        host.fill_items[0].target.update(deterioration='其他損傷', remark='S1 貓眼遺失。(1處)')
+        host.record_confirmed_rules([first])
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
+            host.rule_writer.flush()
+        self.assertIn('外星雷射灼傷', str(client.append_rules.call_args.args[0]))
+
+    def test_closing_within_wait_writes_next_time(self):
+        """8 秒內關閉程式：內容記在設定檔，下次開啟補寫一次。"""
+        host, _pair, _ = self._one(mock.Mock(), write=False)
+        host.rule_writer.close()
+        self.assertFalse(host.rule_writer.timer.isActive())
+        client = mock.Mock()
+        later = _FakeCloudHost(host.rules, client)
+        later.settings = json.loads(json.dumps(host.settings))
+        later.rule_writer.resume()
+        self.assertTrue(later.rule_writer.timer.isActive())
+        with mock.patch('bridgefill.ui.rule_writer.start_bg', _run_now):
+            later.rule_writer.flush()
+        self.assertEqual(len(client.append_rules.call_args.args[0]), 1)
+        self.assertEqual(later.settings[SETTING], [])
 
     def test_building_fill_plan_never_writes_to_cloud(self):
         """掃描、載入只整理填寫清單；寫入雲端只發生在確認。"""

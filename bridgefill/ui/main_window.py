@@ -152,7 +152,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         for page, name in ((self.view.page(), '本期網站'), (self.prior_view.page(), '前期網站'),
                            (self.fetcher.page, '背景讀取')):
             self.watch_loading(page, name)
-        self.view.loadFinished.connect(self.autofill_login)
+        self.view.loadFinished.connect(self.account_switch.page_loaded)
         self.check_page.installEventFilter(self)          # 依寬度切換工具列完整／簡短名稱
         # 三級按鈕視覺階層：主作業藍（primary）／寫入網站綠（send）／停止危險紅（danger）
         theme.primary(self.start_button, self.card.accept_button, self.buttons['export'])
@@ -840,6 +840,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.refresh_table()
         if self.fill_items:
             self.build_fill_plan()
+        if self.rule_writer.is_waiting(pair) and self.record_confirmed_rules([pair]):     # 剛確認就改：新規則以改過的為準
+            self.build_fill_plan()
         self.refresh_fill_status()
         self.update_summary()
 
@@ -884,6 +886,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 return
             self.monthly_page.pending.clear()
         self.stall_watch.close()
+        self.rule_writer.close()
         self.stop_auto_refresh()
         if hasattr(self, 'cleanup_photo_previews'):
             self.cleanup_photo_previews(clear_slots=False, all_bridges=True)
@@ -944,6 +947,7 @@ def main(argv=None):
     single.activated.connect(lambda: raise_window(window))
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）
     window.start_auto_refresh()
+    window.rule_writer.resume()                       # 上次關閉前還沒寫入規則表的新劣化
     names = split_names(args.bridges)
     if names and args.at:
         when = QTime.fromString(args.at, 'H:mm')

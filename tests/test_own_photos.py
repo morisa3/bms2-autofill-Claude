@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from bridgefill.core import lnk, own_photos
+from bridgefill.core.county import county_of_path
 
 
 def lnk_bytes(local_base, suffix='', net_name=''):
@@ -181,7 +182,7 @@ class ViewerTests(unittest.TestCase):
             v.roots_changed.connect(lambda roots, marks: saved.append(marks))
             v.set_roots([str(prior), str(current)], periods=periods, emit=True)
             self.assertEqual(saved[-1], periods)
-            self.assertIn('【前期】', v.tree.topLevelItem(0).text(0))
+            self.assertIn('【本期】', v.tree.topLevelItem(0).text(0))            # 本期在前，不論加入順序
             v.set_bridge('測試橋', '92-001', '')
             match = v.locate_bridge(interactive=False)
             self.assertEqual(match.period, '本期')
@@ -193,12 +194,12 @@ class ViewerTests(unittest.TestCase):
             self.assertTrue(self.pump(lambda: v.thumbs.count() == 1 and v.thumbs.item(0).text() == 'old.png'))
             # 設定視窗：標記與取消標記
             dlg = RootsDialog(v.roots(), None, v.periods())
-            self.assertEqual(dlg.roots(), [str(prior), str(current)])
+            self.assertEqual(dlg.roots(), [str(current), str(prior)])
             self.assertEqual(dlg.periods(), periods)
-            dlg.listing.setCurrentRow(0)
+            dlg.listing.setCurrentRow(1)
             dlg._mark('')
             self.assertEqual(dlg.periods(), {str(current): '本期'})
-            self.assertTrue(dlg.listing.item(0).text().startswith('【不分期】'))
+            self.assertTrue(dlg.listing.item(1).text().startswith('【不分期】'))
             dlg.deleteLater()
             v.shutdown()
             v.deleteLater()
@@ -289,8 +290,58 @@ class ViewerTests(unittest.TestCase):
             v.locate_bridge(interactive=False)
             self.assertIn('113年雲林照片', v.tree.topLevelItem(1).text(0))
             self.assertIn('111年雲林照片', v.tree.topLevelItem(2).text(0))
+            self.assertEqual([Path(r).name[:4] for r in v.roots()], ['115年', '113年', '111年'])
             dlg = RootsDialog(v.roots(), None, v.periods())
             self.assertIn('照片資料夾關聯', dlg.windowTitle())
+            dlg.deleteLater()
+            v.shutdown()
+            v.deleteLater()
+
+    def test_year_and_county_of_folder(self):
+        for root, trail, want in (('D:/照片/113年委外', '', 113), ('D:/照片/113', '', 113), ('D:/115年/雲林', '', 115),
+                                  ('D:/2024年照片', '', 113), ('D:/委外', '111年 › 測試橋', 111), ('D:/委外', '98-065 測試橋', -1),
+                                  ('D:/IMG1150001', '', -1)):
+            self.assertEqual(own_photos.year_of(root, trail), want, (root, trail))
+        for path, want in ((r'D:\照片\雲林縣政府\113年', '雲林縣'), (r'D:\台中\115年', '臺中市'), (r'D:\嘉義\115年', ''),
+                           (r'D:\嘉義市\115年', '嘉義市'), (r'D:\雲林苗栗', ''), (r'D:\照片', '')):
+            self.assertEqual(county_of_path(path), want, path)
+
+    def test_counties_are_separated(self):
+        """依縣市區分：開橋、切換帳號只看該縣市與共用的資料夾，同名橋不混到別縣市；年度新到舊。"""
+        from bridgefill.ui.own_photo_viewer import OwnPhotoViewer, RootsDialog
+        with TemporaryDirectory() as d:
+            d = Path(d)
+            made = [d / '雲林縣' / '111年', d / '苗栗縣' / '115年', d / '雲林縣' / '115年', d / '雲林縣' / '113年', d / '其他']
+            for root in made:
+                png(root / '測試橋' / 'a.png')
+            y111, m115, y115, y113, other = map(str, made)
+            marks = {y111: '前期', y113: '前期', y115: '本期', m115: '本期'}
+            v = OwnPhotoViewer()
+            v.set_roots([str(r) for r in made], periods=marks)
+            self.assertEqual(v.roots(), [m115, y115, y113, y111, other])
+            self.assertEqual(v.available_counties(), ['苗栗縣', '雲林縣'])
+            self.assertFalse(v.county_box.isHidden())
+            v.set_bridge('測試橋', county='雲林縣')
+            v.locate_bridge(interactive=False)
+            tops = [v.tree.topLevelItem(i).data(0, 256) for i in range(v.tree.topLevelItemCount())]
+            self.assertEqual(tops, [str(Path(r) / '測試橋') for r in (y115, y113, y111, other)] + [y115, y113, y111, other])
+            v.show_county('苗栗縣')                                      # 切換帳號
+            self.assertEqual([v.tree.topLevelItem(i).data(0, 256) for i in range(v.tree.topLevelItemCount())], [m115, other])
+            v.set_bridge('測試橋', county='雲林縣')                       # 同一座橋重新帶入：不改回
+            self.assertEqual(v.county(), '苗栗縣')
+            v.show_county('南投縣')
+            self.assertEqual(v.county(), '')                            # 沒有關聯的縣市：顯示全部
+            v.set_bridge('別座橋', county='南投縣')
+            self.assertIsNone(v.locate_bridge(interactive=False))
+            dlg = RootsDialog(v.roots(), None, v.periods(), v.counties(), '雲林縣')
+            self.assertEqual([dlg.listing.item(i).isHidden() for i in range(5)], [True, False, False, False, True])
+            self.assertEqual(dlg.counties(), {})
+            dlg._set_county(dlg.listing.item(4), '南投縣')
+            self.assertEqual(dlg.counties(), {other: '南投縣'})
+            v.set_roots(dlg.roots(), periods=dlg.periods(), counties=dlg.counties())
+            self.assertEqual(v.available_counties(), ['苗栗縣', '南投縣', '雲林縣'])
+            self.assertEqual(own_photos.load_counties({own_photos.SETTINGS_KEY: v.roots(), own_photos.COUNTIES_KEY: v.counties()}),
+                             {other: '南投縣'})
             dlg.deleteLater()
             v.shutdown()
             v.deleteLater()

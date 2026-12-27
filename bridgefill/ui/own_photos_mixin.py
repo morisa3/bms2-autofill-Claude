@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from ..core import own_photos
+from ..core.county import county_in
+from ..core.review import county_of
 from .own_photo_viewer import OwnPhotoViewer
 from .second_screen import PHOTOS, SecondScreenMixin
 
@@ -18,7 +20,8 @@ class OwnPhotosMixin(SecondScreenMixin):
         self.own_photo_viewer = OwnPhotoViewer(self)
         self.own_photo_page = self.make_second_page(PHOTOS, self.own_photo_viewer)
         settings = self.layout_ratios()
-        self.own_photo_viewer.set_roots(own_photos.load_roots(settings), periods=own_photos.load_periods(settings))
+        self.own_photo_viewer.set_roots(own_photos.load_roots(settings), periods=own_photos.load_periods(settings),
+                                       counties=own_photos.load_counties(settings))
         self.own_photo_viewer.roots_changed.connect(self._save_own_photo_roots)
         self.own_photo_viewer.detach_toggled.connect(self.detach_own_photos)
         return self.own_photo_page
@@ -26,6 +29,7 @@ class OwnPhotosMixin(SecondScreenMixin):
     def _save_own_photo_roots(self, roots, periods=None):
         self.remember_setting(own_photos.SETTINGS_KEY, own_photos.clean_roots(roots))
         self.remember_setting(own_photos.PERIODS_KEY, own_photos.clean_periods(periods, roots))
+        self.remember_setting(own_photos.COUNTIES_KEY, self.own_photo_viewer.counties())
 
     def own_photo_bridge(self):
         header = getattr(self, 'current_header', None) or {}
@@ -37,7 +41,7 @@ class OwnPhotosMixin(SecondScreenMixin):
         if viewer is None:
             return
         name, code, inventory = self.own_photo_bridge()
-        viewer.set_bridge(name, code, inventory)
+        viewer.set_bridge(name, code, inventory, county_in(county_of(getattr(self, 'current_header', None) or {})))
 
     def show_own_photos(self):
         """切到第 4 段時：帶入目前橋梁並自動定位（同一座橋只自動定位一次）。"""

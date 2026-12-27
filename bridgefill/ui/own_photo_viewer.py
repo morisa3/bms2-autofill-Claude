@@ -11,12 +11,14 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core import own_photos
+from ..core.county import COUNTIES
 from ..core.errors import FILE_ERRORS
+from .own_photo_roots import RootsDialog, period_tag
 from .second_screen import detach_button, show_detached
 
 THUMB = 148
@@ -83,90 +85,7 @@ class _PreviewWorker(QRunnable):
         self.signals.preview.emit(self.gen, self.path, image, err)
 
 
-def period_tag(period):
-    return f'【{period}】' if period else '【不分期】'
-
-
 MAX_PINNED = 12                 # 最多釘選幾個本橋資料夾
-
-
-class RootsDialog(QDialog):
-    """管理捷徑根資料夾（可多個）：新增、移除、上下移動、標記本期／前期。只記錄路徑，不動資料夾內容。"""
-
-    def __init__(self, roots, parent=None, periods=None):
-        super().__init__(parent)
-        self.setWindowTitle('照片核對：照片資料夾關聯')
-        self.resize(640, 360)
-        lay = QVBoxLayout(self)
-        tip = QLabel('加入存放委外掃描檔／拍攝照片的資料夾（可多個，例如各鄉鎮或各委外廠商的照片資料夾關聯）。'
-                     '可把資料夾標為「本期」或「前期」：定位本橋時兩期的本橋資料夾都會釘在左側最上方，點一下切換。'
-                     '程式只讀取，不會修改或刪除裡面的檔案。')
-        tip.setWordWrap(True)
-        lay.addWidget(tip)
-        self.listing = QListWidget()
-        periods = own_photos.clean_periods(periods, roots)
-        for r in own_photos.clean_roots(roots):
-            self._append(r, periods.get(r, ''))
-        lay.addWidget(self.listing, 1)
-        row = QHBoxLayout()
-        for text, slot in (('＋ 新增資料夾…', self._add), ('移除選取', self._remove), ('上移', lambda: self._move(-1)),
-                           ('下移', lambda: self._move(1)), ('設為本期', lambda: self._mark('本期')),
-                           ('設為前期', lambda: self._mark('前期')), ('不分期', lambda: self._mark(''))):
-            b = QPushButton(text)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
-        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        lay.addWidget(box)
-
-    def _append(self, root, period=''):
-        item = QListWidgetItem()
-        item.setData(Qt.ItemDataRole.UserRole, root)
-        self._set_period(item, period)
-        self.listing.addItem(item)
-        return item
-
-    @staticmethod
-    def _set_period(item, period):
-        item.setData(Qt.ItemDataRole.UserRole + 1, period)
-        item.setText(f'{period_tag(period)} {item.data(Qt.ItemDataRole.UserRole)}')
-
-    def _mark(self, period):
-        item = self.listing.currentItem()
-        if item is not None:
-            self._set_period(item, period)
-
-    def roots(self) -> list[str]:
-        return own_photos.clean_roots(self.listing.item(i).data(Qt.ItemDataRole.UserRole)
-                                      for i in range(self.listing.count()))
-
-    def periods(self) -> dict:
-        items = (self.listing.item(i) for i in range(self.listing.count()))
-        return own_photos.clean_periods({it.data(Qt.ItemDataRole.UserRole): it.data(Qt.ItemDataRole.UserRole + 1)
-                                         for it in items})
-
-    def _add(self):
-        start = self.listing.currentItem().data(Qt.ItemDataRole.UserRole) if self.listing.currentItem() else ''
-        folder = QFileDialog.getExistingDirectory(self, '選擇照片資料夾關聯', start)
-        if folder and str(Path(folder)) not in self.roots():
-            self.listing.setCurrentItem(self._append(str(Path(folder))))
-
-    def _remove(self):
-        row = self.listing.currentRow()
-        if row >= 0:
-            self.listing.takeItem(row)
-
-    def _move(self, step):
-        row = self.listing.currentRow()
-        to = row + step
-        if row < 0 or not (0 <= to < self.listing.count()):
-            return
-        item = self.listing.takeItem(row)
-        self.listing.insertItem(to, item)
-        self.listing.setCurrentRow(to)
 
 
 class _Preview(QScrollArea):
@@ -247,6 +166,9 @@ class OwnPhotoViewer(QWidget):
         super().__init__(parent)
         self._roots: list[str] = []
         self._periods: dict = {}
+        self._counties: dict = {}                         # 使用者指定的縣市；其他依路徑判斷
+        self._county = ''                                 # 目前顯示的縣市；空白＝全部
+        self._bridge_county = ''
         self._bridge = {'name': '', 'code': '', 'inventory': ''}
         self._located_for = None                          # 已自動定位過的橋（同一座橋不重複詢問）
         self._gen = 0
@@ -278,6 +200,11 @@ class OwnPhotoViewer(QWidget):
         self.bridge_label = QLabel('<b>📷 照片核對</b>（委外掃描檔檢視，僅供檢視不修改檔案）')
         self.bridge_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bl.addWidget(self.bridge_label, 1)
+        self.county_box = QComboBox()
+        self.county_box.setToolTip('只顯示這個縣市（與各縣市共用）的資料夾；開啟橋梁或切換帳號時會自動換')
+        self.county_box.activated.connect(lambda i: self.show_county(self.county_box.itemData(i)))
+        self.county_box.hide()                            # 兩個以上縣市才需要選
+        bl.addWidget(self.county_box)
         self.roots_btn = QPushButton('📁 照片資料夾關聯（0）…')
         self.roots_btn.setToolTip('設定存放委外掃描檔／拍攝照片的資料夾，可加入多個')
         self.roots_btn.clicked.connect(self.edit_roots)
@@ -376,18 +303,52 @@ class OwnPhotoViewer(QWidget):
     def periods(self) -> dict:
         return dict(self._periods)
 
-    def set_roots(self, roots, *, periods=None, emit=False):
-        self._roots = own_photos.clean_roots(roots)
-        self._periods = own_photos.clean_periods(self._periods if periods is None else periods, self._roots)
+    def counties(self) -> dict:
+        return dict(self._counties)
+
+    def county(self) -> str:
+        return self._county
+
+    def county_of(self, root) -> str:
+        return own_photos.county_of_root(root, self._counties)
+
+    def available_counties(self) -> list[str]:
+        found = {self.county_of(r) for r in self._roots}
+        return [c for c in COUNTIES if c in found]
+
+    def show_county(self, county=''):
+        """只顯示這個縣市的資料夾；沒有關聯這個縣市時顯示全部。"""
+        county = county if county in self.available_counties() else ''
+        if county == self._county:
+            return
+        self._county = county
+        self.county_box.setCurrentIndex(max(0, self.county_box.findData(county)))
+        self._rebuild_tree()
+
+    def _refresh_counties(self):
+        found = self.available_counties()
+        if self._county not in found:
+            self._county = ''
+        self.county_box.clear()
+        for text, value in (('全部縣市', ''), *((c, c) for c in found)):
+            self.county_box.addItem(text, value)
+        self.county_box.setCurrentIndex(max(0, self.county_box.findData(self._county)))
+        self.county_box.setVisible(len(found) > 1)
+
+    def set_roots(self, roots, *, periods=None, counties=None, emit=False):
+        self._counties = own_photos.clean_counties(self._counties if counties is None else counties, roots)
+        self._periods = own_photos.clean_periods(self._periods if periods is None else periods, roots)
+        self._roots = own_photos.sort_roots(roots, self._periods, self._counties)
+        self._refresh_counties()
         self.roots_btn.setText(f'📁 照片資料夾關聯（{len(self._roots)}）…')
         self._rebuild_tree()
         if emit:
             self.roots_changed.emit(self.roots(), self.periods())
 
     def edit_roots(self):
-        dlg = RootsDialog(self._roots, self, self._periods)
+        dlg = RootsDialog(self._roots, self, self._periods, self._counties, self._county or self._bridge_county)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.set_roots(dlg.roots(), periods=dlg.periods(), emit=True)
+            self.set_roots(dlg.roots(), periods=dlg.periods(), counties=dlg.counties(), emit=True)
             self._located_for = None
             if self._bridge_known():
                 self.locate_bridge(interactive=False)
@@ -409,10 +370,12 @@ class OwnPhotoViewer(QWidget):
             elif m.period == '本期':
                 item.setForeground(0, QBrush(QColor('#0369a1')))
             self.tree.addTopLevelItem(item)
-        for r in self._roots:
+        shown = own_photos.roots_for(self._roots, self._counties, self._county)
+        for r in shown:
             base = own_photos.resolve(r)
             tag = f'{period_tag(self._periods[r])} ' if r in self._periods else ''
-            item = self._folder_item(f'📁 {tag}{Path(r).name or r}', base or Path(r), root=True)
+            place = f'{self.county_of(r) or "共用"}・' if not self._county and len(self.available_counties()) > 1 else ''
+            item = self._folder_item(f'📁 {tag}{place}{Path(r).name or r}', base or Path(r), root=True)
             item.setToolTip(0, r if base else f'{r}\n（找不到這個資料夾：可能是網路磁碟未連線）')
             if base is None:
                 item.setForeground(0, QBrush(QColor('#94a3b8')))
@@ -447,13 +410,17 @@ class OwnPhotoViewer(QWidget):
     def _bridge_known(self) -> bool:
         return any(self._bridge.values())
 
-    def set_bridge(self, name='', code='', inventory=''):
+    def set_bridge(self, name='', code='', inventory='', county=''):
+        before = self.bridge_key()
         self._bridge = {'name': str(name or '').strip(), 'code': str(code or '').strip(),
                         'inventory': str(inventory or '').strip()}
         parts = [p for p in (self._bridge['name'], self._bridge['code'] and f"編號 {self._bridge['code']}",
                              self._bridge['inventory'] and f"ID {self._bridge['inventory']}") if p]
         self.bridge_label.setText('<b>📷 照片核對</b>　' + ('本橋：' + '・'.join(parts) if parts else '（尚未開啟橋梁）')
                                   + '　<span style="color:#64748b;">僅供檢視，不修改檔案</span>')
+        self._bridge_county = county
+        if county and self.bridge_key() != before:         # 換了橋才換縣市；自己選的縣市不會被改回來
+            self.show_county(county)
         self._refresh_buttons()
 
     def bridge_key(self):
@@ -475,10 +442,13 @@ class OwnPhotoViewer(QWidget):
                 QMessageBox.information(self, '照片核對', '尚未開啟橋梁：請先掃描或開啟一座橋梁，再按「定位本橋」。')
             return None
         self._located_for = self.bridge_key()
-        matches = own_photos.find_bridge_folders(self._roots, periods=self._periods, **self._bridge)
+        roots = own_photos.roots_for(self._roots, self._counties, self._bridge_county)     # 別縣市的同名橋不混進來
+        self.show_county(self._bridge_county or self._county)
+        matches = own_photos.find_bridge_folders(roots, periods=self._periods, **self._bridge)
         if not matches:
             self._rebuild_tree()
-            self.preview.show_message(f'在 {len(self._roots)} 個照片資料夾關聯內找不到「{self._bridge["name"] or self._bridge["code"]}」的資料夾，'
+            where = f'{self._bridge_county}（含共用）的 ' if self._bridge_county and len(roots) < len(self._roots) else ''
+            self.preview.show_message(f'在 {where}{len(roots)} 個照片資料夾關聯內找不到「{self._bridge["name"] or self._bridge["code"]}」的資料夾，'
                                       '請在左側資料夾樹手動選擇。')
             return None
         self.open_match(matches[:MAX_PINNED])
