@@ -30,6 +30,7 @@ _COMMON = {
     'plan_mode': DURATION, 'plan_step': 0.5, 'plan_first': 0.0, 'actual_mode': SAME, 'base': 0.0, 'weight': 100.0, 'total': 0, 'walk_total': 0, 'walk_log': '', 'field_share': 50, 'rules': RULES,
     'decimals': 2, 'idle_text': '橋梁管理系統資料維護及修正', 'summary_idle': '本月無外業檢測。', 'towns': {},
     'team_size': 2, 'outsource': [], 'fill_text': '橋梁管理系統資料維護及修正：{鄉鎮簡稱}', 'doc_word': '', 'agency_word': '',
+    'contract_name': '', 'sheet_title': '{年}.{月2}', 'end_date': '',
     'work_tags': '', 'remark_tags': '', 'layout': '', 'dispatch': {}, 'indoor_same': False, 'report_note': '',
 }
 # 快速標籤：每行一個。代號與「|」的意思見 monthly_tags
@@ -102,7 +103,7 @@ _BY_COUNTY = {
     '南投': {'sign_label': '開工日期', 'plan_step': 0.4, 'decimals': 1,
              'idle_text': '車行橋梁檢測成果內業整理', 'fill_text': '車行橋梁檢測成果內業整理', 'work_text': '{鄉鎮全稱}車行橋梁檢測',
              'summary': '1.辦理車行橋梁定期檢測作業，本月完成{鄉鎮座數}，合計{本月}座。'},
-    '臺中': {'sign_label': '簽訂約日期', 'layout': 'dispatch', 'dispatch': {'1': {'mode': 'count'}}, 'holiday_people': 2,
+    '臺中': {'sign_label': '簽訂約日期', 'sheet_title': '{年}-{月}', 'layout': 'dispatch', 'dispatch': {'1': {'mode': 'count'}}, 'holiday_people': 2,
              'holiday_word': '橋管系統資料維護及整理', 'idle_text': '橋管系統資料維護及整理', 'work_text': '', 'fill_text': '',
              'summary': '1.本月外業{鄉鎮及}等地區之車行橋梁定期檢測，外業共計完成{本月}座橋梁，{內業}，橋梁明細表詳附錄一。',
              'summary_idle': '1.本月無車行橋梁外業檢測。'},
@@ -110,7 +111,7 @@ _BY_COUNTY = {
 
 
 def default_profile(county: str) -> dict:
-    return {**deepcopy(_COMMON), 'county': county, 'work_tags': _WORK_TAGS.get(county, ''), 'remark_tags': _REMARK_TAGS.get(county, ''),
+    return {**deepcopy(_COMMON), 'county': county, 'contract': '', 'work_tags': _WORK_TAGS.get(county, ''), 'remark_tags': _REMARK_TAGS.get(county, ''),
             'agency_word': _AGENCY_WORD.get(county, ''), **_BY_COUNTY.get(county, {})}
 
 
@@ -118,20 +119,53 @@ def government_name(county: str) -> str:
     return county if county.endswith('政府') else f'{county}市政府' if county == '臺中' else f'{county}縣政府'
 
 
-def profile_path(folder: str | Path, county: str) -> Path:
-    return Path(folder) / f'{county}.json'
+def profile_path(folder: str | Path, county: str, contract: str = '') -> Path:
+    """contract：同一縣市的第幾份合約；空白是第一份。"""
+    return Path(folder) / (f'{county}-{contract}.json' if contract else f'{county}.json')
 
 
-def _saved(folder: str | Path, county: str) -> dict:
+def _saved(folder: str | Path, county: str, contract: str = '') -> dict:
     try:
-        saved = json.loads(profile_path(folder, county).read_text(encoding='utf-8'))
+        saved = json.loads(profile_path(folder, county, contract).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
     return saved if isinstance(saved, dict) else {}
 
 
-def load_profile(folder: str | Path, county: str) -> dict:
-    profile, saved = default_profile(county), _saved(folder, county)
+def contracts(folder: str | Path, county: str) -> list[tuple[str, str]]:
+    """這個縣市的合約：[(編號, 名稱)]，第一份的編號是空白。"""
+    found = sorted((path.stem[len(county) + 1:] for path in Path(folder).glob(f'{county}-*.json')), key=lambda n: (len(n), n))
+    return [(number, str(_saved(folder, county, number).get('contract_name') or f'合約{number or 1}'))
+            for number in ('', *(n for n in found if n.isdigit()))]
+
+
+# 新合約要重新填的項目；承包商、文字、標籤與算法沿用原本的合約
+_PER_CONTRACT = ('books', 'title', 'sign_date', 'start_date', 'end_date', 'duration', 'term_text', 'total', 'walk_total', 'walk_log', 'carry_people',
+                 'towns', 'report_note')
+
+
+def add_contract(folder: str | Path, profile: dict, name: str) -> str:
+    """以目前合約為底新增一份，回傳編號。移除過的編號不再使用，年度報表裡舊合約的內容不會混進來。"""
+    county = profile['county']
+    used = [int(n) for n in (path.name.removeprefix(f'{county}-').split('.')[0] for path in Path(folder).glob(f'{county}-*')) if n.isdigit()]
+    number, default = str(max([1, *used]) + 1), default_profile(county)
+    base = load_profile(folder, county)['sheet_title']
+    fresh = {**deepcopy(profile), **{key: default[key] for key in _PER_CONTRACT}, 'dispatch': {}, 'contract': number, 'contract_name': name,
+             'sheet_title': f'{base}({name})'}
+    save_profile(folder, fresh)
+    return number
+
+
+def remove_contract(folder: str | Path, county: str, contract: str) -> Path:
+    """移除第二份以後的合約設定：改名保留，年度報表裡的工作表不動。"""
+    if not contract:
+        raise ValueError('第一份合約不能移除')
+    path = profile_path(folder, county, contract)
+    return path.replace(path.with_name(f'{path.stem}.已移除'))
+
+
+def load_profile(folder: str | Path, county: str, contract: str = '') -> dict:
+    profile, saved = default_profile(county), _saved(folder, county, contract)
     for key, value in saved.items():
         if key in profile and isinstance(value, (int, float) if isinstance(profile[key], (int, float)) else type(profile[key])):
             profile[key] = value
@@ -139,7 +173,7 @@ def load_profile(folder: str | Path, county: str) -> dict:
         _renew(profile, default_profile(county))
     if not profile['doc_word']:                            # 本公司發文字號各縣市相同：在一個縣市填過就好
         profile['doc_word'] = next((str(word) for word in (_saved(folder, c).get('doc_word') for c in COUNTIES if c != county) if word), '')
-    profile.update(county=county, rules=RULES)
+    profile.update(county=county, contract=contract, rules=RULES)
     return profile
 
 
@@ -178,7 +212,7 @@ def is_footbridge(name: str, sheet: str = '') -> bool:
 
 
 def save_profile(folder: str | Path, profile: dict) -> Path:
-    path = profile_path(folder, profile['county'])
+    path = profile_path(folder, profile['county'], profile.get('contract', ''))
     path.parent.mkdir(parents=True, exist_ok=True)
     return atomic_write_json(path, profile)
 
@@ -230,6 +264,11 @@ def contract_begin(profile: dict) -> date | None:
     """月報從哪一天開始填：訂約日與起算日中較早的一天。"""
     days = [d for d in (parse_day(profile.get('sign_date')), parse_day(profile.get('start_date'))) if d]
     return min(days) if days else None
+
+
+def contract_end(profile: dict) -> date | None:
+    """合約結束日；之後的檢測不列入這份合約。空白是還沒結束。"""
+    return parse_day(profile.get('end_date'))
 
 
 def full_town(county: str, name: str) -> str:

@@ -21,29 +21,34 @@ from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR
 from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, bridge_total, checks, month_reports, percent, walk_total
 from ..core.monthly_details import load_details
 from ..core.monthly_profile import (
-    COUNT, COUNTIES, SAME, contract_begin, full_town, government_name, load_profile, missing_settings, save_profile,
+    COUNT, COUNTIES, SAME, contract_begin, full_town, government_name, load_profile, missing_settings, profile_path, roc_text, save_profile,
 )
 from ..core.picture_cache import monthly_photo_root, touch
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
 from ..core.storage import safe_segment, temp_root_of
 from . import theme
 from .fetcher import FetchError, SessionExpiredError
+from .monthly_contracts import ContractBox
 from .monthly_grid import DIRECTIONS, DOWN, KEY_ROLE, PARTS_ROLE, ReportTable, TagPopup
 from .monthly_photos import MonthlyPhotoStore
 from .monthly_settings import MonthlySettingsDialog
 from .ui_constants import SCAN_DIR, run_bg
 
 MONTHLY_MODE = 5
-COUNTY_KEY, PDF_KEY, ENTER_KEY = 'monthly_county', 'monthly_pdf', 'monthly_enter'
+COUNTY_KEY, PDF_KEY, ENTER_KEY, CONTRACT_KEY = 'monthly_county', 'monthly_pdf', 'monthly_enter', 'monthly_contract_'
 WEEKDAYS = '一二三四五六日'
 COLUMNS = (('day', '日期', 62), ('am', '上午\n人數', 46), ('pm', '下午\n人數', 46), ('hours', '時數', 52), ('cal', '累計日\n曆天數', 54),
            ('work', '主要工作項目', 300), ('abnormal', '異常狀況', 74), ('action', '因應對策', 74), ('plan', '預定\n進度', 62),
            ('actual', '實際\n進度', 62), ('remark', '備註', 150))
-NUMBERS, PERCENTS, TEXTS = ('am', 'pm', 'cal'), ('plan', 'actual', *monthly_dispatch.FIELDS), ('work', 'abnormal', 'action', 'remark')
+NUMBERS, TEXTS = ('am', 'pm', 'cal'), ('work', 'abnormal', 'action', 'remark')
 SAVE_DELAY = 8000                                          # 停止修改多久後寫回年度報表（毫秒）
 RESTORE = object()                                         # 改回程式計算值
 TONES = {'light': {'auto': '#eef6fe', 'manual': '#fff4cf', 'off': '#eceff4', 'red': '#b42318', 'warn': '#8a5300', 'ok': '#166534'},
          'dark': {'auto': '#1b3047', 'manual': '#4a3d12', 'off': '#263244', 'red': '#fca5a5', 'warn': '#fcd34d', 'ok': '#86efac'}}
+
+
+def is_percent(name: str) -> bool:
+    return name in ('plan', 'actual', 'base') or monthly_dispatch.is_progress(name)
 
 
 def parse_cell(name: str, text: str):
@@ -51,7 +56,7 @@ def parse_cell(name: str, text: str):
     text = str(text or '').strip()
     if not text:
         return None
-    if name in PERCENTS or name == 'base':
+    if is_percent(name):
         value = float(text.rstrip('%％ '))
         if not 0 <= value <= 100:
             raise ValueError
@@ -73,8 +78,10 @@ class MonthlyPage(QWidget):
                         'output': MONTHLY_OUTPUT_DIR if real else base / 'monthly', 'profile': MONTHLY_DIR if real else base / 'profile'}
         today = date.today()
         self.county, self.year, self.month, self.doc = COUNTIES[0], today.year, today.month, 0
+        self.contract = ''                                 # 這個縣市的第幾份合約；空白是第一份
         self.profile, self.data, self.disk, self.pending = {}, {'records': []}, {}, {}
         self.reports: dict[int, MonthReport] = {}
+        self.outdated = False                              # 這份合約的年度報表還沒建立，或是舊版面
         self.known_years: tuple = ()
         self.message, self._details = '', {}
         self._drawing = self._loaded = False
@@ -110,6 +117,9 @@ class MonthlyPage(QWidget):
             self.county_group.addButton(button)
             self.county_buttons[county] = button
             bar.addWidget(button)
+        self.contract_box = ContractBox(self)
+        self.contract_box.picked.connect(self.set_contract)
+        bar.addWidget(self.contract_box)
         self.month_label = QLabel()
         self.month_label.setMinimumWidth(100)
         self.month_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -236,6 +246,7 @@ class MonthlyPage(QWidget):
         if not self._loaded:
             saved = self.win.layout_ratios()
             self.county = saved.get(COUNTY_KEY) if saved.get(COUNTY_KEY) in COUNTIES else self.county
+            self.contract = self._saved_contract()
             self.pdf_check.setChecked(bool(saved.get(PDF_KEY, False)))
             self.pdf_check.toggled.connect(lambda on: self.win.remember_setting(PDF_KEY, bool(on)))
             self.enter_box.setCurrentIndex(max(0, self.enter_box.findData(saved.get(ENTER_KEY, DOWN))))
@@ -247,7 +258,8 @@ class MonthlyPage(QWidget):
     def reload(self):
         self.photos.refresh()
         self.message, self._details = '', {}
-        self.profile = load_profile(self.folders['profile'], self.county)
+        self.profile = load_profile(self.folders['profile'], self.county, self.contract)
+        self.contract_box.refresh(self.contract)
         self.data = paper_records.load_county(self.folders['paper'], self.win._active_schedule_dir(), self.government, self.books()[1])
         try:
             self._read_disk()
@@ -266,20 +278,35 @@ class MonthlyPage(QWidget):
         self.disk, known = {}, []
         for year in range(max(first, self.year - 5), self.year + 1):
             path = self.book_file(year)
-            if path.is_file():
-                self.disk.update(monthly_book.read_manual(path, self.profile))
+            saved = monthly_book.read_book(path, self.profile)
+            if saved.renamed or saved.added:
+                self._adopt_columns(saved)
+                saved = monthly_book.read_book(path, self.profile)
+            if saved.found:
+                self.disk.update(saved.manual)
                 known.append(year)
+            if year == self.year:
+                self.outdated = not saved.found or not saved.current
         self.known_years = tuple(known)
+
+    def _adopt_columns(self, saved):
+        """在 Excel 改過派工標題或插入派工欄：合約設定跟著改，新的派工用手動進度。"""
+        for name, title in saved.renamed.items():
+            monthly_dispatch.rename(self.profile, name, title)
+        for title, after, first in reversed(saved.added):
+            monthly_dispatch.add(self.profile, title, after, start=roc_text(first))
+        save_profile(self.folders['profile'], self.profile)
+        self.win.log('[工作月報] 依年度報表更新派工欄位：' + '、'.join([*saved.renamed.values(), *(a[0] for a in saved.added)]))
 
     def _stale(self) -> bool:
         """年度報表還沒建立，或之後資料、設定、日期有變，需要更新。"""
         begin, path = contract_begin(self.profile), self.book_file()
         if begin is None or self.year < begin.year:         # 往前翻到合約開始前的年度，不建立檔案
             return False
-        if not path.is_file():
+        if self.outdated or not path.is_file():
             return True
         written = path.stat().st_mtime
-        sources = [self.folders['profile'] / f'{self.county}.json', *(self.folders['paper'] / safe_segment(self.government)).glob('*.json'),
+        sources = [profile_path(self.folders['profile'], self.county, self.contract), *(self.folders['paper'] / safe_segment(self.government)).glob('*.json'),
                    *(index_path(self.win._active_schedule_dir(), book) for book in self.books()[1])]
         return date.fromtimestamp(written) != date.today() or any(p.is_file() and p.stat().st_mtime > written for p in sources)
 
@@ -339,9 +366,21 @@ class MonthlyPage(QWidget):
     def set_county(self, county):
         if county != self.county and self._leave():
             self.county, self.doc = county, 0
+            self.contract = self._saved_contract()
             self.win.remember_setting(COUNTY_KEY, county)
             self.reload()
         self.county_buttons[self.county].setChecked(True)
+
+    def _saved_contract(self) -> str:
+        saved = str(self.win.layout_ratios().get(CONTRACT_KEY + self.county) or '')
+        return saved if saved and profile_path(self.folders['profile'], self.county, saved).is_file() else ''
+
+    def set_contract(self, contract, fresh=False):
+        self.contract, self.doc = contract, 0
+        self.win.remember_setting(CONTRACT_KEY + self.county, contract)
+        self.reload()
+        if fresh:
+            self.open_settings()
 
     def move_month(self, step):
         month = self.month + step
@@ -407,7 +446,7 @@ class MonthlyPage(QWidget):
             return list(COLUMNS)
         shown = monthly_dispatch.in_month(self.profile, self.report.days[-1].day)
         return [c for c in COLUMNS if c[0] not in ('plan', 'actual', 'remark')] + [
-            (n, monthly_dispatch.title(n).replace('工作', '\n工作'), 66) for n in shown] + [('remark', '備註', 90)]
+            (n, monthly_dispatch.title(self.profile, n).replace('工作進度', '\n工作進度'), 66) for n in shown] + [('remark', '備註', 90)]
 
     def _current(self):
         """目前儲存格的（那一天, 欄位）；不是可輸入的格子時回傳 (None, '')。"""
@@ -579,7 +618,7 @@ class MonthlyPage(QWidget):
                         n is not None for n in both) else '', base)
                 else:
                     value = day.value[name]
-                    text = percent(value, self.profile['decimals']) if name in PERCENTS else '' if value is None else value
+                    text = percent(value, self.profile['decimals']) if is_percent(name) else '' if value is None else value
                     self._put(row, column, text, self.tone('manual') if day.manual.intersection(self._names(name)) else base, (day.day.isoformat(), name),
                               left=name in TEXTS)
                     if name == 'actual' and day.share is not None and value is not None:
@@ -740,16 +779,16 @@ class MonthlyPage(QWidget):
 
     def import_file(self, path):
         try:
-            header, values, months = monthly_book.read_old_report(path, self.year)
+            header, values, months = monthly_book.read_old_report(path, self.year, self.profile)
         except FILE_ERRORS as error:
             QMessageBox.warning(self, '匯入舊月報', str(error))
             return
         if not months:
             QMessageBox.information(self, '匯入舊月報', f'檔案裡沒有找到 {self.year - 1911} 年的月報（依每頁右上角「中華民國：○年○月份」判斷）。')
             return
-        for slot in header.pop('dispatch', []):            # 舊月報有、設定裡沒有的派工先設成手動
+        for title, after in header.pop('dispatch', []):    # 舊月報有、設定裡沒有的派工先設成手動
             if monthly_dispatch.by_dispatch(self.profile):
-                self.profile['dispatch'].setdefault(str(slot), {'mode': monthly_dispatch.BY_HAND})
+                monthly_dispatch.add(self.profile, title, after)
         for key, value in header.items():
             if value and (not self.profile[key] or key == 'sign_label'):
                 self.profile[key] = value
@@ -786,7 +825,8 @@ class MonthlyPage(QWidget):
 
     def output_files(self) -> list[Path]:
         folder = self.folders['output'] / safe_segment(self.government) / f'{self.year - 1911}年{self.month:02d}月'
-        head = f'{self.year - 1911}年{self.month}月'
+        mark = f'({safe_segment(self.profile["contract_name"])})' if self.contract else ''
+        head = f'{self.year - 1911}年{self.month}月{mark}'
         files = [folder / f'{head}工作月報表.xlsx']
         return files + [folder / f'{head}{a.file}' for a in self._wanted()]
 

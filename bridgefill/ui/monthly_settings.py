@@ -11,17 +11,18 @@ from PySide6.QtWidgets import (
 
 from ..core.errors import FILE_ERRORS
 from ..core.monthly_profile import COUNT, DAILY, DURATION, SAME, TOWNS, WORKDAY, export_people, parse_day, read_people, roc_text, walk_log
-from ..core.monthly_dispatch import BY_COUNT, BY_HAND, NUMERALS, SLOTS, by_dispatch
+from ..core.monthly_dispatch import by_dispatch
 from . import theme
+from .monthly_dispatch_table import DispatchTable
 
-DATES = ('sign_date', 'start_date')
+DATES = ('sign_date', 'start_date', 'end_date')
 
 
 class MonthlySettingsDialog(QDialog):
     def __init__(self, parent, profile: dict, books: list[str], chosen: list[str], sheet_totals: dict[str, int], people=()):
         super().__init__(parent)
         self.setWindowTitle(f'{profile["county"]}工作月報：合約設定')
-        self.resize(720, 750)
+        self.resize(860 if by_dispatch(profile) else 720, 780)
         self.profile, self.fields, self.people = deepcopy(profile), {}, sorted({*people, *profile['outsource']})
         tabs = QTabWidget()
         tabs.addTab(self._contract_tab(), '合約')
@@ -74,9 +75,12 @@ class MonthlySettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
         self._line(form, 'title', '工程名稱')
+        self._line(form, 'contract_name', '合約簡稱', '有好幾份合約時用來分辨，例：後擴')
+        self._line(form, 'sheet_title', '工作表標題', '{年}.{月2} → 115.01；{年}-{月}(後擴) → 115-1(後擴)')
         self._line(form, 'sign_label', '日期欄名稱', '簽訂約日期、訂約日期、開工日期')
         self._line(form, 'sign_date', '訂約（開工）日期', '例：115.7.1')
         self._line(form, 'start_date', '日曆天起算日', '例：115.9.11，這一天算第 1 天')
+        self._line(form, 'end_date', '合約結束日', '空白：還沒結束；之後的檢測不列入這份合約')
         self._number(form, 'duration', '工期', 5000, ' 日曆天', hint='預定進度＝累計日曆天 ÷ 工期；雲林附件也用來算出期限')
         self._number(form, 'total', '應檢車行橋', 99999, ' 座', hint='0：使用「各鄉鎮應檢數」的加總')
         self._number(form, 'walk_total', '應檢人行橋', 99999, ' 座', hint='0：使用「各鄉鎮應檢數」的加總；與車行橋合計為進度的分母')
@@ -173,47 +177,17 @@ class MonthlySettingsDialog(QDialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         note = QLabel('依完成座數：進度＝（外業座數 × 外業占比＋內業座數 × 其餘占比）÷ 應檢座數，工作項目自動寫各區已檢測、已整理座數。\n'
-                      '手動：在表格填進度，之後沿用到下次修改（例：錨座檢視、箱內檢視）。應檢座數空白時用總表座數。')
+                      '手動：在表格填進度，之後沿用到下次修改（例：錨座檢視、箱內檢視）。應檢座數空白時用總表座數。\n'
+                      '欄位標題與工作項目寫法可直接修改；改名、換順序或插入時，已經填的進度跟著原本的派工。')
         note.setWordWrap(True)
         lay.addWidget(note)
-        self.dispatch_table = QTableWidget(SLOTS, 6)
-        self.dispatch_table.setHorizontalHeaderLabels(('派工', '進度', '開始日', '結束日', '應檢座數', '外業占比 %'))
-        self.dispatch_table.verticalHeader().hide()
-        self.dispatch_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        for row in range(SLOTS):
-            plan = (self.profile['dispatch'] or {}).get(str(row + 1)) or {}
-            title = QTableWidgetItem(f'第{NUMERALS[row]}次')
-            title.setFlags(title.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.dispatch_table.setItem(row, 0, title)
-            mode = QComboBox()
-            for value, text in (('', '不使用'), (BY_COUNT, '依完成座數'), (BY_HAND, '手動')):
-                mode.addItem(text, value)
-            mode.setCurrentIndex(max(0, mode.findData(plan.get('mode', ''))))
-            self.dispatch_table.setCellWidget(row, 1, mode)
-            for column, value in enumerate((plan.get('start', ''), plan.get('end', ''), plan.get('total') or '', plan.get('field', 70)), 2):
-                self.dispatch_table.setItem(row, column, QTableWidgetItem(str(value)))
-        self.dispatch_table.verticalHeader().setDefaultSectionSize(36)
+        self.dispatch_table = DispatchTable(self.profile)
         lay.addWidget(self.dispatch_table, 1)
         check = QCheckBox('內業座數同外業（不看總表的系統填寫完成日期）')
         check.setChecked(bool(self.profile['indoor_same']))
         self.fields['indoor_same'] = check
         lay.addWidget(check)
         return page
-
-    def _dispatch(self) -> dict:
-        """派工設定；日期或數字不對時拋出 ValueError。"""
-        plans = {}
-        for row in range(SLOTS):
-            mode = self.dispatch_table.cellWidget(row, 1).currentData()
-            if not mode:
-                continue
-            start, end, total, share = (self.dispatch_table.item(row, c).text().strip() for c in range(2, 6))
-            if any(day and parse_day(day) is None for day in (start, end)):
-                raise ValueError(f'第{NUMERALS[row]}次派工的日期請寫成 115.7.1')
-            if (total and not total.isdigit()) or (share and not (share.isdigit() and int(share) <= 100)):
-                raise ValueError(f'第{NUMERALS[row]}次派工的應檢座數請填整數，外業占比請填 0～100')
-            plans[str(row + 1)] = {'mode': mode, 'start': start, 'end': end, 'total': int(total or 0), 'field': int(share or 70)}
-        return plans
 
     def _text_tab(self):
         page = QWidget()
@@ -312,7 +286,7 @@ class MonthlySettingsDialog(QDialog):
                 towns[town] = saved
         result['towns'] = towns
         if self.dispatch_table is not None:
-            result['dispatch'] = self._dispatch()
+            result['dispatch'] = self.dispatch_table.values()
         result['outsource'] = self._outsource()
         items = [self.book_list.item(i) for i in range(self.book_list.count())]
         picked = [i.text() for i in items if i.checkState() == Qt.CheckState.Checked]
@@ -326,6 +300,9 @@ class MonthlySettingsDialog(QDialog):
             if text and parse_day(text) is None:
                 QMessageBox.warning(self, '日期格式', f'「{text}」不是有效日期，請寫成 115.7.1')
                 return
+        if '{月' not in self.fields['sheet_title'].text():
+            QMessageBox.warning(self, '工作表標題', '工作表標題要有 {月} 或 {月2}，各月的工作表才分得開。例：{年}-{月}')
+            return
         try:
             walk_log(self.fields['walk_log'].toPlainText())
             self.profile = self.values()

@@ -58,10 +58,10 @@ def test_year_book_and_month_output(tmp_path):
     monthly_book.write_year(path, prof, scanned(), reports)
     assert monthly_book.read_manual(path, prof) == manual
     book = load_workbook(path)
-    sheet = book['115.11']
-    assert [sheet.cell(5, c).value for c in (13, 14, 22, 23)] == ['一派工作進度', '二派工作進度', '十派工作進度', '備註']
-    assert not sheet.column_dimensions['N'].hidden and sheet.column_dimensions['P'].hidden
-    sheet['M10'], sheet['W12'] = 0.5, None                                               # 在 Excel 改
+    sheet = book['115-11']
+    assert sheet.max_column == 15 and [sheet.cell(5, c).value for c in (13, 14, 15)] == ['一派工作進度', '二派工作進度', '備註']    # 三派 12 月才開始
+    assert book['115-12']['O5'].value == '三派工作進度'
+    sheet['M10'], sheet['O12'] = 0.5, None                                               # 在 Excel 改
     book.save(path)
     assert monthly_book.read_manual(path, prof) == {(date(2026, 11, 4), 'p1'): 0.5}
     out = load_workbook(monthly_book.write_month(tmp_path / '月.xlsx', prof, scanned(), reports[11])).active
@@ -84,7 +84,7 @@ def test_old_report_import_keeps_steps_only(tmp_path):
     sheet['A39'] = '備註說明：(如橋下占用、河道植生…等)\n1.測試說明。'
     book.save(tmp_path / '舊.xlsx')
     header, values, months = monthly_book.read_old_report(tmp_path / '舊.xlsx', 2026)
-    assert header['dispatch'] == [1, 4] and months == [11]
+    assert header['dispatch'] == [('一派工作進度', 'first'), ('四派工作進度', 'p1')] and months == [11]
     prof = taichung(dispatch={'1': {'mode': 'manual'}, '4': {'mode': 'manual'}})
     info = {**data(), 'townships': {}}
     kept = monthly_book.differences(month_reports(prof, info, {}, 2026, TODAY), values, date(2026, 9, 1), TODAY, ['p1', 'p4'])
@@ -162,12 +162,13 @@ def test_numbered_work_tags(city):
 def test_dispatch_settings(city, monkeypatch):
     from bridgefill.ui import monthly_settings
     dialog = monthly_settings.MonthlySettingsDialog(city, city.profile, [], [], {})
-    assert dialog.values()['dispatch']['2'] == {'mode': 'count', 'start': '115.11.2', 'end': '', 'total': 10, 'field': 70}
+    assert dialog.values()['dispatch']['2'] == {'mode': 'count', 'start': '115.11.2', 'end': '', 'total': 10, 'field': 70,
+                                                 'title': '二派工作進度', 'word': '第二次派工'}
     shown = []
     monkeypatch.setattr(monthly_settings.QMessageBox, 'warning', lambda *a: shown.append(a[-1]))
-    dialog.dispatch_table.item(1, 4).setText('十座')
+    dialog.dispatch_table.table.item(1, 5).setText('十座')
     dialog._accept()
-    assert '第二次派工' in shown[0]
+    assert '二派工作進度' in shown[0]
 
 
 def test_every_county_can_follow_plan_or_count(page):  # noqa: F811
