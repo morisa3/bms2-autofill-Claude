@@ -139,7 +139,8 @@ class WindowTests(unittest.TestCase):
             self.assertEqual((scan['header']['總表名稱'], scan['header']['總表鄉鎮']), (BOOK, '01.測試鄉'))
             self.assertEqual(window.view.url().toString(), url)               # 畫面上的網站不動
             self.assertFalse(window.busy or window.background.running or window.background.queue)
-            after = {p for p in Path(folder).rglob('*.json')} - before
+            after = {p for p in Path(folder).rglob('*.json')                  # profile：內嵌瀏覽器自己的設定檔，何時寫入不一定
+                     if 'profile' not in p.relative_to(folder).parts} - before
             self.assertTrue(all('背景更新' in p.name or 'layout' in p.name for p in after), after)
             self.assertFalse([p for p in base.MockSite.requests if 'delete' in p or 'update' in p])
             window.background._stamp = None                                   # 同一個填寫完成日期不重複下載
