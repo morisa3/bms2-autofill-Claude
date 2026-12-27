@@ -46,7 +46,7 @@ class WindowBarsMixin:
         history = QPushButton('歷史紀錄')
         history.setToolTip('之前掃描過的橋：依總表、鄉鎮挑選或搜尋橋名，直接接續審查與修改，不必重新掃描')
         history.clicked.connect(lambda: self.open_history())
-        schedule_btn = QPushButton('總表／排程掃描')
+        schedule_btn = QPushButton('排程掃描')
         schedule_btn.setToolTip('從橋梁總表勾選多座橋立即依序掃描（模式 A），或設定監看時段自動輪詢（模式 B）')
         schedule_btn.clicked.connect(self.schedule_dialog)
         self.app_title = QLabel('橋梁搜尋')

@@ -2068,8 +2068,16 @@ class MainWindowTests(unittest.TestCase):
                 {'sheet': '01.斗六', 'name': '丁橋', 'inventory_id': '4'},
                 {'sheet': '05.西螺', 'name': '戊橋', 'inventory_id': '5', 'inspect_date': '2026-11-01'}]}
             catalog['sheets'] = ['01.斗六', '05.西螺']
-            window._catalog_for_mode_c = lambda _parent: catalog
-            window.list_book_name = lambda: '115年度總表'
+            catalog['bridges'].append({'sheet': '05.西螺', 'name': '己橋', 'inventory_id': '6', 'inspect_date': '2026-11-03',
+                                       'exempt': True, 'exempt_reason': '重複建檔'})
+            books = [Path(folder) / f'{name}.xlsx' for name in ('115年度總表', '116年度總表')]
+            for book in books:
+                book.write_bytes(b'')
+            window.remember_setting('list_path', str(books[0]))
+            window.remember_setting('list_mode', 'local')
+            window.list_mode_google.setChecked(False)
+            other = {'sheets': ['02.虎尾'], 'bridges': [{'sheet': '02.虎尾', 'name': '庚橋', 'inventory_id': '7', 'inspect_date': '2026-11-04'}]}
+            window._read_bridge_catalog = lambda _g, _c, path, **_k: catalog if path == books[0] else other
             dialog = QDialog(window)
             tab, state = window._build_mode_c_tab(dialog, lambda _t: None, QFont())
             state['load']()
@@ -2090,6 +2098,20 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual((again['table'].rowCount(), again['chosen']()), (1, []))                 # 預設不勾選
             again['table'].item(0, 0).setCheckState(screen.Qt.CheckState.Checked)
             self.assertEqual([e['name'] for e in again['chosen']()], ['丙橋'])
+            state['skip_exempt'].setChecked(False)                                                    # 取消排除：列出異動橋，但不自動勾選
+            self.assertIn('另有異動橋 1 座', state['info'].text())
+            self.assertEqual([e['name'] for e in state['chosen']()], ['乙橋'])
+            state['skip_exempt'].setChecked(True)
+            state['bar'].change(('local', str(books[1])))                                             # 換總表：直接列出，按下載才改用
+            self.assertEqual([e['name'] for e in state['chosen']()], ['庚橋'])
+            self.assertIn('116年度總表\\{工作表}', state['folder'].text())
+            self.assertEqual(window.list_path(), books[0])
+            action = {}
+            window._schedule_dialog_trigger_scan_c(c_state=state, dialog=dialog, run_action=action)
+            self.assertEqual((window.list_path(), action['mode'], window.list_book_name()), (books[1], 'batch_c', '116年度總表'))
+            again['sync']()                                                                           # 模式 D 跟著換，清單要重讀
+            self.assertEqual((again['bar'].source.book(), again['table'].rowCount()), ('116年度總表', 0))
+            state['bar'].change(('local', str(books[0])))
             catalog['bridges'] = [dict(b, done=True, done_kind='program') for b in catalog['bridges']]
             state['load']()                                                                          # 全部填完：說明原因
             self.assertEqual(state['table'].rowCount(), 0)

@@ -1,23 +1,22 @@
-"""總表／排程掃描視窗（模式 A 立即掃描、模式 B 監看輪詢、模式 C 已完成橋梁下載）。
+"""排程掃描視窗（模式 A 立即掃描、模式 B 監看輪詢、模式 C 已完成橋梁下載）。
 
 （由 schedule_mixin.py 拆出；ScheduleMixin 繼承本類別，方法名稱與用法不變。）
 """
-from pathlib import Path
 from PySide6.QtCore import QTime, Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QTimeEdit, QVBoxLayout,
+    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QTimeEdit, QVBoxLayout,
     QWidget,
 )
 from .schedule_dialog_actions import ScheduleDialogActionsMixin
-from ..core.errors import FILE_ERRORS
 from ..core.review import saved_sessions
 from ..core.scheduler import (
     STATUS_AMBIGUOUS, STATUS_DONE, STATUS_DRIFT, STATUS_FAILED, STATUS_SCANNING, STATUS_STABILIZING,
-    STATUS_WAITING, display_township, field_filled_bridges, field_pending_bridges,
+    STATUS_WAITING, display_township, field_exempt_bridges, field_filled_bridges, field_pending_bridges,
 )
 from . import theme
+from .list_source import EXEMPT_KEY, ListSource, SourceBar, exempt_check
 
 
 class ScheduleDialogMixin(ScheduleDialogActionsMixin):
@@ -28,7 +27,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         - 模式 C：已完成本期檢測橋梁下載（總表有「系統檢測完成日期」但尚未填寫的橋；沒有前期一併下載前期）
         原舊模式 B（單次定時掃描）已移除。"""
         dialog = QDialog(self)
-        dialog.setWindowTitle('總表選橋與排程掃描')
+        dialog.setWindowTitle('排程掃描')
 
         mode_tabs = QTabWidget()
         bold_font = QFont()
@@ -234,6 +233,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         mode_tabs.addTab(tab_b, '模式 B：監看時段自動輪詢')
         mode_tabs.addTab(tab_c, '模式 C：已完成本期檢測橋梁下載')
         mode_tabs.addTab(tab_d, '模式 D：已填寫橋梁重新下載')
+        mode_tabs.currentChanged.connect(lambda index: {2: c_state, 3: d_state}[index]['sync']() if index in (2, 3) else None)
         mode_tabs.setCurrentIndex(initial_tab if initial_tab in (1, 2, 3) else 0)
 
         added_names = []
@@ -442,22 +442,6 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             if targets:
                 self.prescan_priors(targets)
 
-    def _catalog_for_mode_c(self, parent):
-        """模式 C 讀總表目錄（本機 Excel 或 Google 試算表，與「從橋梁總表勾選橋梁」同一來源）；讀不到回傳 None 並說明。"""
-        use_cloud = getattr(self, 'list_mode_google', None) is not None and self.list_mode_google.isChecked()
-        client = self.google_client() if use_cloud else None
-        local_path = None if use_cloud else self.list_path()
-        if (use_cloud and client is None) or (not use_cloud and (not local_path or not Path(local_path).is_file())):
-            QMessageBox.information(parent, '模式 C', '請先到「工作進度」設定橋梁總表（本機 Excel 或 Google 試算表）。')
-            return None
-        try:
-            return self._read_bridge_catalog(use_cloud, client, local_path, force_refresh=True, parent=parent)
-        except PermissionError:
-            QMessageBox.warning(parent, '模式 C', '總表檔正在 Excel 中開啟，請先關閉後再讀取。')
-        except FILE_ERRORS as error:
-            QMessageBox.warning(parent, '模式 C', f'無法讀取橋梁總表：{error}')
-        return None
-
     def _build_mode_c_tab(self, dialog, style_table, bold_font, filled=False):
         """模式 C 分頁：列出總表有「系統檢測完成日期」但還沒填寫完成（已外業待填）的橋，依總表工作表（鄉鎮）分類，
         與 scan／temp 資料夾的分類一致（{縣市政府}\\{總表名稱}\\{工作表}）；勾選後下載本期資料（沒有前期資料的一併下載前期）。
@@ -472,16 +456,19 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
                      '沒有前期資料的橋會一併下載前期。已下載過的橋預設不勾選。') if not filled else QLabel(
             '列出<b>總表已填寫完成</b>、網站也有本期檢測的橋，供重新下載本期資料（例如網站內容後來有修改）。'
             '預設都不勾選，請自行挑選；只讀取網站，不會改網站與總表。')
+        tip.setText(tip.text() + '換另一份總表後按下載，程式同步的總表也會改用那一份。')
         tip.setWordWrap(True)
         tip.setStyleSheet('color:#475569; font-size:9pt;')
         lay.addWidget(tip)
-        load_btn = QPushButton('讀取總表（系統檢測完成日期）')
-        theme.primary(load_btn)
+        bar = SourceBar(ListSource.current(self), '讀取總表', always_refresh=True)
+        theme.primary(bar.refresh_btn)
+        lay.addWidget(bar)
+        skip_exempt = exempt_check(self)
         info = QLabel('尚未讀取總表')
         info.setStyleSheet('color:#00549e; font-weight:bold;')
         top = QHBoxLayout()
-        top.addWidget(load_btn)
         top.addWidget(info, 1)
+        top.addWidget(skip_exempt)
         lay.addLayout(top)
         sheet_box = QComboBox()
         sheet_box.setMinimumWidth(180)
@@ -512,19 +499,20 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
         for b in (all_btn, new_btn, none_btn):
             row.addWidget(b)
         lay.addLayout(row)
-        state = {'entries': [], 'visible': [], 'checked': set(), 'sheets': [], 'run_btn': run_btn}
-        book = self.list_book_name() if hasattr(self, 'list_book_name') else ''
+        state = {'entries': [], 'visible': [], 'checked': set(), 'sheets': [], 'run_btn': run_btn, 'catalog': None}
 
         def key(e):
             return (str(e.get('sheet') or ''), str(e.get('name') or ''), str(e.get('inventory_id') or ''))
 
         def downloaded_keys():
             """本機已下載：同總表（或舊版未分總表）、同橋名、同檢測日期的本期檔。"""
+            book = bar.source.book()
             return {(str(i.get('bridge') or ''), str(i.get('date') or ''))
                     for i in saved_sessions(self.scan_dir, self.review_dir) if str(i.get('book') or '') in (book, '')}
 
         def folder_text(sheet):
             county = str(getattr(self, 'login_agency', '') or '') or '{縣市政府}'
+            book = bar.source.book()
             parts = ['workspace\\temp', county] + ([book] if book else []) + [sheet or '{工作表}', 'now-brigdedata']
             return '存放：' + '\\'.join(parts)
 
@@ -534,7 +522,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             run_btn.setEnabled(n > 0 and not self.busy)
 
         def rebuild():
-            sel = sheet_box.currentData() or ''
+            sel, book = sheet_box.currentData() or '', bar.source.book()
             folder_lbl.setText(folder_text(sel) if sel else ('存放：依各橋工作表分到 workspace\\temp\\縣市政府\\'
                                                             + (f'{book}\\' if book else '') + '{工作表}'))
             visible = [e for e in state['entries'] if not sel or e.get('sheet') == sel]
@@ -548,7 +536,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
                 chk.setCheckState(Qt.CheckState.Checked if key(e) in state['checked'] else Qt.CheckState.Unchecked)
                 cells = (e.get('township') or display_township(e.get('sheet', '')), str(e.get('serial') or ''),
                          e.get('name') or '', str(e.get('spans') or ''), str(e.get('inspect_date') or ''),
-                         '已下載' if got else '未下載')
+                         ('已下載' if got else '未下載') if not e.get('exempt') else f"⊘ {e.get('exempt_reason') or '異動'}")
                 table.setItem(r, 0, chk)
                 for c, text in enumerate(cells, 1):
                     item = QTableWidgetItem(text or '—')
@@ -564,20 +552,19 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             table.blockSignals(False)
             update_count()
 
-        def load():
-            catalog = self._catalog_for_mode_c(dialog)
-            if catalog is None:
-                return
+        def show_catalog(catalog, _switched=False):
+            state['catalog'], book = catalog, bar.source.book()
             bridges = catalog.get('bridges') or []
             order = {s: i for i, s in enumerate(catalog.get('sheets') or [])}
             entries = [dict(e) for e in (field_filled_bridges if filled else field_pending_bridges)(bridges)]
+            entries += [] if skip_exempt.isChecked() else [dict(e) for e in field_exempt_bridges(bridges)]
             entries.sort(key=lambda e: (order.get(e.get('sheet'), len(order)), str(e.get('inspect_date') or ''),
                                         str(e.get('serial') or '').zfill(6)))      # 依總表工作表順序，再依檢測日期
             have = downloaded_keys()
             for e in entries:
                 e['_downloaded'] = (str(e.get('name') or ''), str(e.get('inspect_date') or '')) in have
             state['entries'] = entries
-            state['checked'] = set() if filled else {key(e) for e in entries if not e['_downloaded']}
+            state['checked'] = set() if filled else {key(e) for e in entries if not e['_downloaded'] and not e.get('exempt')}   # 異動橋不自動勾選
             sheets = list(dict.fromkeys(e.get('sheet') or '' for e in entries))
             state['sheets'] = sheets
             sheet_box.blockSignals(True)
@@ -592,8 +579,9 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             if not dated:
                 info.setText('總表還沒有「系統檢測完成日期」：請先在工作進度按「更新最新檢測進度」')
             else:
-                info.setText(f'{book or "目前總表"}：{"總表已填寫" if filled else "已外業待填"} {len(entries)} 座，分 {len(sheets)} 個工作表'
-                             f'（總表有系統檢測完成日期 {dated} 座）')
+                odd = sum(1 for e in entries if e.get('exempt'))
+                info.setText(f'{book or "目前總表"}：{"總表已填寫" if filled else "已外業待填"} {len(entries) - odd} 座，分 {len(sheets)} 個工作表'
+                             + (f'；另有異動橋 {odd} 座' if odd else '') + f'（總表有系統檢測完成日期 {dated} 座）')
                 done = 0 if filled or entries else len(field_filled_bridges(bridges))
                 if done:                                  # 全部填完：說明清單為什麼是空的
                     info.setText(f'{book or "目前總表"}：沒有待填的橋，{done} 座總表都已填寫；要重新下載請用「模式 D」')
@@ -601,7 +589,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
 
         def check(mode):
             for e in state['visible']:
-                on = mode == 'all' or (mode == 'new' and not e.get('_downloaded'))
+                on = mode == 'all' or (mode == 'new' and not e.get('_downloaded') and not e.get('exempt'))
                 (state['checked'].add if on else state['checked'].discard)(key(e))
             rebuild()
 
@@ -617,12 +605,33 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
             return [{k: v for k, v in e.items() if not k.startswith('_')} for e in state['entries']
                     if key(e) in state['checked']]
 
-        load_btn.clicked.connect(load)
+        def toggle_exempt(_on):
+            if state['catalog'] is not None:
+                before = set(state['checked'])
+                show_catalog(state['catalog'])             # 原本勾選的橋維持不變
+                state['checked'] = before & {key(e) for e in state['entries']}
+                rebuild()
+
+        def sync():
+            """切到這一頁：勾選項跟其他頁一致；程式的總表在別頁換過時改用新的，清單要重新讀取。"""
+            skip_exempt.setChecked(bool(self.layout_ratios().get(EXEMPT_KEY, True)))
+            now = ListSource.current(self)
+            if now.key() == bar.source.start:
+                return
+            bar.source = now
+            bar.show_source()
+            state.update(entries=[], checked=set(), sheets=[], catalog=None)
+            sheet_box.clear()
+            info.setText('總表已更換，請按「讀取總表」')
+            rebuild()
+
+        bar.loaded.connect(show_catalog)
+        skip_exempt.toggled.connect(toggle_exempt)
         sheet_box.currentIndexChanged.connect(lambda *_: rebuild())
         all_btn.clicked.connect(lambda: check('all'))
         new_btn.clicked.connect(lambda: check('new'))
         none_btn.clicked.connect(lambda: check('none'))
         table.itemChanged.connect(on_item)
-        state.update(chosen=chosen, load=load, table=table, info=info, sheet_box=sheet_box, folder=folder_lbl)
+        state.update(chosen=chosen, load=bar.reload, bar=bar, skip_exempt=skip_exempt, sync=sync, commit=lambda: bar.source.commit(), table=table, info=info, sheet_box=sheet_box, folder=folder_lbl)
         return tab, state
 

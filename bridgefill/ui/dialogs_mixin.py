@@ -106,7 +106,7 @@ class DialogsMixin:
         h_lay.setSpacing(3)
         h_title = QLabel(f'<span style="font-size:11.5pt; font-weight:bold; color:#0f3a66;">公路橋梁填報助手 {VERSION} — 快速操作導覽</span>')
         h_sub = QLabel(
-            '先在左側登入網站 → 頂部輸入<b>橋名或純數字 ID</b> 按「<b>▶ 開始掃描</b>」（或按「<b>總表／排程掃描</b>」批次處理）→ 依下方 ①～⑤ 完成填報；'
+            '先在左側登入網站 → 頂部輸入<b>橋名或純數字 ID</b> 按「<b>▶ 開始掃描</b>」（或按「<b>排程掃描</b>」批次處理）→ 依下方 ①～⑤ 完成填報；'
             '掃描全程唯讀，確認送出後每筆皆自動回讀核對。'
         )
         h_sub.setWordWrap(True)
@@ -291,7 +291,7 @@ class DialogsMixin:
         tb_lay.setContentsMargins(12, 8, 12, 8)
         tb_lay.setSpacing(6)
         tips = (
-            '<b>• 頂部「總表／排程掃描」</b>：模式 A 從總表勾選多座橋立即批次掃描；模式 B 出外檢設定監看時段自動輪詢（四層防半成品保護）。',
+            '<b>• 頂部「排程掃描」</b>：模式 A 從總表勾選多座橋立即批次掃描；模式 B 出外檢設定監看時段自動輪詢（四層防半成品保護）。',
             '<b>• 頂部「網站移至副螢幕」</b>：接上雙螢幕時一鍵把左側網站彈出到副螢幕最大化，主視窗專注核對工作區。',
             '<b>• 並排檢核、照片核對的「⇱ 移到副螢幕」</b>：兩項都移過去時共用一個視窗、以上方分頁切換；移走的功能在頂部滑軌先隱藏，收回或關閉該視窗後恢復。',
             '<b>• 劣化規則與維修單價管理</b>（其他功能 → ⚙ 設定）：可直接在程式新增規則並自動同步團隊 Google 規則管理表；遇未命中規則劣化時也會智慧推薦既有規則「補充關鍵字」。',
@@ -341,7 +341,7 @@ class DialogsMixin:
         watching = bool(watch is not None and watch.enabled and watch.pending_items())
         text = '確定登出 BMS2 網站？\n\n登出後左側網站回到登入頁，掃描與回填網站前需重新登入；本機資料（掃描檔、核對進度）不受影響。'
         if watching:
-            text += '\n\n⚠ 監看排程會一併暫停（剩餘橋梁保留在佇列，重新登入後可在「總表／排程掃描」重新啟用）。'
+            text += '\n\n⚠ 監看排程會一併暫停（剩餘橋梁保留在佇列，重新登入後可在「排程掃描」重新啟用）。'
         if QMessageBox.question(self, '登出 BMS2 網站', text) != QMessageBox.StandardButton.Yes:
             return False
         if watching:

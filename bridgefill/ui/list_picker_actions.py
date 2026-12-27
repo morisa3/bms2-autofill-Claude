@@ -4,8 +4,7 @@
 """
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
-from ..core.errors import FILE_ERRORS
+from PySide6.QtWidgets import QTableWidgetItem
 from ..core.scheduler import FILL_DONE, FILL_FIELD_PENDING, FILL_MANUAL, display_township, fill_status
 from . import theme
 
@@ -61,6 +60,7 @@ class ListPickerActionsMixin:
         checked_keys,
         entry_key,
         only_undone,
+        skip_exempt,
         paint_row_checked,
         search,
         sheet_box,
@@ -79,7 +79,7 @@ class ListPickerActionsMixin:
         for entry in state['bridges']:
             if sel_sheet and entry['sheet'] != sel_sheet:
                 continue
-            if undone_only and (entry.get('done') or entry.get('exempt')):
+            if undone_only and entry.get('done') or skip_exempt.isChecked() and entry.get('exempt'):
                 continue
             town_text = entry.get('township') or display_township(entry['sheet'])
             serial_text = str(entry.get('serial') or '').strip()
@@ -167,71 +167,6 @@ class ListPickerActionsMixin:
             name_cell.setForeground(
                 QColor(theme.adapt_fg('#00549e') if is_checked else theme.tokens()['text'])
             )
-
-    def _pick_from_bridge_list_refresh_cloud_catalog(
-        self,
-        *,
-        dlg,
-        populate_sheets,
-        read_catalog,
-        rebuild,
-        refresh_cloud_btn,
-        state,
-    ):
-        refresh_cloud_btn.setEnabled(False)
-        refresh_cloud_btn.setText('讀取中…')
-        try:
-            new_cat = read_catalog(force_refresh=True)
-        except FILE_ERRORS as error:
-            QMessageBox.warning(dlg, '重新整理總表', f'無法讀取 Google 試算表：{error}')
-            return
-        finally:
-            refresh_cloud_btn.setText('🔄 重新整理')
-            refresh_cloud_btn.setEnabled(True)
-        state['bridges'] = new_cat.get('bridges') or []
-        state['sheets'] = new_cat.get('sheets') or []
-        populate_sheets()
-        rebuild()
-
-    def _pick_from_bridge_list_change_source(
-        self,
-        key,
-        *,
-        checked_keys,
-        dlg,
-        populate_sheets,
-        read_catalog,
-        rebuild,
-        refresh_cloud_btn,
-        source,
-        source_box,
-        state,
-    ):
-        """切換總表來源；讀不到或沒有橋時維持原本那一份。"""
-        key, before = tuple(key), source.key()                 # Qt 的下拉資料會把 tuple 轉成 list
-        if key == before:
-            return
-        source.use(key)
-        problem, new_cat = '', {}
-        try:
-            new_cat = read_catalog()
-            if not new_cat.get('bridges'):
-                problem = '這份總表沒有讀到橋梁（工作表需有「橋梁名稱」欄）。'
-        except PermissionError:
-            problem = '該檔案正在 Excel 中開啟，請先關閉 Excel 後再試。'
-        except FILE_ERRORS as error:
-            problem = f'無法讀取：{error}'
-        if problem:
-            source.use(before)
-            source.fill(source_box)
-            QMessageBox.warning(dlg, '切換總表', problem + '\n\n已維持原本的總表。')
-            return
-        state['bridges'], state['sheets'] = new_cat['bridges'], new_cat.get('sheets') or []
-        checked_keys.clear()
-        refresh_cloud_btn.setVisible(source.google)
-        source.fill(source_box)
-        populate_sheets()
-        rebuild()
 
     def _pick_from_bridge_list_on_item_changed(
         self,

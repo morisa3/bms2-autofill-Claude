@@ -247,6 +247,11 @@ def field_filled_bridges(bridges):
             and fill_status(b) in (FILL_DONE, FILL_MANUAL)]
 
 
+def field_exempt_bridges(bridges):
+    """有系統檢測完成日期、總表標示異動或免檢的橋；模式 C、D 取消「排除異動橋梁」時才列出。"""
+    return [b for b in bridges or [] if isinstance(b, dict) and b.get('exempt') and str(b.get('inspect_date') or '').strip()]
+
+
 # ---------------------------------------------------------------- 重複橋名智慧分流
 
 def is_demolished(name):

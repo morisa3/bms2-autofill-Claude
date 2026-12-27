@@ -25,6 +25,7 @@ class ScheduleDialogActionsMixin:
         chosen = c_state['chosen']()
         if not chosen:
             return
+        c_state['commit']()                                # 下載的資料要存到選到的這份總表
         run_action['mode'] = 'batch_c'
         run_action['entries'] = chosen
         dialog.accept()

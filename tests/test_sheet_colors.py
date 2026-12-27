@@ -9,7 +9,7 @@ from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QTableWidget, QWidget
+from PySide6.QtWidgets import QCheckBox, QApplication, QComboBox, QDialog, QTableWidget, QWidget
 
 from bridgefill.core import fill_done, sheet_colors as sc
 from bridgefill.core.list_loader import load_list_bridges
@@ -107,7 +107,7 @@ class SwitchListTests(unittest.TestCase):
             return QDialog.DialogCode.Accepted if accept else QDialog.DialogCode.Rejected
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(list_source, 'SHEETS_DIR', Path(folder)), \
                 mock.patch.object(QDialog, 'exec', run), \
-                mock.patch('bridgefill.ui.list_picker_actions.QMessageBox.warning', lambda *a: self.warned.append(a[2])):
+                mock.patch('bridgefill.ui.list_source.QMessageBox.warning', lambda *a: self.warned.append(a[2])):
             (Path(folder) / '本機總表.xlsx').write_bytes(b'')
             return [e['name'] for e in self.host.pick_from_bridge_list(self.host, **kwargs)]
 
@@ -122,6 +122,26 @@ class SwitchListTests(unittest.TestCase):
         self.assertEqual(self.host.active, '甲總表')                         # 取消：維持原本的總表
         self.assertEqual(self.pick('乙總表'), ['乙橋'])
         self.assertEqual((self.host.active, self.host.settings['list_mode']), ('乙總表', 'google'))
+
+    def test_exempt_bridges_can_be_hidden(self):
+        """「排除異動橋梁」預設勾選；取消後才列出，再勾選時一併取消已勾的異動橋。"""
+        self.host.bridges['甲總表'].append({**row('丁橋', '4'), 'exempt': True, 'exempt_reason': '已拆除'})
+        seen = []
+
+        def run(dialog):
+            check = next(c for c in dialog.findChildren(QCheckBox) if c.text() == '排除異動橋梁')
+            table = dialog.findChild(QTableWidget)
+            seen.append((check.isChecked(), table.rowCount()))
+            check.setChecked(False)
+            seen.append(table.rowCount())
+            for line in (0, 1):
+                table.cellClicked.emit(line, 3)
+            check.setChecked(True)
+            return QDialog.DialogCode.Accepted
+        with mock.patch.object(QDialog, 'exec', run):
+            picked = self.host.pick_from_bridge_list(self.host)
+        self.assertEqual((seen, [e['name'] for e in picked]), ([(True, 1), 2], ['甲橋']))
+        self.assertEqual(self.host.settings['skip_exempt'], True)
 
     def test_empty_list_keeps_current(self):
         self.assertEqual(self.pick('空總表'), ['甲橋'])

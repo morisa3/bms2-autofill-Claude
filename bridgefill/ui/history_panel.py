@@ -390,9 +390,9 @@ class HistoryPanel(QDialog):
         others = len(self.shown) - counted(self.shown)
         self.count.setText(f'{scope}：{counted(self.shown)} 座' + (f'（另 {others} 筆免檢／異動或較早紀錄）' if others else ''))
         if not self.sessions:
-            hint = '還沒有掃描紀錄。輸入橋名按「開始掃描」，或用「總表／排程掃描」。'
+            hint = '還沒有掃描紀錄。輸入橋名按「開始掃描」，或用「排程掃描」。'
         elif not self.shown and self.town and not self.search.text().strip() and self.mode == 'all':
-            hint = '這個鄉鎮還沒有掃描紀錄；可用「總表／排程掃描」掃描本期。'
+            hint = '這個鄉鎮還沒有掃描紀錄；可用「排程掃描」掃描本期。'
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):

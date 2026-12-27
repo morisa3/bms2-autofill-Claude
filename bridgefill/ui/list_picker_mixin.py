@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QTableWidget, QVBoxLayout,
 )
 from .list_picker_actions import ListPickerActionsMixin
-from .list_source import ListSource
+from .list_source import ListSource, SourceBar, exempt_check
 from ..core.errors import FILE_ERRORS
 from ..core.local_files import APP_DIR
 from . import theme
@@ -69,24 +69,8 @@ class ListPickerMixin(ListPickerActionsMixin):
         hc_lay.setContentsMargins(12, 9, 12, 9)
         hc_lay.setSpacing(7)
 
-        source_lbl = QLabel('<b>總表來源</b>')
-        source_box = QComboBox()
-        source_box.setAccessibleName('總表來源')
-        source_box.setMinimumContentsLength(20)
-        source_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        source.fill(source_box)
-        switch_file = QPushButton('其他 Excel…')
-        switch_file.setToolTip('選擇清單以外的本機 Excel 橋梁總表')
-        refresh_cloud_btn = QPushButton('🔄 重新整理')
-        refresh_cloud_btn.setVisible(use_cloud)
-        refresh_cloud_btn.setToolTip('重新向 Google 試算表抓回最新進度與清單（不使用快取）')
-        src_row = QHBoxLayout()
-        src_row.setSpacing(8)
-        src_row.addWidget(source_lbl)
-        src_row.addWidget(source_box, 1)
-        src_row.addWidget(refresh_cloud_btn)
-        src_row.addWidget(switch_file)
-        hc_lay.addLayout(src_row)
+        bar = SourceBar(source)
+        hc_lay.addWidget(bar)
         source_note = QLabel('切換後已勾選的橋會清空；' + ('只影響這次選橋，不會更改目前同步的總表。' if keep_list
                                                   else '按確定後，程式同步的總表也會改用這一份。'))
         source_note.setWordWrap(True)
@@ -99,13 +83,15 @@ class ListPickerMixin(ListPickerActionsMixin):
         search.setClearButtonEnabled(True)
         only_undone = QCheckBox('只顯示尚未完成')
         only_undone.setChecked(not single)  # 排程預設只看未完成；單選照片／下橋路徑預設看全部橋梁
-        only_undone.setToolTip('自動隱藏程式已完成、手動填寫完成（橋名綠底／本期淨高／新增劣化）與已拆除／已改建／重複建檔／移交／已損毀或刪除線等免檢橋梁')
+        only_undone.setToolTip('自動隱藏程式已完成、手動填寫完成（橋名綠底／本期淨高／新增劣化）的橋梁')
+        skip_exempt = exempt_check(self, remember=not single)
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
         filter_row.addWidget(QLabel('鄉鎮工作表'))
         filter_row.addWidget(sheet_box)
         filter_row.addWidget(search, 1)
         filter_row.addWidget(only_undone)
+        filter_row.addWidget(skip_exempt)
         hc_lay.addLayout(filter_row)
 
         # ── 對齊式橋梁表格（鄉鎮｜序號｜橋梁名稱｜跨數｜二代系統 ID｜填報狀態） ──
@@ -180,6 +166,7 @@ class ListPickerMixin(ListPickerActionsMixin):
                 checked_keys=checked_keys,
                 entry_key=entry_key,
                 only_undone=only_undone,
+                skip_exempt=skip_exempt,
                 paint_row_checked=paint_row_checked,
                 search=search,
                 sheet_box=sheet_box,
@@ -193,37 +180,20 @@ class ListPickerMixin(ListPickerActionsMixin):
         def paint_row_checked(row_idx, is_checked):
             return self._pick_from_bridge_list_paint_row_checked(row_idx, is_checked, single=single, table=table)
 
-        def refresh_cloud_catalog():
-            return self._pick_from_bridge_list_refresh_cloud_catalog(
-                dlg=dlg,
-                populate_sheets=populate_sheets,
-                read_catalog=read_catalog,
-                rebuild=rebuild,
-                refresh_cloud_btn=refresh_cloud_btn,
-                state=state,
-            )
+        def on_loaded(catalog, switched):
+            """重新整理或切換總表：換了總表時清空勾選。"""
+            state['bridges'], state['sheets'] = catalog.get('bridges') or [], catalog.get('sheets') or []
+            if switched:
+                checked_keys.clear()
+            populate_sheets()
+            rebuild()
 
-        refresh_cloud_btn.clicked.connect(refresh_cloud_catalog)
+        bar.loaded.connect(on_loaded)
 
-        def change_source(key):
-            return self._pick_from_bridge_list_change_source(
-                key,
-                checked_keys=checked_keys,
-                dlg=dlg,
-                populate_sheets=populate_sheets,
-                read_catalog=read_catalog,
-                rebuild=rebuild,
-                refresh_cloud_btn=refresh_cloud_btn,
-                source=source,
-                source_box=source_box,
-                state=state,
-            )
-
-        def change_excel():
-            start = str(source.path.parent if source.path else APP_DIR)
-            chosen, _ = QFileDialog.getOpenFileName(dlg, '選擇橋梁總表 Excel', start, 'Excel 檔 (*.xlsx)')
-            if chosen:
-                change_source(('local', str(Path(chosen))))
+        def toggle_exempt(on):
+            if on:                                         # 隱藏的異動橋不留在已勾選裡
+                checked_keys.difference_update([entry_key(e) for e in state['bridges'] if e.get('exempt')])
+            rebuild()
 
         def on_item_changed(item):
             return self._pick_from_bridge_list_on_item_changed(
@@ -275,8 +245,7 @@ class ListPickerMixin(ListPickerActionsMixin):
         sheet_box.currentIndexChanged.connect(lambda *_: rebuild())
         search.textChanged.connect(lambda *_: rebuild())
         only_undone.toggled.connect(lambda *_: rebuild())
-        switch_file.clicked.connect(change_excel)
-        source_box.activated.connect(lambda row: change_source(source_box.itemData(row)))
+        skip_exempt.toggled.connect(toggle_exempt)
 
         # ── 單一整合底部動作列（取消雙重底列割裂感） ──
         sel_all, sel_none = QPushButton('全選可見'), QPushButton('取消全選')
