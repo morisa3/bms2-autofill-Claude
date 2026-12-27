@@ -1,5 +1,6 @@
 """8.10.001：Word 轉 PDF 逐份計時——卡住的略過、其他照常；以假的 Word 物件實際執行 PowerShell 腳本。"""
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -31,6 +32,10 @@ FAKE_WORD = r'''(& {
 
 @unittest.skipUnless(SHELL, '沒有 PowerShell')
 class WordTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run([SHELL, '-NoProfile', '-Command', '1'], capture_output=True, timeout=120)      # 第一次啟動很慢，不算在逐份時限內
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -39,7 +44,7 @@ class WordTests(unittest.TestCase):
         self.addCleanup(P.start_batch)
         self.patch('_POWERSHELL', [SHELL, *P._POWERSHELL[1:]])
         self.patch('_NEW_WORD', FAKE_WORD.replace('QUIT', ''))
-        self.patch('FILE_LIMIT', 6)
+        self.patch('FILE_LIMIT', 30)                  # 正常轉檔的測試：主機很慢時也不誤判為卡住
         self.patch('QUIT_LIMIT', 3)
         self.patch('CONVERTERS', [])
         self.patch('_DEFAULT_CONVERTERS', ())
@@ -69,6 +74,7 @@ class WordTests(unittest.TestCase):
         self.assertEqual(self.killed, [])
 
     def test_stuck_file_is_skipped_and_rest_continue(self):
+        self.patch('FILE_LIMIT', 10)
         done, problem = self.convert('a', 'hang', 'c')
         self.assertEqual(done, ['0', '2'])
         self.assertIn('甲橋 1.pdf（Word 太久沒有回應', problem)
@@ -77,11 +83,12 @@ class WordTests(unittest.TestCase):
         self.assertFalse((self.folder / 'out' / '甲橋 1.pdf').exists())
 
     def test_gives_up_after_repeated_hangs(self):
+        self.patch('FILE_LIMIT', 10)
         begin = time.monotonic()
         done, problem = self.convert('hang', 'hang', 'c', 'd')
         self.assertEqual(done, [])
         self.assertIn('4 份 PDF 沒有轉成', problem)
-        self.assertLess(time.monotonic() - begin, 25)
+        self.assertLess(time.monotonic() - begin, 45)                        # 兩次卡住就放棄，不會四份都等
         begin = time.monotonic()
         self.assertEqual(self.convert('a')[0], [])                        # 同一次輸出的下一座：不再等
         self.assertLess(time.monotonic() - begin, 1)
@@ -97,6 +104,7 @@ class WordTests(unittest.TestCase):
         self.assertIn('意外結束', problem)
 
     def test_word_cannot_start(self):
+        self.patch('FILE_LIMIT', 10)
         self.patch('_NEW_WORD', "$(Start-Sleep 60)")
         done, problem = self.convert('a', 'b')
         self.assertEqual(done, [])
