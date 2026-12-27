@@ -66,7 +66,7 @@ class ScanAll(ScheduleMixin):
     def find_bridge(self, name, unattended=False, inventory_id='', township=''):
         return SimpleNamespace(name=name, inventory_id=inventory_id, agency='', place='')
 
-    def process_bridge(self, bridge, show=True, sheet=None):
+    def process_bridge(self, bridge, show=True, sheet=None, book=""):
         if bridge.inventory_id in self.bad:
             self.bad.discard(bridge.inventory_id)
             return 'failed'

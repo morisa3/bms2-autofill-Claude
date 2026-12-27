@@ -20,6 +20,7 @@ from ..site.pages import comment_list_url, group_bridges, parse_comment_list, pa
 from ..site.scan import RebuiltBridge, Stopped
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
+from .open_bridge import keep_open_bridge
 from .progress_ui import run_with_progress
 from .review_card import WheelSafeCombo
 from .ui_constants import BridgeChoice, LIST_CHECKPOINT, PRIOR_FOLDER, changed_rows, roc_year_of, run_bg
@@ -540,7 +541,11 @@ class ListBatchMixin(BatchSyncMixin):
                 self.log(f'舊前期掃描檔無法移動：{path.name}：{error}')
         return moved
 
-    def run_list_batch(self, jobs, title, ask, path, book=None, only=None, basic=False):
+    def run_list_batch(self, *args, **kwargs):
+        with keep_open_bridge(self):                       # 處理途中會換鄉鎮；結束後還原成畫面上開著的橋
+            return self._run_list_batch(*args, **kwargs)
+
+    def _run_list_batch(self, jobs, title, ask, path, book=None, only=None, basic=False):
         """依序處理 [(ID 或空白, 橋名)]：只整理前期（basic=True：只比對 ID 與基本資料），寫入已開啟的總表，
         每 10 座存檔一次（開始前先備份）；沒有 ID 的查到唯一一座就把 ID 寫回總表。前期建檔完成的序號標綠、失敗標黃。
         單座失敗不影響其他座；停止或檔案被鎖住時先存檔再結束。回傳 {橋名: 結果}。"""

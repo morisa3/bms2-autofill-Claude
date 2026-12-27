@@ -145,6 +145,8 @@ class BackgroundRescan(QObject):
         try:
             stamp = (book, fill_done.index_path(folder, book).stat().st_mtime_ns)
         except OSError:
+            if self._stamp and self._stamp[0] != book:     # 換成還沒讀過的總表：不繼續下載上一份總表的橋
+                self.queue, self._stamp = [], None
             return
         if stamp == self._stamp:
             return

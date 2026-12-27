@@ -21,7 +21,7 @@ from ..core.local_files import MONTHLY_BOOK_DIR, MONTHLY_DIR, MONTHLY_OUTPUT_DIR
 from ..core.monthly_calc import HOURS, SUMMARY, MonthReport, bridge_total, checks, month_reports, percent, walk_total
 from ..core.monthly_details import load_details
 from ..core.monthly_profile import (
-    COUNT, COUNTIES, SAME, contract_begin, full_town, government_name, load_profile, missing_settings, profile_path, roc_text, save_profile,
+    COUNT, COUNTIES, SAME, contract_begin, contract_end, full_town, government_name, load_profile, missing_settings, profile_path, roc_text, save_profile,
 )
 from ..core.picture_cache import monthly_photo_root, touch
 from ..core.prior_sheet_pdf import convert_many_docx_to_pdf, start_batch
@@ -805,7 +805,8 @@ class MonthlyPage(QWidget):
         kept = monthly_book.differences(base, values, begin, today, [
             name for name, plan in monthly_dispatch.used(self.profile).items() if plan['mode'] == monthly_dispatch.BY_HAND])
         first = begin.month if begin.year == self.year else 1
-        last = today.month if self.year == today.year else 12
+        until = min(today, contract_end(self.profile) or today)          # 合約已結束的月份本來就沒有月報
+        last = until.month if self.year == until.year else 12
         lost = [m for m in range(first, last + 1) if m not in months]
         text = f'找到 {"、".join(map(str, months))} 月。與程式計算不同的內容會以人工內容保留，同一格先前的修改會被取代；累計日曆天改由起算日計算。'
         if lost:

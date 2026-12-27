@@ -287,5 +287,5 @@ class ListPickerMixin(ListPickerActionsMixin):
             picked = [entry for entry in state['bridges'] if entry_key(entry) in checked_keys]
         if picked and not keep_list:
             source.commit()
-        return picked
+        return [dict(entry, book=source.book()) for entry in picked]     # 之後改用別份總表，仍存回選橋時的那一份
 

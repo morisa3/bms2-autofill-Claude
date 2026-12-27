@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .fetcher import SessionExpiredError
+from .open_bridge import keep_open_bridge
 from .progress_ui import run_with_progress
 from ..core import manual_fix as mf
 from ..core import manual_fix_store as store
@@ -280,7 +281,8 @@ class ManualFix:
         """→ [(橋, Fix)]；停止或登入逾時：已下載完成的照常比對，其餘列為略過。"""
         have = self._sessions()
         todo = [r for r in rows if download or r['inventory_id'] not in have]
-        failed = self._download(todo) if todo else {}
+        with keep_open_bridge(self.win):
+            failed = self._download(todo) if todo else {}
         have, out = self._sessions(), []
         for row in rows:
             old, ident = row['values'], row['inventory_id']
@@ -301,7 +303,6 @@ class ManualFix:
     def _download(self, rows):
         """逐座重新掃描（唯讀）；回傳 {二代系統ID: 沒有完成的原因}。"""
         win, failed, done, stopped = self.win, {}, 0, ''
-        before = {k: getattr(win, k, '') for k in ('list_sheet', '_sheet_book', 'agency', 'place')}
         win.stop_requested = False
         win._begin_batch_progress(TITLE, len(rows))
         try:
@@ -328,8 +329,6 @@ class ManualFix:
                 else:
                     done += 1
         finally:
-            for name, value in before.items():               # 目前開啟的橋：下載完還原
-                setattr(win, name, value)
             win._batch_state.update(completed=len(rows), done=done, failed=len(failed))
             win._finish_batch_progress(f'{TITLE}：下載 {done}／{len(rows)} 座', stopped=bool(stopped))
         return failed

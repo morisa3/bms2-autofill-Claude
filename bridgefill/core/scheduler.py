@@ -465,6 +465,7 @@ class WatchItem:
     inventory_id: str = ''
     sheet: str = ''
     spans: str = ''
+    book: str = ''                      # 從哪一份總表選的（空白＝目前同步的總表）
     status: str = STATUS_WAITING
     seen_count: int | None = None
     seen_fingerprint: str = ''
@@ -516,6 +517,7 @@ class WatchQueue:
                 inventory_id=_clean_id(entry.get('inventory_id') or entry.get('id')),
                 sheet=str(entry.get('sheet') or '').strip(),
                 spans=_clean_spans(entry.get('spans') or entry.get('跨數')),
+                book=str(entry.get('book') or ''),
             )
             if not item.name and not item.inventory_id:
                 continue
@@ -634,6 +636,11 @@ class WatchQueue:
             item.message = f'偵測到網站端有新上傳或修改（目前 {defect_count} 筆），建議重掃本期'
             return True
         return False
+
+    def mark_waiting(self, item, message):
+        """掃到一半停止或登入逾時：放回等待，下一輪再掃描。"""
+        item.status, item.message = STATUS_WAITING, message
+        item.seen_at, item.seen_count, item.stable_hits = None, None, 0
 
     def mark_done(self, item, now=None, message='', fingerprint=''):
         item.status = STATUS_DONE

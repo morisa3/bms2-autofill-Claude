@@ -32,6 +32,7 @@ from ..site.scan import (
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
 from .history_panel import remember_recent
+from .open_bridge import keep_open_bridge
 from .ui_constants import BASIC_FOLDER, NO_CURRENT_TIP, PRIOR_FOLDER, TODO, history_text, is_bridge_id, split_names
 
 
@@ -246,13 +247,22 @@ class ScanPipelineMixin:
         found = by_id or (by_name if len(by_name) == 1 else [])
         return str(found[0].get('sheet') or '').strip() if found else ''
 
-    def process_bridge(self, bridge, show=True, sheet=None):
+    def process_bridge(self, bridge, show=True, sheet=None, book=''):
+        """處理一座橋（說明見 _process_bridge）；沒有開成這座橋時，還原成畫面上原本那座橋的總表與鄉鎮。"""
+        with keep_open_bridge(self) as state:
+            outcome = self._process_bridge(bridge, show, sheet, book)
+            state.loaded = show and outcome == 'scanned'
+        return outcome
+
+    def _process_bridge(self, bridge, show, sheet, book):
         """確認後處理一座橋：歷史紀錄 → 本期（沒有本年度紀錄時先建檔前期）→ 掃描並配對。
         show=False（多橋、排程掃描）：不跳對話框、不載入畫面，只存掃描檔。回傳 'scanned'／'prebuilt'／'failed'。
-        sheet：這座橋在總表的工作表（依總表掃描時已知）；None 時依二代系統ID 到總表查，不沿用上一座橋的工作表。"""
+        sheet：這座橋在總表的工作表（依總表掃描時已知）；None 時依二代系統ID 到總表查，不沿用上一座橋的工作表。
+        book：這座橋從哪一份總表選的；空白時用目前同步的總表。"""
         self.list_sheet = sheet if sheet is not None else self.sheet_of(bridge)
-        self._sheet_book = None                            # 掃描：總表層用目前同步的總表
-        self.stop_requested = False
+        self._sheet_book = (self.list_sheet, book) if book and sheet else None
+        if show:                                           # 批次中不重設：剛好在查詢橋梁時按的「停止」才有效
+            self.stop_requested = False
         self.set_busy(True)
         if hasattr(self, 'task_banner'):
             self.task_banner.start(f'🔍 正在讀取「{bridge.name}」歷史與本期頁面…', on_cancel=self.stop)
@@ -351,7 +361,8 @@ class ScanPipelineMixin:
             header['管理機關'] = self.agency                # 查詢結果的管理機關（單位主管自動帶入用）
         if getattr(self, 'place', ''):
             header['所在地'] = self.place                   # 查詢結果的所在縣市＋鄉區（歷史紀錄顯示縣市）
-        self.stop_requested = False
+        if show:
+            self.stop_requested = False
         self.set_busy(True)
         if hasattr(self, 'task_banner'):
             self.task_banner.start(f"🔍 正在掃描「{header.get('橋梁名稱', '')}」本期與前期資料…", on_cancel=self.stop)

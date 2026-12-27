@@ -15,6 +15,7 @@ from ..site.pages import group_bridges, needs_choice, parse_history, parse_inspe
 from ..site.scan import RebuiltBridge, Stopped, history_url
 from ..site.session import LOGIN_URL
 from . import theme
+from .open_bridge import keep_open_bridge
 from .progress_ui import run_with_progress
 from .fetcher import FetchError, SessionExpiredError
 from .ui_constants import BridgeChoice, KEEP_ALIVE_SECONDS, SEARCH_URL, is_bridge_id
@@ -85,6 +86,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         if self.busy:
             return {}
         results = {}
+        self.stop_requested = False                        # 之前按過的「停止」不影響這次（排程時間到也走這裡）
         self.log(f"開始{'排程' if unattended else '多橋'}掃描（{len(names)} 座）：{batch_report.names_text(names)}")
         paused = False
         for number, name in enumerate(names, 1):
@@ -116,7 +118,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 paused = True
                 break
             results[name] = {'scanned': '已掃描', 'prebuilt': f'沒有{self.this_year()}年紀錄，前期已建檔',
-                             'failed': '失敗（見紀錄）'}[outcome]
+                             'failed': '已停止' if self.stop_requested else '失敗（見紀錄）'}[outcome]
         if paused:
             return results
         summary = batch_report.brief(results)
@@ -207,20 +209,23 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         scanned = []                                                         # 掃描成功的 (橋名, 二代系統ID)
         self.log(f"開始依總表掃描（{len(entries)} 座）：{batch_report.names_text(labels)}")
         self.stop_requested = False
-        prev_sheet = self.list_sheet
         paused = False
         retry_entries = []
-        try:
-            def _scan_one_pass(pass_entries, pass_tag=''):
+        with keep_open_bridge(self):
+            def _pause(left):                              # 前面連線失敗的也留著，續跑時一起補掃
                 nonlocal paused
+                paused = True
+                self.pause_for_session_expired('batch_entries', remaining=left, context=f'依總表掃描（剩餘 {len(left)} 座）')
+
+            def _scan_one_pass(pass_entries, pass_tag=''):
                 pass_failed = []
                 for number, entry in enumerate(pass_entries, 1):
                     name = str(entry.get('name') or entry.get('inventory_id') or '').strip()
                     label = label_of[id(entry)]
                     inv = str(entry.get('inventory_id') or '').strip()
-                    sheet = str(entry.get('sheet') or '').strip()
+                    sheet, book = str(entry.get('sheet') or '').strip(), str(entry.get('book') or '')
                     self.list_sheet = sheet
-                    self._sheet_book = None
+                    self._sheet_book = (sheet, book) if sheet and book else None
                     if self.stop_requested:
                         results[label] = '已停止'
                         continue
@@ -229,8 +234,7 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                     try:
                         bridge = self.find_bridge(name, unattended=unattended, inventory_id=inv, township=sheet)
                     except SessionExpiredError:
-                        self.pause_for_session_expired('batch_entries', remaining=pass_entries[number - 1:], context=f'依總表掃描（剩餘 {len(pass_entries) - number + 1} 座）')
-                        paused = True
+                        _pause(pass_failed + pass_entries[number - 1:])
                         break
                     except FetchError as error:
                         self.log(f'依總表掃描{pass_tag}：{name} 連線逾時／失敗：{error}')
@@ -248,11 +252,13 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                         continue
                     self.agency, self.place = bridge.agency or '', bridge.place or ''
                     try:
-                        outcome = self.process_bridge(bridge, show=False, sheet=sheet or None)
+                        outcome = self.process_bridge(bridge, show=False, sheet=sheet or None, book=book)
                     except SessionExpiredError:
-                        self.pause_for_session_expired('batch_entries', remaining=pass_entries[number - 1:], context=f'依總表掃描（剩餘 {len(pass_entries) - number + 1} 座）')
-                        paused = True
+                        _pause(pass_failed + pass_entries[number - 1:])
                         break
+                    if outcome == 'failed' and self.stop_requested:
+                        results[label] = '已停止'
+                        continue
                     if outcome == 'failed':
                         pass_failed.append(entry)
                     elif outcome == 'scanned':
@@ -271,10 +277,11 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 if hasattr(self, 'fetcher') and hasattr(self.fetcher, 'pause'):
                     self.fetcher.pause(3000)
                 retry_entries = _scan_one_pass(retry_entries, pass_tag='（自動重試）')
-        finally:
-            self.list_sheet = prev_sheet
         if paused:
             return results
+        halted = self.stop_requested
+        if halted:                                         # 停止：還沒掃的也保留
+            retry_entries = [e for e in entries if str(results.get(label_of[id(e)], '')).startswith(('已停止', '失敗'))]
         if retry_entries:
             self._schedule_mode_a_entries = list(retry_entries)
         summary = batch_report.brief(results)
@@ -293,11 +300,11 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             msg_box.setWindowTitle('依總表掃描完成')
             body = '依總表掃描完成：' + batch_report.body(results)
             if retry_entries:
-                body += f'\n\n⚠ 經自動補掃後仍有 {len(retry_entries)} 座未完成（已自動保留於模式 A 清單，免重新挑橋）。'
+                body += f'\n\n⚠ {"已停止，還有" if halted else "經自動補掃後仍有"} {len(retry_entries)} 座未完成（已自動保留於模式 A 清單，免重新挑橋）。'
             elif first is not None:
                 body += '\n\n第一座已自動開啟；其餘可從「歷史紀錄」點選開始核對。'
             msg_box.setText(body)
-            retry_btn = msg_box.addButton(f'🔄 僅重掃失敗的 {len(retry_entries)} 座', QMessageBox.ButtonRole.AcceptRole) if retry_entries else None
+            retry_btn = msg_box.addButton(f'🔄 {"繼續掃描剩下" if halted else "僅重掃失敗"}的 {len(retry_entries)} 座', QMessageBox.ButtonRole.AcceptRole) if retry_entries else None
             msg_box.addButton('關閉', QMessageBox.ButtonRole.RejectRole)
             msg_box.exec()
             if retry_btn is not None and msg_box.clickedButton() is retry_btn:
@@ -328,8 +335,18 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
 
     def pause_for_session_expired(self, kind, remaining=None, context=''):
         """批次或監看中途偵測到 BMS2 登入逾時：立刻暫停不將剩餘橋梁標記為失敗，保留續跑清單並自動載入登入頁。"""
-        self._paused_session = {'kind': kind, 'remaining': list(remaining or []), 'context': context}
-        if kind == 'watch':
+        old, remaining = getattr(self, '_paused_session', None) or {}, list(remaining or [])
+        watch = kind == 'watch' or bool(old.get('watch'))
+        if old.get('remaining'):                           # 還有上次沒做完的：一起留著，不可以被這次蓋掉
+            context = context if remaining else old['context']
+            if kind == old['kind']:
+                remaining = old['remaining'] + [r for r in remaining if r not in old['remaining']]
+            elif kind == 'watch':
+                kind, remaining = old['kind'], old['remaining']
+            else:                                          # 一邊是總表勾選的橋、一邊是橋名：統一成總表格式
+                kind, remaining = 'batch_entries', [r if isinstance(r, dict) else {'name': r} for r in old['remaining'] + remaining]
+        self._paused_session = {'kind': kind, 'remaining': remaining, 'context': context, 'watch': watch}
+        if watch:
             self.watch_queue.enabled = False
         self.log(f'⚠ BMS2 網站登入已逾時，已暫停{context or "批次作業"}（保留未完成項目，請重新登入後按「繼續剩餘排程」）')
         if hasattr(self, 'show_site'):
@@ -391,6 +408,10 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             self._paused_session = None
             kind = paused.get('kind')
             remaining = paused.get('remaining') or []
+            if paused.get('watch'):
+                self.watch_queue.enabled = True
+                if not self.schedule_timer.isActive():
+                    self.schedule_timer.start(30 * 1000)
             self.update_schedule_label()
             if kind == 'batch_entries' and remaining:
                 self.run_batch_entries(remaining, unattended=False)
@@ -399,9 +420,6 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 self.run_batch(remaining, unattended=True)
                 return
             if kind == 'watch':
-                self.watch_queue.enabled = True
-                if not self.schedule_timer.isActive():
-                    self.schedule_timer.start(30 * 1000)
                 self.run_watch_pass(force_immediate=False)
                 self.update_schedule_label()
                 return
@@ -410,11 +428,15 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             self.schedules = []
             self.update_schedule_label()
             self.run_batch(names, unattended=True)
-        if self.watch_queue.pending_items():
+        if self.watch_queue.pending_items() and not getattr(self, '_paused_session', None) and not self.stop_requested:
             self.run_watch_pass(force_immediate=True)
         self.update_schedule_label()
 
     def run_watch_pass(self, force_immediate=False):
+        with keep_open_bridge(self):
+            return self._run_watch_pass(force_immediate)
+
+    def _run_watch_pass(self, force_immediate):
         """執行一輪監看掃描：輕量探測本期是否上傳與筆數穩定，達標即自動掃描並可同步總表。"""
         pending = self.watch_queue.pending_items()
         if not pending or self.busy:
@@ -468,21 +490,20 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
                 continue
 
             self.agency, self.place = bridge.agency or '', bridge.place or ''
-            prev_sheet = self.list_sheet
-            self.list_sheet = item.sheet or self.sheet_of(bridge)
-            self._sheet_book = None
             try:
+                self.list_sheet = item.sheet or self.sheet_of(bridge)
+                self._sheet_book = (item.sheet, item.book) if item.sheet and item.book else None
                 ok = self.run_pipeline(html, show=False)
             except SessionExpiredError:
+                self.watch_queue.mark_waiting(item, '登入逾時沒有掃完，重新登入後再掃描')
                 self.pause_for_session_expired('watch', context='監看自動輪詢')
                 break
-            finally:
-                self.list_sheet = prev_sheet
             if ok:
                 self.watch_queue.mark_done(item, now=datetime.now(), fingerprint=fp)
                 results[bridge.name] = '已掃描'
                 self.log(f'監看掃描完成：{bridge.name}（ID {bridge.inventory_id}）')
             elif self.stop_requested:
+                self.watch_queue.mark_waiting(item, '已停止，下一輪再掃描')
                 results[bridge.name] = '已停止'
             else:
                 will_retry = self.watch_queue.mark_timeout(item, '掃描中斷或逾時（見紀錄）')
@@ -578,7 +599,11 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
             self.set_busy(True)
             try:
                 bridge = self.find_bridge(name, unattended=True)
-                results[name] = self.prescan_prior(bridge)
+                with keep_open_bridge(self):               # 前期存到這座橋的鄉鎮，不是目前開著的那座
+                    item = next((i for i in self.watch_queue.items if name in (i.inventory_id, i.name)), None)
+                    self.list_sheet = item.sheet if item is not None and item.sheet else self.sheet_of(bridge)
+                    self._sheet_book = (item.sheet, item.book) if item is not None and item.sheet and item.book else None
+                    results[name] = self.prescan_prior(bridge)
             except (FetchError, PermissionError, ValueError) as error:
                 results[name] = f'失敗：{error}'
             except Stopped as error:

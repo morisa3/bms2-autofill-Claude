@@ -602,7 +602,7 @@ class ScheduleDialogMixin(ScheduleDialogActionsMixin):
 
         def chosen():
             """勾選的橋（含其他工作表已勾選的），依總表工作表順序。"""
-            return [{k: v for k, v in e.items() if not k.startswith('_')} for e in state['entries']
+            return [{**{k: v for k, v in e.items() if not k.startswith('_')}, 'book': bar.source.book()} for e in state['entries']
                     if key(e) in state['checked']]
 
         def toggle_exempt(_on):

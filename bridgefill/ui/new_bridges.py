@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .fetcher import SessionExpiredError
+from .open_bridge import keep_open_bridge
 from .ui_constants import run_bg
 from ..core import bridge_list, fill_done, new_bridges
 from ..core.errors import BATCH_ITEM_ERRORS, FILE_ERRORS, brief_trace
@@ -203,11 +204,8 @@ def build_bridges(win, rows, basic, index):
     """逐座掃描並寫入總表。已填寫完成的橋只核對基本資料，不動本期內容。回傳 [(橋, 結果)]。"""
     filled = index.get('by_id') or {}
     jobs = [(row, basic or row['id'] in filled) for row in rows]
-    before = getattr(win, 'list_sheet', ''), getattr(win, '_sheet_book', None)      # 目前開啟的橋：掃描完還原
-    try:
+    with keep_open_bridge(win):
         return _to_google(win, jobs) if win.list_is_google() else _to_excel(win, jobs)
-    finally:
-        win.list_sheet, win._sheet_book = before
 
 
 def _to_excel(win, jobs):
