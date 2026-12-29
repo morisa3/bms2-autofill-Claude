@@ -495,6 +495,7 @@ class DialogsMixin:
                                                        self._clear_dates_from_panel)
             panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.calculate_from_history,
                                  self.open_bridge_list_target)
+            panel.keep_sort(self.layout_ratios().get('history_sort'), lambda sort: self.remember_setting('history_sort', sort))
         return panel
 
     def calculate_from_history(self):

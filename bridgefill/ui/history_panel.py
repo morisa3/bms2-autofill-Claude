@@ -1,4 +1,4 @@
-"""歷史紀錄選橋面板：左邊鄉鎮與完成進度、右邊橋梁清單，可搜尋、篩選、看最近開啟（取代層層展開的選單）。"""
+"""歷史紀錄選橋面板：左邊鄉鎮與完成進度、右邊橋梁清單，可搜尋、篩選、看近期檢測與最近開啟（取代層層展開的選單）。"""
 from __future__ import annotations
 
 import re
@@ -7,20 +7,20 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QButtonGroup, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core import fill_done
+from ..core import fill_done, recent_dates
 from ..core.review import group_sessions_by_book, group_sessions_by_township
 from ..core.scheduler import display_township
 from ..core.sheet_colors import CORE, CUSTOM, DONE, EXEMPT_COLOR, MAIN, MEANING, PATH, TEXT
 from . import theme
 from .ui_constants import history_text
 
-FILTERS = (('all', '全部'), ('open', '未完成'), ('done', '已填寫'), ('recent', '最近開啟'))
+FILTERS = (('all', '全部'), ('open', '未完成'), ('done', '已填寫'), ('dates', '近期檢測'), ('recent', '最近開啟'))
 COLUMNS = ('序號', '橋梁ID', '橋名', '鄉鎮', '本期日期', '狀態', '填寫完成日期', '最後處理')
-SERIAL_COL, NAME_COL, TOWN_COL, STATE_COL, DONE_COL = 0, 2, 3, 5, 6     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
+SERIAL_COL, NAME_COL, TOWN_COL, DATE_COL, STATE_COL, DONE_COL, LAST_COL = 0, 2, 3, 4, 5, 6, 7     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
 ALL_TOWNS = '全部鄉鎮'
 ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
@@ -129,6 +129,8 @@ class HistoryPanel(QDialog):
         self.on_open, self.open_text = on_open, open_text
         self.sessions, self.recent, self.shown, self.totals = [], [], [], {}
         self.book, self.town, self.mode = '', '', 'all'
+        self.day_choice = recent_dates.LATEST             # 近期檢測看哪幾天
+        self.sorts, self.save_sort = {}, None             # 使用者點欄標題選的排序：{'list'／'dates': (欄, 由大到小)}
         self.search = QLineEdit()
         self.search.setPlaceholderText('輸入橋名或二代系統ID（搜尋全部總表），按 Enter 開啟第一筆')
         self.search.setClearButtonEnabled(True)
@@ -161,14 +163,19 @@ class HistoryPanel(QDialog):
         for col, width in enumerate((56, 76, 0, 110, 100, 170, 110, 105)):
             if width:
                 self.table.setColumnWidth(col, width)
+        for col in (DATE_COL, DONE_COL, LAST_COL):         # 日期欄第一次點就是新的在前
+            self.table.horizontalHeaderItem(col).setData(Qt.ItemDataRole.InitialSortOrderRole, Qt.SortOrder.DescendingOrder.value)
         head.setSortIndicator(NAME_COL, Qt.SortOrder.AscendingOrder)
-        self._by_town = None
+        head.sectionClicked.connect(self._sort_clicked)
         self.table.itemDoubleClicked.connect(lambda *_: self.open_selected())
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.installEventFilter(self)
         middle = QHBoxLayout()
         middle.addWidget(self.towns)
-        middle.addWidget(self.table, 1)
+        right = QVBoxLayout()
+        right.addWidget(self._build_day_row())
+        right.addWidget(self.table, 1)
+        middle.addLayout(right, 1)
         self.count = QLabel('')
         self.hint = QLabel('')
         self.hint.setWordWrap(True)
@@ -233,6 +240,74 @@ class HistoryPanel(QDialog):
             button.setAutoDefault(False)
         self.list_tools = {'colors': colors, 'calculate': calc, 'open': sheet}
 
+    def _build_day_row(self):
+        self.day_row = QWidget()
+        self.day_box = QComboBox()
+        self.day_box.setMinimumWidth(230)
+        self.day_box.setMaxVisibleItems(20)
+        self.day_box.setToolTip('依本期檢測日期；下面列出有檢測的每一天。還沒掃描的橋依總表的系統檢測完成日期')
+        self.day_box.activated.connect(self._day_chosen)
+        lay = QHBoxLayout(self.day_row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(QLabel('檢測日期'))
+        lay.addWidget(self.day_box)
+        lay.addStretch()
+        self.day_row.hide()
+        return self.day_row
+
+    def _fill_days(self):
+        """日期選單：固定範圍＋目前總表（鄉鎮）有檢測的每一天；選過的日期沒有資料時仍保留。"""
+        days = [(day.isoformat(), f'{recent_dates.day_text(day)}　{counted(group)} 座')
+                for day, group in recent_dates.by_day(self._scope_items())]
+        if self.day_choice not in dict(days) and self.day_choice not in dict(recent_dates.RANGES):
+            days.insert(0, (self.day_choice, f'{self.day_choice}　0 座'))
+        self.day_box.clear()
+        for key, text in (*recent_dates.RANGES, *days):
+            self.day_box.addItem(text, key)
+        self.day_box.insertSeparator(len(recent_dates.RANGES))
+        self.day_box.setCurrentIndex(self.day_box.findData(self.day_choice))
+
+    def _day_chosen(self, index):
+        self.day_choice = self.day_box.itemData(index) or self.day_choice
+        self.fill()
+
+    # ── 排序 ──
+    def keep_sort(self, saved, save):
+        """主視窗的歷史紀錄：排序記到設定，下次開程式沿用。saved＝[欄, 由大到小]。"""
+        if isinstance(saved, (list, tuple)) and len(saved) == 2 and saved[0] in range(len(COLUMNS)):
+            self.sorts['list'] = (saved[0], bool(saved[1]))
+        self.save_sort = save
+
+    def _sort_kind(self):
+        """正在看的是哪一種清單；最近開啟維持開啟順序，不排序。"""
+        if self.search.text().strip():
+            return 'list'
+        return {'dates': 'dates', 'recent': ''}.get(self.mode, 'list')
+
+    def _default_sort(self, kind):
+        if kind == 'dates':
+            return DATE_COL, True
+        return (NAME_COL if self.table.isColumnHidden(SERIAL_COL) else SERIAL_COL), False     # 單一鄉鎮依序號、全部鄉鎮依橋名
+
+    def _sort_of(self, kind):
+        chosen = self.sorts.get(kind)
+        return chosen if chosen and not self.table.isColumnHidden(chosen[0]) else self._default_sort(kind)
+
+    def _sort_clicked(self, col):
+        """記住點過的欄標題，換鄉鎮、換篩選都沿用；點回這個清單預設的排序就不再記。"""
+        kind = self._sort_kind()
+        if not kind:
+            return
+        picked = (col, self.table.horizontalHeader().sortIndicatorOrder() == Qt.SortOrder.DescendingOrder)
+        if picked == self._default_sort(kind):
+            self.sorts.pop(kind, None)
+        else:
+            self.sorts[kind] = picked
+        if kind == 'dates':
+            self.fill()                                   # 分組清單自己排，標題列才會留在各組上方
+        elif self.save_sort is not None:
+            self.save_sort(list(picked) if kind in self.sorts else None)
+
     # ── 資料 ──
     def load(self, sessions, current_book='', recent=(), totals=None, unscanned=()):
         """換上最新紀錄；上次選的總表、鄉鎮、篩選都保留，連續處理同一鄉鎮不必重選。
@@ -295,6 +370,11 @@ class HistoryPanel(QDialog):
         self.fill()
 
     def set_mode(self, mode):
+        if mode == 'dates' and self.mode != 'dates' and self.town:       # 近期檢測先看全部鄉鎮，再由左邊縮小
+            self.town = ''
+            self.towns.blockSignals(True)
+            self.towns.setCurrentRow(0)
+            self.towns.blockSignals(False)
         self.mode = mode
         self.search.blockSignals(True)
         self.search.clear()
@@ -318,12 +398,27 @@ class HistoryPanel(QDialog):
         if self.mode == 'recent':
             order = {p: n for n, p in enumerate(self.recent)}
             return sorted((i for i in self.sessions if i['path'] and str(i['path']) in order), key=lambda i: order[str(i['path'])])
-        items = self.books.get(self.book, [])
-        if self.town:
-            items = dict(group_sessions_by_township(items)).get(self.town, [])
+        items = self._scope_items()
+        if self.mode == 'dates':
+            return [i for _, group in self._day_groups() for i in group]
         if self.mode != 'all':
             items = [i for i in items if not skipped(i) and bool(i.get('fill_done')) == (self.mode == 'done')]
         return items
+
+    def _scope_items(self):
+        """目前總表、鄉鎮的全部紀錄。"""
+        items = self.books.get(self.book, [])
+        return dict(group_sessions_by_township(items)).get(self.town, []) if self.town else items
+
+    def _day_groups(self):
+        """近期檢測：[(日期, [紀錄…])]；組內照選的欄位排，沒選過就依鄉鎮、總表序號。"""
+        groups = recent_dates.pick(self._scope_items(), self.day_choice, counts=lambda i: not skipped(i))
+        col, down = self._sort_of('dates')
+        groups = [(day, sorted(group, key=lambda i: (natural(i.get('township')), self._cells(i)[SERIAL_COL][1])))
+                  for day, group in groups]
+        if col == DATE_COL:
+            return groups if down else groups[::-1]
+        return [(day, sorted(group, key=lambda i: self._cells(i)[col][1], reverse=down)) for day, group in groups]
 
     def keep_place(self, reload):
         """背景更新清單：保留目前選取的橋與捲動位置。"""
@@ -332,67 +427,78 @@ class HistoryPanel(QDialog):
 
         table = self.table
         bar, cell = table.verticalScrollBar(), table.item(table.currentRow(), NAME_COL)
-        place, picked = bar.value(), key(cell.data(ITEM)) if cell is not None else None
+        place, picked = bar.value(), key(cell.data(ITEM) if cell is not None else None)
         reload()
         for row in range(table.rowCount()):
-            if picked and key(table.item(row, NAME_COL).data(ITEM)) == picked:
+            if picked and key(self._item_at(row)) == picked:
                 table.selectRow(row)
                 break
         bar.setValue(place)
 
+    @staticmethod
+    def _cells(item):
+        """一筆紀錄各欄的（顯示文字, 排序值），順序同 COLUMNS。"""
+        code, label = state_of(item)
+        serial = str(item.get('serial') or '').strip()
+        ident = str(item.get('inventory_id') or item.get('list_id') or '').strip()
+        done = str(item.get('fill_done') or '')
+        done = '' if done == fill_done.MANUAL else done          # 人工填寫：總表沒有日期
+        updated = item.get('updated')
+        return ((serial or '—', (natural(serial) if serial else [(2, 0, '')]) + natural(item['bridge'])),   # 沒序號排後面、依橋名
+                (ident or '—', natural(ident)), (item['bridge'], natural(item['bridge'])),
+                (item.get('township') or '—', natural(item.get('township'))),
+                (item.get('date') or '—', str(item.get('date') or '')),
+                (label, (ORDER.index(code), item.get('pending') or 0)),
+                (done or '—', done), (f'{updated:%m/%d %H:%M}' if updated else '—', updated.timestamp() if updated else 0))
+
     def fill(self, *_):
-        self.shown = self.matching()
         searching = bool(self.search.text().strip())
-        for key, button in self.filter_buttons.items():
-            button.setChecked(key == self.mode and not searching)
+        dated = self.mode == 'dates' and not searching
+        by_town = bool(self.town) and not searching and self.mode != 'recent'
         table = self.table
         table.setUpdatesEnabled(False)
         table.setSortingEnabled(False)
-        table.clearContents()
-        table.setRowCount(len(self.shown))
-        for row, item in enumerate(self.shown):
-            code, label = state_of(item)
-            serial = str(item.get('serial') or '').strip()
-            ident = str(item.get('inventory_id') or item.get('list_id') or '').strip()
-            done = str(item.get('fill_done') or '')
-            done = '' if done == fill_done.MANUAL else done      # 人工填寫：總表沒有日期
-            updated = item.get('updated')
-            cells = ((serial or '—', (natural(serial) if serial else [(2, 0, '')]) + natural(item['bridge'])),   # 沒序號排後面、依橋名
-                     (ident or '—', natural(ident)), (item['bridge'], natural(item['bridge'])),
-                     (item.get('township') or '—', natural(item.get('township'))),
-                     (item.get('date') or '—', str(item.get('date') or '')),
-                     (label, (ORDER.index(code), item.get('pending') or 0)),
-                     (done or '—', done), (f'{updated:%m/%d %H:%M}' if updated else '—', updated.timestamp() if updated else 0))
-            for col, (text, key) in enumerate(cells):
-                cell = SortItem(text)
-                cell.setData(SORT, key)
-                cell.setToolTip(history_text(item))
-                if col == NAME_COL:
-                    cell.setData(ITEM, item)
-                    self._paint_name(cell, item)
-                if col == SERIAL_COL:
-                    cell.setToolTip('總表序號（做一次「檢測進度計算」後才會顯示）')
-                if col == DONE_COL:
-                    cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
-                if col == STATE_COL:
-                    cell.setForeground(QColor(theme.adapt_fg(COLORS[code])))
-                table.setItem(row, col, cell)
-        by_town = bool(self.town) and not searching and self.mode != 'recent'
         table.setColumnHidden(SERIAL_COL, not by_town)       # 單一鄉鎮：左側已有鄉鎮，改顯示總表序號
         table.setColumnHidden(TOWN_COL, by_town)
-        if by_town != self._by_town:                         # 切換檢視時：單一鄉鎮依序號、全部鄉鎮依橋名排序
-            table.horizontalHeader().setSortIndicator(SERIAL_COL if by_town else NAME_COL, Qt.SortOrder.AscendingOrder)
-            self._by_town = by_town
-        if self.mode != 'recent' or searching:            # 最近開啟維持開啟順序
-            table.setSortingEnabled(True)
+        self.shown = self.matching()
+        for key, button in self.filter_buttons.items():
+            button.setChecked(key == self.mode and not searching)
+        self.day_row.setVisible(dated)
+        table.clearSpans()
+        table.clearContents()
+        if dated:
+            self._fill_days()
+            rows = [row for day, group in self._day_groups() for row in ((day, group), *group)]
+        else:
+            rows = self.shown
+        table.setRowCount(len(rows))
+        for row, item in enumerate(rows):
+            if isinstance(item, tuple):
+                self._put_day(row, *item)
+            else:
+                self._put_item(row, item)
+        kind = self._sort_kind()
+        if kind:                                             # 最近開啟維持開啟順序
+            col, down = self._sort_of(kind)
+            head = table.horizontalHeader()
+            head.setSortIndicator(col, Qt.SortOrder.DescendingOrder if down else Qt.SortOrder.AscendingOrder)
+            if dated:
+                head.setSortIndicatorShown(True)
+            else:
+                table.setSortingEnabled(True)
         table.setUpdatesEnabled(True)
         scope = '搜尋全部總表' if searching else '最近開啟' if self.mode == 'recent' else (self.town or ALL_TOWNS)
+        if dated:
+            scope = f'近期檢測（{scope}）'
         others = len(self.shown) - counted(self.shown)
         self.count.setText(f'{scope}：{counted(self.shown)} 座' + (f'（另 {others} 筆免檢／異動或較早紀錄）' if others else ''))
         if not self.sessions:
             hint = '還沒有掃描紀錄。輸入橋名按「開始掃描」，或用「排程掃描」。'
         elif not self.shown and self.town and not self.search.text().strip() and self.mode == 'all':
             hint = '這個鄉鎮還沒有掃描紀錄；可用「排程掃描」掃描本期。'
+        elif not self.shown and dated:
+            newest = recent_dates.pick(self._scope_items(), recent_dates.LATEST, counts=lambda i: not skipped(i))
+            hint = '這段期間沒有檢測的橋' + (f'；最近一次檢測是 {recent_dates.day_text(newest[0][0])}。' if newest else '。')
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
@@ -402,6 +508,39 @@ class HistoryPanel(QDialog):
         self.hint.setText(hint)
         self.hint.setVisible(bool(hint))
         self._selection_changed()
+
+    def _put_item(self, row, item):
+        code = state_of(item)[0]
+        for col, (text, key) in enumerate(self._cells(item)):
+            cell = SortItem(text)
+            cell.setData(SORT, key)
+            cell.setToolTip(history_text(item))
+            if col == NAME_COL:
+                cell.setData(ITEM, item)
+                self._paint_name(cell, item)
+            if col == SERIAL_COL:
+                cell.setToolTip('總表序號（做一次「檢測進度計算」後才會顯示）')
+            if col == DONE_COL:
+                cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
+            if col == STATE_COL:
+                cell.setForeground(QColor(theme.adapt_fg(COLORS[code])))
+            self.table.setItem(row, col, cell)
+
+    def _put_day(self, row, day, group):
+        """近期檢測每一天的標題列；不能選取，也不算一座橋。"""
+        active = [i for i in group if not skipped(i)]
+        left = sum(1 for i in active if not i.get('fill_done'))
+        cell = QTableWidgetItem(f'{recent_dates.day_text(day)}　{len(active)} 座，' + (f'未完成 {left} 座' if left else '全部已填寫'))
+        cell.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        t = theme.tokens()
+        cell.setBackground(QColor(t['accent_soft']))
+        cell.setForeground(QColor(t['accent_fg']))
+        font = cell.font()
+        font.setBold(True)
+        cell.setFont(font)
+        first = next(c for c in range(len(COLUMNS)) if not self.table.isColumnHidden(c))
+        self.table.setItem(row, first, cell)
+        self.table.setSpan(row, first, 1, len(COLUMNS) - first)
 
     @staticmethod
     def _paint_name(cell, item):
@@ -420,7 +559,15 @@ class HistoryPanel(QDialog):
     # ── 操作 ──
     def selected(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
-        return [self.table.item(r, NAME_COL).data(ITEM) for r in rows]
+        return [item for item in map(self._item_at, rows) if item]
+
+    def _item_at(self, row):
+        """這一列的紀錄；日期標題列＝None。"""
+        cell = self.table.item(row, NAME_COL)
+        return cell.data(ITEM) if cell is not None else None
+
+    def _select_first(self):
+        self.table.selectRow(next((r for r in range(self.table.rowCount()) if self._item_at(r)), 0))
 
     def clearable(self):
         """選取中有本機紀錄的（未掃描的橋沒有檔案可清）。"""
@@ -445,12 +592,12 @@ class HistoryPanel(QDialog):
             enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
             if obj is self.search and self.table.rowCount():
                 if enter:
-                    self.table.selectRow(0)
+                    self._select_first()
                     self.open_selected()
                     return True
                 if event.key() == Qt.Key.Key_Down:
                     self.table.setFocus()
-                    self.table.selectRow(0)
+                    self._select_first()
                     return True
             if obj is self.table and enter:
                 self.open_selected()
