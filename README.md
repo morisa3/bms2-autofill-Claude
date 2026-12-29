@@ -55,9 +55,22 @@ bridgefill/
 
 ## 封裝（Windows）
 
-需要正式封裝時，手動執行 GitHub Actions「建置 Windows 單一執行檔」（不會在每次推送時自動打包），在 Windows 上打包（PyInstaller --onedir，資料夾版，啟動較快、較不易被防毒誤判；exe 帶檔案版本資訊），
-並以 `--self-test` 確認內嵌瀏覽器能啟動；完成後在該次執行的 Artifacts 下載「公路橋梁填報助手-v版本號」
-（壓縮檔內最外層是「公路橋梁填報助手-v版本號」資料夾，裡面有 exe、`_internal\`、`templates\` 下的規則表、預設總表、Apps Script、規則管理表範本與說明文件，以及空的 `user_data\keys\`、`user_data\schedule\`）。
+### 本地封裝（平常用這個，不用 GitHub 額度）
+
+雙擊 **`本地封裝.bat`**。第一次會建立封裝專用的 `.venv-build`（需要 Python 3.12 與網路），不會動到平常開程式的 `.venv`；之後套件沒有變動就不用再下載。
+
+- 完成後自動打開 `release\`，裡面有「公路橋梁填報助手-v版本號」資料夾與同名的 `.zip`，把 `.zip` 發給使用者即可。
+- 打包後會自動測試內嵌瀏覽器能不能啟動，失敗就不產生發佈檔。
+- 只會放入指定的範本與說明文件；`templates\sheets\` 裡自己的總表、金鑰與掃描資料都不會包進去。
+- 核心測試預設不跑；要跑就在詢問時按 `Y`，或執行 `本地封裝.bat --tests`。
+- 舊版本的發佈檔會留在 `release\`，不需要時自行刪除。
+
+### 雲端封裝（備用）
+
+手動執行 GitHub Actions「建置 Windows 單一執行檔」，完成後在該次執行的 Artifacts 下載，只保留 1 天。內容與本地封裝相同。
+
+兩種方式都是 PyInstaller --onedir（資料夾版，啟動較快、較不易被防毒誤判；exe 帶檔案版本資訊）。資料夾裡有 exe、`_internal\`、`templates\` 下的規則表、預設總表、Apps Script、
+規則管理表範本與說明文件，以及空的 `user_data\keys\`、`user_data\schedule\`。要增減內容時，`packaging/build_local.py` 與 `.github/workflows/build-windows.yml` 要一起改。
 
 ## 執行測試
 
