@@ -1,63 +1,21 @@
-"""v2 規則表（刪除備註）的判讀結果須與 v1.00 備註一致。"""
-import sys
-import tempfile
+"""規則表讀取（rules_v2）：使用中的規則表可讀、結構化欄位還原成判讀條件。"""
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tools'))
 
-from openpyxl import load_workbook  # noqa: E402
-from excel_v2 import add_new_sheets, apply_edits, convert  # noqa: E402
-from bridgefill.core.conditions import condition, keyword_groups, rule_deterioration  # noqa: E402
-from bridgefill.core.data import read_repairs  # noqa: E402
-from bridgefill.core.conditions import keyword_score  # noqa: E402
-from bridgefill.core.policy import automatic_plan, counted_by_sides  # noqa: E402
-from bridgefill.core.rules_v2 import read_rules, synthesize_note  # noqa: E402
+from openpyxl import load_workbook
+from bridgefill.core.conditions import condition
+from bridgefill.core.conditions import keyword_score
+from bridgefill.core.policy import automatic_plan, counted_by_sides
+from bridgefill.core.rules_v2 import read_rules, synthesize_note
 
-SOURCE = ROOT / 'templates' / 'rules' / '劣化說明與維修單價1111v1.xlsx'
-# 1111v1 已刪除（規則表改為直接維護 1116）；轉換程式的測試在有 v1 檔時才執行
-NEEDS_V1 = unittest.skipUnless(SOURCE.exists(), '1111v1 已刪除，轉換程式僅供紀錄')
-CONTEXTS = ([{}] + [{'護欄高度(m)': h} for h in ('0.1', '0.3', '0.6', '0.85', '1.1')] +
-            [{'U': u} for u in '1234'] + [{'伸縮縫型式': t} for t in ('齒型', '角鋼')] +
-            [{'支承型式': '人造橡膠支承墊'}])
-REMARKS = ['', 'A1 植生。(1m)', 'A1 草本植物。(1m)', 'A1 混凝土裂縫。(0.2mm*1m)', 'A1 混凝土裂縫。(0.3mm*1m)',
-           'A1 混凝土裂縫。(0.5mm*1m)', 'A1 生鏽']
-# 舊備註把說明文字中的 [單位]、[橋台]/[橋墩]、[AC剝離] 也當成關鍵字；v2 只保留真正的判讀關鍵字
-CLEANED = {'1-06', '1-07', '1-08', '5-04', '14-39'}
-
-
-def behaviour(rule):
-    return (keyword_groups(rule['note']), [condition(rule, c, r) for c in CONTEXTS for r in REMARKS],
-            [rule_deterioration(rule, x) for x in ('保護設施損壞、移動或遺失', '其他損傷', '')])
-
-
-@NEEDS_V1
-class EquivalenceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with tempfile.TemporaryDirectory() as folder:
-            edited, target = Path(folder) / 'edited.xlsx', Path(folder) / 'v2.xlsx'
-            wb = load_workbook(SOURCE)
-            apply_edits(wb)
-            add_new_sheets(wb)
-            wb.save(edited)
-            convert(SOURCE, target)
-            key = lambda r: (r['source'].split()[0], r['rule_id'])   # noqa: E731
-            cls.old = {key(r): r for r in read_repairs(edited)}
-            cls.new = {key(r): r for r in read_rules(target)}
-
-    def test_same_rules_and_values(self):
-        self.assertEqual(set(self.old) - set(self.new), set())
-        for k, rule in self.old.items():
-            self.assertEqual([rule[f] for f in ('pattern', 'method', 'unit', 'price', 'deterioration')],
-                             [self.new[k][f] for f in ('pattern', 'method', 'unit', 'price', 'deterioration')], k)
-            # 「適用構件」只會縮小範圍（主梁與橫隔梁、橋面板依網站選單區隔）
-            self.assertTrue(set(self.new[k]['components']) <= set(rule['components']), k)
-
-    def test_same_judgement(self):
-        changed = {k[1] for k in self.old if behaviour(self.old[k]) != behaviour(self.new[k])}
-        self.assertEqual(changed, CLEANED)
+GUARD_NOTES = {                                        # 護欄高度分段：相鄰兩段不重疊、也不留空隙
+    '2-55': '讀取到護欄高度小於0.30m時使用',
+    '2-40': '優先選擇，或讀取到護欄高度大於等於0.85m小於1.10m時使用',
+    '2-41': '讀取到護欄高度大於等於0.60m小於0.85m時使用',
+    '2-42': '讀取到護欄高度大於等於0.30m小於0.60m時使用',
+}
 
 
 class CurrentRulesTests(unittest.TestCase):
@@ -122,6 +80,19 @@ class SynthesizeTests(unittest.TestCase):
         note = synthesize_note({'條件欄位': '護欄高度', '最小值': 0.6, '最大值': 0.85, '條件單位': 'm'})
         self.assertEqual(condition({'note': note}, {'護欄高度(m)': '0.7'}), (True, False))
         self.assertEqual(condition({'note': note}, {'護欄高度(m)': '0.85'})[0], False)
+
+    def test_guardrail_boundaries(self):
+        expected = {'0.10': '2-55', '0.29': '2-55', '0.30': '2-42', '0.59': '2-42', '0.60': '2-41', '0.84': '2-41',
+                    '0.85': '2-40', '1.09': '2-40', '1.10': None}
+        for height, rule_id in expected.items():
+            chosen = [k for k, note in GUARD_NOTES.items() if condition({'note': note}, {'護欄高度(m)': height})[0]]
+            self.assertEqual(chosen, [rule_id] if rule_id else [], height)
+        for note in GUARD_NOTES.values():
+            self.assertEqual(condition({'note': note}, {}), (None, True))                 # 讀不到高度轉人工
+
+    def test_no_guardrail_does_not_collide_with_2_28(self):
+        self.assertIsNone(keyword_score('有關鍵字[未設置]即可使用', 'S1-L 無設置護欄。(10m)'))
+        self.assertIsNone(keyword_score('有關鍵字[無設置護欄]或[未設置護欄]或[無護欄]即可使用', 'S1-L 護欄未設置。(10m)'))
 
 
 if __name__ == '__main__':
