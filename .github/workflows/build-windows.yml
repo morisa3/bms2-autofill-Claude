@@ -91,4 +91,4 @@ jobs:
         with:
           name: 公路橋梁填報助手-v${{ env.APP_VERSION }}
           path: release/
-          retention-days: 3
+          retention-days: 1          # 免費額度只有 0.5 GB，下載後就不必留
