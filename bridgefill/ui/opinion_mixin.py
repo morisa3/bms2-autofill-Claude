@@ -18,7 +18,7 @@ from ..core.opinion import (
     HEIGHT_BLANK, SIDEWALK, OpinionItem, STYLE_COMPACT, absorb, apply_choices, blank_unit, blanks, choice_label, choices, compose, generate,
     heights, numbering_ok, unresolved, upgrade_height, upgrade_saved,
 )
-from . import theme
+from . import long_box, theme
 from .filler import FillError, SiteFiller
 from .opinion_groups import groups_of, make_room
 from .progress_ui import BusyProgressDialog
@@ -695,11 +695,11 @@ class OpinionMixin:
 
     def confirm_opinion(self, text):
         diff = basic_changes(self.current_header, self.basic_values())
-        extra = ('\n\n基本資料一併寫入：' + '、'.join(f'{k}＝{v or "（空白）"}' for k, v in diff.items())) if diff else ''
+        extra = ('\n\n基本資料一併寫入：\n' + '\n'.join(f'・{k}＝{v or "（空白）"}' for k, v in diff.items())) if diff else ''
         bridge, date, _ = self._current_opinion_owner()
-        target_line = f'【目標橋梁】{bridge}（本期 {date}）\n\n' if bridge else ''
-        return QMessageBox.question(self, '寫入檢測員意見', f'{target_line}將把下列意見寫入網站並送出：\n\n{text}{extra}\n\n確定？') \
-            == QMessageBox.StandardButton.Yes
+        target_line = f'【目標橋梁】{bridge}（本期 {date}）\n' if bridge else ''
+        return long_box.ask(self, '寫入檢測員意見', f'{target_line}將把下列意見寫入網站並送出：', f'{text}{extra}',
+                            '確定寫入？', '寫入網站')
 
     def write_opinion(self):
         text = self.opinion_edit.toPlainText().strip()
@@ -770,39 +770,33 @@ class OpinionMixin:
                     bad_fields = list(getattr(error, 'fields', None) or [])
                     if force_submit or kind not in ('changed', 'pending', 'mismatch', 'readback'):
                         self.log(f'寫入檢測員意見失敗：{error}')
-                        QMessageBox.warning(self, '寫入檢測員意見', str(error))
+                        long_box.tell(self, '寫入檢測員意見', str(error))
                         return False
                     self.set_busy(False)
-                    box = QMessageBox(self)
-                    box.setIcon(QMessageBox.Icon.Warning)
-                    box.setWindowTitle('寫入檢測員意見 — 異常處置')
                     retry_btn = None
                     skip_basic_btn = None
+                    title = '寫入檢測員意見 — 異常處置'
                     if kind == 'changed':
                         lines = [
-                            f"・{k}：網站目前為「{live_map.get(k) or '空白'}」，畫面欲寫入「{(text if k == '檢測員意見' else basic.get(k, '')) or '空白'}」"
+                            f"・{k}：\n　網站目前為「{live_map.get(k) or '空白'}」\n　畫面欲寫入「{(text if k == '檢測員意見' else basic.get(k, '')) or '空白'}」"
                             for k in bad_fields
                         ]
-                        box.setText(f'{error}\n\n' + '\n'.join(lines) + '\n\n是否要以您目前畫面選擇的值覆寫送出？')
-                        retry_btn = box.addButton('以目前設定覆寫送出', QMessageBox.ButtonRole.AcceptRole)
-                        box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+                        box = long_box.LongBox(self, title, '', f'{error}\n\n' + '\n\n'.join(lines),
+                                               '是否要以您目前畫面選擇的值覆寫送出？')
+                        retry_btn = box.add('以目前設定覆寫送出')
+                        box.add('取消', long_box.REJECT)
                     elif kind == 'pending':
-                        box.setText(
-                            f'{error}\n\n若您已確認畫面上的意見與基本資料無誤，可直接解除「待確認」鎖定並重新送出。'
-                        )
-                        retry_btn = box.addButton('我已確認，強制重新寫入', QMessageBox.ButtonRole.AcceptRole)
-                        box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+                        box = long_box.LongBox(self, title, '', str(error),
+                                               '若您已確認畫面上的意見與基本資料無誤，可直接解除「待確認」鎖定並重新送出。')
+                        retry_btn = box.add('我已確認，強制重新寫入')
+                        box.add('取消', long_box.REJECT)
                     else:
                         only_basic_bad = bool(bad_fields) and all(k != '檢測員意見' for k in bad_fields)
-                        box.setText(str(error))
+                        box = long_box.LongBox(self, title, '', str(error))
                         if only_basic_bad:
-                            skip_basic_btn = box.addButton(
-                                f"略過異常欄位（{'、'.join(bad_fields)}），只寫入檢測員意見",
-                                QMessageBox.ButtonRole.AcceptRole,
-                            )
-                        box.addButton('關閉（手動調整後重試）', QMessageBox.ButtonRole.RejectRole)
-                    box.exec()
-                    clicked = box.clickedButton()
+                            skip_basic_btn = box.add(f"略過異常欄位（{'、'.join(bad_fields)}），只寫入檢測員意見")
+                        box.add('關閉（手動調整後重試）', long_box.REJECT)
+                    clicked = box.run()
                     if retry_btn is not None and clicked is retry_btn:
                         for k, v in live_map.items():
                             self.current_header[k] = v

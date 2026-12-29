@@ -1,11 +1,9 @@
-import json
 from pathlib import Path
 import tempfile
 import unittest
 from bridgefill.core.progress import ProgressStore,digest
 from bridgefill.core.data import normalize_remark
 from bridgefill.core.remarks import prepare_fields,parse
-from ui_helpers import ui
 from bridgefill.core.config import FIELD_IDS
 
 
@@ -86,19 +84,6 @@ class November05RuleTests(unittest.TestCase):
         for tail in ('正','背','正面','左側','右側','左右側','背面','胸牆','耳牆','頰牆','基礎頂','基礎板','基座','基樁','基礎樁帽','帽梁'):
             with self.subTest(tail=tail):
                 self.assertEqual(normalize_remark('P10'+tail+'混凝土剝落(1處)'),'P10-'+tail+' 混凝土剝落。(1處)')
-
-    def test_volume_rule_template_is_common_to_multiple_components(self):
-        rule=dict(deterioration='其他損傷',pattern='混凝土剝落',method='混凝土修復',unit='立方公尺',price='3500')
-        for component in ('橋台','河道','橋面板','墩柱與帽梁','鋼纜錨碇裝置(橋塔端)'):
-            with self.subTest(component=component):
-                app,controller,page=ui();controller.busy=True
-                current={key:'' for key in FIELD_IDS};current['deterioration']='其他損傷'
-                app.show_review(dict(component=component,target='P010',current=current,matches=[],repairs=[rule],reason='',suggested=None,
-                    context={'編號':'P010'},choices={'deterioration':['其他損傷'],'unit':['立方公尺']}))
-                app.select_repair(rule)
-                self.assertEqual(app.fields['remark'].value,'P10 混凝土剝落。(m*m*m)')
-                app.fields['remark'].value='P10 混凝土剝落。(2m*3m*4m)';app.submit(None)
-                self.assertEqual(controller.resolve.call_args.args[0]['amount'],'24')
 
     def test_new_hole_unit_can_be_parsed_as_count(self):
         rule=dict(pattern='排水孔堵塞',method='疏通',unit='孔',price='200')

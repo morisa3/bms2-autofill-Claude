@@ -1,15 +1,11 @@
 from copy import deepcopy
-from pathlib import Path
 import unittest
 from openpyxl import Workbook
 import test_documents
-from ui_helpers import ui
-from bridgefill.core.data import eligible,History,read_repairs
+from bridgefill.core.data import eligible,read_repairs
 from bridgefill.core.documents import export_document,read_generated
 from bridgefill.core.comparison import ComparisonSession
 from bridgefill.core.document_scan import build_document_scan
-from bridgefill.core.config import FIELD_IDS
-from bridgefill.core.progress import digest
 
 
 class Requirements07Tests(unittest.TestCase):
@@ -46,40 +42,6 @@ class Requirements07Tests(unittest.TestCase):
         session.confirm();output=session.finish('測試橋')
         entry=read_generated(output)['records'][0]
         self.assertEqual((entry['website_id'],entry['rule_id'],entry['owner_id']),('2297410','6-01','main-row'))
-
-    def test_compact_table_has_six_defects_and_continued_component_header(self):
-        records=[dict(deepcopy(self.f.record),id=str(i),website_id=str(800000+i)) for i in range(9)]
-        self.manifest(records)
-        app,c,page=ui();c.history=self.f.history;c.repairs=self.f.rules*7
-        app.start_comparison(self.f.output)
-        self.assertEqual(len(app.compare_left.controls),6)
-        self.assertEqual(len(app.compare_rules.controls),6)
-        before=deepcopy(app.comparison.entries)
-        app.compare_compact.value=False;app.draw_and_update_comparison()
-        self.assertEqual(before,app.comparison.entries)
-        self.assertEqual(len(app.compare_right.controls[0].content.controls[-1].controls),7)
-        app.compare_section(1)
-        self.assertEqual(len(app.compare_left.controls),4)
-        self.assertIn('橋台（續）',app.compare_sticky.value)
-        self.assertEqual(app.compare_page,1)
-        app.comparison.path.unlink(missing_ok=True)
-
-    def test_document_review_uses_document_values_without_reapplying_excel(self):
-        app,c,page=ui();c.busy=True;c.history=self.f.history;c.repairs=[dict(self.f.rules[0],price='999')]
-        document=History('橋台',dict(self.f.fields,price='300',method='文件工法'),3,self.f.record['context'])
-        app.show_review(dict(document_mode=True,website_id='2297410',component='橋台',target='橋台',current=self.f.fields,matches=[document],repairs=c.repairs,
-            reason='重複樣態',suggested=document.fields,context=self.f.record['context'],choices=self.f.record['choices']))
-        self.assertEqual(app.old_form.content.controls[0].value,'本期修正資料')
-        self.assertEqual(app.new_form.content.controls[0].value,'核對結果')
-        self.assertEqual(app.fields['price'].value,'300')
-        app.submit(None)
-        self.assertEqual(c.resolve.call_args.args[0]['price'],'300')
-
-    def test_type_correction_is_next_to_photo_button_on_right(self):
-        app,c,page=ui()
-        body=app.main_view.controls[1].content
-        action=next(row for row in body.controls if hasattr(row,'controls') and app.temporary_button in row.controls)
-        self.assertEqual(action.controls.index(app.correction_button)+1,action.controls.index(app.temporary_button))
 
     def test_guided_scan_single_unique_document_is_automatic(self):
         manifest=self.manifest()

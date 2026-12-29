@@ -1,24 +1,16 @@
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 import unittest
 from docx import Document
-from bridgefill.core.config import FIELD_IDS
-from bridgefill.core.data import History,normalize_remark,read_history,repair_components
-from bridgefill.core.remarks import prepare_fields,crack_complete
+from bridgefill.core.data import History,read_history,repair_components
+from bridgefill.core.remarks import prepare_fields
 from bridgefill.core.reconcile import scoped_history
 from bridgefill.core.policy import automatic_plan
-from ui_helpers import ui
 
 
 class Requirements05Tests(unittest.TestCase):
     def setUp(self):
         self.fields=dict(deterioration='混凝土結構裂縫',d_location='S1-L,R',method='舊工法',amount='2.4',unit='平方公尺',price='100',remark='S1-L,R 鋼筋外露鏽蝕(0.2m*6m)*2')
-
-    def show(self,app,controller,current=None,history=None,rules=None):
-        controller.busy=True;controller.history=history or [];controller.repairs=rules or []
-        app.show_review(dict(component='橋面板',target='橋面板 S1',current=current or self.fields,matches=history or [],repairs=rules or [],reason='',context={'橋孔編號':'S1'},suggested=None,
-            choices={'deterioration':['混凝土結構裂縫','混凝土剝落鋼筋外露'],'unit':['處','平方公尺','公尺']}))
 
     def test_glued_description_keeps_all_location_suffixes(self):
         for location in ('4G1梁底','P1正','P1-正背','P1正背面','S1-6-4','S1-L,R,中間','1D1-1,1-4,1-6','P1上下游','4G1-All','4G1-頂部-0~5'):
@@ -68,59 +60,3 @@ class Requirements05Tests(unittest.TestCase):
             self.assertEqual(scoped_history(history,'橋面板',{'橋孔編號':'S1'}),[])
             self.assertEqual(scoped_history(history,'橋面板',{'橋孔編號':'S1'},include_status=True)[0].context['_inspection_status'],'前期檢測良好（D＝1）')
             self.assertEqual(history[1].context['_inspection_status'],'前期無法檢測（E＝0）')
-
-    def test_three_item_pages_have_numbers_and_no_continuous_scroll(self):
-        app,c,p=ui()
-        histories=[History('橋面板',dict(self.fields,price=str(i)),i,{'位置':'S001'}) for i in range(7)]
-        rules=[dict(deterioration=self.fields['deterioration'],pattern=f'規則{i}',method='工法',unit='處',price='100') for i in range(7)]
-        self.show(app,c,history=histories,rules=rules)
-        self.assertTrue(app.history_list.controls[0].tooltip.startswith('1.'))
-        app.turn_page('history',1)
-        self.assertTrue(app.history_list.controls[0].tooltip.startswith('4.'))
-        self.assertEqual(app.page_labels['history'].value,'4–6 / 7')
-        app.turn_page('history',1)
-        self.assertTrue(app.history_list.controls[0].tooltip.startswith('7.'))
-        self.assertEqual(len(app.history_list.controls),3)
-
-    def test_component_popup_cancel_and_confirm_have_separate_drafts(self):
-        app,c,p=ui();c.history=[History('主梁',self.fields,3),History('橋面板',self.fields,4)]
-        app.refresh_components();app.open_components()
-        app.select_components(False);app.close_components(False)
-        self.assertEqual(app.selected_components,{'主梁','橋面板'})
-        app.open_components();app.select_components(False);app.toggle_component('主梁');app.close_components(True)
-        self.assertEqual(app.selected_components,{'主梁'})
-        self.assertIn('1／2',app.component_summary.value)
-
-    def test_type_correction_loads_all_rules_and_changes_category_and_style(self):
-        app,c,p=ui()
-        old=History('橋面板',self.fields,3,{'位置':'S001'})
-        rule=dict(deterioration='混凝土剝落鋼筋外露',components=['橋面板'],pattern='混凝土剝落鋼筋外露',unit='平方公尺',method='修復',price='300')
-        self.show(app,c,history=[old],rules=[]);c.repairs=[rule]
-        app.toggle_type_correction();app.select_history(old);app.select_repair(rule)
-        self.assertEqual(app.fields['deterioration'].value,rule['deterioration'])
-        self.assertEqual(app.fields['remark'].value,'S1-L,R 混凝土剝落鋼筋外露。(0.2m*6m)*2')
-        self.assertEqual(app.fields['amount'].value,'2.4')
-
-    def test_wrong_type_rule_cannot_fall_back_to_original_dropdown_category(self):
-        app,c,p=ui();old=History('橋面板',self.fields,3,{'位置':'S001'})
-        rule=dict(deterioration='網站不存在的類型',components=['橋面板'],pattern='混凝土剝落鋼筋外露',unit='平方公尺',method='修復',price='300')
-        self.show(app,c,history=[old],rules=[]);c.repairs=[rule]
-        app.toggle_type_correction();app.select_history(old);app.select_repair(rule)
-        self.assertFalse(app.fields['deterioration'].value)
-        app.payload['choices']['deterioration'].append('')
-        app.submit(None);c.resolve.assert_not_called()
-
-    def test_blank_current_fields_turn_yellow_and_clear_when_filled(self):
-        app,c,p=ui();self.show(app,c,current=dict(self.fields,method='',price=''))
-        self.assertEqual(app.fields['price'].bgcolor,'#fff0a8')
-        app.fields['price'].value='200';app.fields_changed()
-        self.assertEqual(app.fields['price'].bgcolor,'white')
-        self.assertEqual(app.fields['method'].bgcolor,'#fff0a8')
-
-    def test_crack_template_has_no_invented_dimensions_and_blocks_submit(self):
-        app,c,p=ui();self.show(app,c,current=dict(self.fields,remark='S1 混凝土裂縫(1處)',unit='處',amount='1'))
-        self.assertTrue(app.crack_button.visible)
-        app.apply_crack_template()
-        self.assertIn('(mm*m)*數量',app.fields['remark'].value)
-        app.submit(None);c.resolve.assert_not_called()
-        self.assertFalse(crack_complete({k:str(v.value or '') for k,v in app.fields.items()}))

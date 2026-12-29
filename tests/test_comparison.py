@@ -1,12 +1,8 @@
-import json
 from copy import deepcopy
-from pathlib import Path
-import tempfile
 import unittest
 import test_documents
 from bridgefill.core.comparison import ComparisonSession, import_current_document
 from bridgefill.core.documents import read_generated, export_document, validate_generated, bind_document
-from ui_helpers import ui
 
 
 class ComparisonTests(unittest.TestCase):
@@ -31,27 +27,6 @@ class ComparisonTests(unittest.TestCase):
         plan=validate_generated(read_generated(path),'job',[self.f.record])
         self.assertEqual(plan['first']['price'],'555')
         self.assertTrue(self.draft.exists())
-
-    def test_manual_cancel_keeps_original_draft_and_edit_is_prefilled(self):
-        app,c,page=ui();app.controller.history=self.f.history;app.controller.repairs=self.f.rules
-        app.start_comparison(self.draft)
-        self.assertIsNotNone(app.comparison)
-        app.open_compare_editor(0)
-        self.assertEqual(app.editor_controls['price'].value,'300')
-        app.editor_controls['price'].value='999'
-        app.close_compare_editor(False)
-        self.assertEqual(app.comparison.entries[0]['fields']['price'],'300')
-        app.comparison.path.unlink(missing_ok=True)
-
-    def test_rule_in_manual_editor_changes_preview_only_until_completed(self):
-        app,c,page=ui();c.history=self.f.history;c.repairs=self.f.rules
-        app.start_comparison(self.draft);app.open_compare_editor(0)
-        app.compare_apply_rule(dict(self.f.rules[0],price='777'))
-        self.assertEqual(app.editor_controls['price'].value,'777')
-        app.close_compare_editor(True)
-        self.assertEqual(app.comparison.entries[0]['fields']['price'],'777')
-        self.assertTrue(app.comparison.entries[0]['confirmed'])
-        app.comparison.path.unlink(missing_ok=True)
 
     def test_incomplete_size_template_cannot_be_confirmed(self):
         s=self.session();fields=dict(s.entries[0]['fields'],remark='A1-L 混凝土剝落。(m*m)')
@@ -90,15 +65,6 @@ class ComparisonTests(unittest.TestCase):
         export_document(self.f.template,self.draft,'job',[self.f.record],self.f.history,[])
         s=self.session();self.assertEqual(s.entries[0]['color'],'normal')
         self.assertTrue(s.entries[0]['confirmed'])
-
-    def test_ui_rule_paging_and_no_auto_checkbox_in_sidebar(self):
-        app,c,page=ui();c.history=self.f.history;c.repairs=[dict(self.f.rules[0],component='橋台',automatic_ready=True,pattern=f'樣態{i}') for i in range(7)]
-        self.assertNotIn(app.auto,app.sidebar.content.controls)
-        app.start_comparison(self.draft)
-        self.assertEqual(len(app.compare_rules.controls),6)
-        app.compare_turn(1);self.assertEqual(app.compare_rule_label.value,'7–7 / 7')
-        app.compare_turn(1);self.assertEqual(len(app.compare_rules.controls),1)
-        app.comparison.path.unlink(missing_ok=True)
 
     def test_source_changed_during_review_is_not_silently_accepted(self):
         from docx import Document

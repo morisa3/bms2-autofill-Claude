@@ -1,8 +1,6 @@
 from copy import deepcopy
-from pathlib import Path
 import unittest
 import test_documents
-from ui_helpers import ui
 from bridgefill.core.alignment import align_records
 from bridgefill.core.comparison import ComparisonSession
 from bridgefill.core.data import History
@@ -93,30 +91,6 @@ class Requirements075Tests(unittest.TestCase):
         self.assertIn('單價',s.issues()[0]['detail'])
         with self.assertRaisesRegex(ValueError,'單價'):s.confirm()
 
-    def test_edit_dialog_saves_partial_data_and_uses_current_type_error_button(self):
-        s=self.session([self.record('a','木本植物生長',price='')],[])
-        app,c,page=ui();c.history=[];c.repairs=[]
-        app.start_comparison(self.f.output);app.open_compare_editor(0)
-        self.assertEqual(app.editor_correction.text,'本期劣化類型選擇錯誤')
-        self.assertEqual(app.editor_controls['price'].bgcolor,'#fff0a8')
-        app.editor_controls['method'].value='人工修改工法';app.close_compare_editor(True)
-        self.assertFalse(page.dialog.open)
-        self.assertEqual(app.comparison.entries[0]['fields']['method'],'人工修改工法')
-        self.assertIn('待補',page.snack_bar.content.value)
-        app.comparison.path.unlink(missing_ok=True)
-
-    def test_added_red_is_only_on_current_side_and_deleted_is_display_only(self):
-        self.session([self.record('a','木本植物生長')],[self.old()])
-        app,c,page=ui();c.history=[self.old()];c.repairs=[];app.start_comparison(self.f.output)
-        self.assertEqual(app.compare_left.controls[0].bgcolor,'white')
-        self.assertEqual(app.compare_right.controls[0].bgcolor,'#ffd8d8')
-        self.assertEqual(app.compare_left.controls[0].content.controls[0].value,'[前期未有該劣化樣態]')
-        self.assertEqual(app.compare_right.controls[1].content.controls[0].value,'[本期未有該劣化樣態]')
-        before=deepcopy(app.comparison.entries)
-        app.comparison_select(1);app.compare_apply_rule(self.f.rules[0])
-        self.assertEqual(before,app.comparison.entries)
-        app.comparison.path.unlink(missing_ok=True)
-
     def test_new_quantity_range_is_not_overwritten_when_no_excel_rule_exists(self):
         record=self.record('a',amount='9')
         record['current']['remark']='A1-L 混凝土剝落。(1m*9m)'
@@ -152,25 +126,6 @@ class Requirements075Tests(unittest.TestCase):
         self.assertEqual(history[0].fields,before)
         s.confirm();output=s.finish('測試橋')
         self.assertEqual(read_generated(output)['records'][0]['component'],'翼牆／擋土牆')
-
-    def test_context_is_above_edit_fields_and_below_pager_with_rule_help(self):
-        self.session([self.record('a')],[self.old()])
-        app,c,page=ui();c.history=[self.old()];app.start_comparison(self.f.output);app.open_compare_editor(0)
-        controls=page.dialog.content.content.controls
-        self.assertEqual(controls[0].controls[0].content.controls[0].value,'構件缺失規則，點選後可更新備註資訊')
-        self.assertIn(app.editor_controls['remark'],controls[-1].controls)
-        self.assertTrue(controls[-2].content.value.startswith('構件資訊：'))
-        app.comparison.path.unlink(missing_ok=True)
-
-    def test_all_prior_defects_removed_are_display_only_with_no_completed_export(self):
-        export_document(self.f.template,self.f.output,'job',[],[self.old()],[],review_colors=True,allow_empty=True)
-        s=ComparisonSession(self.f.output,[self.old()],[],self.f.root/'temp',self.f.root/'out')
-        self.assertEqual(len(s.entries),0)
-        self.assertEqual(len(s.rows),1)
-        with self.assertRaisesRegex(ValueError,'不會輸出'):s.finish('測試橋')
-        app,c,page=ui();c.history=[self.old()];app.start_comparison(self.f.output)
-        self.assertEqual(app.compare_right.controls[0].content.controls[0].value,'[本期未有該劣化樣態]')
-        app.comparison.path.unlink(missing_ok=True)
 
     def test_original_current_import_does_not_reuse_or_overwrite_legacy_auto_draft(self):
         from docx import Document

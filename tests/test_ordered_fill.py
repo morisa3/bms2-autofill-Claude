@@ -1,7 +1,6 @@
 from copy import deepcopy
 import unittest
 import test_documents
-from ui_helpers import ui
 from bridgefill.core.documents import export_document,read_generated,bind_document
 
 
@@ -38,11 +37,3 @@ class OrderedFillTests(unittest.TestCase):
             elif change=='der':current['der']=['3','4']
             else:current['website_id']='2297629'
             with self.assertRaises(ValueError):bind_document(manifest,'website-job',[current])
-
-    def test_automatic_dialog_has_only_current_document_source_and_visible_paced_defaults(self):
-        app,c,page=ui();app.open_automatic()
-        self.assertEqual([button.text for button in page.dialog.actions],['本期文件導入','返回'])
-        self.assertTrue(app.show_fill_page);self.assertEqual(app.fill_delay,.6)
-        self.assertEqual(app.automatic_bridge.value,'')
-        app.automatic_source('web');c.send.assert_not_called()
-        self.assertIn('本期文件導入',page.snack_bar.content.value)

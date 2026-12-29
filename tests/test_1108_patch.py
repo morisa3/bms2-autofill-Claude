@@ -1,19 +1,17 @@
 from copy import deepcopy
-from pathlib import Path
 from unittest.mock import patch
 import json
 import unittest
 from bridgefill.core.alignment import align_records
-from bridgefill.core.conditions import aliases,condition,keyword_groups
+from bridgefill.core.conditions import aliases,condition
 from bridgefill.core.comparison import ComparisonSession,import_current_document
-from bridgefill.core.data import History,read_repairs,repair_candidates
+from bridgefill.core.data import History,repair_candidates
 from bridgefill.core.documents import export_document,read_generated
 from bridgefill.core.rules_v2 import read_rules
 from bridgefill.core.local_files import REFERENCE_DIR,DEFAULT_REPAIR_NAME
 from bridgefill.core.locations import key
 from bridgefill.core.policy import automatic_plan
 import test_documents
-from ui_helpers import ui
 
 
 class November8PatchTests(unittest.TestCase):
@@ -136,18 +134,6 @@ class November8PatchTests(unittest.TestCase):
         s.edit(dict(s.entries[0]['fields'],price='777'))
         s.refresh_repairs(self.rules)
         self.assertEqual(s.entries[0]['fields']['price'],'777')
-
-    def test_rules_final_page_is_not_stretched_and_help_is_visible(self):
-        app,c,page=ui();c.history=self.f.history;c.repairs=[dict(self.f.rules[0],pattern=f'樣態{i}') for i in range(8)]
-        export_document(self.f.template,self.f.output,'job',[self.f.record],self.f.history,[])
-        app.start_comparison(self.f.output)
-        heights=[control.height for control in app.compare_rules.controls]
-        app.compare_turn(1)
-        self.assertEqual(len(app.compare_rules.controls),2)
-        self.assertEqual([control.height for control in app.compare_rules.controls],heights[:2])
-        self.assertTrue(all(not control.expand for control in app.compare_rules.controls))
-        self.assertIn('先選本期列',app.compare_rule_panel.content.controls[1].value)
-        app.comparison.path.unlink(missing_ok=True)
 
     def test_plain_document_import_across_dates_reuses_original_draft_and_manual_edits(self):
         from docx import Document

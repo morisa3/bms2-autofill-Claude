@@ -14,7 +14,7 @@ from ..core.matching import Pair
 from ..core.rule_add import NO_RULE, confirmed_defect, recordable, similar_existing_rules, suggest_rule
 from ..core.storage import output_file_path, resolve_county, resolve_township_folder, write_completed_output
 from ..site.scan import Stopped, scan_inspection
-from . import theme
+from . import long_box, theme
 from .fetcher import FetchError
 from .filler import FILL_STEPS, FillError, SiteFiller
 from .ui_constants import NETWORK_FAILURES, component_label, format_fill_changes, short_fill_source
@@ -400,9 +400,8 @@ class FillMixin:
         lines = '\n'.join(f'・{i.pair.current.component} {i.pair.current.label}（ID {i.method_id}）：{i.describe()}'
                           for i in items[:8])
         more = f'\n…另 {len(items) - 8} 筆' if len(items) > 8 else ''
-        answer = QMessageBox.question(self, '填寫網站', f'將填寫並送出 {len(items)} 筆到網站：\n{lines}{more}\n\n'
-                                      '每筆送出後會重新開啟核對。確定開始？')
-        return answer == QMessageBox.StandardButton.Yes
+        return long_box.ask(self, '填寫網站', f'將填寫並送出 {len(items)} 筆到網站：', f'{lines}{more}',
+                            '每筆送出後會重新開啟核對。確定開始？', '開始送出')
 
     def keep_current(self, pair):
         if pair is None or pair.current is None:
@@ -545,10 +544,8 @@ class FillMixin:
             QMessageBox.information(self, '核對待確認', summary + '\n\n「可再送出」的項目可以再按送出。')
             return
         detail = '\n'.join(f'・{label}：{m.split("（", 1)[-1].rstrip("）")}' for label, m in still.items())
-        answer = QMessageBox.question(
-            self, '核對待確認', f'{summary}\n\n仍待確認（網站內容與預定值不同）：\n{detail}\n\n'
-            '已到網站人工確認內容正確，要標為「已完成」嗎？（以網站現值為準，不會再送出）')
-        if answer == QMessageBox.StandardButton.Yes:
+        if long_box.ask(self, '核對待確認', f'{summary}\n\n仍待確認（網站內容與預定值不同）：', detail,
+                        '已到網站人工確認內容正確，要標為「已完成」嗎？（以網站現值為準，不會再送出）', '標為已完成'):
             self.confirm_pending_manually([i for i in items if i.status == FILL_PENDING])
 
     def confirm_pending_manually(self, items):

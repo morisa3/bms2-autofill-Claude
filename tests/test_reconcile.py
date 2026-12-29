@@ -5,8 +5,7 @@ from docx import Document
 from bridgefill.core.config import FIELD_IDS
 from bridgefill.core.data import History, read_history
 from bridgefill.core.policy import automatic_plan
-from bridgefill.core.reconcile import scoped_history, reconcile
-from ui_helpers import ui
+from bridgefill.core.reconcile import scoped_history
 
 
 class ReconcileTests(unittest.TestCase):
@@ -72,21 +71,6 @@ class ReconcileTests(unittest.TestCase):
         self.assertTrue(result.review)
         self.assertEqual(result.fields['deterioration'],'混凝土結構裂縫')
 
-    def test_explicit_type_change_filters_lists_and_restores_selected_history(self):
-        app,controller,page=ui()
-        controller.busy=True
-        controller.history=[self.old,History('橋台',self.old.fields,4,{'編號':'A2'})]
-        controller.repairs=self.rules
-        app.show_review(dict(component='橋台',target='橋台 A1',current=self.current(deterioration='混凝土結構裂縫'),
-            matches=[],repairs=[],reason='人工確認類型',suggested=None,
-            choices={'deterioration':['混凝土結構裂縫',self.old.fields['deterioration']],'unit':['平方公尺']},context=self.context))
-        app.fields['deterioration'].value=self.old.fields['deterioration']
-        app.type_changed(None)
-        self.assertEqual(app.payload['matches'],[self.old])
-        self.assertEqual(sum(c.content is not None for c in app.repair_list.controls),1)
-        self.assertEqual(app.fields['remark'].value,self.old.fields['remark'])
-        self.assertEqual(app.history_fields['d_location'].value,'A1-L')
-
     def test_word_keeps_identity_separate_from_damage_location(self):
         with tempfile.TemporaryDirectory() as directory:
             document=Document()
@@ -100,35 +84,3 @@ class ReconcileTests(unittest.TestCase):
             record=read_history(path)[0]
             self.assertEqual(record.context,{'位置':'橋頭','編號':'A1'})
             self.assertEqual(record.fields['d_location'],'A1-L')
-
-    def test_explicit_manual_rule_populates_method_unit_price(self):
-        app,controller,page=ui()
-        controller.busy=True
-        rule=dict(self.rules[0],note='手動選擇')
-        current=self.current(amount='2',remark='數量範圍待人工確認')
-        app.show_review(dict(component='橋台',target='橋台 A1',current=current,
-            matches=[self.old],repairs=[rule],reason='人工確認',suggested=None,
-            choices={'deterioration':[self.old.fields['deterioration']],'unit':['平方公尺']},context=self.context))
-        app.select_repair(rule)
-        self.assertEqual(app.fields['method'].value,'新工法')
-        self.assertEqual(app.fields['price'].value,'200')
-        self.assertEqual(app.fields['amount'].value,'2')
-        self.assertEqual(app.fields['remark'].value,'數量範圍待人工確認')
-
-    def test_integrated_flet_review_old_and_new_panels_and_submit(self):
-        app,controller,page=ui()
-        controller.busy=True
-        current=self.current(amount='1.5',unit='公尺')
-        suggestion=automatic_plan(current,'橋台',[self.old],self.rules,self.context)
-        app.show_review(dict(component='橋台',target='構件：橋台 ｜ 編號：A1',current=current,
-            matches=[self.old],repairs=self.rules,reason=suggestion.reason,suggested=suggestion.fields,
-            choices={'deterioration':[self.old.fields['deterioration']],'unit':['公尺','平方公尺']},context=self.context))
-        self.assertEqual(app.history_fields['remark'].value,self.old.fields['remark'])
-        self.assertEqual(app.fields['remark'].value,self.old.fields['remark'])
-        self.assertFalse(app.submit_button.disabled)
-        app.submit(None)
-        submitted=controller.resolve.call_args.args[0]
-        self.assertEqual(submitted['d_location'],'A1-L')
-        self.assertEqual(submitted['unit'],'平方公尺')
-        self.assertEqual(submitted['remark'],self.old.fields['remark'])
-        self.assertFalse(hasattr(page,'dialog'))

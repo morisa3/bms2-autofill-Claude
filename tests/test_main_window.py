@@ -847,13 +847,11 @@ class MainWindowTests(unittest.TestCase):
                     return '核對待確認：網站值與掃描時、預定值都不同，維持待確認，請到網站人工確認（備註：網站「a」≠ 預定「b」）'
             window.filler = Differs()
             asked = []
-            original = screen.QMessageBox.question
-            screen.QMessageBox.question = staticmethod(lambda _p, _t, text, *a: asked.append(text) or
-                                                       screen.QMessageBox.StandardButton.Yes)
-            try:
+            from unittest import mock
+            with mock.patch('bridgefill.ui.long_box.ask', lambda _p, _t, _intro, body, *a: asked.append(body) or bool(asked[1:])):
+                window.verify_pending()                                      # 第一次按取消：維持待確認
+                self.assertEqual({i.key: i.status for i in window.fill_items}[items[1].key], '待確認')
                 window.verify_pending()
-            finally:
-                screen.QMessageBox.question = original
             self.assertIn('備註：網站「a」≠ 預定「b」', asked[0])
             self.assertEqual({i.key: i.status for i in window.fill_items}[items[1].key], '已完成')
             self.assertIn('人工確認', window.fill_log.get(items[1].key)['message'])
@@ -2009,6 +2007,34 @@ class MainWindowTests(unittest.TestCase):
             self.assertIn('還沒送出', shown[0])
             self.assertIn('步驟 1／4：開啟編輯頁', window.output.toPlainText())    # 卡在哪一步留有紀錄
             self.assertFalse(window.busy)
+            # 10.1.001：網站內容已變動時的「異常處置」——取消就不再寫，按覆寫才以 force 再寫一次；長意見也放得下
+            from bridgefill.ui import long_box
+            from bridgefill.ui.filler import FillError
+            calls, press = [], []
+
+            def refuse(_self, *args, force=False, **kwargs):
+                calls.append(force)
+                error = FillError('網站內容已變動')
+                error.kind, error.fields, error.live = 'changed', ['檢測員意見'], {'檢測員意見': '別人寫的\n' * 80}
+                raise error
+
+            def choose(box):
+                box.fit()
+                self.assertLessEqual(box.height(), box.screen().availableGeometry().height())
+                self.assertIn('別人寫的', box.body.toPlainText())
+                box.clicked = next((b for b in box.buttons.buttons() if b.text() == press[0]), None)
+                return box.clicked
+            window.opinion_edit.setPlainText('1. 測試意見。')
+            with mock.patch.object(SiteFiller, 'write_opinion', refuse), mock.patch.object(long_box.LongBox, 'run', choose), \
+                    mock.patch.object(long_box, 'tell', lambda *a, **k: shown.append(a[2])), \
+                    mock.patch.object(window, 'confirm_opinion', lambda text: True):
+                for text, expected in (('取消', [False]), ('（按 Esc）', [False]), ('以目前設定覆寫送出', [False, True])):
+                    calls.clear()
+                    press[:] = [text]
+                    self.assertFalse(window.write_opinion())
+                    self.assertEqual(calls, expected, text)
+                    self.assertFalse(window.busy)
+            self.assertEqual(shown[-1], '網站內容已變動')               # 覆寫仍失敗：說明後停止，不會一直重送
             window.opinion_edit.setPlainText(draft)
             self.wait(200)
             # 有【…】未選定時不能寫入

@@ -1,14 +1,9 @@
-from copy import deepcopy
 import unittest
-import test_documents
-from ui_helpers import ui
-from bridgefill.core.data import read_repairs
 from bridgefill.core.rules_v2 import read_rules
 from bridgefill.core.local_files import REFERENCE_DIR,DEFAULT_REPAIR_NAME
 from bridgefill.core.policy import automatic_plan
 from bridgefill.core.remarks import prepare_fields,crack_count
 from bridgefill.core.conditions import condition
-from bridgefill.core.documents import export_document
 
 
 class PlantCrackUpdates(unittest.TestCase):
@@ -59,25 +54,3 @@ class PlantCrackUpdates(unittest.TestCase):
 
     def test_other_thresholds_are_not_changed_by_point_three_boundary(self):
         self.assertEqual(condition({'note':'裂縫寬度大於[0.5mm]使用'},{},'A1 混凝土裂縫。(0.5mm*5m)'),(False,False))
-
-    def test_check_missing_fields_is_all_rows_and_read_only(self):
-        f=test_documents.DocumentTests();f.setUp()
-        try:
-            records=[deepcopy(f.record),deepcopy(f.record)];records[1]['id']='second'
-            export_document(f.template,f.output,'job',records,f.history,f.rules)
-            app,c,page=ui();c.history=f.history;c.repairs=f.rules;app.start_comparison(f.output)
-            app.comparison.entries[1]['fields']['price']=''
-            before=deepcopy(app.comparison.entries)
-            app.confirm_comparison()
-            self.assertEqual(before,app.comparison.entries)
-            self.assertEqual(page.dialog.title.value,'本期待補欄位（1 筆）')
-            button=page.dialog.content.content.controls[-1]
-            self.assertIn('第 2 筆',button.text);self.assertIn('單價',button.text)
-            button.on_click(None)
-            self.assertEqual(app.editor_controls['price'].value,'')
-            app.close_compare_editor(False)
-            app.comparison.entries[1]['fields']['price']='300'
-            app.confirm_comparison()
-            self.assertIn('未發現空白',page.snack_bar.content.value)
-            app.comparison.path.unlink(missing_ok=True)
-        finally:f.tearDown()
