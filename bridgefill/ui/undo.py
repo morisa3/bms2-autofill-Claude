@@ -35,7 +35,6 @@ class UndoBar(QFrame):
         for button in (self.button, close):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)          # 不搶走輸入位置，快捷鍵照常可用
-        self._skip_retheme = True
         self.hide()
 
     def popup(self, text):

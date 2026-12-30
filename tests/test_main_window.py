@@ -414,24 +414,6 @@ class MainWindowTests(unittest.TestCase):
                 {'sheet': '鹿谷', 'name': '測試橋', 'inventory_id': '8'}]})[0], 0)
             self.close(window)
 
-    def test_second_screen_follows_theme(self):
-        """8.10：移到副螢幕的視窗也跟著日間／夜間切換。"""
-        from PySide6.QtWidgets import QLabel
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            window = self.open_window(folder)
-            window.apply_theme_mode('light', save=False)
-            for name in ('second_window', 'site_window'):
-                outside = QLabel('副螢幕')
-                outside.setStyleSheet('background:#eef4fb;')
-                setattr(window, name, outside)
-                window.apply_theme_mode('dark', save=False)
-                self.assertNotIn('#eef4fb', outside.styleSheet())
-                window.apply_theme_mode('light', save=False)
-                self.assertIn('#eef4fb', outside.styleSheet())
-                setattr(window, name, None)
-                outside.deleteLater()
-            self.close(window)
-
     def test_unsent_opinion_is_not_done(self):
         """8.10：網站已有舊意見、③ 草稿不同還沒寫入：不算完成，分頁標示未送；與網站一致才算完成。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -2335,7 +2317,7 @@ class MainWindowTests(unittest.TestCase):
         """9.0：第 6 段「工作月報」；沒有合約設定時不建立年度報表，關閉時不受影響。"""
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
-            window.remember_setting('work_role', 'lead')                    # 9.9：預設檢測員模式，工作月報要主管模式
+            window.remember_setting('work_role', 'lead')                    # 預設檢測模式，工作月報要完整功能
             window.work_role.apply()
             window.set_workspace_mode(5)
             self.assertIs(window.mode_stack.currentWidget(), window.monthly_page)
@@ -2407,20 +2389,19 @@ class MainWindowTests(unittest.TestCase):
             for key in ('new_bridges', 'batch_sync', 'manual_fix', 'list_organize', 'excel_to_google', 'list_rebuild', 'list_prior', 'new_list_workflow'):
                 self.assertIn(window.menu_actions[key].text(), tools)
                 self.assertNotIn(window.menu_actions[key].text(), more)
-            # 開啟資料夾的選項都在「開發人員選項」；切換日夜間與登出網站在頂欄
-            settings, role, dev = window.more.sections
-            self.assertEqual([s.title for s in window.more.sections], ['設定與管理', '使用模式', '開發人員選項'])
+            # 開啟資料夾的選項都在「開發人員選項」；使用模式與切換帳號在頂欄
+            settings, dev = window.more.sections
+            self.assertEqual([s.title for s in window.more.sections], ['設定與管理', '開發人員選項'])
             for key in ('keys_folder', 'schedule_dir', 'temp'):
                 self.assertIn(window.menu_actions[key], dev.items)
             self.assertFalse([x.text() for x in settings.items if '開啟' in x.text()])
-            self.assertEqual([icon for _b, icon in window.top_icons], ['gear', 'user', 'moon', 'help'])       # 登出在「切換帳號」選單內
-            self.assertEqual([x.text().strip() for x in role.items], ['檢測員模式', '主管模式', '背景更新本期資料'])
+            self.assertEqual([icon for _b, icon in window.top_icons], [None, 'user', 'gear', 'help'])       # 使用模式、切換帳號、其他功能、操作速查
+            places = [button.x() for button, _icon in window.top_icons]
+            self.assertEqual(places, sorted(places))
+            self.assertIn('背景更新本期資料', [x.text().strip() for x in settings.items])
             heights = {button.height() for button, _icon in window.top_icons}
             self.assertEqual(heights, {window.mode_switch.height() - 2})
-            window.buttons['theme'].click()
-            self.assertEqual(window.buttons['theme'].text(), '日間模式')
-            window.buttons['theme'].click()
-            self.assertEqual(window.buttons['theme'].text(), '夜間模式')
+            self.assertNotIn('theme', window.buttons)                  # 10.2：取消夜間模式
             self.assertFalse(window.buttons['export'].isEnabled())      # 尚未配對不能輸出
             self.assertFalse(window.buttons['send_all'].isEnabled())    # 尚未配對不能填寫
             self.close(window)

@@ -157,7 +157,7 @@ class ListPickerActionsMixin:
 
     def _pick_from_bridge_list_paint_row_checked(self, row_idx, is_checked, *, single, table):
         """點選／勾選橋梁列後立即變色高亮，一眼確認已選取。"""
-        bg = QColor(theme.adapt_bg('#dbeafe')) if is_checked else QColor(0, 0, 0, 0)
+        bg = QColor('#dbeafe') if is_checked else QColor(0, 0, 0, 0)
         for c_i in range(table.columnCount()):
             cell_it = table.item(row_idx, c_i)
             if cell_it is not None:
@@ -165,7 +165,7 @@ class ListPickerActionsMixin:
         name_cell = table.item(row_idx, 3 if not single else 2)
         if name_cell is not None:
             name_cell.setForeground(
-                QColor(theme.adapt_fg('#00549e') if is_checked else theme.tokens()['text'])
+                QColor('#00549e' if is_checked else theme.tokens()['text'])
             )
 
     def _pick_from_bridge_list_on_item_changed(

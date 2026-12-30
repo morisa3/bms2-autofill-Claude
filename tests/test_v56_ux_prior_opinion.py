@@ -1,4 +1,4 @@
-"""v5.6.000.0 測試：日間／夜間雙主題防系統文字轉黑、多跨長度淨寬全寬、全新上下構編排＋漏水分流＋E=0 合併、人行道自動判讀。"""
+"""v5.6.000.0 測試：防系統深色模式文字轉黑、多跨長度淨寬全寬、全新上下構編排＋漏水分流＋E=0 合併、人行道自動判讀。"""
 import unittest
 
 from bridgefill.core.matching import Defect, Pair
@@ -29,31 +29,17 @@ def _defect(deru, det, method, amt, unit, remark):
 
 
 class V56ThemeAndFeaturesTest(unittest.TestCase):
-    def test_theme_light_dark_tokens_and_palette_isolation(self):
-        light_ss = theme.build_stylesheet('light')
-        dark_ss = theme.build_stylesheet('dark')
-        self.assertIn('#f3f5f8', light_ss)
-        self.assertIn('#0f172a', dark_ss)
-        # QCheckBox 不可設 background: transparent（會導致 Fusion 核取方塊外框在日間模式消失）
-        self.assertNotIn('QLabel, QCheckBox, QRadioButton', light_ss)
-        self.assertIn('QCheckBox, QRadioButton', dark_ss)
-
-        # 模擬切換日間／夜間對狀態色塊與局部 QSS 的自動適配
-        theme.apply(None, 'light')
-        self.assertFalse(theme.is_dark())
-        self.assertEqual(theme.adapt_bg('#fff2cc'), '#fff2cc')
-        self.assertEqual(theme.adapt_fg('#00549e'), '#00549e')
-
-        theme.apply(None, 'dark')
-        self.assertTrue(theme.is_dark())
-        self.assertNotEqual(theme.adapt_bg('#fff2cc'), '#fff2cc')
-        self.assertNotEqual(theme.adapt_bg('#e8f4f8'), '#e8f4f8')
-        self.assertNotEqual(theme.adapt_fg('#00549e'), '#00549e')
-        qss_dark = theme.adapt_qss('QFrame{background:#ffffff; color:#333333; border:1px solid #d5dce6;}')
-        self.assertNotIn('#ffffff', qss_dark)
-        self.assertNotIn('#333333', qss_dark)
-        # 恢復日間預設
-        theme.apply(None, 'light')
+    def test_stylesheet_and_palette_ignore_system_dark_mode(self):
+        from PySide6.QtGui import QPalette
+        qss = theme.build_stylesheet()
+        self.assertIn('#f3f5f8', qss)
+        # QCheckBox 不可設 background: transparent（會導致 Fusion 核取方塊外框消失）
+        self.assertNotIn('QLabel, QCheckBox, QRadioButton', qss)
+        self.assertIn('QCheckBox, QRadioButton', qss)
+        pal = theme.build_palette()                       # Windows 設成深色時，底色與文字仍由程式自己決定
+        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+            self.assertEqual(pal.color(group, QPalette.ColorRole.Base).name(), '#ffffff')
+            self.assertEqual(pal.color(group, QPalette.ColorRole.Text).name(), '#1b1f24')
 
     def test_parse_spans_captures_net_width_and_multi_span_titles_show_metrics(self):
         html = """

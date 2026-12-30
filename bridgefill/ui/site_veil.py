@@ -49,7 +49,6 @@ class SiteVeil(QFrame):
     def begin(self, name, url):
         self.pending, self.name, self.url, self._started = True, name, url, False
         t = theme.tokens()
-        self._skip_retheme = True
         self.setStyleSheet(f"QFrame#SiteVeil{{background:{t['surface']};}} QLabel{{color:{t['text']};}}")
         self.title.setText(f'<b style="font-size:13pt;">正在開啟「{name}」</b>')
         self.note.setText('網站載入中，完成後會自動顯示。')

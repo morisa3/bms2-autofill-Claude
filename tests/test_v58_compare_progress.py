@@ -121,8 +121,8 @@ class SideCompareCoreTests(unittest.TestCase):
         self.assertEqual(fund_sec.prior_rows[0].e, '0')
         self.assertFalse(fund_sec.has_diff)
 
-        # HTML 輸出檢核（含篩選與日間／夜間模式）
-        html_all = render_side_compare_html(model, only_diff=False, show_good_unable=True, dark=False)
+        # HTML 輸出檢核（含篩選）
+        html_all = render_side_compare_html(model, only_diff=False, show_good_unable=True)
         self.assertIn('橋頭(A1)', html_all)
         self.assertIn('橋尾(A2)', html_all)
         self.assertIn('[新增]', html_all)
@@ -132,7 +132,7 @@ class SideCompareCoreTests(unittest.TestCase):
         self.assertNotIn('圖例：', html_all)                                  # 畫面圖例在表格上方；匯出檔才寫進內容
         self.assertIn('圖例：', render_side_compare_html(model, with_photo_links=False))
 
-        html_diff_only = render_side_compare_html(model, only_diff=True, show_good_unable=False, dark=True)
+        html_diff_only = render_side_compare_html(model, only_diff=True, show_good_unable=False)
         self.assertNotIn('橋台基礎', html_diff_only)
         self.assertIn('引道路堤', html_diff_only)
         self.assertIn('前期無缺失', html_all)

@@ -166,11 +166,9 @@ class V57FeaturesTest(unittest.TestCase):
             Dummy().prior_height_from_comments('92881', '測試橋')
 
     def test_tooltip_contrast_tokens(self):
-        self.assertEqual(theme.tokens('light')['tooltip_bg'], '#ffffff')
-        self.assertEqual(theme.tokens('light')['tooltip_fg'], '#0f172a')
-        self.assertEqual(theme.tokens('dark')['tooltip_bg'], '#1e293b')
-        self.assertEqual(theme.tokens('dark')['tooltip_fg'], '#f8fafc')
-        self.assertIn('QToolTip, QWidget QToolTip', theme.build_stylesheet('light'))
+        self.assertEqual(theme.tokens()['tooltip_bg'], '#ffffff')
+        self.assertEqual(theme.tokens()['tooltip_fg'], '#0f172a')
+        self.assertIn('QToolTip, QWidget QToolTip', theme.build_stylesheet())
 
     def test_access_merge_manual_edits_preserves_custom_lines_and_inline_notes(self):
         from bridgefill.core import access as acc

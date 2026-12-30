@@ -219,7 +219,6 @@ class InlineProgressBanner(QFrame):
         self._compact = compact
         self._started = 0.0
         self._on_cancel = None
-        self._skip_retheme = True
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 4 if compact else 6, 10, 4 if compact else 6)

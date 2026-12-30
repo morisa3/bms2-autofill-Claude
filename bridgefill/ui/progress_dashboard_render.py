@@ -8,19 +8,18 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QTableWidgetItem
 
-from . import theme
 from .progress_dashboard_views import _DashboardViewsMixin
 from .progress_widgets import ITEM_ROLE, WEEK_PAGE_SIZE, _SpanBarCell
 from ..core.progress_tracker import DashboardMetrics
 
 WAIT_WARN, WAIT_BAD = 7, 20                      # 已等待天數：7 天以上提醒、超過 20 天標紅
-INKS = {'red': ('#c42b1c', '#f87171'), 'amber': ('#a14a00', '#fbbf24'), 'green': ('#107c10', '#4ade80')}     # （日間, 夜間）
+INKS = {'red': '#c42b1c', 'amber': '#a14a00', 'green': '#107c10'}
 ISSUES = (('', '全部'), ('incomplete', '有缺漏'), ('complete', '資料完整'), ('path', '缺路徑/設備'), ('defect', '缺本期劣化'),
           ('height', '缺本期淨高'), ('custom', '缺自訂資料'), ('flags', '缺基本檢核'))
 
 
 def ink(name):
-    return INKS[name][theme.is_dark()]
+    return INKS[name]
 
 
 class _DashboardRenderMixin(_DashboardViewsMixin):

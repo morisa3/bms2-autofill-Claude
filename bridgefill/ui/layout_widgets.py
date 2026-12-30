@@ -165,7 +165,7 @@ class StripeDelegate(QStyledItemDelegate):
         inner = QStyleOptionViewItem(option)
         inner.rect = option.rect.adjusted(self.WIDTH, 0, 0, 0)
         super().paint(painter, inner, index)
-        painter.fillRect(option.rect.x(), option.rect.y(), self.WIDTH, option.rect.height(), QColor(theme.adapt_fg(color)))
+        painter.fillRect(option.rect.x(), option.rect.y(), self.WIDTH, option.rect.height(), QColor(color))
 
 
 class KindBadgeDelegate(QStyledItemDelegate):
@@ -173,11 +173,11 @@ class KindBadgeDelegate(QStyledItemDelegate):
 
     def _badge_colors(self, text):
         if any(k in text for k in ('已維修', '沿用', '無需')):
-            return theme.adapt_bg('#dbeafe'), theme.adapt_fg('#1d4ed8')
+            return '#dbeafe', '#1d4ed8'
         if any(k in text for k in ('疑似漏建', '確實漏建', '錯誤')):
-            return theme.adapt_bg('#fee2e2'), theme.adapt_fg('#b91c1c')
+            return '#fee2e2', '#b91c1c'
         if any(k in text for k in ('新增', '加大', '縮小', '變更', '合併')):
-            return theme.adapt_bg('#fef3c7'), theme.adapt_fg('#92400e')
+            return '#fef3c7', '#92400e'
         t = theme.tokens()
         return t['surface_alt'], t['text']
 

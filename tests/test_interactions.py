@@ -160,7 +160,7 @@ class FoldMenuTests(unittest.TestCase):
         from bridgefill.ui.fold_menu import FoldMenu
         self.menu, self.done = FoldMenu(), []
         self.menu.addAction('查詢')
-        self.first, self.second = self.menu.section('設定與管理'), self.menu.section('使用模式')
+        self.first, self.second = self.menu.section('設定與管理'), self.menu.section('開發人員選項')
         for section in (self.first, self.second):
             for text in ('甲', '乙'):
                 section.addAction(section.title + text, lambda x=section.title + text: self.done.append(x))

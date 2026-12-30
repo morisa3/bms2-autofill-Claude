@@ -1,51 +1,62 @@
-"""使用模式：檢測員模式隱藏「工作進度」「工作月報」；主管模式開啟所有功能（獨立元件，不是 Mixin）。"""
+"""使用模式：檢測模式隱藏「工作進度」「工作月報」；完整功能全部開啟（獨立元件，不是 Mixin）。"""
 from __future__ import annotations
 
 from PySide6.QtCore import QObject
-from PySide6.QtGui import QActionGroup
+from PySide6.QtWidgets import QPushButton
 
+from . import icons, theme
 from .background_rescan import ON_KEY
 
-KEY, LEAD, INSPECTOR = 'work_role', 'lead', 'inspector'
+KEY, LEAD, INSPECTOR = 'work_role', 'lead', 'inspector'       # 設定檔沿用舊代碼，更新後不必重選
 LEAD_PAGES = (2, 5)                              # 滑軌的段位：工作進度、工作月報
-NAMES = ((INSPECTOR, '檢測員模式', '預設；隱藏工作進度與工作月報'), (LEAD, '主管模式', '開啟所有功能'))
+NAMES = {INSPECTOR: '檢測模式', LEAD: '完整功能'}
+ICONS = {INSPECTOR: 'edit', LEAD: 'grid'}
 
 
 class WorkRole(QObject):
     def __init__(self, window):
         super().__init__(window)
-        self.win, self.extra = window, []          # extra：只有主管模式顯示的其他按鈕
+        self.win, self.extra = window, []          # extra：只有完整功能顯示的其他按鈕
+        self.button = QPushButton(NAMES[LEAD])     # 頂欄切換鈕，寫的是按下去會換成哪一種
+        self.button.clicked.connect(self.toggle)
 
     def is_lead(self) -> bool:
-        """還沒選過時是檢測員模式；選過主管模式才顯示全部功能。"""
+        """還沒選過時是檢測模式；選過完整功能才顯示全部功能。"""
         return self.win.layout_ratios().get(KEY) == LEAD
 
-    def build_menu(self, menu):
-        """menu：其他功能選單的「使用模式」分類。"""
-        group, self.actions = QActionGroup(self), {}
-        for key, text, tip in NAMES:
-            action = self.actions[key] = menu.addAction(text)
-            action.setCheckable(True)
-            action.setToolTip(tip)
-            group.addAction(action)
-            action.triggered.connect(lambda _=False, k=key: self.choose(k))
+    def add_background_action(self, menu):
+        """menu：其他功能的「設定與管理」分類。"""
+        menu.addSeparator()
         self.background = menu.addAction('背景更新本期資料')
         self.background.setCheckable(True)
-        self.background.setToolTip('總表有新的「系統填寫完成」日期時，在背景重新下載那座橋的本期資料；只讀取網站（主管模式才能使用）')
+        self.background.setToolTip('總表有新的「系統填寫完成」日期時，在背景重新下載那座橋的本期資料；只讀取網站（完整功能才能使用）')
         self.background.triggered.connect(lambda on: self.win.background.set_enabled(on))
+
+    def toggle(self):
+        role = INSPECTOR if self.is_lead() else LEAD
+        self.choose(role)
+        if self.win.isVisible():
+            theme.show_toast(self.win, f'已切換為{NAMES[role]}', kind='info')
 
     def choose(self, role):
         win = self.win
         win.remember_setting(KEY, role)
         if role == LEAD and ON_KEY not in win.layout_ratios():
-            win.remember_setting(ON_KEY, True)     # 第一次選主管模式：一併開啟背景更新，可在同一個選單關閉
-        win.log('使用模式：' + ('主管模式，開啟所有功能' if role == LEAD else '檢測員模式，已隱藏工作進度與工作月報'))
+            win.remember_setting(ON_KEY, True)     # 第一次選完整功能：一併開啟背景更新，可在「設定與管理」關閉
+        win.log('使用模式：' + ('完整功能' if role == LEAD else '檢測模式，已隱藏工作進度與工作月報'))
         self.apply()
 
+    def refresh_button(self):
+        """更新按鈕文字、圖示與說明。"""
+        now, other = (LEAD, INSPECTOR) if self.is_lead() else (INSPECTOR, LEAD)
+        self.button.setText(NAMES[other])
+        self.button.setIcon(icons.icon(ICONS[other], theme.tokens()['text']))
+        self.button.setToolTip(f'目前是{NAMES[now]}；按一下切換為{NAMES[other]}'
+                               + ('（隱藏工作進度與工作月報）' if other == INSPECTOR else '（顯示工作進度與工作月報）'))
+
     def sync_menu(self):
-        lead = self.is_lead()
-        self.actions[LEAD if lead else INSPECTOR].setChecked(True)
-        self.background.setEnabled(lead)
+        self.refresh_button()
+        self.background.setEnabled(self.is_lead())
         self.background.setChecked(self.win.background.enabled())
 
     def apply(self):

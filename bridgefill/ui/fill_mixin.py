@@ -261,7 +261,7 @@ class FillMixin:
             fb.setChecked(fkey == getattr(self, 'fill_filter', 'all'))
             t = theme.tokens()
             fb.setStyleSheet(
-                f'QPushButton{{background:{theme.adapt_bg(fbg)}; color:{t["text"]}; border:1px solid {t["border_strong"]}; border-radius:13px;'
+                f'QPushButton{{background:{fbg}; color:{t["text"]}; border:1px solid {t["border_strong"]}; border-radius:13px;'
                 f' padding:3px 10px; min-height:20px; font-weight:bold; font-size:9pt;}}'
                 f' QPushButton:checked{{border:2px solid {t["accent"]}; color:{t["accent_fg"]};}}'
             )
@@ -305,8 +305,6 @@ class FillMixin:
             else:
                 st_text, bg_color, st_fg = '✕ 失敗', '#fde7e7', '#c42b1c'
 
-            bg_color = theme.adapt_bg(bg_color)
-            st_fg = theme.adapt_fg(st_fg)
             comp_text = f'{component_label(item.pair)}\n{current.code or "—"}'
             plain_diff, html_diff = format_fill_changes(item)
             src_short = short_fill_source(item)

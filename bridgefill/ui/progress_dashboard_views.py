@@ -53,7 +53,6 @@ class _DashboardViewsMixin:
         self.town_table.setCellWidget(row, col, host)
 
     def _render_overall_view(self, metrics: DashboardMetrics):
-        dark = theme.is_dark()
         denom = metrics.active_total or metrics.total
         insp_pct = min(100.0, (metrics.inspected_bridges / denom * 100.0) if denom else 0.0)
         fill_pct = min(100.0, (metrics.filled_bridges / denom * 100.0) if denom else 0.0)
@@ -105,7 +104,7 @@ class _DashboardViewsMixin:
             self.town_table.setRowCount(len(rows_data))
             bold_font = QFont()
             bold_font.setBold(True)
-            total_bg = QColor('#1e293b' if dark else '#eef2ff')
+            total_bg = QColor('#eef2ff')
 
             for r_i, s in enumerate(rows_data):
                 is_tot = bool(s.get('_is_total'))
@@ -166,7 +165,6 @@ class _DashboardViewsMixin:
         self._render_weekly_table(metrics)
 
     def _render_monthly_view(self, metrics: DashboardMetrics, month_key: str):
-        dark = theme.is_dark()
         t = theme.tokens()
         entry = metrics.by_month.get(month_key, {})
         mlabel = self._format_month_label(month_key)
@@ -240,8 +238,8 @@ class _DashboardViewsMixin:
             self.town_table.setRowCount(len(rows_data))
             bold_font = QFont()
             bold_font.setBold(True)
-            total_bg = QColor('#1e293b' if dark else '#eef2ff')
-            accent_fg = QColor('#38bdf8' if dark else '#0369a1')
+            total_bg = QColor('#eef2ff')
+            accent_fg = QColor('#0369a1')
             muted_fg = QColor(t['text_muted'])
 
             for r_i, s in enumerate(rows_data):
@@ -320,7 +318,7 @@ class _DashboardViewsMixin:
             self.week_table.setRowCount(len(monthly_rows))
             bold_font = QFont()
             bold_font.setBold(True)
-            sel_bg = QColor('#1e3a5f' if dark else '#dbeafe')
+            sel_bg = QColor('#dbeafe')
 
             for r_i, m in enumerate(monthly_rows):
                 ym = str(m.get('month') or '')

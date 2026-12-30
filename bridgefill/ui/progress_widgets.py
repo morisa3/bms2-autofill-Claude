@@ -15,8 +15,8 @@ WEEK_PAGE_SIZE = 6
 
 
 ITEM_ROLE = Qt.ItemDataRole.UserRole + 32       # 清單第 0 欄：這一列的橋梁資料
-TONES = {'blue': ('#0067c0', '#38bdf8'), 'green': ('#107c10', '#4ade80')}      # （日間, 夜間）
-TRACK = ('#e2e8f0', '#334155')
+TONES = {'blue': '#0067c0', 'green': '#107c10'}
+TRACK = '#e2e8f0'
 GAP_ROLE = Qt.ItemDataRole.UserRole + 31        # 「落差」欄：可點的座數（值為鄉鎮工作表名稱，合計列為空字串）
 GOOD_PCT, FAIR_PCT = 80.0, 60.0                 # 填寫進度：≥80% 綠、≥60% 橘、其餘紅
 
@@ -42,14 +42,13 @@ class SmoothBar(QWidget):
         self.update()
 
     def color(self) -> str:
-        dark = theme.is_dark()
         if self._tone in TONES:
-            return TONES[self._tone][dark]
+            return TONES[self._tone]
         if self._tone == 'status' and self._pct >= GOOD_PCT:
-            return '#4ade80' if dark else '#16a34a'
+            return '#16a34a'
         if self._tone == 'status' and self._pct >= FAIR_PCT:
-            return '#fbbf24' if dark else '#d97706'
-        return '#f87171' if dark else '#dc2626'
+            return '#d97706'
+        return '#dc2626'
 
     def paintEvent(self, _event):
         p = QPainter(self)
@@ -58,7 +57,7 @@ class SmoothBar(QWidget):
         text_w = 50.0 if self._show_pct else 0.0
         w, h = max(10.0, self.width() - text_w), 8.0
         y = (self.height() - h) / 2.0
-        p.setBrush(QColor(TRACK[theme.is_dark()]))
+        p.setBrush(QColor(TRACK))
         p.drawRoundedRect(QRectF(0, y, w, h), h / 2, h / 2)
         if self._pct > 0:
             p.setBrush(QColor(self.color()))
@@ -130,11 +129,11 @@ class TownRow(QAbstractButton):
         p.setPen(Qt.PenStyle.NoPen)
         for i, (pct, tone) in enumerate(zip(self.pcts, ('blue', 'green'))):
             track = QRectF(line.left(), line.bottom() + 4 + i * 9, line.width(), 6)
-            p.setBrush(QColor(TRACK[theme.is_dark()]))
+            p.setBrush(QColor(TRACK))
             p.drawRoundedRect(track, 3, 3)
             if pct > 0:
                 track.setWidth(max(6.0, track.width() * min(100.0, pct) / 100))
-                p.setBrush(QColor(TONES[tone][theme.is_dark()]))
+                p.setBrush(QColor(TONES[tone]))
                 p.drawRoundedRect(track, 3, 3)
         p.end()
 
@@ -248,7 +247,6 @@ class GapDelegate(QStyledItemDelegate):
         self.initStyleOption(view, index)
         text, view.text = view.text, ''
         view.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, view, painter, view.widget)
-        dark = theme.is_dark()
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         font = QFont(view.font)
@@ -256,10 +254,10 @@ class GapDelegate(QStyledItemDelegate):
         painter.setFont(font)
         width = min(option.rect.width() - 4, painter.fontMetrics().horizontalAdvance(text) + 16)
         pill = QRectF(option.rect.center().x() - width / 2, option.rect.top() + 4, width, option.rect.height() - 8)
-        painter.setPen(QPen(QColor('#f87171' if dark else '#ef4444'), 1))
-        painter.setBrush(QColor('#451a1a' if dark else '#fee2e2'))
+        painter.setPen(QPen(QColor('#ef4444'), 1))
+        painter.setBrush(QColor('#fee2e2'))
         painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
-        painter.setPen(QColor('#fca5a5' if dark else '#b91c1c'))
+        painter.setPen(QColor('#b91c1c'))
         painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
 
@@ -274,7 +272,6 @@ class _SpanBarCell(QWidget):
         self.setMinimumHeight(22)
 
     def paintEvent(self, _event):
-        dark = theme.is_dark()
         t = theme.tokens()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -284,13 +281,13 @@ class _SpanBarCell(QWidget):
         bg_rect = QRectF(pad_x, pad_y, w, h)
         bg_path = QPainterPath()
         bg_path.addRoundedRect(bg_rect, 4.0, 4.0)
-        p.fillPath(bg_path, QColor('#1e293b' if dark else '#e2e8f0'))
+        p.fillPath(bg_path, QColor('#e2e8f0'))
 
         if self._ratio > 0:
             fw = max(6.0, w * min(1.0, self._ratio))
             fg_path = QPainterPath()
             fg_path.addRoundedRect(QRectF(pad_x, pad_y, fw, h), 4.0, 4.0)
-            p.fillPath(fg_path, QColor(TONES['blue'][dark]))
+            p.fillPath(fg_path, QColor(TONES['blue']))
 
         font = QFont(self.font())
         font.setPointSizeF(8.6)

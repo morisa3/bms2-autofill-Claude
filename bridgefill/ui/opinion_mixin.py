@@ -192,7 +192,7 @@ class OpinionMixin:
                 f"沖刷 [{values.get('有無沖刷現象') or '未填'}]",
                 f"主管 [{values.get('單位主管') or '未填'}]",
             ]
-            warn_fg = theme.adapt_fg('#b45309')
+            warn_fg = '#b45309'
             warn = f"　<span style='color:{warn_fg}; font-weight:bold;'>⚠ 尚缺：{'、'.join(missing)}</span>" if missing else ''
             self.basic_summary_label.setText('<b>基本資料：</b>' + '　'.join(short) + warn)
         if save:
@@ -353,11 +353,11 @@ class OpinionMixin:
             row.setToolTip(item.note or shown)
             row.setForeground(QColor(theme.tokens()['text']))
             if item.kind == 'standard':
-                row.setBackground(QColor(theme.adapt_bg('#eef4fb')))
+                row.setBackground(QColor('#eef4fb'))
             elif item.kind == 'review_e':
-                row.setBackground(QColor(theme.adapt_bg('#fce4d6')))
+                row.setBackground(QColor('#fce4d6'))
             elif item.kind == 'manual':
-                row.setBackground(QColor(theme.adapt_bg('#fff2cc')))
+                row.setBackground(QColor('#fff2cc'))
             self.opinion_list.addItem(row)
         self.opinion_loading = False
 
@@ -523,14 +523,11 @@ class OpinionMixin:
         toggle = getattr(self, 'choice_toggle_btn', None)
         scroll = getattr(self, 'choice_scroll', None)
         t = theme.tokens()
-        card._skip_retheme = True
-        if head is not None:
-            head._skip_retheme = True
         if left:
             if head is not None:
                 scroll_hint = '，可捲動' if (scroll is not None and getattr(scroll, '_total_rows', 0) > getattr(scroll, '_max_visible', 4)) else ''
                 head.setText(f'★ 待選與待填【…】（尚有 {len(left)} 處未填{scroll_hint}）')
-                head.setStyleSheet(f"color:{theme.adapt_fg('#9a4d00')}; font-weight:bold; border:none;")
+                head.setStyleSheet("color:#9a4d00; font-weight:bold; border:none;")
             card.setStyleSheet(
                 f"QFrame#ChoiceCard {{ background:{t['choice_bg']}; border:1.5px solid {t['choice_bd']}; border-radius:8px; }}"
             )
@@ -542,7 +539,7 @@ class OpinionMixin:
             if head is not None:
                 head.setText('✓ 【…】待選與待填已全部完成（' +
                              ('離開此區後自動收合）' if editing else '已自動收合，可點右側展開修改）'))
-                head.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold; border:none;")
+                head.setStyleSheet("color:#1b5e20; font-weight:bold; border:none;")
             card.setStyleSheet(
                 f"QFrame#ChoiceCard {{ background:{t['next_bg']}; border:1px solid {t['next_bd']}; border-radius:8px; }}"
             )
@@ -624,13 +621,12 @@ class OpinionMixin:
 
     def opinion_state(self):
         left = unresolved(self.opinion_edit.toPlainText())
-        self.opinion_status._skip_retheme = True
         if left:
             self.opinion_status.setText(f'⚠ 尚有 {len(left)} 處【…】未選填（請於右上方橘色卡片點選）')
-            self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
+            self.opinion_status.setStyleSheet("color:#b45309; font-weight:bold;")
         else:
             self.opinion_status.setText('✓ 可以寫入網站。')
-            self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold;")
+            self.opinion_status.setStyleSheet("color:#1b5e20; font-weight:bold;")
         self._update_choice_card(expand_if_unresolved=False)
 
     def opinion_changed(self):
@@ -821,8 +817,7 @@ class OpinionMixin:
         self.basic_changed(save=False)
         self.site_opinion.setPlainText(text)
         self.opinion_status.setText('✓ 已寫入網站：' + message)
-        self.opinion_status._skip_retheme = True
-        self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold;")
+        self.opinion_status.setStyleSheet("color:#1b5e20; font-weight:bold;")
         self.log(f'寫入檢測員意見：{message}')
         self.update_step_badges()
         theme.show_toast(self, '✓ 檢測員意見已寫入網站')

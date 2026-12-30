@@ -136,7 +136,6 @@ class PhotoBox(QLabel):
     def highlight(self, on):
         t = theme.tokens()
         border = f"2px solid {t['accent']}" if on else (f"1px solid {t['border_strong']}" if self.has_photo else f"2px dashed {t['border_strong']}")
-        self._skip_retheme = True
         self.setStyleSheet(f"QLabel{{border:{border}; border-radius:4px; background:{t['surface_alt']}; color:{t['text_muted']};}}")
 
     def dragEnterEvent(self, event):
@@ -284,11 +283,10 @@ class SlotWidget(QFrame):
         self.note.setReadOnly(bool(getattr(slot, 'is_remote_preview', False)))
         self.status.setText(slot.status)
         done = slot.status.startswith(('已上傳', '網站已有')) or bool(getattr(slot, 'is_remote_preview', False))
-        self.status._skip_retheme = True
         self.status.setStyleSheet(
-            f"color:{theme.adapt_fg('#b45309')};" if mismatched else (
-                f"color:{theme.adapt_fg('#2e7d32')};" if done else (
-                    f"color:{theme.adapt_fg('#c00000')};" if slot.status else ''
+            "color:#b45309;" if mismatched else (
+                "color:#2e7d32;" if done else (
+                    "color:#c00000;" if slot.status else ''
                 )
             )
         )
@@ -297,7 +295,6 @@ class SlotWidget(QFrame):
         self.pick.setEnabled(usable)
         self.pick.setChecked(usable and self.index in self.panel.picked)
         self.pick.blockSignals(False)
-        self._skip_retheme = True
         if self.pick.isChecked():
             self.setStyleSheet(f"SlotWidget{{border:2px solid {theme.tokens()['accent']};}}")
         elif mismatched:
@@ -305,10 +302,9 @@ class SlotWidget(QFrame):
         else:
             self.setStyleSheet('')
         self.loading = False
-        self.date._skip_retheme = True
         self.date.setStyleSheet(
             '' if not slot.path or getattr(slot, 'is_remote_preview', False) or iso(slot.date)
-            else f"background:{theme.adapt_bg('#f8cbad')}; color:{theme.tokens()['text']};"
+            else f"background:#f8cbad; color:{theme.tokens()['text']};"
         )
 
 
@@ -402,7 +398,7 @@ class PhotoPanel(QWidget):
         self.manage_button.setToolTip('照片簿本期照片多於六張基本照片（例：多傳漏電檢測照）時出現：列出全部本期照片並標出多出的，'
                                       '可逐張確認後刪除（刪錯可重新上傳），或到網站自行刪除')
         self.manage_button.clicked.connect(self.manage.emit)
-        self.manage_button.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
+        self.manage_button.setStyleSheet("color:#b45309; font-weight:bold;")
         self.manage_button.hide()
         self.rename_button = QPushButton('修正照片標題…')
         self.rename_button.setToolTip('檢視並修正網站照片簿本年度照片的標題（日期、說明、照片不動，不刪除）')
@@ -555,7 +551,7 @@ class PhotoPanel(QWidget):
             for b in buttons:
                 b.setEnabled(False)
             self.book_label.setText('照片簿讀取中…')
-            self.book_label.setStyleSheet(f"color:{theme.adapt_fg('#7a4d00')};")
+            self.book_label.setStyleSheet("color:#7a4d00;")
             if self.read_progress.isHidden():
                 self.progress_start('讀取網站照片簿')
         else:

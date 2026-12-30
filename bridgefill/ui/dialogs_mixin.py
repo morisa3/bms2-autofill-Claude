@@ -27,7 +27,7 @@ class DialogsMixin:
         """頂部滑軌切換（0＝填報作業，1＝前後期並排檢核，2＝工作進度，3＝照片核對，4＝資料下載，5＝工作月報），共用同一個主視窗不另開新視窗。"""
         idx = max(0, min(5, int(mode_index)))
         if idx in LEAD_PAGES and not self.work_role.is_lead():
-            idx = 0                                       # 檢測員模式沒有工作進度與工作月報
+            idx = 0                                       # 檢測模式沒有工作進度與工作月報
         moved = next((key for key, mode in MODES.items() if mode == idx and self.on_second(key)), None)
         if moved:                                         # 內容在副螢幕：叫出該視窗，主視窗維持目前頁面
             self.raise_second(moved)
@@ -138,7 +138,7 @@ class DialogsMixin:
             ('📊 工作進度', '#0f766e', '#f0fdfa',
              '上方滑軌「工作進度」：管理本機 Excel／Google 試算表目標、增量掃描 BMS2 網站檢測日期並寫入總表末欄，即時呈現各鄉鎮檢測與填寫進度、週橋孔產能與預估完工日；點上方卡片或表格內紅色「落差」可直接看清單。'),
         )
-        if not self.work_role.is_lead():               # 檢測員模式看不到工作進度，改介紹出門前會用的功能
+        if not self.work_role.is_lead():               # 檢測模式看不到工作進度，改介紹出門前會用的功能
             step_cards = step_cards[:-1] + ((
                 '📥 資料下載', '#0f766e', '#f0fdfa',
                 '出門前按「現場檢測資料(前期)」輸出前期資料帶到現場核對；「橋梁所有資料(最新)」可下載基本資料、照片與最新一期檢測。'),)

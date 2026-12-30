@@ -1,4 +1,4 @@
-"""工作進度：說明彈窗與日間／夜間配色（左欄卡片、右邊大卡、掃描回饋列）。
+"""工作進度：說明彈窗與配色（左欄卡片、右邊大卡、掃描回饋列）。
 
 （由 progress_dashboard.py 拆出；ProgressDashboardWidget 繼承本類別，方法名稱與用法不變。）
 """
@@ -136,16 +136,15 @@ class _DashboardStyleMixin:
     # ── 主題樣式 ──
     def apply_theme(self):
         t = theme.tokens()
-        dark = theme.is_dark()
         muted = f'color:{t["text_muted"]}; font-size:9pt; border:none; background:transparent;'
-        self.list_label.setStyleSheet(f'font-weight:bold; color:{t["accent"] if dark else "#0f2c4c"};')
+        self.list_label.setStyleSheet('font-weight:bold; color:#0f2c4c;')
         self.list_status.setStyleSheet(muted)
         self._style_segments(t)
         self.list_batch_frame.setStyleSheet(
-            f'QFrame{{background:{"#172554" if dark else "#eff6ff"}; '
-            f'border:1px solid {"#3b82f6" if dark else "#93c5fd"}; border-radius:6px;}}'
+            'QFrame{background:#eff6ff; '
+            'border:1px solid #93c5fd; border-radius:6px;}'
         )
-        self.list_batch_title.setStyleSheet(f'font-weight:bold; color:{"#bfdbfe" if dark else "#1e3a8a"}; font-size:9.6pt; border:none;')
+        self.list_batch_title.setStyleSheet('font-weight:bold; color:#1e3a8a; font-size:9.6pt; border:none;')
         self.list_batch_meta.setStyleSheet(f'color:{t["header_fg"]}; font-size:8.8pt; border:none;')
         self.list_batch_detail.setStyleSheet(f'color:{t["text_muted"]}; font-size:8.6pt; border:none;')
 
@@ -153,7 +152,7 @@ class _DashboardStyleMixin:
             label.setStyleSheet(f'font-weight:bold; color:{t["text"]}; font-size:10.5pt;')
         self.view_title.setStyleSheet(f'font-weight:bold; color:{t["text"]}; font-size:12pt;')
         for label, tone in ((self.kpi_insp_big, 'blue'), (self.kpi_fill_big, 'green')):
-            label.setStyleSheet(f'font-weight:bold; font-size:29pt; color:{TONES[tone][dark]};')
+            label.setStyleSheet(f'font-weight:bold; font-size:29pt; color:{TONES[tone]};')
         for label in (self.kpi_insp_sub, self.kpi_fill_sub):
             label.setStyleSheet(f'color:{t["text"]}; font-size:10pt;')
         for label in (self.kpi_foot, self.scan_meta_badge, self.kpi_eta_foot, self.filled_note, self.town_empty_lbl,
@@ -162,8 +161,8 @@ class _DashboardStyleMixin:
         for label in (self.kpi_eta_work_meta, self.kpi_eta_cal_meta):
             label.setStyleSheet(f'color:{t["text"]}; font-size:9.5pt;')
         for label in (self.kpi_eta_work_date, self.kpi_eta_cal_date):
-            label.setStyleSheet(f'font-weight:bold; font-size:14pt; color:{TONES["blue"][dark]};')
-        amber, red = (('#451a03', '#fde68a', '#b45309'), ('#451a1a', '#fca5a5', '#f87171')) if dark else (
+            label.setStyleSheet(f'font-weight:bold; font-size:14pt; color:{TONES["blue"]};')
+        amber, red = (
             ('#fff4d6', '#7a4100', '#f0c36d'), ('#fee2e2', '#b91c1c', '#f3a6a6'))
         self.view_tag.setStyleSheet(f'background:{amber[0]}; color:{amber[1]}; border:1px solid {amber[2]}; border-radius:6px;'
                                     ' padding:2px 8px; font-size:9pt; font-weight:bold;')
@@ -209,11 +208,10 @@ class _DashboardStyleMixin:
 
     # ── 頂部回饋提示條與日誌 ──
     def _style_feedback_bar(self, kind: str):
-        dark = theme.is_dark()
         styles = {
-            'error': ('#450a0a', '#f87171', '#fecaca') if dark else ('#fef2f2', '#ef4444', '#991b1b'),
-            'warn': ('#451a03', '#f59e0b', '#fde68a') if dark else ('#fffbeb', '#f59e0b', '#92400e'),
-            'ok': ('#052e16', '#22c55e', '#bbf7d0') if dark else ('#f0fdf4', '#22c55e', '#166534'),
+            'error': ('#fef2f2', '#ef4444', '#991b1b'),
+            'warn': ('#fffbeb', '#f59e0b', '#92400e'),
+            'ok': ('#f0fdf4', '#22c55e', '#166534'),
         }
         bg, bd, fg = styles.get(kind, styles['warn'])
         self.scan_feedback_frame.setStyleSheet(

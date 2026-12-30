@@ -1,4 +1,4 @@
-"""主管模式的背景更新：總表出現新的「系統填寫完成」日期時，在背景重新下載那座橋的本期資料（獨立元件，不是 Mixin）。
+"""完整功能的背景更新：總表出現新的「系統填寫完成」日期時，在背景重新下載那座橋的本期資料（獨立元件，不是 Mixin）。
 
 - 只讀取網站，使用自己的隱藏頁面，不動畫面上的網站，也不鎖住操作按鈕。
 - 使用者一開始掃描、回填、下載等作業就立刻讓出，等作業結束再從同一座橋重來。
@@ -183,7 +183,7 @@ class BackgroundRescan(QObject):
         if not text:
             text = '已暫停' if self.paused else f'{self.running}（還有 {left} 座）' if self.running else f'等待中（{left} 座）'
         self.button.setText(f'背景更新：{text}')
-        self.button.setToolTip('主管模式：總表有新的系統填寫完成日期時，在背景重新下載該橋的本期資料（只讀取網站）')
+        self.button.setToolTip('完整功能：總表有新的系統填寫完成日期時，在背景重新下載該橋的本期資料（只讀取網站）')
         self.button.setVisible(self.enabled() and bool(left or self.running))
 
     # ---------------------------------------------------------------- 更新一座

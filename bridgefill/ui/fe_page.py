@@ -40,9 +40,8 @@ PHOTO_TEXT = {PHOTO_GOOD: 'D=1', PHOTO_UNABLE: 'E=0'}
 
 
 def state_colors() -> dict:
-    dark = theme.is_dark()
-    return {DONE: '#4ade80' if dark else '#15803d', FAILED: '#f87171' if dark else '#c42b1c',
-            PART: '#fbbf24' if dark else '#92400e', GOING: '#93c5fd' if dark else '#00549e'}
+    return {DONE: '#15803d', FAILED: '#c42b1c',
+            PART: '#92400e', GOING: '#00549e'}
 
 
 class FeDownloadPage(QWidget):

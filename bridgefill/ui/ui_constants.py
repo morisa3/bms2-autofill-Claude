@@ -108,7 +108,7 @@ def format_fill_changes(item):
     from html import escape
     from . import theme as _theme
     t = _theme.tokens()
-    tag_fg = _theme.adapt_fg('#334155')
+    tag_fg = '#334155'
     old_fg = t['text_muted']
     arr_fg = t['accent']
     new_fg = t['accent_fg']

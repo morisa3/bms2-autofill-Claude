@@ -275,7 +275,7 @@ class V60UITests(unittest.TestCase):
             sw.grab()
         self.assertEqual(seen, [4, 0, 1, 3, 2, 5])
         sw.set_index(0, animate=False)
-        for page in (2, 5):                                   # 檢測員模式：最右側邊緣也不會點到隱藏的工作月報
+        for page in (2, 5):                                   # 檢測模式：最右側邊緣也不會點到隱藏的工作月報
             sw.set_segment_visible(page, False)
         seen.clear()
         click(sw.width() - 1)
@@ -307,8 +307,7 @@ class V60UITests(unittest.TestCase):
             w.grab()
             w.deleteLater()
 
-    def test_progress_dashboard_renders_metrics_in_light_and_dark(self):
-        from bridgefill.ui import theme
+    def test_progress_dashboard_renders_metrics(self):
         from bridgefill.ui.progress_dashboard import ProgressDashboardWidget
 
         owner = type('_Owner', (), {
@@ -346,10 +345,8 @@ class V60UITests(unittest.TestCase):
         self.assertEqual(dash.backlog_table.rowCount(), 1)
         dash.grab()
 
-        theme.apply(self.app, 'dark')
         dash.apply_theme()
         dash.grab()
-        theme.apply(self.app, 'light')
         dash.deleteLater()
 
     def test_scan_site_inspect_dates_end_to_end_progress_and_error_banner(self):
@@ -595,7 +592,6 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         self.assertLess(fc['estimated_days'], fc['workday_calendar_days'])
 
     def test_monthly_breakdown_by_township_and_dashboard_switching(self):
-        from bridgefill.ui import theme
         from bridgefill.ui.progress_dashboard import ProgressDashboardWidget
 
         bridges = [
@@ -672,15 +668,13 @@ class V63HolidayForecastAndMonthlyStatsTests(unittest.TestCase):
         self.assertEqual(dash.kpi_insp_big.text(), '1 座')
         self.assertEqual(dash.backlog_table.rowCount(), 0)
 
-        # 切回總體統計並在深色主題下正常渲染
+        # 切回總體統計並正常渲染
         dash.set_stats_scope('overall')
         self.assertEqual(dash.current_stats_scope()[0], 'overall')
         self.assertEqual(dash.town_table.columnCount(), 8)
         self.assertEqual(dash.kpi_insp_big.text(), '80.0%')
-        theme.apply(self.app, 'dark')
         dash.apply_theme()
         dash.grab()
-        theme.apply(self.app, 'light')
         dash.deleteLater()
 
     def test_v65_center_view_switcher_township_filters_and_six_week_pager(self):

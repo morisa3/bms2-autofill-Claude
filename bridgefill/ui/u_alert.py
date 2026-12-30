@@ -9,7 +9,6 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..core import u_change as uc
-from . import theme
 from .feedback import blink
 
 TAG_ROLE = Qt.ItemDataRole.UserRole + 21
@@ -19,12 +18,11 @@ U_FILTERS = (U_CHANGED, U_UP, U_DOWN)
 
 def colors(change):
     """(字色, 底色, 框線, 實心按鈕底色)。"""
-    dark = theme.is_dark()
     if change.kind == uc.REVERTED:
-        return ('#bae6fd', '#0c2a3e', '#38bdf8', '#0369a1') if dark else ('#0369a1', '#e0f2fe', '#0ea5e9', '#0369a1')
+        return ('#0369a1', '#e0f2fe', '#0ea5e9', '#0369a1')
     if change.kind == uc.DOWN:
-        return ('#ddd6fe', '#2e1065', '#a78bfa', '#6d28d9') if dark else ('#6d28d9', '#ede9fe', '#8b5cf6', '#6d28d9')
-    return ('#fca5a5', '#451a1a', '#f87171', '#b91c1c') if dark else ('#c42b1c', '#fee2e2', '#ef4444', '#c42b1c')
+        return ('#6d28d9', '#ede9fe', '#8b5cf6', '#6d28d9')
+    return ('#c42b1c', '#fee2e2', '#ef4444', '#c42b1c')
 
 
 def matches(chosen, change):
@@ -61,7 +59,6 @@ class UAlert:
     def _button(self, tip):
         button = QPushButton()
         button.setToolTip(tip)
-        button._skip_retheme = True
         button.clicked.connect(self.revert)
         button.hide()
         return button
@@ -135,7 +132,6 @@ class UAlert:
         on = change.changed
         fg, bg, bd, solid = colors(change)
         card.u_label.setText('U' + ({uc.UP: '▲', uc.DOWN: '▼'}.get(change.kind, '')))
-        card.u_label._skip_retheme = True
         card.u_label.setStyleSheet(f'color:{fg}; font-weight:bold;' if on else '')
         if on:
             card.deru[3].setStyleSheet(
@@ -148,7 +144,6 @@ class UAlert:
             button.setVisible(on)
         accept = card.accept_button
         accept.setText(uc.accept_text(change))
-        accept._skip_retheme = on
         accept.setStyleSheet(f'QPushButton{{background:{solid}; color:#ffffff; border:1px solid {solid};}}' if on else '')
         card.head_note(on)
 

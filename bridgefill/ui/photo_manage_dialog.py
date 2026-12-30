@@ -78,7 +78,7 @@ class PhotoManageDialog(QDialog):
         self.roles = list(roles)
         extra = any(not slot for _p, slot, _r in self.roles)
         self.summary.setText(summary_text(self.roles))
-        self.summary.setStyleSheet(f"color:{theme.adapt_fg(EXTRA_FG if extra else OK_FG)}; font-weight:bold;")
+        self.summary.setStyleSheet(f"color:{EXTRA_FG if extra else OK_FG}; font-weight:bold;")
         for n, (photo, slot, reason) in enumerate(self.roles):
             card = self._card(photo, slot, reason, files.get(photo_key(photo), ''))
             self.grid.addWidget(card, n // 3, n % 3, Qt.AlignmentFlag.AlignTop)
@@ -87,7 +87,7 @@ class PhotoManageDialog(QDialog):
     def _card(self, photo, slot, reason, path):
         card = QFrame()
         card.setObjectName('PhotoManageCard')
-        color = theme.adapt_fg(OK_FG if slot else EXTRA_FG)
+        color = (OK_FG if slot else EXTRA_FG)
         card.setStyleSheet(f'QFrame#PhotoManageCard {{ border:2px solid {color}; border-radius:6px; }}')
         box = QVBoxLayout(card)
         box.setContentsMargins(6, 6, 6, 6)
@@ -120,7 +120,7 @@ class PhotoManageDialog(QDialog):
             remove = QPushButton('🗑 刪除這張')
             remove.setObjectName('PhotoDelete')
             remove.setToolTip('確認後由程式刪除網站照片簿上的這一張（只刪這張，刪完重新讀取核對；刪錯可重新上傳）')
-            remove.setStyleSheet(f'QPushButton#PhotoDelete {{ color:{theme.adapt_fg("#b91c1c")}; font-weight:bold; }}')
+            remove.setStyleSheet('QPushButton#PhotoDelete { color:#b91c1c; font-weight:bold; }')
             remove.clicked.connect(lambda _=False, p=photo, s=slot: self.delete(p, s))
             box.addWidget(remove)
         return card

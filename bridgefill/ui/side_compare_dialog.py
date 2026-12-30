@@ -154,7 +154,6 @@ class ModeSliderSwitch(QWidget):
 
     def paintEvent(self, _event):
         t = theme.tokens()
-        dark = theme.is_dark()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -177,7 +176,7 @@ class ModeSliderSwitch(QWidget):
 
         # 三段以上時在非選中格間畫淡色分隔線，提升段位辨識度
         if n >= 3:
-            div_color = QColor('#334155' if dark else '#a9c6e0')
+            div_color = QColor('#a9c6e0')
             p.setPen(QPen(div_color, 1.0))
             shown = self._visible_order()
             for before, i in zip(shown, shown[1:]):
@@ -201,7 +200,7 @@ class ModeSliderSwitch(QWidget):
         font = QFont(self.font())
         font.setPointSizeF(8.8 if n >= 3 else 9.0)
         active_fg = QColor('#ffffff')
-        inactive_fg = QColor('#cbd5e1' if dark else '#334155')
+        inactive_fg = QColor('#334155')
 
         for i, lbl in enumerate(self._labels):
             if i in self._hidden:
@@ -422,7 +421,7 @@ class SideCompareWidget(QWidget):
             menu.exec(self.browser.viewport().mapToGlobal(pos))
 
     def render_view(self):
-        self.legend_label.setText(legend_html(theme.is_dark(), '儲存格右鍵可複製；點 [照片] 開啟詳情'))
+        self.legend_label.setText(legend_html('儲存格右鍵可複製；點 [照片] 開啟詳情'))
         if self.model is None:
             t = theme.tokens()
             self.browser.setHtml(
@@ -441,7 +440,6 @@ class SideCompareWidget(QWidget):
             show_good_unable=self.show_good_cb.isChecked(),
             highlight_diff=self.highlight_cb.isChecked(),
             search=self.search_edit.text(),
-            dark=theme.is_dark(),
         )
         self.browser.setHtml(html_doc)
         self.browser.verticalScrollBar().setValue(min(vscroll, self.browser.verticalScrollBar().maximum()))
@@ -519,7 +517,6 @@ class SideCompareWidget(QWidget):
             show_good_unable=self.show_good_cb.isChecked(),
             highlight_diff=self.highlight_cb.isChecked(),
             search=self.search_edit.text(),
-            dark=False,
             with_photo_links=False,
         )
         try:

@@ -134,8 +134,8 @@ class StepBar(QWidget):
         if not count:
             return
         t = theme.tokens()
-        notes = {PLAIN: t['text_muted'], WAIT: theme.adapt_fg('#8a4500'), GO: t['accent_fg'],
-                 DONE: theme.adapt_fg('#1b5e20'), BAD: theme.adapt_fg('#c42b1c')}
+        notes = {PLAIN: t['text_muted'], WAIT: '#8a4500', GO: t['accent_fg'],
+                 DONE: '#1b5e20', BAD: '#c42b1c'}
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         wide, bottom = self.width() / count, self.height() - 2
@@ -198,12 +198,11 @@ class StatusCard(QPushButton):
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self._skip_retheme = True
         self.setStyleSheet('min-height:0; padding:0; border:none;')     # 外觀自行繪製，不受一般按鈕最小高度影響
         self._number_color = None
 
     def show_count(self, label, number, color):
-        """color：有筆數時數字的顏色（日間色，夜間自動換）。"""
+        """color：有筆數時數字的顏色。"""
         self._number_color = color if number else None
         self.setText(f'{label} {number}')
         self.update()
@@ -235,7 +234,7 @@ class StatusCard(QPushButton):
         p.setBrush(QColor(t['surface_pressed'] if self.isDown() else t['accent_soft'] if on else
                           t['surface_hover'] if self.underMouse() else t['surface']))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(edge / 2, edge / 2, -edge / 2, -edge / 2), 7, 7)
-        color = QColor(theme.adapt_fg(self._number_color) if self._number_color else t['text_muted'])
+        color = QColor(self._number_color if self._number_color else t['text_muted'])
         tall = self.height() >= self.TALL - 4
         area = QRectF(self.rect()).adjusted(8, 2, -8, -2)
         font = QFont(self.font())

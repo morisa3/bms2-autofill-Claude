@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from ..core import fill_done, recent_dates
 from ..core.review import group_sessions_by_book, group_sessions_by_township
 from ..core.scheduler import display_township
-from ..core.sheet_colors import CORE, CUSTOM, DONE, EXEMPT_COLOR, MAIN, MEANING, PATH, TEXT
+from ..core.sheet_colors import MEANING, TEXT
 from . import theme
 from .ui_constants import history_text
 
@@ -26,7 +26,6 @@ ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
 # 狀態欄只用文字顏色；底色留給橋名欄（與總表的橋名顏色相同），同一個顏色不會有兩種意思
 COLORS = {'exempt': '#6b7280', 'done': '#166534', 'todo': '#92400e', 'ready': '#1e40af', 'new': '#475569', 'unscanned': '#9a3412'}
-DARK_SHEET = {DONE: '#2f6b2a', MAIN: '#25402c', CORE: '#1e4066', PATH: '#6b5a00', CUSTOM: '#3f4756', EXEMPT_COLOR: '#5f2a35'}   # 夜間模式：同色系壓暗
 ORDER = ('unscanned', 'new', 'todo', 'ready', 'done', 'exempt')            # 狀態欄排序
 
 
@@ -523,7 +522,7 @@ class HistoryPanel(QDialog):
             if col == DONE_COL:
                 cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
             if col == STATE_COL:
-                cell.setForeground(QColor(theme.adapt_fg(COLORS[code])))
+                cell.setForeground(QColor(COLORS[code]))
             self.table.setItem(row, col, cell)
 
     def _put_day(self, row, day, group):
@@ -547,9 +546,8 @@ class HistoryPanel(QDialog):
         """橋名欄：與總表（Google 試算表）相同的底色；免檢／異動加刪除線。"""
         color = item.get('sheet_color') or ''
         if color:
-            dark = theme.is_dark()
-            cell.setBackground(QColor(DARK_SHEET.get(color, '#334155') if dark else color))
-            cell.setForeground(QColor('#f1f5f9' if dark else TEXT.get(color, '#1f2937')))
+            cell.setBackground(QColor(color))
+            cell.setForeground(QColor(TEXT.get(color, '#1f2937')))
             cell.setToolTip(f"{history_text(item)}\n總表橋名顏色：{MEANING.get(color, '總表手動標示的顏色')}")
         if item.get('exempt'):
             font = cell.font()

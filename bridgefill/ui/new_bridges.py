@@ -46,13 +46,11 @@ class NewBridgeBar(QPushButton):
         if fresh:
             names = '、'.join(r['name'] or r['id'] for r in fresh[:5]) + ('…' if len(fresh) > 5 else '')
             self.owner.log(f'總表「{book}」發現 {len(fresh)} 座新橋尚未建置基本資料：{names}')
-            if self.owner.work_role.is_lead():               # 檢測員模式沒有工作進度頁，只寫紀錄
+            if self.owner.work_role.is_lead():               # 檢測模式沒有工作進度頁，只寫紀錄
                 theme.show_toast(self.owner, f'總表有 {len(fresh)} 座新橋尚未建置：{names}（到「工作進度」選橋掃描）', kind='warn', ms=9000)
 
     def _show(self):
-        dark = theme.is_dark()
-        back, line, ink = ('#451a03', '#f59e0b', '#fde68a') if dark else ('#fff4d6', '#e08a00', '#7a4100')
-        self._skip_retheme = True
+        back, line, ink = ('#fff4d6', '#e08a00', '#7a4100')
         self.setStyleSheet(f'QPushButton{{background:{back}; border:1px solid {line}; border-radius:6px; color:{ink};'
                            ' font-weight:bold; padding:4px 12px;}')
         self.setText(f'⚠ {len(self.rows)} 座新橋待建置')

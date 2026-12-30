@@ -1,4 +1,4 @@
-"""9.8：檢測員／主管模式、主管模式的背景更新本期資料、歷史紀錄的總表按鈕。"""
+"""檢測模式／完整功能、完整功能的背景更新本期資料、歷史紀錄的總表按鈕。"""
 import json
 import os
 import tempfile
@@ -52,8 +52,9 @@ class WindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             role, switch = window.work_role, window.mode_switch
-            self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '並排檢核', '照片核對'))   # 沒選過：檢測員模式
-            self.assertTrue(role.actions['inspector'].isChecked())
+            self.assertEqual(switch.visible_labels(), ('資料下載', '填報作業', '並排檢核', '照片核對'))   # 沒選過：檢測模式
+            self.assertEqual(role.button.text(), '完整功能')                        # 寫的是按下去會換成哪一種
+            self.assertIn('目前是檢測模式', role.button.toolTip())
             window.set_workspace_mode(5)
             self.assertEqual(switch.current_index(), 0)
             window.remember_setting('work_role', 'lead')
@@ -71,11 +72,15 @@ class WindowTests(unittest.TestCase):
             self.assertFalse(role.background.isEnabled())
             role.choose('lead')
             self.assertEqual(len(switch.visible_labels()), 6)
-            self.assertTrue(window.background.enabled() and role.background.isChecked())   # 第一次選主管：一併開啟
+            self.assertTrue(window.background.enabled() and role.background.isChecked())   # 第一次選完整功能：一併開啟
             role.background.trigger()
             self.assertFalse(window.background.enabled())
             role.choose('lead')                                               # 自己關掉的不再自動打開
             self.assertFalse(window.background.enabled())
+            role.button.click()
+            self.assertEqual((role.button.text(), len(switch.visible_labels()), window.layout_ratios()['work_role']), ('完整功能', 4, 'inspector'))
+            role.button.click()
+            self.assertEqual((role.button.text(), len(switch.visible_labels()), window.layout_ratios()['work_role']), ('檢測模式', 6, 'lead'))
             self.assertIn('公路橋梁填報助手', [x.text() for x in window.findChildren(QLabel)])
             self.close(window)
 
@@ -112,7 +117,7 @@ class WindowTests(unittest.TestCase):
         path.write_text(json.dumps(scan, ensure_ascii=False), encoding='utf-8')
         index = {'by_id': {'8': TODAY}, 'by_name': {}}
         fill_done.write_index(window._active_schedule_dir(), BOOK, index)
-        window.remember_setting('work_role', 'lead')                            # 背景更新只有主管模式才有
+        window.remember_setting('work_role', 'lead')                            # 背景更新只有完整功能才有
         window.remember_setting(ON_KEY, True)
         return window, path, full
 

@@ -182,7 +182,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self._shortcuts.append(sc)
         self.set_sites(prior=False, current=True)
         saved = self.layout_ratios()
-        self.apply_theme_mode(saved.get('theme_mode', 'light'), save=False)
+        self.apply_look()
         if 'export_auto_open' in saved:
             self.export_auto_open.setChecked(bool(saved.get('export_auto_open')))
         saved_style = saved.get('opinion_style') or STYLE_COMPACT
@@ -199,7 +199,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.log(f'舊規則表中自動新增的 {self.migrated_rules} 條規則已搬入 {RULES_NAME}（舊檔移到 backup）')
         for problem in self.migrate_problems:
             self.log(f'⚠ 舊規則表的自動新增規則沒有搬入（請關閉 Excel 後重開程式）：{problem}')
-        self.work_role.apply()                        # 檢測員／主管模式：上次的選擇
+        self.work_role.apply()                        # 檢測模式／完整功能：上次的選擇
         if self.scan_dir == SCAN_DIR:
             QTimer.singleShot(800, self, self.prompt_unorganized_store)
             QTimer.singleShot(700, self, self.retire_blank_priors)      # 舊版第一次檢測的空白前期檔改記在本期檔
@@ -382,79 +382,57 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self._prior_site_stale = False
             self.prior_veil.begin((self.current_header or {}).get('橋梁名稱', ''), self.prior_main or 'about:blank')
 
-    def toggle_theme_mode(self):
-        """頂部工具列：一鍵即時切換日間模式 ↔ 夜間模式。"""
-        next_mode = 'light' if theme.is_dark() else 'dark'
-        self.apply_theme_mode(next_mode, save=True)
-        label = '夜間模式' if next_mode == 'dark' else '日間模式'
-        self.log(f'介面外觀：已切換為{label}')
-        if self.isVisible():
-            theme.show_toast(self, f'{"🌙" if next_mode == "dark" else "☀"} 已切換為{label}', kind='info')
-
-    def apply_theme_mode(self, mode='light', save=True):
-        """套用日間／夜間雙主題（Fusion＋QPalette＋QSS），同步更新所有動態色塊、表格與橫幅。"""
-        actual = theme.apply(QApplication.instance(), mode)
-        t = theme.tokens(actual)
-        # 1) 全視窗靜態局部 QSS 自動轉譯（保留原日間樣式以便切回）
-        for window in (self, self.second_window, self.site_window):      # 副螢幕視窗不是主視窗的子元件，要另外轉換
-            theme.retheme_tree(window)
-        # 2) 動態橫幅與標籤改用明確語意色票
+    def apply_look(self):
+        """開啟時套用介面配色到橫幅、表格與圖示。"""
+        theme.apply(QApplication.instance())
+        t = theme.tokens()
         if hasattr(self, 'summary'):                  # 方案 A：本橋資訊與摘要同在一條資訊列（底色由 #InfoStrip 提供）
-            self.summary._skip_retheme = True
             self.summary.setStyleSheet(f"background:transparent; color:{t['text_muted']}; border:none; padding:3px 0;")
         self.update_current_bridge_banner()
         for button, name in getattr(self, 'top_icons', ()):
-            if name == 'moon':                        # 顯示按下去會換成哪一種
-                name = 'sun' if actual == 'dark' else 'moon'
-                button.setText('日間模式' if actual == 'dark' else '夜間模式')
+            if name is None:
+                self.work_role.refresh_button()
+                continue
             button.setIcon(icons.icon(name, t['text']))
         if hasattr(self, 'step_bar'):
             self.step_bar.update()
         if hasattr(self, 'current_bridge_bar'):
-            self.current_bridge_bar._skip_retheme = True
             self.current_bridge_bar.setStyleSheet('QFrame{background:transparent; border:none;}')
         if hasattr(self, 'current_bridge_label'):
-            self.current_bridge_label._skip_retheme = True
             self.current_bridge_label.setStyleSheet(
                 f"color:{t['accent_fg']}; font-weight:bold; font-size:10pt; border:none;"
             )
         for btn in getattr(self, 'site_collapse_buttons', []):
-            btn._skip_retheme = True
-            btn.setStyleSheet(f"QToolButton{{background:{'#1e293b' if actual == 'dark' else '#f1f5f9'}; border:none;"
+            btn.setStyleSheet(f"QToolButton{{background:#f1f5f9; border:none;"
                               f" border-bottom:1px solid {t['border']}; border-radius:0; padding:2px 10px; font-size:9pt;}}"
                               f"QToolButton:hover{{background:{t['surface_hover']};}}")
         if hasattr(self, 'site_rail'):
             self.site_rail.update()
         if hasattr(self, 'confirm_bar'):
-            self.confirm_bar._skip_retheme = True
             self.confirm_bar.setStyleSheet(
                 f"QFrame{{background:{t['warn_bg']}; border:1px solid {t['warn_bd']}; border-radius:6px;}}"
             )
         if hasattr(self, 'prior_site_banner'):
-            self.prior_site_banner._skip_retheme = True
             self.prior_site_banner.setStyleSheet(
-                f"background:{'#3b2b12' if actual == 'dark' else '#fff3cd'};"
-                f" color:{'#fbbf24' if actual == 'dark' else '#8a4b00'};"
-                f" border-bottom:1px solid {'#b45309' if actual == 'dark' else '#e6c25a'};"
-                f" font-weight:bold; padding:4px 8px; font-size:9pt;"
+                "background:#fff3cd;"
+                " color:#8a4b00;"
+                " border-bottom:1px solid #e6c25a;"
+                " font-weight:bold; padding:4px 8px; font-size:9pt;"
             )
         if hasattr(self, 'current_site_banner'):
-            self.current_site_banner._skip_retheme = True
             self.current_site_banner.setStyleSheet(
-                f"background:{'#172c47' if actual == 'dark' else '#e0f2fe'};"
-                f" color:{'#7dd3fc' if actual == 'dark' else '#0c4a6e'};"
-                f" border-bottom:1px solid {'#1d4ed8' if actual == 'dark' else '#7dd3fc'};"
-                f" font-weight:bold; padding:4px 8px; font-size:9pt;"
+                "background:#e0f2fe;"
+                " color:#0c4a6e;"
+                " border-bottom:1px solid #7dd3fc;"
+                " font-weight:bold; padding:4px 8px; font-size:9pt;"
             )
         if hasattr(self, 'monthly_page'):
-            self.monthly_page.draw()                            # 表格底色依日間／夜間重畫
+            self.monthly_page.draw()
         if hasattr(self, 'opinion_target_label'):
-            self.opinion_target_label._skip_retheme = True
             self.opinion_target_label.setStyleSheet(f"color:{t['accent_fg']}; font-weight:bold; font-size:9pt;")
         if hasattr(self, 'schedule_label'):
-            self.schedule_label._skip_retheme = True
-            self.schedule_label.setStyleSheet(f"color:{theme.adapt_fg('#8a4500')};")
-        # 3) 重繪所有動態表格、核對卡片、意見清單、照片格
+            self.schedule_label.setStyleSheet("color:#8a4500;")
+        # 重繪所有動態表格、核對卡片、意見清單、照片格
         if hasattr(self, 'pairs') and self.pairs:
             self.refresh_table()
             if hasattr(self, 'fill_items') and self.fill_items:
@@ -465,7 +443,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             self.fill_opinion_list()
             if hasattr(self, '_update_choice_card'):
                 self._update_choice_card()
-        # 各區依新主題重畫：單一區塊失敗不影響其他區塊，但寫進紀錄（不再默默吞掉，方便追查）
+        # 單一區塊失敗不影響其他區塊，但寫進紀錄（不再默默吞掉，方便追查）
         refreshers = [getattr(self, 'update_basic_summary', None),
                       getattr(getattr(self, 'photo_panel', None), 'refresh', None),   # 照片格拖放框底色、狀態字色
                       getattr(getattr(self, 'side_compare_view', None), 'render_view', None),
@@ -479,10 +457,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             try:
                 refresh()
             except (RuntimeError, AttributeError, TypeError, ValueError, LookupError) as error:
-                self.log(f'切換外觀：部分畫面重畫失敗 {brief_trace(error)}')
-        if save and hasattr(self, 'remember_setting'):
-            self.remember_setting('theme_mode', actual)
-        return actual
+                self.log(f'套用外觀：部分畫面重畫失敗 {brief_trace(error)}')
 
     def toggle_lite(self):
         """精簡網頁 ↔ 完整網頁（只改畫面，不重新載入、不影響資料）。"""

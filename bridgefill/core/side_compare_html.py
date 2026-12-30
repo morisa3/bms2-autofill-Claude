@@ -29,16 +29,15 @@ def _aligned_matches_search(ar: AlignedCompareRow, q: str) -> bool:
 
 
 LEGEND = (('變', '新增／變動', 'cell'), ('▲', 'U 值上升', 'up'), ('▼', 'U 值下降', 'down'), ('✔', '已維修／已消失', 'ok'), ('前', '前期獨有', 'old'))
-LEGEND_COLORS = {'cell': (('#fef08a', '#713f12'), ('#453110', '#fde68a')), 'up': (('#fecaca', '#991b1b'), ('#5c1f24', '#fecaca')),
-                 'down': (('#dbeafe', '#1e40af'), ('#163554', '#bae6fd')), 'ok': (('#dcfce7', '#166534'), ('#173624', '#86efac')),
-                 'old': (('#ffedd5', '#9a3412'), ('#432018', '#fdba74'))}
+LEGEND_COLORS = {'cell': ('#fef08a', '#713f12'), 'up': ('#fecaca', '#991b1b'), 'down': ('#dbeafe', '#1e40af'),
+                 'ok': ('#dcfce7', '#166534'), 'old': ('#ffedd5', '#9a3412')}
 
 
-def legend_html(dark=False, note=''):
+def legend_html(note=''):
     """圖例：與表格相同底色的小色塊＋說明（畫面與匯出報表共用）。"""
     chips = []
     for mark, text, kind in LEGEND:
-        bg, fg = LEGEND_COLORS[kind][1 if dark else 0]
+        bg, fg = LEGEND_COLORS[kind]
         chips.append(f'<span style="background:{bg}; color:{fg}; font-weight:bold;">&nbsp;{mark}&nbsp;</span>&nbsp;{text}')
     return '圖例：' + '&nbsp;&nbsp;&nbsp;'.join(chips) + (f'&nbsp;&nbsp;&nbsp;（{note}）' if note else '')
 
@@ -84,62 +83,34 @@ def render_side_compare_html(
     show_good_unable: bool = True,
     highlight_diff: bool = True,
     search: str = '',
-    dark: bool = False,
     with_photo_links: bool = True,
 ) -> str:
     """產出前期（左）與本期（右）1 對 1 水平切齊的並排比對檢核 HTML。"""
-    if dark:
-        bg = '#11161d'
-        surface = '#18202b'
-        text = '#e6edf5'
-        muted = '#94a3b8'
-        border = '#334155'
-        th_bg = '#222d3d'
-        comp_bg = '#1e2f47'
-        comp_fg = '#93c5fd'
-        prior_hdr_bg = '#3b2b12'
-        prior_hdr_fg = '#fbbf24'
-        curr_hdr_bg = '#172c47'
-        curr_hdr_fg = '#7dd3fc'
-        added_bg = '#3f3412'
-        repaired_bg = '#173624'
-        removed_bg = '#432018'
-        cell_diff_bg = '#453110'
-        cell_diff_fg = '#fde68a'
-        u_up_bg = '#5c1f24'
-        u_up_fg = '#fecaca'
-        u_dn_bg = '#163554'
-        u_dn_fg = '#bae6fd'
-        good_fg = '#94a3b8'
-        placeholder_bg = '#141c26'
-        placeholder_fg = '#7b8aa0'
-        link_fg = '#7dd3fc'
-    else:
-        bg = '#f4f6f9'
-        surface = '#ffffff'
-        text = '#1e293b'
-        muted = '#64748b'
-        border = '#94a3b8'
-        th_bg = '#eef2f6'
-        comp_bg = '#e2ecf7'
-        comp_fg = '#0f2c4c'
-        prior_hdr_bg = '#fef3c7'
-        prior_hdr_fg = '#92400e'
-        curr_hdr_bg = '#e0f2fe'
-        curr_hdr_fg = '#075985'
-        added_bg = '#fff9c4'
-        repaired_bg = '#dcfce7'
-        removed_bg = '#ffedd5'
-        cell_diff_bg = '#fef08a'
-        cell_diff_fg = '#713f12'
-        u_up_bg = '#fecaca'
-        u_up_fg = '#991b1b'
-        u_dn_bg = '#dbeafe'
-        u_dn_fg = '#1e40af'
-        good_fg = '#475569'
-        placeholder_bg = '#f8fafc'
-        placeholder_fg = '#64748b'
-        link_fg = '#005fb8'
+    bg = '#f4f6f9'
+    surface = '#ffffff'
+    text = '#1e293b'
+    muted = '#64748b'
+    border = '#94a3b8'
+    th_bg = '#eef2f6'
+    comp_bg = '#e2ecf7'
+    comp_fg = '#0f2c4c'
+    prior_hdr_bg = '#fef3c7'
+    prior_hdr_fg = '#92400e'
+    curr_hdr_bg = '#e0f2fe'
+    curr_hdr_fg = '#075985'
+    added_bg = '#fff9c4'
+    repaired_bg = '#dcfce7'
+    removed_bg = '#ffedd5'
+    cell_diff_bg = '#fef08a'
+    cell_diff_fg = '#713f12'
+    u_up_bg = '#fecaca'
+    u_up_fg = '#991b1b'
+    u_dn_bg = '#dbeafe'
+    u_dn_fg = '#1e40af'
+    good_fg = '#475569'
+    placeholder_bg = '#f8fafc'
+    placeholder_fg = '#64748b'
+    link_fg = '#005fb8'
 
     cell_bd = f'border:1px solid {border};'
     gap_td = f'<td style="border:none; background:{bg}; padding:0;" width="1.6%"></td>'
@@ -238,10 +209,10 @@ def render_side_compare_html(
         pos_head = '河川名稱' if is_water else '位置'
         badge_txt, badge_kind = sec.badge_text()
         b_colors = {
-            'same': ('#166534' if not dark else '#86efac', '#dcfce7' if not dark else '#173624'),
-            'changed': ('#9a3412' if not dark else '#fdba74', '#ffedd5' if not dark else '#432018'),
-            'added': ('#854d0e' if not dark else '#fde047', '#fef9c3' if not dark else '#3f3412'),
-            'removed': ('#1e40af' if not dark else '#93c5fd', '#dbeafe' if not dark else '#172c47'),
+            'same': ('#166534', '#dcfce7'),
+            'changed': ('#9a3412', '#ffedd5'),
+            'added': ('#854d0e', '#fef9c3'),
+            'removed': ('#1e40af', '#dbeafe'),
         }[badge_kind]
         badge_html = (
             f' <span style="font-size:8.5pt; padding:1px 6px; border-radius:4px; '
@@ -323,7 +294,7 @@ def render_side_compare_html(
         f'</tr></table>'
     )
 
-    legend = '' if with_photo_links or not highlight_diff else f'<p>{legend_html(dark)}</p>'      # 匯出報表：圖例寫進檔案
+    legend = '' if with_photo_links or not highlight_diff else f'<p>{legend_html()}</p>'      # 匯出報表：圖例寫進檔案
     return (
         f'<!DOCTYPE html><html><head><meta charset="utf-8">'
         f'<title>{_esc(model.bridge)} 前後期並排比對檢核</title>'

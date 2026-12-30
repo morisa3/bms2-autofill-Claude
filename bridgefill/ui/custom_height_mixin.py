@@ -164,7 +164,7 @@ class CustomHeightMixin:
             return
         if body.isVisible():
             head.setText('<b>📏 結構尺寸與淨高回推</b>')
-            head.setStyleSheet(f"color:{theme.adapt_fg('#00549e')}; font-size:9pt;")
+            head.setStyleSheet("color:#00549e; font-size:9pt;")
             return
         parts = []
         r = self.height_railing_edit.text().strip()
@@ -186,13 +186,13 @@ class CustomHeightMixin:
         st = res.get('status')
         if st == 'mismatch':
             head.setText(f'<b>⚠ 結構尺寸｜{summary}（回推與意見不一致）</b>')
-            head.setStyleSheet(f"color:{theme.adapt_fg('#b91c1c')}; font-size:9pt;")
+            head.setStyleSheet("color:#b91c1c; font-size:9pt;")
         elif self._height_fields_complete():
             head.setText(f'<b>✓ 結構尺寸｜{summary}</b>')
-            head.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-size:9pt;")
+            head.setStyleSheet("color:#1b5e20; font-size:9pt;")
         else:
             head.setText(f'<b>📏 結構尺寸｜{summary}</b>')
-            head.setStyleSheet(f"color:{theme.adapt_fg('#00549e')}; font-size:9pt;")
+            head.setStyleSheet("color:#00549e; font-size:9pt;")
 
     def _maybe_collapse_height_card(self):
         if not self._height_fields_complete():
@@ -563,9 +563,8 @@ class CustomHeightMixin:
         if hasattr(self, 'tabs') and hasattr(self, 'opinion_tab'):
             self.tabs.setCurrentWidget(self.opinion_tab)
         if hasattr(self, 'opinion_status'):
-            self.opinion_status._skip_retheme = True
             self.opinion_status.setText(f'⚠ 已依 ⑤ 欄杆至河床高度自動修正淨高為「{new_line}」，請核對下方意見無誤後按「寫入網站」！')
-            self.opinion_status.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-weight:bold;")
+            self.opinion_status.setStyleSheet("color:#b45309; font-weight:bold;")
         self.refresh_height_verification()
         self.log(f'委外淨高回推修正 ③ 意見淨高：{new_line}')
         theme.show_toast(self, f'✓ 已自動修正 ③ 意見淨高（{new_line}），請於 ③ 核對後按「寫入網站」', kind='info', ms=5200)

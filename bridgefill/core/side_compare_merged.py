@@ -42,17 +42,15 @@ def changes_of(ar: AlignedCompareRow) -> list[tuple[str, str, str]]:
 
 
 def render_merged_html(model: SideCompareModel, *, only_diff=False, show_good_unable=True, highlight_diff=True,
-                       search='', dark=False) -> str:
-    c = (dict(bg='#11161d', surface='#18202b', text='#e6edf5', muted='#94a3b8', border='#334155', head='#222d3d',
-              comp='#1e2f47', comp_fg='#93c5fd', link='#7dd3fc') if dark else
-         dict(bg='#f4f6f9', surface='#ffffff', text='#1e293b', muted='#5b6b80', border='#cbd5e1', head='#eef2f6',
-              comp='#e2ecf7', comp_fg='#0f2c4c', link='#005fb8'))
+                       search='') -> str:
+    c = dict(bg='#f4f6f9', surface='#ffffff', text='#1e293b', muted='#5b6b80', border='#cbd5e1', head='#eef2f6',
+              comp='#e2ecf7', comp_fg='#0f2c4c', link='#005fb8')
     cell = f'border:1px solid {c["border"]}; background:{c["surface"]};'
 
     def paint(text, kind):
         if not (kind and highlight_diff):
             return text
-        bg, fg = LEGEND_COLORS[kind][1 if dark else 0]
+        bg, fg = LEGEND_COLORS[kind]
         return f'<span style="background:{bg}; color:{fg}; font-weight:bold;">&nbsp;{text}&nbsp;</span>'
 
     def change(name, old, new, single):

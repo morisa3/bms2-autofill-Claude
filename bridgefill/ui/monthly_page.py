@@ -45,8 +45,7 @@ COLUMNS = (('day', '日期', 62), ('am', '上午\n人數', 46), ('pm', '下午\n
 NUMBERS, TEXTS = ('am', 'pm', 'cal'), ('work', 'abnormal', 'action', 'remark')
 SAVE_DELAY = 8000                                          # 停止修改多久後寫回年度報表（毫秒）
 RESTORE = object()                                         # 改回程式計算值
-TONES = {'light': {'auto': '#eef6fe', 'manual': '#fff4cf', 'off': '#eceff4', 'red': '#b42318', 'warn': '#8a5300', 'ok': '#166534'},
-         'dark': {'auto': '#1b3047', 'manual': '#4a3d12', 'off': '#263244', 'red': '#fca5a5', 'warn': '#fcd34d', 'ok': '#86efac'}}
+TONES = {'auto': '#eef6fe', 'manual': '#fff4cf', 'off': '#eceff4', 'red': '#b42318', 'warn': '#8a5300', 'ok': '#166534'}
 
 
 def is_percent(name: str) -> bool:
@@ -555,7 +554,7 @@ class MonthlyPage(QWidget):
 
     # ---------------------------------------------------------------- 畫面
     def tone(self, name) -> QColor:
-        return QColor(TONES['dark' if theme.is_dark() else 'light'][name])
+        return QColor(TONES[name])
 
     def draw(self):
         if not self.reports:

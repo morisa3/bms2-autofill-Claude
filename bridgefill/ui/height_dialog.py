@@ -161,7 +161,6 @@ class RtbHeightDialog(QDialog):
         self._rebuild_rows()
         self.refresh_photo_btn()
         self._update_preview()
-        theme.retheme_tree(self)
 
     def _snapshot_current(self):
         if self._is_multi:
@@ -241,10 +240,10 @@ class RtbHeightDialog(QDialog):
         line = res.get('expected_opinion_line') or ''
         if line:
             self.preview_label.setText(f'✓ 預估回推淨高：{line}')
-            self.preview_label.setStyleSheet(f"color:{theme.adapt_fg('#1b5e20')}; font-weight:bold; font-size:8.8pt;")
+            self.preview_label.setStyleSheet("color:#1b5e20; font-weight:bold; font-size:8.8pt;")
         else:
             self.preview_label.setText(res.get('message') or '請確認護欄、板厚與大梁高度是否齊全。')
-            self.preview_label.setStyleSheet(f"color:{theme.adapt_fg('#b45309')}; font-size:8.8pt;")
+            self.preview_label.setStyleSheet("color:#b45309; font-size:8.8pt;")
 
     def _open_own_photos(self):
         if self._own_photo_opener is not None:

@@ -400,8 +400,8 @@ class ReviewCard(QWidget):
         pair, position = self.pair, self._position
         component = component_label(pair)
         t = theme.tokens()
-        pill_bg = theme.adapt_bg('#e0f2fe' if pair.confidence == '高' else '#fef3c7')
-        pill_fg = theme.adapt_fg('#0369a1' if pair.confidence == '高' else '#92400e')
+        pill_bg = ('#e0f2fe' if pair.confidence == '高' else '#fef3c7')
+        pill_fg = ('#0369a1' if pair.confidence == '高' else '#92400e')
         self.u_alert.set_title(
             f'<b>{escape(component)}</b>'
             f' <span style="color:{t["text_muted"]};">｜</span> <b>{escape(pair.code or "—")}</b>'
@@ -431,11 +431,9 @@ class ReviewCard(QWidget):
                 after = planned.get(key, site) if planned else site
             changed = pair.prior is not None and pair.current is not None and before != after
             prior_cell, current_cell = self.cells[(label, 1)], self.cells[(label, 2)]
-            prior_cell._skip_retheme = True
-            current_cell._skip_retheme = True
             prior_empty = pair.prior is None and not before
             prior_cell.setText(before or ('（無）' if pair.prior is None else ''))
-            p_bg = theme.adapt_bg(DIFFERENT) if changed else (t['surface_alt'] if prior_empty else t['surface'])
+            p_bg = DIFFERENT if changed else (t['surface_alt'] if prior_empty else t['surface'])
             p_fg = t['text_muted'] if prior_empty else t['text']
             p_bd = f"1px dashed {t['border']}" if prior_empty else f"1px solid {t['border']}"
             prior_cell.setProperty('_cell_kind', 'diff' if changed else ('empty' if prior_empty else 'plain'))
@@ -445,8 +443,8 @@ class ReviewCard(QWidget):
             curr_empty = pair.current is None and not after
             current_cell.setText(after or ('（無）' if pair.current is None else ''))
             filled = pair.current is not None and after.replace(' ', '') != site.replace(' ', '')
-            c_bg = theme.adapt_bg(EDITED) if filled else (
-                theme.adapt_bg(DIFFERENT) if changed else (t['surface_alt'] if curr_empty else t['surface'])
+            c_bg = EDITED if filled else (
+                DIFFERENT if changed else (t['surface_alt'] if curr_empty else t['surface'])
             )
             c_fg = t['text_muted'] if curr_empty else t['text']
             c_bd = f"1px solid {t['accent']}" if filled else (
@@ -661,7 +659,7 @@ class ReviewCard(QWidget):
         t = theme.tokens()
         text, tip, color, fg, edge = '', '', '', t['text'], ''
         if item is not None and item.status in (REVIEW, KEPT, READY, DONE):
-            color = theme.adapt_bg({REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status])
+            color = {REVIEW: '#fff2cc', KEPT: '#e4dfec', READY: '#e2efda', DONE: '#ddebf7'}[item.status]
             tip = '本期欄已帶入程式能判斷的部分，請檢查後按「確認並下一筆」' if item.status == REVIEW else ''
             text = {REVIEW: f'需確認：{item.reason}',
                     KEPT: '已確認維持網站現值',
@@ -674,26 +672,23 @@ class ReviewCard(QWidget):
         if not text:
             self.fill_banner.hide()
             return
-        self.fill_banner._skip_retheme = True
         self.fill_banner.setStyleSheet(f"QFrame{{background:{color}; border-radius:4px;{edge}}}")
-        self.fill_text._skip_retheme = True
         self.fill_text.setStyleSheet(f"color:{fg}; border:none;")
         self.fill_text.setText(text)
         self.fill_text.setToolTip(tip)
         self.fill_banner.show()
 
     def refresh_theme(self):
-        """切換日間／夜間模式時即時重繪卡片各儲存格、狀態橫幅與修改欄底色。"""
+        """重繪卡片各儲存格、狀態橫幅與修改欄底色。"""
         t = theme.tokens()
         for cell in self.cells.values():
             kind = cell.property('_cell_kind')
             if not kind:
                 continue
-            cell._skip_retheme = True
             if kind == 'edited':
-                bg, fg, bd = theme.adapt_bg(EDITED), t['text'], f"1px solid {t['accent']}"
+                bg, fg, bd = EDITED, t['text'], f"1px solid {t['accent']}"
             elif kind == 'diff':
-                bg, fg, bd = theme.adapt_bg(DIFFERENT), t['text'], f"1px solid {t['border']}"
+                bg, fg, bd = DIFFERENT, t['text'], f"1px solid {t['border']}"
             elif kind == 'empty':
                 bg, fg, bd = t['surface_alt'], t['text_muted'], f"1px dashed {t['border']}"
             else:
@@ -702,7 +697,7 @@ class ReviewCard(QWidget):
                 f"QLabel{{background:{bg}; color:{fg}; border:{bd}; border-radius:4px; padding:0 6px;}}"
             )
         if getattr(self, 'pair', None) is not None:
-            self._paint_title()                              # 判定標籤的底色跟著日間／夜間換
+            self._paint_title()
         self.u_alert.update()
         if getattr(self, 'site_values', None):
             self.mark()
@@ -724,15 +719,13 @@ class ReviewCard(QWidget):
     def mark(self, *_):
         """與網站現值不同的欄位標藍。"""
         values, changed = self.values(), 0
-        edited_bg = theme.adapt_bg(EDITED)
+        edited_bg = EDITED
         fg = theme.tokens()['text']
         for combo, letter in zip(self.deru, 'deru'):
-            combo._skip_retheme = True
             diff = values[letter] != self.site_values.get(letter, '_')
             combo.setStyleSheet(f'background:{edited_bg}; color:{fg};' if diff else '')
             changed += diff
         for key, editor in self.editors.items():
-            editor._skip_retheme = True
             diff = values[key] != self.site_values.get(key, '')
             editor.setStyleSheet(f'background:{edited_bg}; color:{fg};' if diff else '')
             changed += diff

@@ -122,8 +122,7 @@ class WindowBarsMixin:
                  lambda: self.autoload_key_files(force=True, interactive=True))):
             self.menu_actions[key] = settings.addAction(text, slot)
             self.menu_actions[key].setToolTip(tip or text)
-        self.more.addSeparator()
-        self.work_role.build_menu(self.more.section('使用模式'))
+        self.work_role.add_background_action(settings)
         self.more.addSeparator()
         dev = self.more.section('開發人員選項')
         self.menu_actions['open'] = dev.addAction('開啟掃描檔…', self.open_saved)
@@ -159,17 +158,15 @@ class WindowBarsMixin:
         help_btn.clicked.connect(self.show_quick_guide)
         self.buttons['help'] = help_btn
         self.buttons['account'] = self.account_switch.button
-        theme_btn = QPushButton('夜間模式')
-        theme_btn.setToolTip('切換日間／夜間模式')
-        theme_btn.clicked.connect(self.toggle_theme_mode)
-        self.buttons['theme'] = theme_btn
+        self.buttons['role'] = self.work_role.button
         self.mode_switch = ModeSliderSwitch(('填報作業', '並排檢核', '工作進度', '照片核對', '資料下載', '工作月報'), parent=self)
         self.mode_switch.modeChanged.connect(self.set_workspace_mode)
         bar.addStretch(1)
         bar.addWidget(self.mode_switch)
         bar.addStretch(1)
         more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.top_icons = ((more, 'gear'), (self.account_switch.button, 'user'), (theme_btn, 'moon'), (help_btn, 'help'))
+        # 由左到右；圖示寫 None 的由元件自己更新（使用模式）
+        self.top_icons = ((self.work_role.button, None), (self.account_switch.button, 'user'), (more, 'gear'), (help_btn, 'help'))
         tools = QHBoxLayout()
         tools.setSpacing(6)
         for button, _icon in self.top_icons:
