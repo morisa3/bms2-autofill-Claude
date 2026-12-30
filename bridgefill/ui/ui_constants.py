@@ -280,6 +280,9 @@ def history_text(item):
         progress += f"｜已填寫 {item['filled']}" + (f"、待確認 {item['unsure']}" if item.get('unsure') else '')
     else:
         progress += '｜未填寫'
+    shared = item.get('shared')
+    if shared:                                   # 核對紀錄共用
+        progress += f"｜☁ 核對人 {shared.get('person')}（{shared.get('at')} {shared.get('status')}）"
     county = item.get('county', '')
     return (f"{item['bridge']}" + (f"（{county}）" if county else '') +
             f"｜本期 {item['date']}｜{progress}｜{item['updated']:%m/%d %H:%M}")

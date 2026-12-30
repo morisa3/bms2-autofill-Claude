@@ -469,12 +469,14 @@ class DialogsMixin:
             self._history_totals[book] = fill_done.unscanned_by_town(items, index)
             for item in items:
                 fill_done.mark(item, index)
+            self.review_share.mark(items)
             self._history_unscanned += fill_done.unscanned_items(items, index, book)
         return sessions, current
 
     def open_history(self):
         """歷史紀錄選橋視窗（在畫面中間開啟，不擋主視窗）；再次開啟時保留上次的總表、鄉鎮與篩選。"""
         panel = self._ensure_history_panel()
+        self.review_share.refresh_list()
         self.refresh_history_panel()
         panel.show()
         panel.raise_()

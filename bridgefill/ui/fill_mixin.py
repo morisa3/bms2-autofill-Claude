@@ -567,6 +567,7 @@ class FillMixin:
         if self.filler is None:
             self.filler = SiteFiller(self.profile, self, delay_ms=self.fetcher.delay_ms, rewrite=self.fetcher.rewrite)
             self.watch_loading(self.filler.page, '填寫')
+        shared = self.review_share.current()
         bridge, log, main_url = (self.review.bridge, self.review.current_date), self.fill_log, self.current_main
         self.sending = {'bridge': bridge[0], 'date': bridge[1], 'done': 0, 'total': len(items)}
         self.stop_requested = False
@@ -631,6 +632,7 @@ class FillMixin:
             self.set_busy(False)
             self.statusBar().showMessage(f'{bridge[0]} 送出結束：完成 {done}／{len(items)} 筆', 10000)
             self.build_fill_plan()                       # 目前開著的橋（不一定是送出的那座）依進度檔更新狀態
+        self.review_share.consider(shared)               # 核對紀錄共用：送出後上傳
         if self.same_bridge(bridge):
             theme.show_toast(self, f'✓ 送出完成：{done}／{len(items)} 筆')
             if self.view.isVisibleTo(self) and main_url:

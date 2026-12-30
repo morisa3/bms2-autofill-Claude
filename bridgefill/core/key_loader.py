@@ -8,7 +8,8 @@
    - 標準匯出格式：{"type": "bridgefill_rules_cloud", "url": "...", "token": "...", "auto": true, "sheet_url": "..."}
    - 亦相容無 type 但具 Apps Script 網址且含 auto 欄位（或檔名含「規則」／rule）者
 3. 單位主管對照：{"type": "bridgefill-supervisors", "supervisors": {"姓名": ["機關", …]}}（內容由 core/supervisors.py 讀取，這裡只辨識）
-4. 整合包格式（同時含總表與規則表）：
+4. 核對紀錄連線：{"type": "bridgefill-review-links", "review_links": {"總表名": {"url": "...", "token": "..."}}}
+5. 整合包格式（同時含總表與規則表）：
    - {"google_profiles": {...}, "rules_cloud": {...}} 或 {"profiles": {...}, "rules_cloud": {...}}
 
 更新策略：
@@ -25,7 +26,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import supervisors
+from . import review_share, supervisors
 from .google_sync import PROFILE_TYPE
 
 RULES_CLOUD_TYPE = 'bridgefill_rules_cloud'
@@ -41,6 +42,7 @@ class KeyLoadResult:
     google_tokens_restored: list[str] = field(default_factory=list)
     rules_updated: bool = False
     rules_token_restored: bool = False
+    review_links: list[str] = field(default_factory=list)      # 新增、更新或補齊金鑰的核對紀錄連線
     supervisors: int = 0                    # 新放入或更新的單位主管設定人數
     files_read: list[str] = field(default_factory=list)
     ignored: list[str] = field(default_factory=list)
@@ -58,6 +60,8 @@ class KeyLoadResult:
             parts.append('載入 Google 規則管理表連線')
         elif self.rules_token_restored:
             parts.append('補齊 Google 規則管理表金鑰')
+        if self.review_links:
+            parts.append(f'載入核對紀錄連線（{"、".join(self.review_links)}）')
         if self.supervisors:
             parts.append(f'載入單位主管設定（{self.supervisors} 位）')
         return '；'.join(parts)
@@ -144,6 +148,23 @@ def parse_key_payload(data, filename: str = '') -> tuple[dict[str, dict], dict |
     return {}, None
 
 
+def _merge_review_link(settings, result, name, entry, file_changed):
+    """核對紀錄連線：檔案有更新或本機沒有時載入；介面上移除過的，檔案沒更新就不補。"""
+    links = {k: dict(v) for k, v in (settings.get('review_links') or {}).items() if isinstance(v, dict)}
+    old, removed = links.get(name), settings.get('review_removed') or []
+    if old is None and not file_changed and name in removed:
+        return
+    if old is not None and not file_changed and (old.get('token') or old.get('url') != entry['url']):
+        return
+    if old == entry:
+        return
+    links[name] = entry
+    settings['review_links'] = links
+    settings['review_removed'] = [n for n in removed if n != name]
+    result.review_links.append(name)
+    result.changed = True
+
+
 def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force: bool = False) -> tuple[dict, KeyLoadResult]:
     """掃描 keys_dir 下所有 *.json，自動識別並合併至 settings 複本。
 
@@ -211,7 +232,8 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
 
         parsed_profiles, parsed_rules = parse_key_payload(raw, filename=fname)
         chiefs = supervisors.parse(raw)
-        if not parsed_profiles and not parsed_rules and chiefs is None:
+        shared = review_share.clean_links(raw.get('review_links')) if isinstance(raw, dict) else {}
+        if not parsed_profiles and not parsed_rules and not shared and chiefs is None:
             result.ignored.append(fname)
             continue
 
@@ -224,6 +246,9 @@ def load_keys_from_folder(keys_dir: str | Path, settings: dict | None, *, force:
         new_imported[fname] = meta
         if chiefs and file_changed:
             result.supervisors = len(chiefs)
+
+        for name, entry in shared.items():
+            _merge_review_link(updated, result, name, entry, file_changed)
 
         # ── 合併 Google 試算表總表連線 ──
         if parsed_profiles:

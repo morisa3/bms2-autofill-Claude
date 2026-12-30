@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'templates' / 'docs'
-SHIPPED = [*sorted(DOCS.glob('操作說明*.md')), DOCS / 'Google試算表同步設定.md', DOCS / '規則表雲端同步設定.md']
+SHIPPED = [*sorted(DOCS.glob('操作說明*.md')), DOCS / 'Google試算表同步設定.md', DOCS / '規則表雲端同步設定.md', DOCS / '核對紀錄共用設定.md']
 
 
 class DocsTests(unittest.TestCase):

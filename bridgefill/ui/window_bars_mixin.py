@@ -114,6 +114,7 @@ class WindowBarsMixin:
         for key, text, tip, slot in (
                 ('login', '記住帳號密碼…', '可存多組，登入頁自動填入', self.login_dialog),
                 ('cloud_list', '同步設定（Google 試算表）…', '', self.google_settings_dialog),
+                ('review_share', '核對紀錄共用…', '把核對結果分享給同事：開啟同事核對過的橋會自動帶回結果', self.review_share.settings),
                 ('rules', '劣化規則與維修單價管理…', '', self.rules_dialog),
                 ('chiefs', '單位主管設定…', '', self.edit_supervisors),
                 ('work_year', '作業年度…', '判斷哪一筆檢測是本期', self.work_year_dialog),

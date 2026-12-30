@@ -49,6 +49,7 @@ class LoadPairsGuardTests(unittest.TestCase):
         class Fake(ScanPipelineMixin):
             card = mock.MagicMock()
             tabs = mock.MagicMock()
+            review_share = mock.MagicMock()
 
             def _load_pairs_now(self, prior, current):
                 current = current['header']['橋梁名稱']

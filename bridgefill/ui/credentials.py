@@ -224,6 +224,9 @@ def _token_slots(settings):
     for name, profile in (settings.get('google_profiles') or {}).items():
         if isinstance(profile, dict):
             slots.append((f'{TOKEN_PREFIX}google:{name}', profile))
+    for name, link in (settings.get('review_links') or {}).items():
+        if isinstance(link, dict):
+            slots.append((f'{TOKEN_PREFIX}review:{name}', link))
     if isinstance(settings.get('rules_cloud'), dict):
         slots.append((f'{TOKEN_PREFIX}rules_cloud', settings['rules_cloud']))
     if isinstance(settings.get('rules_admin'), dict):       # 規則表管理員金鑰：不隨「匯出連線」帶出
@@ -263,7 +266,7 @@ def stash_tokens(settings, previous=None):
         vault().delete(f'{TOKEN_PREFIX}google_legacy')
         clean.pop('google_token_in_vault', None)
     for target, _holder in _token_slots(previous or {}):
-        if target.startswith(f'{TOKEN_PREFIX}google:') and target not in keep:
+        if target.startswith((f'{TOKEN_PREFIX}google:', f'{TOKEN_PREFIX}review:')) and target not in keep:
             vault().delete(target)
     return clean
 
@@ -292,6 +295,7 @@ def restore_tokens(settings):
 def lacks_token(settings):
     """有網址但沒有金鑰的總表或規則表連線。"""
     holders = [p for p in (settings.get('google_profiles') or {}).values() if isinstance(p, dict)]
+    holders += [v for v in (settings.get('review_links') or {}).values() if isinstance(v, dict)]
     if isinstance(settings.get('rules_cloud'), dict):
         holders.append(settings['rules_cloud'])
     return any(str(h.get('url') or '').strip() and not str(h.get('token') or '').strip() for h in holders)
@@ -309,6 +313,9 @@ def find_missing_vault_tokens(raw_settings):
         if profile.get('token_in_vault') and not str(profile.get('token') or '').strip() and str(profile.get('url') or '').strip():
             if not vault().read(f'{TOKEN_PREFIX}google:{name}'):
                 missing.append(f'Google 試算表「{name}」')
+    for name, link in (raw_settings.get('review_links') or {}).items():
+        if isinstance(link, dict) and link.get('token_in_vault') and link.get('url') and not vault().read(f'{TOKEN_PREFIX}review:{name}'):
+            missing.append(f'核對紀錄「{name}」')
     rc = raw_settings.get('rules_cloud')
     if isinstance(rc, dict) and rc.get('token_in_vault') and not str(rc.get('token') or '').strip() and str(rc.get('url') or '').strip():
         if not vault().read(f'{TOKEN_PREFIX}rules_cloud'):

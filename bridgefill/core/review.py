@@ -166,7 +166,10 @@ class Review:
 
     @classmethod
     def load(cls, path):
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        return cls.from_dict(json.loads(Path(path).read_text(encoding='utf-8')))
+
+    @classmethod
+    def from_dict(cls, data):
         return cls(data.get('bridge', ''), data.get('current_date', ''), data.get('prior_date', ''),
                    {key: Decision(**value) for key, value in data.get('decisions', {}).items()},
                    data.get('links', {}), [list(s) for s in data.get('splits', [])], data.get('edits', {}), data.get('kept', {}), data.get('opinion', {}),

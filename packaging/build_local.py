@@ -24,9 +24,10 @@ SHEET = 'templates/sheets/預設標準總表-115年橋梁總表.xlsx'
 # 發佈資料夾 templates 的內容（glob；依原路徑放）。雲端封裝 build-windows.yml 要一起改，tests/test_build_local.py 會比對
 TEMPLATES = (
     RULES, SHEET,
-    'templates/scripts/Code.gs', 'templates/scripts/RulesCode.gs', 'templates/scripts/橋梁劣化新規則管理表範本.xlsx',
+    'templates/scripts/Code.gs', 'templates/scripts/RulesCode.gs', 'templates/scripts/ReviewCode.gs',
+    'templates/scripts/橋梁劣化新規則管理表範本.xlsx',
     'templates/docs/版本紀錄.md', 'templates/docs/操作說明*.md', 'templates/docs/操作說明*.pdf', 'templates/docs/images/*',
-    'templates/docs/Google試算表同步設定.md', 'templates/docs/規則表雲端同步設定.md',
+    'templates/docs/Google試算表同步設定.md', 'templates/docs/規則表雲端同步設定.md', 'templates/docs/核對紀錄共用設定.md',
 )
 EMPTY_DIRS = ('user_data/keys', 'user_data/schedule')
 BUNDLED = ((RULES, 'templates/rules'), ('bridgefill/ui/app_icon.png', 'bridgefill/ui'))

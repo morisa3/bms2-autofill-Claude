@@ -59,6 +59,7 @@ from .undo import Undo
 from .unsent_guard import UnsentGuard
 from .window_layout_mixin import WindowLayoutMixin
 from .work_role import WorkRole
+from .review_share import ReviewShare
 from .ui_constants import (
     APP_RELEASE, BASIC_FOLDER, COMPARE_SHARE, FILL_BUTTONS, OUTPUT_DIR, PRIOR_FOLDER, REVIEW_DIR, SCAN_DIR,
     SITE_LABELS, STEPS, STORE_DIR, VERSION, changed_rows, fit_zoom, is_bridge_id, open_photos,
@@ -101,7 +102,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.unsent, self.undo = UnsentGuard(self), Undo(self)
         self.quick_jump = QuickJump(self)
         self.idle_close = IdleClose(self)
-        self.work_role, self.background = WorkRole(self), BackgroundRescan(self)
+        self.work_role, self.background, self.review_share = WorkRole(self), BackgroundRescan(self), ReviewShare(self)
         self.stall_watch = StallWatch(self, self.day_log.write)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站
@@ -143,6 +144,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.statusBar().addPermanentWidget(self.batch_label)
         self.statusBar().addPermanentWidget(self.batch_bar)
         self.statusBar().addPermanentWidget(self.background.button)
+        self.statusBar().addPermanentWidget(self.review_share.button)
         self.statusBar().addPermanentWidget(self.schedule_label)
         self.statusBar().addPermanentWidget(self.run_schedule_now_btn)
         self.statusBar().addPermanentWidget(self.zoom_label)
@@ -861,6 +863,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
                 return
             self.monthly_page.pending.clear()
         self.undo.flush()
+        self.review_share.close()
         self.stall_watch.close()
         self.rule_writer.close()
         self.stop_auto_refresh()
@@ -923,6 +926,7 @@ def main(argv=None):
     single.activated.connect(lambda: raise_window(window))
     window.show()                   # 預設開啟適配 1080p 不切版視窗（不強制最大化／全螢幕）
     window.start_auto_refresh()
+    window.review_share.start()
     window.rule_writer.resume()                       # 上次關閉前還沒寫入規則表的新劣化
     names = split_names(args.bridges)
     if names and args.at:

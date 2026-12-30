@@ -840,6 +840,7 @@ class ScanPipelineMixin:
         if getattr(self, '_loading_pairs', False):
             self._next_load = lambda: self.load_pairs(prior_scan, current_scan)
             return
+        self.review_share.consider(self.review_share.current())      # 上一座橋核對完還沒上傳的
         self._loading_pairs = True
         self._load_seq = getattr(self, '_load_seq', 0) + 1    # 背景補資料時用來確認還是同一座橋
         self.index = -1                                  # 上一座橋的位置：載入途中按「確認」會存到這座橋的別筆
@@ -853,6 +854,8 @@ class ScanPipelineMixin:
             self.tabs.setEnabled(True)
             if getattr(self, '_next_load', None) is not None:
                 QTimer.singleShot(0, self._run_next_load)
+            else:
+                self.review_share.opened()
 
     def _run_next_load(self):
         load, self._next_load = getattr(self, '_next_load', None), None

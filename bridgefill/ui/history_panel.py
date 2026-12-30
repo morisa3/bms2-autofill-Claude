@@ -48,6 +48,10 @@ def state_of(item):
     if late:
         return 'unscanned', '✕ 未掃描'
     pending = item.get('pending')
+    shared = item.get('shared')                            # 核對紀錄共用：同事的核對結果，開啟時帶回
+    if pending is None and shared:
+        left = shared.get('left') or 0
+        return ('todo' if left else 'ready', f"☁ {shared.get('last')} {shared.get('status')}")
     if pending is None:
         return 'new', '○ 未開始'
     return ('todo', f'● 待處理 {pending} 筆') if pending else ('ready', '◐ 已核對，未完成')
