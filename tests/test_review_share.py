@@ -12,10 +12,12 @@ from unittest import mock
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import test_main_window as base
+from PySide6.QtCore import Qt
 from bridgefill.core import fill_done, review_share as share
 from bridgefill.core.fill import DONE, PENDING, fill_log_path
 from bridgefill.core.key_loader import load_keys_from_folder
 from bridgefill.core.review import Review
+from bridgefill.core.review_names import NICKNAMES, pick_nickname
 from bridgefill.ui import review_share as ui
 from bridgefill.ui.history_panel import state_of
 from bridgefill.ui.review_share_dialog import ReviewShareDialog
@@ -57,7 +59,7 @@ class Cloud:
 
 def record(ident, sheet='01.甲鄉', serial='', person='王測試', data='abc', rev=0, **more):
     return {'id': ident, 'date': '2026-05-01', 'name': f'範例{ident}橋', 'sheet': sheet, 'serial': serial, 'person': person,
-            'status': '已核對', 'count': 3, 'left': 0, 'base_rev': rev, 'data': data, **more}
+            'status': '已核對', 'count': 3, 'left': 0, 'base_rev': rev, 'data': data, 'book': BOOK, **more}
 
 
 @unittest.skipUnless(NODE, '沒有 node，不能執行 Apps Script')
@@ -81,15 +83,25 @@ class ScriptTests(unittest.TestCase):
 
     def test_arrange_follows_the_list(self):
         self.client.put([record('1', serial='1'), record('2', serial='2'), record('4', '')])
-        found = self.client.arrange([{'id': '1', 'name': '改名橋', 'sheet': '01.甲鄉', 'serial': '9'}, {'id': '2', 'name': '範例2橋', 'sheet': '02.乙鎮', 'serial': '1'},
+        self.client.put([record('9', serial='5', book='116年度測試')])
+        found = self.client.arrange(BOOK, [{'id': '1', 'name': '改名橋', 'sheet': '01.甲鄉', 'serial': '9'}, {'id': '2', 'name': '範例2橋', 'sheet': '02.乙鎮', 'serial': '1'},
                                      {'id': '4', 'name': '範例4橋', 'sheet': '01.甲鄉', 'serial': '3'}])
         self.assertEqual((found['moved'], found['updated']), (2, 1))
         rows = self.cloud.rows()
-        self.assertEqual([(r[0], r[1], r[2]) for r in rows['01.甲鄉']], [(3, '4', '範例4橋'), (9, '1', '改名橋')])
+        self.assertEqual([(r[0], r[1], r[2]) for r in rows['01.甲鄉']], [(3, '4', '範例4橋'), (9, '1', '改名橋'), (5, '9', '範例9橋')])       # 另一份總表的橋不動，依總表分段
         self.assertEqual(([r[1] for r in rows['02.乙鎮']], rows['未列入總表']), (['2'], []))
         self.assertEqual(self.client.get('2', '2026-05-01')['data'], 'abc')                   # 搬移不影響核對內容與版次
         self.assertEqual(self.client.get('2', '2026-05-01')['rev'], 1)
-        self.assertEqual(self.client.arrange([])['moved'], 0)                                 # 總表讀不到：不動
+        self.assertEqual(self.client.arrange(BOOK, [])['moved'], 0)                                 # 總表讀不到：不動
+
+    def test_old_sheet_gets_book_column(self):
+        self.client.put([record('1', data='x' * 50000), record('2', book='')])
+        self.cloud.ask({'old': 1})                                                            # 變回 v1.0.0 的欄位
+        self.assertEqual(self.client.get('1', '2026-05-01')['data'], 'x' * 50000)
+        self.assertEqual({r[11] for r in self.cloud.rows()['01.甲鄉']}, {''})
+        self.client.arrange(BOOK, [{'id': '1', 'name': '範例1橋', 'sheet': '01.甲鄉', 'serial': ''}])
+        self.assertEqual({r[1]: r[11] for r in self.cloud.rows()['01.甲鄉']}, {'1': BOOK, '2': ''})   # 名單內的才認領
+        self.assertEqual(self.client.get('1', '2026-05-01')['data'], 'x' * 50000)
 
     def test_no_silent_overwrite(self):
         self.assertEqual(self.client.put([record('1')])[0]['rev'], 1)
@@ -132,6 +144,28 @@ class LinkTests(unittest.TestCase):
         with self.assertRaisesRegex(share.ReviewShareError, '更新程式'):
             share.unpack(share.pack({**content, 'v': 2}))
 
+    def test_county_groups(self):
+        links = share.clean_links({c: {'url': f'https://example.test/{n}'} for n, c in enumerate(('雲林縣', '苗栗縣'))})
+        self.assertEqual([share.group_of(links, b) for b in ('115年度雲林總表', '116年度雲林縣橋梁總表.xlsx', '115苗栗', '嘉義總表', '總表')],
+                         ['雲林縣', '雲林縣', '苗栗縣', '', ''])                                # 新年度自動歸到同縣市
+        share.assign(links, '總表', '雲林縣')
+        share.assign(links, '115苗栗', '雲林縣')
+        self.assertEqual((share.group_of(links, '總表'), share.group_of(links, '115苗栗')), ('雲林縣', '雲林縣'))
+        share.assign(links, '總表', '苗栗縣')
+        self.assertEqual(share.group_of(links, '總表'), '苗栗縣')
+        share.assign(links, '115苗栗', '雲林縣', on=False)
+        self.assertEqual(share.group_of(links, '115苗栗'), '苗栗縣')
+        share.assign(links, '115苗栗', '苗栗縣', on=False)
+        self.assertIsNone(share.link_for(links, '115苗栗'))                                   # 不共用
+        self.assertEqual(share.clean_links(json.loads(json.dumps(links))), links)
+        old = share.clean_links({'115年度雲林總表': {'url': URL}, '116年度雲林總表': {'url': URL}, '114年度雲林總表': {'url': URL + '2'}, '總表': {'url': URL}})
+        self.assertEqual(sorted(share.by_county(old)), sorted(['雲林縣', '114年度雲林總表', '總表']))    # 不同網址的不合併
+
+    def test_nicknames(self):
+        self.assertEqual(len(set(NICKNAMES)), 50)
+        self.assertEqual(pick_nickname(NICKNAMES[1:]), NICKNAMES[0])
+        self.assertEqual(pick_nickname([*NICKNAMES, *(n + '2' for n in NICKNAMES[1:])]), NICKNAMES[0] + '2')
+
     def test_worth_sharing(self):
         def make(*ats, **more):
             return {'review': {'decisions': {str(n): {'kind': '新增', 'at': at} for n, at in enumerate(ats)}, **more}, 'sent': {}}
@@ -154,7 +188,7 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(load_keys_from_folder(folder, settings)[0]['review_links'], {})
             self.assertTrue(load_keys_from_folder(folder, settings, force=True)[0]['review_links'])
         links = {BOOK: {'url': URL, 'list_url': 'https://example.test/list'}}
-        self.assertIs(share.link_for(links, '同事改的名稱', 'https://example.test/list'), links[BOOK])
+        self.assertEqual(share.link_for(links, '同事改的名稱', 'https://example.test/list'), links[BOOK])
         self.assertIsNone(share.link_for(links, '其他總表', 'https://example.test/other'))
 
 
@@ -369,17 +403,60 @@ class WindowTests(unittest.TestCase):
             a.review_share.mark([item])
             self.assertEqual(state_of(item), ('ready', '☁ 王測試 已核對'))
             dialog = ReviewShareDialog(a, a.review_share)
-            self.assertEqual((dialog.book.currentText(), dialog.token.text()), (BOOK, TOKEN))
+            self.assertEqual((dialog.group.currentText(), dialog.token.text()), (BOOK, TOKEN))
             self.assertTrue(dialog.test())
             self.assertIn('已有 1 座', dialog.status.text())
             dialog.person.clear()
-            self.assertFalse(dialog.store())                                                  # 沒填姓名不存
-            dialog.person.setText('王測試')
+            dialog.group.setCurrentText('雲林縣')                                              # 把總表改歸到雲林縣
+            dialog.url.setText('https://example.test/yunlin')
+            dialog.members.item(0).setCheckState(Qt.CheckState.Checked)
+            self.wait(50)
+            self.assertTrue(dialog.store())                                                   # 姓名可以不填
+            self.assertEqual(a.review_share.link(BOOK)['url'], 'https://example.test/yunlin')
+            out = Path(one) / 'out.json'
+            a.review_share.set_person('王測試')
+            with mock.patch('bridgefill.ui.review_share_dialog.QFileDialog.getSaveFileName', return_value=(str(out), '')):
+                dialog.export()
+            text = out.read_text(encoding='utf-8')
+            self.assertIn(TOKEN, text)
+            self.assertNotIn('王測試', text)                                                  # 只有連線，沒有姓名與核對內容
+            dialog.members.item(0).setCheckState(Qt.CheckState.Unchecked)
+            self.wait(50)
+            dialog.remove()
+            dialog.show_group(BOOK)
             dialog.remove()
             self.assertTrue(dialog.store())
             self.assertIsNone(a.review_share.link(BOOK))
-            self.assertEqual(a.layout_ratios()['review_removed'], [BOOK])
+            self.assertEqual(a.layout_ratios()['review_removed'], [BOOK, '雲林縣'])
             self.close(a)
+
+    def test_nickname_stays_in_windows(self):
+        from bridgefill.ui import credentials
+        store = credentials.MemoryVault()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as one, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as two, \
+                mock.patch.object(credentials, 'vault', lambda: store):
+            taken = record('99')
+            taken['person'] = '、'.join(NICKNAMES[1:])                                        # 只剩一個沒人用
+            self.cloud.ask({'action': 'put_reviews', 'token': TOKEN, 'records': [taken]})
+            a = self.machine(one, '')
+            a.scan_and_match()
+            self.settle(a)
+            self.check_all(a)
+            self.assertEqual(a.review_share.nickname(), '')                                   # 上傳前才分派
+            a.review_share.consider(a.review_share.current())
+            self.settle(a)
+            last = {r['id']: r['last'] for r in self.cloud.ask({'action': 'list_reviews', 'token': TOKEN})['records']}
+            self.assertEqual([v for k, v in last.items() if k != '99'], [NICKNAMES[0]])
+            b = self.machine(two, '')                                                         # 換新版本的資料夾：同一個人
+            self.assertEqual(b.review_share.nickname(), NICKNAMES[0])
+            b.remember_setting('review_person', '王測試')                                     # 10.3.000.0 存在設定檔的姓名：搬進 Windows
+            self.assertEqual(b.review_share.person(), '王測試')
+            self.assertFalse(b.layout_ratios().get('review_person'))
+            self.assertEqual(a.review_share.person(), '王測試')
+            a.review_share.set_person('')
+            self.assertEqual((b.review_share.person(), b.review_share.nickname()), ('', NICKNAMES[0]))
+            self.close(a)
+            self.close(b)
 
 
 if __name__ == '__main__':

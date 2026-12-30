@@ -1,10 +1,10 @@
 /**
- * 公路橋梁填報助手 v1.0.0 — 核對紀錄共用端點（Google Apps Script）
+ * 公路橋梁填報助手 v1.1.0 — 核對紀錄共用端點（Google Apps Script）
  *
- * 一份年度總表配一份「核對紀錄」試算表。沒有設定時程式照常使用，只是不共用核對結果。
+ * 一個縣市配一份「核對紀錄」試算表，這個縣市各年度的總表都放在這裡，用「總表」欄區分。沒有設定時程式照常使用，只是不共用核對結果。
  *
  * 使用步驟：
- * 1. 新增一份空白 Google 試算表，取名例如「115年度○○核對紀錄」（不要放進橋梁總表）
+ * 1. 新增一份空白 Google 試算表，取名例如「○○縣核對紀錄」（不要放進橋梁總表）
  * 2. 上方選單「擴充功能」→「Apps Script」，貼上本檔全部程式碼
  * 3. 把下方 SECRET_TOKEN 的引號內填入你們自訂的金鑰（至少 8 個字，不要和總表的金鑰相同）
  * 4. 右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」
@@ -16,14 +16,14 @@
  */
 
 // 版本：程式「測試連線」時比對，太舊會提醒重新部署（改這個檔案時請一併加大版本號）
-const SCRIPT_VERSION = '1.0.0';
+const SCRIPT_VERSION = '1.1.0';
 
 const SECRET_TOKEN = '';
 
-const HEADERS = ['序號', '二代系統ID', '橋名', '本期日期', '狀態', '筆數', '未確認', '核對人', '最後更新人', '更新時間', '版次',
+const HEADERS = ['序號', '二代系統ID', '橋名', '本期日期', '狀態', '筆數', '未確認', '核對人', '最後更新人', '更新時間', '版次', '總表',
   '核對內容1', '核對內容2', '核對內容3', '核對內容4', '核對內容5'];
-const C = { serial: 0, id: 1, name: 2, date: 3, status: 4, count: 5, left: 6, people: 7, last: 8, at: 9, rev: 10, data: 11 };
-const META = 11;                 // 前 11 欄是摘要，後面是核對內容
+const C = { serial: 0, id: 1, name: 2, date: 3, status: 4, count: 5, left: 6, people: 7, last: 8, at: 9, rev: 10, book: 11 };
+const META = 12;                 // 前 12 欄是摘要，後面是核對內容
 const PARTS = HEADERS.length - META;
 const PART_SIZE = 45000;         // 一格最多 5 萬字
 const OUTSIDE = '未列入總表';
@@ -39,11 +39,13 @@ function doPost(e) {
       return jsonOut({ ok: false, error: '金鑰驗證失敗，請確認填報助手與 Apps Script 的金鑰一致' });
     }
     const action = String(req.action || '');
+    if (hasOldSheet()) locked(() => null);                // 舊分頁先補上「總表」欄
     if (action === 'ping') return jsonOut(handlePing());
     if (action === 'get_review') return jsonOut(handleGet(req));
     if (action === 'list_reviews') return jsonOut(handleList());
     if (action === 'put_reviews') return jsonOut(locked(() => handlePut(req)));
-    if (action === 'arrange') return jsonOut(locked(() => handleArrange(req)));
+    if (action === 'arrange') return jsonOut({ ok: false, error: '填報助手版本太舊，請更新程式後再排列核對紀錄' });
+    if (action === 'arrange_book') return jsonOut(locked(() => handleArrange(req)));
     return jsonOut({ ok: false, error: '不支援的操作：' + action });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -62,6 +64,7 @@ function locked(work) {
   const lock = LockService.getDocumentLock();
   lock.waitLock(25000);
   try {
+    addBookColumn();
     const result = work();
     SpreadsheetApp.flush();
     return result;
@@ -86,7 +89,25 @@ function serialValue(v) {
 function isReviewSheet(sheet) {
   if (sheet.getLastRow() < 1 || sheet.getLastColumn() < META) return false;
   const heads = sheet.getRange(1, 1, 1, META).getDisplayValues()[0].map(text);
-  return heads[C.id] === HEADERS[C.id] && heads[C.date] === HEADERS[C.date] && heads[C.rev] === HEADERS[C.rev];
+  return heads[C.id] === HEADERS[C.id] && heads[C.date] === HEADERS[C.date] && heads[C.rev] === HEADERS[C.rev] && heads[C.book] === HEADERS[C.book];
+}
+
+// v1.0.0 建立的分頁沒有「總表」欄：在「版次」後面補一欄，原有內容不動
+function addBookColumn() {
+  for (const sheet of SpreadsheetApp.getActiveSpreadsheet().getSheets()) {
+    if (sheet.getLastRow() < 1 || sheet.getLastColumn() < META) continue;
+    const heads = sheet.getRange(1, 1, 1, META).getDisplayValues()[0].map(text);
+    if (heads[C.id] !== HEADERS[C.id] || heads[C.rev] !== HEADERS[C.rev] || heads[C.book] !== '核對內容1') continue;
+    sheet.insertColumnAfter(C.rev + 1);
+    sheet.showColumns(META);
+    sheet.getRange(1, META, sheet.getMaxRows(), 1).setNumberFormat('@');
+    sheet.getRange(1, META, 1, 1).setValues([[HEADERS[C.book]]]);
+  }
+}
+
+function hasOldSheet() {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheets().some(s => s.getLastRow() > 0 && s.getLastColumn() >= META
+    && text(s.getRange(1, META, 1, 1).getDisplayValues()[0][0]) === '核對內容1');
 }
 
 function reviewSheets() {
@@ -112,7 +133,7 @@ function metaOut(hit) {
   const m = hit.meta;
   return {
     id: m[C.id], date: m[C.date], name: m[C.name], sheet: hit.sheet.getName(), status: m[C.status],
-    count: Number(m[C.count]) || 0, left: Number(m[C.left]) || 0, person: m[C.people], last: m[C.last], at: m[C.at],
+    count: Number(m[C.count]) || 0, left: Number(m[C.left]) || 0, person: m[C.people], last: m[C.last], at: m[C.at], book: m[C.book],
     rev: Number(m[C.rev]) || 0,
   };
 }
@@ -183,7 +204,7 @@ function addRow(sheet, values) {
 function sortSheet(sheet) {
   const last = sheet.getLastRow();
   if (last > 2) {
-    sheet.getRange(2, 1, last - 1, HEADERS.length).sort([{ column: 1, ascending: true }, { column: 3, ascending: true }, { column: 4, ascending: true }]);
+    sheet.getRange(2, 1, last - 1, HEADERS.length).sort([{ column: C.book + 1, ascending: true }, { column: 1, ascending: true }, { column: 3, ascending: true }, { column: 4, ascending: true }]);
   }
 }
 
@@ -217,7 +238,7 @@ function handlePut(req) {
     const place = text(r.sheet) || at || OUTSIDE;
     const serial = text(r.serial) || (hit && place === at ? hit.meta[C.serial] : '');
     const values = [serialValue(serial), id, plain(r.name), date, text(r.status), Number(r.count) || 0, Number(r.left) || 0,
-      plain(people.join('、')), plain(person), now, rev + 1].concat(split(data));
+      plain(people.join('、')), plain(person), now, rev + 1, plain(r.book) || (hit ? plain(hit.meta[C.book]) : '')].concat(split(data));
     const sheet = townSheet(place);
     if (hit && at === sheet.getName()) {
       sheet.getRange(hit.row, 1, 1, HEADERS.length).setValues([values]);
@@ -237,19 +258,21 @@ function removeRows(hits) {
   hits.sort((a, b) => b.row - a.row).forEach(h => h.sheet.deleteRow(h.row));       // 由下往上刪，列號不會跑掉
 }
 
-// 總表的鄉鎮、序號或橋名有變動：移到對應分頁並重排；不改核對內容與版次
+// 總表的鄉鎮、序號或橋名有變動：移到對應分頁並重排；不改核對內容與版次，也不動其他總表的橋
 function handleArrange(req) {
-  const wanted = {};
+  const wanted = {}, book = text(req.book);
   (Array.isArray(req.bridges) ? req.bridges : []).forEach(b => { if (text(b.id)) wanted[text(b.id)] = b; });
-  if (!Object.keys(wanted).length) return { ok: true, moved: 0, updated: 0 };
+  if (!book || !Object.keys(wanted).length) return { ok: true, moved: 0, updated: 0 };
   const removals = [], touched = {};
   let updated = 0;
   for (const hit of readAll()) {
-    const b = wanted[hit.meta[C.id]];
+    const b = wanted[hit.meta[C.id]], own = hit.meta[C.book];
+    if (own ? own !== book : !b) continue;                 // 別份總表的橋；舊版沒記總表的，在名單內才認領
     const place = b ? (text(b.sheet) || OUTSIDE) : OUTSIDE;
     const serial = b ? text(b.serial) : '', name = b ? (text(b.name) || hit.meta[C.name]) : hit.meta[C.name];
     if (place === hit.sheet.getName()) {
-      if (serial === hit.meta[C.serial] && name === hit.meta[C.name]) continue;
+      if (own && serial === hit.meta[C.serial] && name === hit.meta[C.name]) continue;
+      hit.sheet.getRange(hit.row, C.book + 1, 1, 1).setValues([[plain(book)]]);
       hit.sheet.getRange(hit.row, 1, 1, 1).setValues([[serialValue(serial)]]);
       hit.sheet.getRange(hit.row, 3, 1, 1).setValues([[plain(name)]]);
       touched[hit.sheet.getName()] = hit.sheet;
@@ -259,6 +282,7 @@ function handleArrange(req) {
     const values = hit.meta.map(plain).concat(hit.sheet.getRange(hit.row, META + 1, 1, PARTS).getDisplayValues()[0]);
     values[C.serial] = serialValue(serial);
     values[C.name] = plain(name);
+    values[C.book] = plain(book);
     const sheet = townSheet(place);
     addRow(sheet, values);
     touched[sheet.getName()] = sheet;

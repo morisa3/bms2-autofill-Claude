@@ -16,13 +16,14 @@ from pathlib import Path
 
 from .bridge_files import ident_of, scan_inventory
 from .cloud_call import call
+from .county import county_in
 from .errors import FILE_ERRORS
 from .fill import DONE, FILL_FIELDS, PENDING, compare, site_fields
 from .matching import defects_from_scan, defect_id
 from .opinion_state import KEY as OPINION
 from .storage import NOW_CHECK_FOLDER, NOW_DATA_FOLDER, book_segment
 
-REVIEW_SCRIPT_VERSION = '1.0.0'                    # templates/scripts/ReviewCode.gs 至少要這個版本
+REVIEW_SCRIPT_VERSION = '1.1.0'                    # templates/scripts/ReviewCode.gs 至少要這個版本
 OPEN, CHECKED, FINISHED = '核對中', '已核對', '已完成'
 OUTSIDE = '未列入總表'
 LINKS_TYPE = 'bridgefill-review-links'             # 連線檔的種類
@@ -61,9 +62,9 @@ class ReviewCloudClient:
         """上傳；回傳每一筆的結果 [{id, date, rev} 或 {id, date, conflict: 雲端摘要}]。"""
         return self._call({'action': 'put_reviews', 'records': list(records)}).get('results') or []
 
-    def arrange(self, bridges):
-        """依總表的鄉鎮與序號重新排列；只動位置與橋名。"""
-        return self._call({'action': 'arrange', 'bridges': list(bridges)})
+    def arrange(self, book, bridges):
+        """依這份總表的鄉鎮與序號重新排列；只動位置與橋名，不動同一份試算表裡其他總表的橋。"""
+        return self._call({'action': 'arrange_book', 'book': str(book), 'bridges': list(bridges)})
 
 
 # ---------------------------------------------------------------- 內容
@@ -147,10 +148,10 @@ def unpack(text) -> dict:
     return content
 
 
-def make_record(content, *, ident, date, name, person, place=('', '', ''), rev=0) -> dict:
+def make_record(content, *, ident, date, name, person, place=('', '', ''), rev=0, book='') -> dict:
     """上傳用的一筆。place：總表的（工作表, 序號, 橋名）。"""
     sheet, serial, listed = place
-    return {'id': ident_of(ident), 'date': str(date), 'name': str(listed or name), 'sheet': str(sheet), 'serial': str(serial),
+    return {'id': ident_of(ident), 'date': str(date), 'book': book_segment(book) if book else '', 'name': str(listed or name), 'sheet': str(sheet), 'serial': str(serial),
             'person': str(person), 'status': status_of(content), 'count': len((content.get('review') or {}).get('decisions') or {}),
             'left': left_count(content), 'base_rev': int(rev or 0), 'data': pack(content)}
 
@@ -241,24 +242,69 @@ def order_of(index) -> list[dict]:
 
 # ---------------------------------------------------------------- 連線
 def clean_links(raw) -> dict:
-    """{總表名稱: {url, token, sheet_url, list_url}}；沒有網址的略過。"""
+    """{縣市: {url, token, sheet_url, books: 另外歸到這裡的總表, skip: 不歸到這裡的總表}}；沒有網址的略過。
+    10.3.000.0 以總表名稱為單位的連線（名稱不是縣市）照樣可用。"""
     found = {}
     for name, entry in (raw.items() if isinstance(raw, dict) else ()):
         if isinstance(entry, dict) and str(entry.get('url') or '').strip().lower().startswith(('https://', 'http://')) and str(name).strip():
-            found[str(name).strip()] = {k: str(entry.get(k) or '').strip() for k in ('url', 'token', 'sheet_url', 'list_url')}
+            found[str(name).strip()] = {**{k: str(entry.get(k) or '').strip() for k in ('url', 'token', 'sheet_url', 'list_url')},
+                                        **{k: _names(entry.get(k)) for k in ('books', 'skip')}}
     return found
 
 
-def link_for(links, book, list_url=''):
-    """這份總表的核對紀錄連線：先比總表名稱，名稱被改過時比總表的連線網址。"""
+def _names(raw) -> list[str]:
+    return [str(n).strip() for n in raw if str(n).strip()] if isinstance(raw, (list, tuple)) else []
+
+
+def _listed(link, field, book) -> bool:
+    return book_segment(book) in {book_segment(n) for n in _names(link.get(field))}
+
+
+def group_of(links, book, list_url='') -> str:
+    """這份總表歸到哪一組（縣市）：先看指定的，再比連線名稱，再從總表名稱判斷縣市；沒有就回傳空白。"""
     links = links or {}
-    if book and (links.get(book) or {}).get('url'):
-        return links[book]
-    if book:                                        # 歷史紀錄以資料夾名稱當總表名稱時
-        same = next((v for k, v in links.items() if v.get('url') and book_segment(k) == book_segment(book)), None)
-        if same:
-            return same
-    return next((v for v in links.values() if list_url and v.get('url') and v.get('list_url') == list_url), None)
+    if book:
+        chosen = next((k for k, v in links.items() if _listed(v, 'books', book)), '')
+        named = next((k for k in links if book_segment(k) == book_segment(book)), '')
+        for name in (chosen, named, county_in(book)):
+            if name in links and (name == chosen or not _listed(links[name], 'skip', book)):
+                return name
+    return next((k for k, v in links.items() if list_url and v.get('list_url') == list_url and not (book and _listed(v, 'skip', book))), '')
+
+
+def link_for(links, book, list_url=''):
+    """這份總表的核對紀錄連線；沒有回傳 None。"""
+    links = {k: v for k, v in (links or {}).items() if v.get('url')}
+    return links.get(group_of(links, book, list_url))
+
+
+def assign(links, book, group, on=True):
+    """把一份總表歸到某一組，或從這一組拿掉（直接改 links）。"""
+    def drop(entry, field):
+        entry[field] = [n for n in _names(entry.get(field)) if book_segment(n) != book_segment(book)]
+
+    if on:
+        for entry in links.values():
+            drop(entry, 'books')
+        drop(links[group], 'skip')
+        if group_of(links, book) != group:
+            links[group]['books'].append(book)
+        return
+    drop(links[group], 'books')
+    if group_of(links, book) == group:
+        links[group].setdefault('skip', []).append(book)
+
+
+def by_county(links) -> dict:
+    """把 10.3.000.0 以總表為單位的連線改成以縣市為單位；看不出縣市，或同縣市已有另一個網址時維持原樣。"""
+    found = {}
+    for name, entry in links.items():
+        county = county_in(name)
+        if county and county != name and (links.get(county) or found.get(county) or entry).get('url') == entry.get('url'):
+            found.setdefault(county, links.get(county) or {**entry, 'list_url': ''})
+        else:
+            found[name] = entry
+    return found
 
 
 def read_links(path) -> dict:

@@ -326,6 +326,34 @@ def find_missing_vault_tokens(raw_settings):
     return missing
 
 
+# ---------------------------------------------------------------- 核對人
+# 姓名與自動分派的暱稱（不是密碼）存在 Windows：換程式版本、換資料夾仍是同一個人；複製程式資料夾給同事也不會帶過去。
+PERSON, NICKNAME = 'BridgeFill:review-person', 'BridgeFill:review-nickname'
+
+
+def read_name(target):
+    """沒有存過或讀不到回傳空白。"""
+    try:
+        found = vault().read(target) if available() else None
+    except OSError:
+        return ''
+    return found[0].strip() if found else ''
+
+
+def write_name(target, name):
+    """存姓名或暱稱，空白時清除；回傳是否存在 Windows。"""
+    if not available():
+        return False
+    try:
+        if name:
+            vault().write(target, name, '', '公路橋梁填報助手：核對紀錄的核對人（不是密碼）')
+        else:
+            vault().delete(target)
+    except OSError:
+        return False
+    return True
+
+
 def forget_token(name):
     """清除一組 Google 金鑰（例：不再擔任規則表管理員）。"""
     if available():

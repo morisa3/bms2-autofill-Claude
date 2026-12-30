@@ -21,14 +21,14 @@ from ..core import fill_done, review_share as share
 from ..core.errors import FILE_ERRORS
 from ..core.google_sync import script_version_warning
 from ..core.review import Review
+from ..core.review_names import pick_nickname
 from ..core.storage import atomic_write_json
-from . import theme
+from . import credentials, theme
 
-LINKS, PERSON, REMOVED = 'review_links', 'review_person', 'review_removed'
+LINKS, PERSON, NICKNAME, REMOVED = 'review_links', 'review_person', 'review_nickname', 'review_removed'
 TICK, POLL, WAIT = 15_000, 120, 2_000              # 毫秒：檢查有沒有新的核對結果、等背景結果、使用者正在作業時稍後再試
 RETRY = (60, 300, 900)                             # 秒：連不上時的重試間隔
 LIST_EVERY = 60                                    # 秒：開歷史紀錄時，多久內不重讀摘要
-NO_NAME = '未填姓名'
 
 
 def _key(ident, date):
@@ -45,7 +45,7 @@ class ReviewShare(QObject):
         self.asked, self._stamp, self._listed = set(), None, {}
         self.found = None                          # 查到的紀錄，等使用者手邊的作業告一段落再套用
         self.bulk = None                           # 補傳的統計
-        self._state, self._checked, self._told = None, set(), False
+        self._state, self._checked = None, set()
         self.timer, self.poll, self.later = QTimer(self), QTimer(self), QTimer(self)
         self.timer.setInterval(TICK)
         self.timer.timeout.connect(self.tick)
@@ -78,8 +78,37 @@ class ReviewShare(QObject):
         profile = self.win.google_profiles().get(book) or {}
         return share.link_for(links, book, str(profile.get('url') or '').strip())
 
+    def _name(self, target, setting):
+        """存在 Windows 的優先；設定檔裡的（舊版存的，或沒有認證管理員）搬進 Windows。"""
+        found, local = credentials.read_name(target), str(self.win.layout_ratios().get(setting) or '').strip()
+        if local and credentials.available() and (found or credentials.write_name(target, local)):
+            self.win.remember_setting(setting, '')
+        return found or local
+
     def person(self):
-        return str(self.win.layout_ratios().get(PERSON) or '').strip()
+        """自己填的姓名。"""
+        return self._name(credentials.PERSON, PERSON)
+
+    def nickname(self):
+        """自動分派的暱稱；還沒分派回傳空白。"""
+        return self._name(credentials.NICKNAME, NICKNAME)
+
+    def set_person(self, name):
+        self._store(credentials.PERSON, PERSON, name)
+
+    def _store(self, target, setting, name):
+        self.win.remember_setting(setting, '' if credentials.write_name(target, name) else name)
+
+    def _identity(self, url):
+        """上傳用的姓名：沒填姓名時用暱稱，第一次避開同事用過的並記住。"""
+        name = self.person() or self.nickname()
+        if not name:
+            used = {p for r in (self.state['seen'].get(url) or {}).values() for p in str(r.get('person') or '').split('、')}
+            name = pick_nickname(used)
+            self._store(credentials.NICKNAME, NICKNAME, name)
+            self.win.log(f'核對紀錄：沒有填姓名，已分派暱稱「{name}」')
+            theme.show_toast(self.win, f'核對紀錄會以「{name}」顯示您的核對結果。\n要改用姓名：其他功能 → 設定與管理 → 核對紀錄共用…', ms=8000)
+        return name
 
     def client(self, link):
         return share.ReviewCloudClient(link['url'], link.get('token', ''))
@@ -265,7 +294,8 @@ class ReviewShare(QObject):
         batch = batch[:share.BATCH]
         if not batch:
             return
-        person, known, client = self.person() or NO_NAME, dict(self.state['known'].get(link['url']) or {}), self.client(link)
+        known, client = dict(self.state['known'].get(link['url']) or {}), self.client(link)
+        person = self.person() or self.nickname()              # 空白：先讀雲端已有的核對人，再分派沒人用過的暱稱
         places = {}                                            # 先在主執行緒讀出總表的鄉鎮與序號
         for item in batch:
             book = item.get('book') or ''
@@ -290,19 +320,35 @@ class ReviewShare(QObject):
                 town = item.get('town') or (Path(item['scan']).parent.parent.name if item.get('scan') else '')
                 records.append(share.make_record(content, ident=ident, date=date, name=name, person=person,
                                                  place=(sheet or town, serial, listed),
-                                                 rev=(known.get(key) or {}).get('rev', 0)))
+                                                 rev=(known.get(key) or {}).get('rev', 0), book=item.get('book') or ''))
                 sent[key] = (mark, records[-1])
             return {'results': client.put(records) if records else [], 'sent': sent, 'skipped': skipped, 'warn': warn}
 
+        if not person:
+            self.jobs.append({'work': client.listing, 'done': lambda rows, error: self._named(link, rows, error), 'ready': threading.Event(), 'put': True})
+            self._next_job()
+            return
         self.jobs.append({'work': work, 'done': lambda value, error: self._uploaded(link, batch, value, error),
                           'ready': threading.Event(), 'put': True})
         self._next_job()
 
+    def _wait(self, error):
+        self.retry_at = time.monotonic() + RETRY[min(self.fails, len(RETRY) - 1)]
+        self.fails += 1
+        self._failed('上傳', error)
+
+    def _named(self, link, rows, error):
+        """第一次上傳而且沒填姓名：知道同事用了哪些暱稱之後才分派。"""
+        if error is not None:
+            self._wait(error)
+            return
+        self._got_list(link['url'], rows, None)
+        self._identity(link['url'])
+        self._upload()
+
     def _uploaded(self, link, batch, value, error):
         if error is not None:
-            self.retry_at = time.monotonic() + RETRY[min(self.fails, len(RETRY) - 1)]
-            self.fails += 1
-            self._failed('上傳', error)
+            self._wait(error)
             return
         self._checked.add(link['url'])
         if value['warn']:
@@ -330,9 +376,6 @@ class ReviewShare(QObject):
         self._save()
         if done:
             self.win.log(f'核對紀錄：已上傳 {done} 座')
-            if not self.person() and not self._told:
-                self._told = True
-                theme.show_toast(self.win, f'核對紀錄以「{NO_NAME}」上傳；請到「其他功能 → 設定與管理 → 核對紀錄共用」填姓名', kind='warn', ms=8000)
         if others:
             self.win.log(f'核對紀錄：雲端已有別人的核對結果，沒有覆蓋：{"、".join(others)}（開啟該橋時可選擇要用哪一份）')
         if self.bulk is not None:
@@ -351,22 +394,22 @@ class ReviewShare(QObject):
                                                for r in value['results'] if r.get('conflict')):
             self.lookup()
 
-    def upload_old(self, book):
-        """補傳：這份總表以前核對過的橋全部排入上傳，已上傳過且沒變動的會略過。回傳排入的座數。"""
-        link, count = self.link(book), 0
-        if link is None:
+    def upload_old(self, group):
+        """補傳：這一組（縣市）的總表以前核對過的橋全部排入上傳，已上傳過且沒變動的會略過。回傳排入的座數。"""
+        link, count = self.links().get(group), 0
+        if not (link or {}).get('url'):
             return 0
         sessions, _current = self.win.history_sessions()
         for item in sessions:
-            if item.get('pending') is None or not item.get('path') or self.link(item.get('book') or '-') is not link \
-                    and (self.link(item.get('book') or '-') or {}).get('url') != link['url']:
+            if item.get('pending') is None or not item.get('path') or not item.get('book') \
+                    or (self.link(item['book']) or {}).get('url') != link['url']:
                 continue
             try:
                 content, ident, date, _name = share.read_local(item['path'])
             except FILE_ERRORS:
                 continue
             if share.worth_sharing(content) and share.digest(content) != self._known(link['url'], _key(ident, date)).get('digest'):
-                self._queue({'scan': str(item['path']), 'book': item.get('book') or book})
+                self._queue({'scan': str(item['path']), 'book': item['book']})
                 count += 1
         if count:
             self.bulk = {'done': 0, 'others': 0, 'skipped': 0}
@@ -553,22 +596,26 @@ class ReviewShare(QObject):
             stamp = path.stat().st_mtime_ns
         except OSError:
             return
-        if self._listed.get(('order', link['url'])) == stamp:
+        if self._listed.get(('order', link['url'], book)) == stamp:
             return
-        self._listed[('order', link['url'])] = stamp
+        self._listed[('order', link['url'], book)] = stamp
         order = share.order_of(fill_done.load_index(self.win._active_schedule_dir(), book))
         mark = hashlib.sha256(json.dumps(order, ensure_ascii=False).encode('utf-8')).hexdigest()[:24]
-        if not order or self.state['order'].get(link['url']) == mark:
+        place = f"{link['url']}|{book}"                           # 同一份核對紀錄有好幾份總表：各自記住排過的順序
+        if not order or self.state['order'].get(place) == mark:
             return
         client = self.client(link)
-        self._run(lambda: client.arrange(order), lambda value, error: self._arranged(link['url'], mark, value, error))
+        self._run(lambda: client.arrange(share.book_segment(book), order), lambda value, error: self._arranged(link['url'], book, mark, value, error))
 
-    def _arranged(self, url, mark, value, error):
+    def _arranged(self, url, book, mark, value, error):
         if error is not None:
-            self._listed.pop(('order', url), None)
+            if '不支援的操作' in str(error):                    # 雲端還是 v1.0.0：這次開啟程式期間不再試，上傳與帶回照常
+                self.win.log('核對紀錄：Google 端的程式版本太舊，不能依總表重新排列；請用新的 ReviewCode.gs 重新部署')
+                return
+            self._listed.pop(('order', url, book), None)
             self._failed('重新排列', error)
             return
-        self.state['order'][url] = mark
+        self.state['order'][f'{url}|{book}'] = mark
         self._save()
         if value.get('moved') or value.get('updated'):
             self.win.log(f"核對紀錄：已依總表重新排列（移動 {value.get('moved')} 座、更新 {value.get('updated')} 座）")

@@ -7,6 +7,7 @@ class Sheet {
   getLastColumn() { return Math.max(0, ...this.cells.map(r => { let n = (r || []).length; while (n && (r[n - 1] === '' || r[n - 1] == null)) n--; return n; })); }
   getMaxRows() { return 1000; } getMaxColumns() { return 26; }
   setFrozenRows() {} hideColumns(at, n) { this.hidden = [at, n]; }
+  insertColumnAfter(n) { this.cells.forEach(r => { while (r.length < n) r.push(''); r.splice(n, 0, ''); }); } showColumns() {}
   deleteRow(n) { this.cells.splice(n - 1, 1); }
   getRange(row, col, rows, cols) {
     const sheet = this;
@@ -45,6 +46,7 @@ const context = vm.createContext({
 });
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8').replace("const SECRET_TOKEN = '';", `const SECRET_TOKEN = ${JSON.stringify(process.argv[3] || '')};`), context);
 readline.createInterface({ input: process.stdin }).on('line', line => {
-  if (JSON.parse(line).look) { console.log(JSON.stringify(sheets.map(s => [s.name, s.cells.slice(1).map(r => r.slice(0, 11))]))); return; }
+  if (JSON.parse(line).look) { console.log(JSON.stringify(sheets.map(s => [s.name, s.cells.slice(1).map(r => r.slice(0, 12))]))); return; }
+  if (JSON.parse(line).old) { sheets.forEach(s => s.cells.forEach(r => r.splice(11, 1))); console.log('{}'); return; }
   console.log(context.doPost({ postData: { contents: line } }).text);
 });

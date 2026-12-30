@@ -1,21 +1,23 @@
-"""核對紀錄共用的設定視窗：每份年度總表配一份「核對紀錄」試算表。"""
+"""核對紀錄共用的設定視窗：一個縣市配一份「核對紀錄」試算表，同縣市的總表自動歸在一起。"""
 from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QVBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QPushButton, QVBoxLayout,
 )
 
 from ..core import review_share as share
+from ..core.county import COUNTIES, county_in
 from ..core.google_sync import script_version_warning
 from ..core.local_files import KEYS_DIR
 from . import theme
 from .progress_ui import run_with_progress
-from .review_share import LINKS, PERSON, REMOVED
+from .review_share import LINKS, REMOVED
 
-GUIDE = ('一份年度總表配一份核對紀錄。第一次使用：新增空白 Google 試算表 →「擴充功能 → Apps Script」貼上 templates\\scripts\\ReviewCode.gs、'
+GUIDE = ('一個縣市配一份核對紀錄，同縣市各年度的總表自動歸在一起。第一次使用：新增空白 Google 試算表 →「擴充功能 → Apps Script」貼上 templates\\scripts\\ReviewCode.gs、'
          '填入自訂金鑰後部署。\n沒有設定也能照常核對與送出，只是同事看不到您的核對結果。')
 
 
@@ -24,12 +26,20 @@ class ReviewShareDialog(QDialog):
         super().__init__(window)
         self.win, self.shared = window, shared
         self.setWindowTitle('核對紀錄共用')
-        self.links = {k: dict(v) for k, v in shared.links().items()}
+        self.links = share.by_county({k: {**v, 'books': list(v.get('books') or []), 'skip': list(v.get('skip') or [])}
+                                      for k, v in shared.links().items()})
         self.person = QLineEdit(shared.person())
-        self.person.setPlaceholderText('同事會看到這座橋由誰核對')
-        self.book = QComboBox()
+        nick = shared.nickname()
+        self.person.setPlaceholderText(f'可不填，會顯示暱稱「{nick}」' if nick else '可不填，第一次上傳時自動分派一個暱稱')
         active = window.list_book_name()
-        self.book.addItems(list(dict.fromkeys([*([active] if active else []), *window.google_profiles(), *self.links])))
+        self.books = list(dict.fromkeys(b for b in (active, *window.google_profiles()) if b))
+        mine = [c for c in map(county_in, self.books) if c]
+        self.group = QComboBox()                               # 用得到的縣市排前面
+        self.group.addItems(list(dict.fromkeys([*mine, *self.links, *COUNTIES])))
+        self.members = QListWidget()
+        self.members.setFixedHeight(96)
+        self.members.setToolTip('勾選的總表會上傳到這份核對紀錄；名稱裡有縣市的自動勾選，以後新增的年度總表也一樣')
+        self.members.itemChanged.connect(self.tick_book)
         self.url, self.token, self.sheet = QLineEdit(), QLineEdit(), QLineEdit()
         self.url.setPlaceholderText('https://script.google.com/macros/s/.../exec')
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
@@ -39,11 +49,11 @@ class ReviewShareDialog(QDialog):
         self.status.setWordWrap(True)
         self.test_button = self._button('測試連線', self.test)
         self.remove_button = self._button('移除這組連線', self.remove, '只移除這台電腦的設定，不會刪除雲端的核對紀錄')
-        self.old_button = self._button('補傳以前核對過的橋…', self.upload_old, '把這台電腦上這份總表已核對過的橋上傳；已上傳過的會略過')
+        self.old_button = self._button('補傳以前核對過的橋…', self.upload_old, '把這台電腦上這個縣市已核對過的橋上傳；已上傳過的會略過')
         self.open_button = self._button('開啟核對紀錄', self.open_sheet)
         form = QGridLayout()
         for row, (text, *widgets) in enumerate((
-                ('核對人姓名', self.person), ('橋梁總表', self.book), ('網頁應用程式網址', self.url),
+                ('核對人姓名', self.person), ('縣市', self.group), ('包含的總表', self.members), ('網頁應用程式網址', self.url),
                 ('連線金鑰', self.token, self.test_button), ('試算表網址', self.sheet, self.open_button))):
             form.addWidget(QLabel(text), row, 0)
             form.addWidget(widgets[0], row, 1, 1, 1 if len(widgets) > 1 else 2)
@@ -66,10 +76,12 @@ class ReviewShareDialog(QDialog):
         lay.addLayout(form)
         lay.addLayout(tools)
         lay.addWidget(buttons)
-        self.resize(780, 330)
+        self.resize(780, 440)
         self._shown = ''
-        self.book.currentTextChanged.connect(self.show_book)
-        self.show_book(self.book.currentText())
+        self.group.currentTextChanged.connect(self.show_group)
+        first = share.group_of(self._drafts(), active)
+        self.group.setCurrentText(first or self.group.currentText())
+        self.show_group(self.group.currentText())
 
     def _button(self, text, slot, tip=''):
         button = QPushButton(text)
@@ -83,26 +95,43 @@ class ReviewShareDialog(QDialog):
         self.status.setStyleSheet('color:#2e7d32;' if good else 'color:#c00000;')
 
     # ---------------------------------------------------------------- 欄位
-    def _keep(self):
-        """把欄位的內容收進目前選的總表。"""
-        name, url = self._shown, self.url.text().strip()
-        if not name:
-            return
-        if url:
-            profile = self.win.google_profiles().get(name) or {}
-            old = self.links.get(name) or {}
-            self.links[name] = {'url': url, 'token': self.token.text().strip(), 'sheet_url': self.sheet.text().strip(),
-                                'list_url': str(profile.get('url') or old.get('list_url') or '').strip()}
-        else:
-            self.links.pop(name, None)
+    def _drafts(self):
+        """每個縣市都有一組（還沒填網址的也算），用來判斷總表歸到哪裡。"""
+        for name in (self.group.itemText(i) for i in range(self.group.count())):
+            self.links.setdefault(name, {'url': '', 'token': '', 'sheet_url': '', 'list_url': '', 'books': [], 'skip': []})
+        return self.links
 
-    def show_book(self, name):
+    def _keep(self):
+        """把欄位的內容收進目前選的縣市。"""
+        if self._shown:
+            self.links[self._shown].update(url=self.url.text().strip(), token=self.token.text().strip(), sheet_url=self.sheet.text().strip())
+
+    def _filled(self):
+        return share.clean_links(self.links)
+
+    def show_group(self, name):
         self._keep()
         self._shown = name
-        link = self.links.get(name) or {}
+        link = self._drafts()[name]
         for box, key in ((self.url, 'url'), (self.token, 'token'), (self.sheet, 'sheet_url')):
             box.setText(link.get(key, ''))
-        self.old_button.setEnabled(bool(name))
+        self._fill_members()
+
+    def _fill_members(self):
+        self.members.blockSignals(True)
+        self.members.clear()
+        for book in self.books:
+            where = share.group_of(self.links, book)
+            item = QListWidgetItem(book if where in ('', self._shown) else f'{book}（目前歸在 {where}）')
+            item.setData(Qt.ItemDataRole.UserRole, book)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if where == self._shown else Qt.CheckState.Unchecked)
+            self.members.addItem(item)
+        self.members.blockSignals(False)
+
+    def tick_book(self, item):
+        share.assign(self.links, item.data(Qt.ItemDataRole.UserRole), self._shown, item.checkState() == Qt.CheckState.Checked)
+        QTimer.singleShot(0, self, self._fill_members)          # 不在自己的通知裡重建清單
 
     def remove(self):
         for box in (self.url, self.token, self.sheet):
@@ -138,19 +167,17 @@ class ReviewShareDialog(QDialog):
     def store(self):
         """存設定；回傳是否存好。"""
         self._keep()
-        bad = [n for n, v in self.links.items() if not v['url'].lower().startswith('https://') and v['url'] != (self.shared.links().get(n) or {}).get('url')]
+        links = self._filled()
+        typed = [n for n, v in self.links.items() if v['url'] and n not in links]
+        bad = typed + [n for n, v in links.items() if not v['url'].lower().startswith('https://') and v['url'] != (self.shared.links().get(n) or {}).get('url')]
         if bad:
             self.say(f'「{"、".join(bad)}」的網址要以 https:// 開頭', good=False)
             return False
-        if self.links and not self.person.text().strip():
-            self.say('請填核對人姓名，同事才知道是誰核對的', good=False)
-            self.person.setFocus()
-            return False
         win = self.win
-        gone = {*self.shared.links(), *(win.layout_ratios().get(REMOVED) or ())} - set(self.links)
+        gone = {*self.shared.links(), *(win.layout_ratios().get(REMOVED) or ())} - set(links)
         win.remember_setting(REMOVED, sorted(gone))
-        win.remember_setting(LINKS, self.links)
-        win.remember_setting(PERSON, self.person.text().strip())
+        win.remember_setting(LINKS, links)
+        self.shared.set_person(self.person.text().strip().replace('、', ' '))
         self.shared.error, self.shared.retry_at = '', 0
         self.shared.refresh_list()
         self.shared.lookup()
@@ -161,29 +188,30 @@ class ReviewShareDialog(QDialog):
             self.accept()
 
     def upload_old(self):
-        book = self.book.currentText()
+        group = self.group.currentText()
         if not self.url.text().strip():
-            self.say('請先填好這份總表的連線', good=False)
+            self.say('請先填好這個縣市的連線', good=False)
             return
         if not self.store():
             return
-        if QMessageBox.question(self, '補傳以前核對過的橋', f'把這台電腦上「{book}」已核對過的橋上傳到核對紀錄？\n\n'
+        if QMessageBox.question(self, '補傳以前核對過的橋', f'把這台電腦上「{group}」已核對過的橋上傳到核對紀錄？\n\n'
                                 '在背景分批上傳，可以繼續作業；雲端已有別人核對結果的橋不會覆蓋。') != QMessageBox.StandardButton.Yes:
             return
-        count = self.shared.upload_old(book)
+        count = self.shared.upload_old(group)
         self.say(f'已排入 {count} 座，在背景上傳中（進度在主視窗下方）' if count else '沒有需要補傳的橋')
 
     def export(self):
         self._keep()
-        if not self.links:
+        links = self._filled()
+        if not links:
             self.say('還沒有任何連線可以匯出', good=False)
             return
         folder = Path(getattr(self.win, 'keys_dir', None) or KEYS_DIR)
         folder.mkdir(parents=True, exist_ok=True)
         target, _kind = QFileDialog.getSaveFileName(self, '匯出核對紀錄連線', str(folder / '核對紀錄連線設定.json'), '連線設定 (*.json)')
         if target:
-            share.write_links(target, self.links)
-            self.say(f'已匯出 {len(self.links)} 組連線：{target}\n檔案含金鑰，請只傳給團隊成員。')
+            share.write_links(target, links)
+            self.say(f'已匯出 {len(links)} 組連線：{target}\n檔案含金鑰，不含姓名、暱稱與核對內容；請只傳給團隊成員。')
 
     def load(self):
         source, _kind = QFileDialog.getOpenFileName(self, '匯入核對紀錄連線', '', '連線設定 (*.json)')
@@ -194,12 +222,15 @@ class ReviewShareDialog(QDialog):
         except share.ReviewShareError as error:
             self.say(f'⚠ {error}', good=False)
             return
+        found = share.by_county(found)
+        self._keep()
         self._shown = ''                                       # 欄位內容不要蓋掉匯入的
         self.links.update(found)
         for name in found:
-            if self.book.findText(name) < 0:
-                self.book.addItem(name)
-        first = self.win.list_book_name() if self.win.list_book_name() in found else next(iter(found))
-        self.book.setCurrentText(first)
-        self.show_book(first)
+            if self.group.findText(name) < 0:
+                self.group.addItem(name)
+        here = share.group_of(self._drafts(), self.win.list_book_name())
+        first = here if here in found else next(iter(found))
+        self.group.setCurrentText(first)
+        self.show_group(first)
         self.say(f'已匯入 {len(found)} 組連線，按「儲存」後生效')
