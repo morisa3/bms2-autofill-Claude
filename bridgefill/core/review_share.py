@@ -11,12 +11,13 @@ import copy
 import gzip
 import hashlib
 import json
+import re
 import zlib
 from pathlib import Path
 
 from .bridge_files import ident_of, scan_inventory
 from .cloud_call import call
-from .county import county_in
+from .county import COUNTIES, county_in
 from .errors import FILE_ERRORS
 from .fill import DONE, FILL_FIELDS, PENDING, compare, site_fields
 from .matching import defects_from_scan, defect_id
@@ -242,7 +243,8 @@ def order_of(index) -> list[dict]:
 
 # ---------------------------------------------------------------- 連線
 def clean_links(raw) -> dict:
-    """{縣市: {url, token, sheet_url, books: 另外歸到這裡的總表, skip: 不歸到這裡的總表}}；沒有網址的略過。
+    """{組名: {url, token, sheet_url, books: 另外歸到這裡的總表, skip: 不歸到這裡的總表}}；沒有網址的略過。
+    組名是「臺中市」（不分年度）或「116年臺中市」（只給 116 年度的總表）。
     10.3.000.0 以總表名稱為單位的連線（名稱不是縣市）照樣可用。"""
     found = {}
     for name, entry in (raw.items() if isinstance(raw, dict) else ()):
@@ -260,13 +262,34 @@ def _listed(link, field, book) -> bool:
     return book_segment(book) in {book_segment(n) for n in _names(link.get(field))}
 
 
+def year_in(text) -> str:
+    """名稱裡唯一的民國年度（116年、116年度、開頭的 116，或 2027 年）；沒有或超過一個回傳空白。"""
+    text = str(text or '')
+    found = {y for y in re.findall(r'(?<!\d)(1\d\d)(?=\s*年)', text)} | {str(int(y) - 1911) for y in re.findall(r'(?<!\d)(20[2-9]\d)(?=\s*年)', text)}
+    if not found:
+        found = set(re.findall(r'^\s*(1\d\d)(?!\d)', text))
+    return found.pop() if len(found) == 1 else ''
+
+
+def group_name(county, year='') -> str:
+    return f'{year}年{county}' if year else county
+
+
+def split_group(name) -> tuple[str, str]:
+    """組名 →（縣市, 年度）；不是「116年臺中市」這種寫法時年度空白。"""
+    found = re.fullmatch(r'(1\d\d)年(.+)', str(name))
+    return (found[2], found[1]) if found and found[2] in COUNTIES else (name, '')
+
+
 def group_of(links, book, list_url='') -> str:
-    """這份總表歸到哪一組（縣市）：先看指定的，再比連線名稱，再從總表名稱判斷縣市；沒有就回傳空白。"""
+    """這份總表歸到哪一組：先看指定的，再比連線名稱，再從總表名稱判斷；縣市與年度都相同的優先，沒有才用該縣市不分年度的。
+    都沒有就回傳空白。"""
     links = links or {}
     if book:
         chosen = next((k for k, v in links.items() if _listed(v, 'books', book)), '')
         named = next((k for k in links if book_segment(k) == book_segment(book)), '')
-        for name in (chosen, named, county_in(book)):
+        county = county_in(book)
+        for name in (chosen, named, group_name(county, year_in(book)), county):
             if name in links and (name == chosen or not _listed(links[name], 'skip', book)):
                 return name
     return next((k for k, v in links.items() if list_url and v.get('list_url') == list_url and not (book and _listed(v, 'skip', book))), '')
@@ -278,13 +301,13 @@ def link_for(links, book, list_url=''):
     return links.get(group_of(links, book, list_url))
 
 
-def assign(links, book, group, on=True):
-    """把一份總表歸到某一組，或從這一組拿掉（直接改 links）。"""
+def assign(links, book, group, on=True, every=None):
+    """把一份總表歸到某一組，或從這一組拿掉（直接改 links）。every：連同還沒填網址的各組，指定的總表只留在一組。"""
     def drop(entry, field):
         entry[field] = [n for n in _names(entry.get(field)) if book_segment(n) != book_segment(book)]
 
     if on:
-        for entry in links.values():
+        for entry in (every or links).values():
             drop(entry, 'books')
         drop(links[group], 'skip')
         if group_of(links, book) != group:
@@ -299,7 +322,7 @@ def by_county(links) -> dict:
     """把 10.3.000.0 以總表為單位的連線改成以縣市為單位；看不出縣市，或同縣市已有另一個網址時維持原樣。"""
     found = {}
     for name, entry in links.items():
-        county = county_in(name)
+        county = '' if split_group(name)[1] else county_in(name)
         if county and county != name and (links.get(county) or found.get(county) or entry).get('url') == entry.get('url'):
             found.setdefault(county, links.get(county) or {**entry, 'list_url': ''})
         else:

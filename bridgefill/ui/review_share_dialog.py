@@ -1,6 +1,7 @@
-"""核對紀錄共用的設定視窗：一個縣市配一份「核對紀錄」試算表，同縣市的總表自動歸在一起。"""
+"""核對紀錄共用的設定視窗：一個縣市配一份「核對紀錄」試算表，也可以每個年度各一份；總表依名稱裡的縣市與年度自動歸組。"""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
@@ -17,7 +18,7 @@ from . import theme
 from .progress_ui import run_with_progress
 from .review_share import LINKS, REMOVED
 
-GUIDE = ('一個縣市配一份核對紀錄，同縣市各年度的總表自動歸在一起。第一次使用：新增空白 Google 試算表 →「擴充功能 → Apps Script」貼上 templates\\scripts\\ReviewCode.gs、'
+GUIDE = ('一個縣市配一份核對紀錄；要每年分開時選年度，該年度的總表自動配對，沒有另設的年度用「不分年度」那一份。\n第一次使用：新增空白 Google 試算表 →「擴充功能 → Apps Script」貼上 templates\\scripts\\ReviewCode.gs、'
          '填入自訂金鑰後部署。\n沒有設定也能照常核對與送出，只是同事看不到您的核對結果。')
 
 
@@ -35,10 +36,14 @@ class ReviewShareDialog(QDialog):
         self.books = list(dict.fromkeys(b for b in (active, *window.google_profiles()) if b))
         mine = [c for c in map(county_in, self.books) if c]
         self.group = QComboBox()                               # 用得到的縣市排前面
-        self.group.addItems(list(dict.fromkeys([*mine, *self.links, *COUNTIES])))
+        self.group.addItems(list(dict.fromkeys([*mine, *(share.split_group(k)[0] for k in self.links), *COUNTIES])))
+        this = datetime.now().year - 1911
+        self.years = {*map(share.year_in, self.books), *(share.split_group(k)[1] for k in self.links), str(this), str(this + 1)} - {''}
+        self.year = QComboBox()
+        self.year.setToolTip('不分年度：這個縣市所有年度的總表都用這一份\n選年度：只給該年度的總表用')
         self.members = QListWidget()
         self.members.setFixedHeight(96)
-        self.members.setToolTip('勾選的總表會上傳到這份核對紀錄；名稱裡有縣市的自動勾選，以後新增的年度總表也一樣')
+        self.members.setToolTip('勾選的總表會上傳到這份核對紀錄；依名稱裡的縣市與年度自動勾選，以後新增的總表也一樣')
         self.members.itemChanged.connect(self.tick_book)
         self.url, self.token, self.sheet = QLineEdit(), QLineEdit(), QLineEdit()
         self.url.setPlaceholderText('https://script.google.com/macros/s/.../exec')
@@ -53,7 +58,7 @@ class ReviewShareDialog(QDialog):
         self.open_button = self._button('開啟核對紀錄', self.open_sheet)
         form = QGridLayout()
         for row, (text, *widgets) in enumerate((
-                ('核對人姓名', self.person), ('縣市', self.group), ('包含的總表', self.members), ('網頁應用程式網址', self.url),
+                ('核對人姓名', self.person), ('縣市／年度', self.group, self.year), ('包含的總表', self.members), ('網頁應用程式網址', self.url),
                 ('連線金鑰', self.token, self.test_button), ('試算表網址', self.sheet, self.open_button))):
             form.addWidget(QLabel(text), row, 0)
             form.addWidget(widgets[0], row, 1, 1, 1 if len(widgets) > 1 else 2)
@@ -76,12 +81,11 @@ class ReviewShareDialog(QDialog):
         lay.addLayout(form)
         lay.addLayout(tools)
         lay.addWidget(buttons)
-        self.resize(780, 440)
+        self.resize(780, 460)
         self._shown = ''
-        self.group.currentTextChanged.connect(self.show_group)
-        first = share.group_of(self._drafts(), active)
-        self.group.setCurrentText(first or self.group.currentText())
-        self.show_group(self.group.currentText())
+        self.go(share.group_of(self._usable(), active) or county_in(active) or self.group.currentText())
+        self.group.currentTextChanged.connect(lambda _name: self.pick())
+        self.year.currentIndexChanged.connect(lambda _at: self.pick())
 
     def _button(self, text, slot, tip=''):
         button = QPushButton(text)
@@ -95,11 +99,31 @@ class ReviewShareDialog(QDialog):
         self.status.setStyleSheet('color:#2e7d32;' if good else 'color:#c00000;')
 
     # ---------------------------------------------------------------- 欄位
-    def _drafts(self):
-        """每個縣市都有一組（還沒填網址的也算），用來判斷總表歸到哪裡。"""
-        for name in (self.group.itemText(i) for i in range(self.group.count())):
-            self.links.setdefault(name, {'url': '', 'token': '', 'sheet_url': '', 'list_url': '', 'books': [], 'skip': []})
-        return self.links
+    def _usable(self):
+        """填了網址的各組，加上正在設定的這一組：用來判斷總表歸到哪裡。"""
+        return {k: v for k, v in self.links.items() if v['url'] or k == self._shown}
+
+    def go(self, name):
+        """切到某一組（例：「116年臺中市」），並更新年度選單（✓ 是已設定的）。"""
+        county, year = share.split_group(name)
+        if self.group.findText(county) < 0:
+            self.group.addItem(county)
+        self._keep()
+        for box in (self.group, self.year):
+            box.blockSignals(True)
+        self.group.setCurrentText(county)
+        self.year.clear()
+        for value in ('', *sorted(self.years | ({year} - {''}), reverse=True)) if county in COUNTIES else ('',):
+            done = (self.links.get(share.group_name(county, value)) or {}).get('url')
+            self.year.addItem((f'{value}年' if value else '不分年度') + (' ✓' if done else ''), value)
+        self.year.setCurrentIndex(max(0, self.year.findData(year)))
+        for box in (self.group, self.year):
+            box.blockSignals(False)
+        self.show_group(name)
+
+    def pick(self):
+        county = self.group.currentText()
+        self.go(share.group_name(county, self.year.currentData() if county in COUNTIES else ''))
 
     def _keep(self):
         """把欄位的內容收進目前選的縣市。"""
@@ -112,7 +136,7 @@ class ReviewShareDialog(QDialog):
     def show_group(self, name):
         self._keep()
         self._shown = name
-        link = self._drafts()[name]
+        link = self.links.setdefault(name, {'url': '', 'token': '', 'sheet_url': '', 'list_url': '', 'books': [], 'skip': []})
         for box, key in ((self.url, 'url'), (self.token, 'token'), (self.sheet, 'sheet_url')):
             box.setText(link.get(key, ''))
         self._fill_members()
@@ -121,7 +145,7 @@ class ReviewShareDialog(QDialog):
         self.members.blockSignals(True)
         self.members.clear()
         for book in self.books:
-            where = share.group_of(self.links, book)
+            where = share.group_of(self._usable(), book)
             item = QListWidgetItem(book if where in ('', self._shown) else f'{book}（目前歸在 {where}）')
             item.setData(Qt.ItemDataRole.UserRole, book)
             item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
@@ -130,7 +154,7 @@ class ReviewShareDialog(QDialog):
         self.members.blockSignals(False)
 
     def tick_book(self, item):
-        share.assign(self.links, item.data(Qt.ItemDataRole.UserRole), self._shown, item.checkState() == Qt.CheckState.Checked)
+        share.assign(self._usable(), item.data(Qt.ItemDataRole.UserRole), self._shown, item.checkState() == Qt.CheckState.Checked, self.links)
         QTimer.singleShot(0, self, self._fill_members)          # 不在自己的通知裡重建清單
 
     def remove(self):
@@ -152,7 +176,12 @@ class ReviewShareDialog(QDialog):
         if found.get('sheet_url'):
             self.sheet.setText(str(found['sheet_url']))
         warn = script_version_warning(found, 'ReviewCode.gs', share.REVIEW_SCRIPT_VERSION)
-        self.say(f"✅ 連線成功：{found.get('title')}（已有 {found.get('count')} 座）" + (f'\n⚠ {warn}' if warn else ''), good=not warn)
+        county, year = share.split_group(self._shown)
+        title = str(found.get('title') or '')
+        named = (county_in(title), share.year_in(title))       # 試算表名稱寫的縣市、年度和選的不同：提醒，不擋
+        if (named[0] and county in COUNTIES and named[0] != county) or (named[1] and named[1] != year):
+            warn = '\n⚠ '.join(t for t in (warn, f"試算表名稱是「{title}」，目前選的是「{county}／{f'{year}年' if year else '不分年度'}」，請確認縣市與年度") if t)
+        self.say(f"✅ 連線成功：{title}（已有 {found.get('count')} 座）" + (f'\n⚠ {warn}' if warn else ''), good=not warn)
         return True
 
     def open_sheet(self):
@@ -188,7 +217,7 @@ class ReviewShareDialog(QDialog):
             self.accept()
 
     def upload_old(self):
-        group = self.group.currentText()
+        group = self._shown
         if not self.url.text().strip():
             self.say('請先填好這個縣市的連線', good=False)
             return
@@ -226,11 +255,7 @@ class ReviewShareDialog(QDialog):
         self._keep()
         self._shown = ''                                       # 欄位內容不要蓋掉匯入的
         self.links.update(found)
-        for name in found:
-            if self.group.findText(name) < 0:
-                self.group.addItem(name)
-        here = share.group_of(self._drafts(), self.win.list_book_name())
-        first = here if here in found else next(iter(found))
-        self.group.setCurrentText(first)
-        self.show_group(first)
+        self.years |= {share.split_group(name)[1] for name in found} - {''}
+        here = share.group_of(self._usable(), self.win.list_book_name())
+        self.go(here if here in found else next(iter(found)))
         self.say(f'已匯入 {len(found)} 組連線，按「儲存」後生效')

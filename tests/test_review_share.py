@@ -161,6 +161,20 @@ class LinkTests(unittest.TestCase):
         old = share.clean_links({'115年度雲林總表': {'url': URL}, '116年度雲林總表': {'url': URL}, '114年度雲林總表': {'url': URL + '2'}, '總表': {'url': URL}})
         self.assertEqual(sorted(share.by_county(old)), sorted(['雲林縣', '114年度雲林總表', '總表']))    # 不同網址的不合併
 
+    def test_year_groups(self):
+        self.assertEqual([share.year_in(t) for t in ('116年台中市檢測橋梁總表', '115年度雲林', '116臺中', '2027年台中', '台中總表', '115年與116年合併', '1160301')],
+                         ['116', '115', '116', '116', '', '', ''])
+        links = share.clean_links({n: {'url': f'https://example.test/{i}'} for i, n in enumerate(('臺中市', '116年臺中市'))})
+        books = ('116年台中市檢測橋梁總表', '115年台中市檢測橋梁總表', '台中市橋梁總表')
+        self.assertEqual([share.group_of(links, b) for b in books], ['116年臺中市', '臺中市', '臺中市'])
+        self.assertEqual(share.by_county(links), links)                                       # 年度組不會被併回縣市
+        share.assign(links, books[0], '臺中市')
+        self.assertEqual(share.group_of(links, books[0]), '臺中市')
+        share.assign(links, books[0], '116年臺中市')
+        self.assertEqual((share.group_of(links, books[0]), links['116年臺中市']['books']), ('116年臺中市', []))
+        del links['臺中市']
+        self.assertIsNone(share.link_for(links, books[1]))                                    # 只設 116 年：115 年不會誤傳
+
     def test_nicknames(self):
         self.assertEqual(len(set(NICKNAMES)), 50)
         self.assertEqual(pick_nickname(NICKNAMES[1:]), NICKNAMES[0])
@@ -423,11 +437,39 @@ class WindowTests(unittest.TestCase):
             dialog.members.item(0).setCheckState(Qt.CheckState.Unchecked)
             self.wait(50)
             dialog.remove()
-            dialog.show_group(BOOK)
+            dialog.go(BOOK)
             dialog.remove()
             self.assertTrue(dialog.store())
             self.assertIsNone(a.review_share.link(BOOK))
             self.assertEqual(a.layout_ratios()['review_removed'], [BOOK, '雲林縣'])
+            self.close(a)
+
+    def test_dialog_years(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as one:
+            a = self.machine(one, '王測試', link=False)
+            now, last = '116年台中市檢測橋梁總表', '115年台中市檢測橋梁總表'
+            a.list_book_name, a.google_profiles = (lambda: now), (lambda: {now: {}, last: {}})
+            dialog = ReviewShareDialog(a, a.review_share)
+            ticked = lambda: [i.data(Qt.ItemDataRole.UserRole) for i in map(dialog.members.item, range(dialog.members.count()))
+                              if i.checkState() == Qt.CheckState.Checked]
+            self.assertEqual((dialog._shown, ticked()), ('臺中市', [now, last]))
+            dialog.url.setText('https://example.test/all')
+            dialog.year.setCurrentIndex(dialog.year.findData('116'))
+            self.assertEqual((dialog._shown, dialog.url.text(), ticked()), ('116年臺中市', '', [now]))
+            dialog.url.setText('https://example.test/116')
+            self.assertFalse(dialog.test())                                                   # 沒有金鑰
+            dialog.token.setText(TOKEN)
+            self.assertTrue(dialog.test())
+            self.assertNotIn('請確認縣市', dialog.status.text())                               # 試算表名稱沒有年度：不提醒
+            with mock.patch.object(share.ReviewCloudClient, 'ping', return_value={'kind': 'review', 'title': '115年台中市政府橋梁核對紀錄', 'version': '1.1.0'}):
+                dialog.test()
+            self.assertIn('請確認縣市與年度', dialog.status.text())
+            dialog.year.setCurrentIndex(0)
+            self.assertEqual((dialog._shown, dialog.url.text(), ticked()), ('臺中市', 'https://example.test/all', [last]))
+            self.assertIn('✓', dialog.year.itemText(dialog.year.findData('116')))
+            self.assertTrue(dialog.store())
+            self.assertEqual([a.review_share.link(b)['url'][-3:] for b in (now, last)], ['116', 'all'])
+            self.assertEqual(ReviewShareDialog(a, a.review_share)._shown, '116年臺中市')
             self.close(a)
 
     def test_nickname_stays_in_windows(self):
