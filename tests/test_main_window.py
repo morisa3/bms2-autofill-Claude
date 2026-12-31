@@ -1646,9 +1646,10 @@ class MainWindowTests(unittest.TestCase):
             window.show_card()
             card.edit_toggle.setChecked(True)
             # 樣態按鈕只列目前劣化類型（其他損傷）的規則
-            tags = [action.text() for action in card.tag_menu.actions()]
-            patterns = [t for t in tags if t and not t.startswith(('──', '⚙'))]   # 4.7：樣態與 Excel 規則合併成一個選單
-            self.assertTrue(patterns and all(t.startswith('混凝土沖蝕') for t in patterns))
+            card.tag_button.click()
+            tree = card.rule_picker.tree
+            self.assertEqual([tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())], ['混凝土沖蝕'])
+            card.rule_picker.hide()
             # 導入前期：依規則修正（樣態、單位、數量、單價），再點樣態只換中間敘述
             card.import_prior()
             self.assertEqual(card.editors['remark'].text(), 'A2 混凝土沖蝕。(2m*10m)')

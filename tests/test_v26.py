@@ -224,7 +224,7 @@ class EditCardTests(unittest.TestCase):
         heights = {card.editors[k].height() for k in ('deterioration', 'unit', 'remark')} | {c.height() for c in card.deru}
         self.assertEqual(len({card.editors[k].maximumHeight() for k in card.editors}), 1)
         self.assertTrue(heights)
-        self.assertEqual(card.tag_menu.actions(), [])
+        self.assertEqual(card.rule_picker.rules, [])
 
 
 class FillerNetworkTests(unittest.TestCase):

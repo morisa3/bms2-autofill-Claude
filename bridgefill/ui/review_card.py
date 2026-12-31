@@ -3,7 +3,7 @@ import re
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy,
+    QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -22,6 +22,7 @@ from ..core.rule_add import NO_RULE
 from ..core.u_change import banner_text
 from . import theme
 from .browser import SiteView
+from .rule_picker import RulePicker
 from .u_alert import UAlert, colors as u_colors
 from .ui_constants import DIFFERENT, EDITED, FIELDS, component_label, field_value, fit_zoom, tidy_format
 
@@ -240,12 +241,12 @@ class ReviewCard(QWidget):
         self.rule = WheelSafeCombo()
         self.rule.setVisible(False)
         self.rule.activated.connect(self.pick_rule)
-        self.tag_button = QPushButton('★ 套用樣態／Excel 規則')
+        self.tag_button = QPushButton('★ 套用樣態／Excel 規則 ▾')
         theme.rule(self.tag_button)
         self.tag_button.setMinimumWidth(145)
-        self.tag_button.setToolTip('上半段選「樣態」會依備註尺寸自動挑選單位與單價；下方子選單可指定特定工法／單位／單價')
-        self.tag_menu = QMenu(self.tag_button)
-        self.tag_button.setMenu(self.tag_menu)
+        self.tag_button.setToolTip('可搜尋。點「樣態」會依備註尺寸自動挑選單位與單價；展開樣態可指定工法／單位／單價')
+        self.rule_picker = RulePicker(self.tag_button, self.pick_pattern, self.apply_rule)
+        self.tag_button.clicked.connect(self.rule_picker.popup)
         restore = QPushButton('還原網站值')
         restore.setToolTip('本期欄改回網站現值；再按「確認並下一筆」即維持網站現值、不修改')
         suggest = QPushButton('原樣沿用前期')
@@ -505,9 +506,9 @@ class ReviewCard(QWidget):
         return same or self.component_rules
 
     def refresh_choices(self, *_):
-        """單一「★ 套用樣態／Excel 規則」選單：
-        - 上半段：每個樣態一條（自動依備註尺寸選單位與單價，最常用）；
-        - 下半段子選單：指定詳細規則（強制改工法／單位／單價）。"""
+        """單一「★ 套用樣態／Excel 規則」的內容（rule_picker.py）：
+        - 樣態：自動依備註尺寸選單位與單價，最常用；
+        - 樣態底下的規則：指定工法／單位／單價。"""
         if self.pair is None or self.pair.current is None:
             return
         rules = self.type_rules()
@@ -519,21 +520,8 @@ class ReviewCard(QWidget):
             self.rule.addItem(f"{rule['pattern']}｜{rule['method']}｜{rule['unit']}｜{rule['price']}", rule)
         self.rule.blockSignals(False)
 
-        self.tag_menu.clear()
-        patterns = list(dict.fromkeys(r['pattern'] for r in rules))
-        if patterns:
-            head_act = self.tag_menu.addAction(f'── 依備註尺寸自動選單位（{kind or "全部"}） ──')
-            head_act.setEnabled(False)
-            for pattern in patterns:
-                matching_units = list(dict.fromkeys(r['unit'] for r in rules if r['pattern'] == pattern))
-                hint = f"（{'／'.join(matching_units[:3])}）" if matching_units else ''
-                self.tag_menu.addAction(f'{pattern}　{hint}', lambda p=pattern: self.pick_pattern(p))
-            self.tag_menu.addSeparator()
-            detail_menu = self.tag_menu.addMenu('⚙ 指定詳細規則（強制改單位／工法／單價）')
-            for rule in rules:
-                label = f"{rule['pattern']}｜{rule['method']}｜{rule['unit']}｜{rule['price']}"
-                detail_menu.addAction(label, lambda r=rule: self.apply_rule(r))
-        self.tag_button.setEnabled(bool(patterns or rules))
+        self.rule_picker.set_rules(rules, kind)
+        self.tag_button.setEnabled(bool(rules))
 
     def dirty(self):
         """修改後欄位有尚未儲存的變更。"""
