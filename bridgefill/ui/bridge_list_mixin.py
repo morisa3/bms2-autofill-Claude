@@ -791,7 +791,7 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
             fill_done.record_done(self._active_schedule_dir(), self._active_book_name(), getattr(self, 'inventory', ''),
                                   getattr(self, 'list_sheet', '') or self.current_header.get('總表鄉鎮', ''),
                                   self.current_header.get('橋梁名稱', ''), datetime.now().strftime('%Y-%m-%d'))
-            if self.list_is_google() and hasattr(self, '_auto_add'):      # 背景重讀一次總表：工作進度跟著更新，也帶回同事的進度
+            if hasattr(self, '_auto_add') and self.list_is_google():      # 背景重讀一次總表：工作進度跟著更新，也帶回同事的進度
                 self._auto_add([self.google_active()])
         if getattr(self, 'review_file', None) is not None:
             try:

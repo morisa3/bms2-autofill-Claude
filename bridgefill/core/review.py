@@ -288,7 +288,8 @@ def saved_sessions(scan_dir, review_dir):
             'inventory_id': str(meta.get('inventory_id') or '').strip(),
             'county': meta.get('county', ''), 'township': township_folder, 'book': session_book(path, temp_root, header),
             'completed': completed, 'output_path': sib_out if completed else None,
-            'site_gaps': gaps(meta.get('site_fill'), written),
+            'site_gaps': gaps(meta.get('site_fill'), written), 'site_fill': meta.get('site_fill'), 'written': written,
+            'scanned_at': datetime.fromtimestamp((meta.get('mtime_ns') or 0) / 1e9).isoformat(timespec='seconds'),
             'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
         })
     return sorted(found, key=lambda item: item['updated'], reverse=True)

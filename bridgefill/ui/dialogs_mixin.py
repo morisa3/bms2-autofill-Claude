@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from ..core import fill_done
+from ..core import fill_done, quick_store
 from ..core.local_files import SHEETS_DIR
 from ..core.review import (
     WORK_YEAR_KEY, Review, clear_sessions, group_sessions_by_book, group_sessions_by_date, saved_sessions,
@@ -471,6 +471,9 @@ class DialogsMixin:
                 fill_done.mark(item, index)
             self.review_share.mark(items)
             self._history_unscanned += fill_done.unscanned_items(items, index, book)
+        checked = self.quick_check.results() if sessions or self._history_unscanned else {}
+        for item in (sessions + self._history_unscanned) if checked else ():
+            quick_store.apply(item, checked)
         return sessions, current
 
     def open_history(self):
@@ -496,7 +499,7 @@ class DialogsMixin:
             panel = self._history_panel = HistoryPanel(self, self.open_history_item, self._clear_from_panel,
                                                        self._clear_dates_from_panel)
             panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.progress_sync.run,
-                                 self.open_bridge_list_target)
+                                 self.open_bridge_list_target, self.quick_check.clicked)
             panel.keep_sort(self.layout_ratios().get('history_sort'), lambda sort: self.remember_setting('history_sort', sort))
         return panel
 

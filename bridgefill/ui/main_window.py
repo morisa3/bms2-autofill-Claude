@@ -34,6 +34,7 @@ from . import credentials, icons, theme
 from .auto_refresh_mixin import AutoRefreshMixin
 from .background_rescan import BackgroundRescan
 from .progress_sync import ProgressSync
+from .quick_check import QuickCheck
 from .stall_watch import StallWatch
 from .bridge_list_mixin import BridgeListMixin
 from .browser import PROFILE_DIR, make_profile, set_lite
@@ -104,7 +105,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.quick_jump = QuickJump(self)
         self.idle_close = IdleClose(self)
         self.work_role, self.background, self.review_share = WorkRole(self), BackgroundRescan(self), ReviewShare(self)
-        self.progress_sync = ProgressSync(self)
+        self.progress_sync, self.quick_check = ProgressSync(self), QuickCheck(self)
         self.stall_watch = StallWatch(self, self.day_log.write)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站
@@ -247,7 +248,8 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.start_button.setText('作業中…' if busy else '▶ 開始掃描')
         if busy:
             self.undo.flush()                    # 開始掃描或送出：前一次確認不能再復原
-            self.background.interrupt()          # 背景更新立刻讓出網站
+            self.background.interrupt()          # 背景更新、快速檢查立刻讓出網站
+            self.quick_check.interrupt()
         for key in ('open',):
             if key in self.menu_actions:
                 self.menu_actions[key].setEnabled(not busy)
@@ -854,7 +856,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
             event.ignore()
             self.idle_close.ask()
             return
-        if not self.background.close():                    # 背景更新讀取中：先停，停好再關
+        if not all([self.background.close(), self.quick_check.close()]):       # 背景讀取中：先停，停好再關
             event.ignore()
             QTimer.singleShot(100, self, self.close)
             return

@@ -58,14 +58,14 @@ def state_of(item):
 
 
 def needs_data(item):
-    """本期資料還要補（意見空白、漏填、漏檢）；總表已填寫完成、免檢、較早紀錄、未掃描的不算。"""
-    return bool((item.get('site_gaps') or {}).get('need')) and not (item.get('fill_done') or item.get('unscanned') or skipped(item))
+    """本期資料還要補（意見空白、漏填、漏檢）；總表已填寫完成、免檢、較早紀錄的不算；未掃描的要快速檢查過才知道。"""
+    return bool((item.get('site_gaps') or {}).get('need')) and not (item.get('fill_done') or skipped(item))
 
 
 def site_text(item):
     """「網站資料」欄：(文字, 排序值)。總表已填寫完成的不再顯示掃描當時的漏填。"""
     gaps = item.get('site_gaps') or {}
-    if not gaps or skipped(item) or item.get('unscanned') or (gaps['need'] and item.get('fill_done')):
+    if not gaps or skipped(item) or (gaps['need'] and item.get('fill_done')):
         return '—', 9
     return gaps['text'], gaps['rank']
 
@@ -230,9 +230,18 @@ class HistoryPanel(QDialog):
         layout.addLayout(bottom)
         self.resize(1200, 640)
 
-    def add_list_tools(self, on_colors, on_sync, on_open):
+    def show_note(self, text, ok=True):
+        """左下方按鈕旁的一句結果。"""
+        note = self.list_tools['note']
+        note.setText(text if len(text) <= 46 else text[:45] + '…')
+        note.setToolTip(text)
+        note.setStyleSheet(f"color:{COLORS['done' if ok else 'unscanned']};")
+
+    def add_list_tools(self, on_colors, on_sync, on_open, on_check=None):
         """主視窗的歷史紀錄：搜尋欄上方放顏色說明，左下方放進度同步與開啟試算表。on_sync(總表名稱, 完成後呼叫的 finish(訊息, 是否成功))。"""
-        colors, sync, sheet = QPushButton('？顏色說明'), QPushButton('進度同步'), QPushButton('開啟試算表')
+        colors, sync, sheet, check = (QPushButton(t) for t in ('？顏色說明', '進度同步', '開啟試算表', '快速檢查…'))
+        check.setToolTip('每座橋只讀本期主頁面，先找出意見空白、只有淨高或構件漏檢的橋；檢查時可以繼續核對，再按一次停止')
+        check.setVisible(on_check is not None)
         note = QLabel('')
         colors.setToolTip('總表各種底色的意義')
         sync.setToolTip('只讀總表一次，更新這裡的已填寫狀態、填寫完成日期與各鄉鎮座數；不查詢網站，也不重算工作進度')
@@ -241,9 +250,7 @@ class HistoryPanel(QDialog):
         def finish(text, ok):
             sync.setEnabled(True)
             sync.setText('進度同步')
-            note.setText(text if len(text) <= 46 else text[:45] + '…')
-            note.setToolTip(text)
-            note.setStyleSheet(f"color:{COLORS['done' if ok else 'unscanned']};")
+            self.show_note(text, ok)
 
         def start():
             sync.setEnabled(False)
@@ -253,13 +260,15 @@ class HistoryPanel(QDialog):
         colors.clicked.connect(lambda: on_colors(self))
         sync.clicked.connect(start)
         sheet.clicked.connect(lambda: on_open())
+        if on_check is not None:
+            check.clicked.connect(lambda: on_check())
         self.head_row.addWidget(colors)
         self.head_row.addStretch()
-        for n, widget in enumerate((sync, sheet, note)):
+        for n, widget in enumerate((sync, check, sheet, note)):
             self.foot_row.insertWidget(n, widget)
-        for button in (colors, sync, sheet):
+        for button in (colors, sync, sheet, check):
             button.setAutoDefault(False)
-        self.list_tools = {'colors': colors, 'sync': sync, 'open': sheet, 'note': note}
+        self.list_tools = {'colors': colors, 'sync': sync, 'open': sheet, 'check': check, 'note': note}
 
     def _build_day_row(self):
         self.day_row = QWidget()
@@ -526,7 +535,7 @@ class HistoryPanel(QDialog):
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
         elif self.mode == 'need' and not searching:
-            hint = '依掃描當時的網站內容判斷：意見空白或只有淨高、缺失漏填、構件漏檢。同事之後才在網站填的，重新掃描後更新。'
+            hint = '依掃描或快速檢查當時的網站內容判斷。同事之後才在網站填的、還沒掃描的橋，按「快速檢查」更新（缺失漏填要掃描才知道）。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
             hint = '「已填寫」依總表的「系統填寫完成」日期判斷；開啟程式時或按「進度同步」後更新。'
         else:
@@ -551,9 +560,10 @@ class HistoryPanel(QDialog):
             if col == STATE_COL:
                 cell.setForeground(QColor(COLORS[code]))
             if col == SITE_COL and text != '—':
-                cell.setForeground(QColor(COLORS['unscanned' if needs_data(item) else 'done']))
-                note = (item.get('site_gaps') or {}).get('note')
-                cell.setToolTip('依掃描當時的網站內容判斷；之後才在網站填的，重新掃描後更新' + (f'\n{note}' if note else ''))
+                gaps = item['site_gaps']
+                cell.setForeground(QColor(COLORS['unscanned' if gaps['need'] else 'exempt' if gaps['rank'] == 5 else 'done']))
+                note = gaps.get('note')
+                cell.setToolTip('依掃描或快速檢查當時的網站內容判斷；之後才在網站填的，再檢查一次就會更新' + (f'\n{note}' if note else ''))
             self.table.setItem(row, col, cell)
 
     def _put_day(self, row, day, group):

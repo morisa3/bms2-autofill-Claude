@@ -96,7 +96,7 @@ class PanelTests(unittest.TestCase):
             panel.set_mode('need')
             self.assertEqual([panel.table.item(r, NAME_COL).text() for r in range(panel.table.rowCount())], ['丙橋'])
             self.assertEqual(panel.table.item(0, SITE_COL).text(), '意見只有淨高')
-            self.assertIn('掃描當時', panel.hint.text())
+            self.assertIn('快速檢查', panel.hint.text())
 
 
 class Window(QWidget):

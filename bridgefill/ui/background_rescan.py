@@ -109,7 +109,7 @@ class BackgroundRescan(QObject):
         if not self.enabled() or self.paused or self.running:
             return
         self.timer.start(TICK)
-        if self.win.busy or QApplication.activeModalWidget() is not None or QThread.currentThread().loopLevel() > 1:
+        if self.win.busy or self.win.quick_check.active() or QApplication.activeModalWidget() is not None or QThread.currentThread().loopLevel() > 1:
             return                                 # 使用者正在作業
         self._read_list()
         self._fill_queue()
