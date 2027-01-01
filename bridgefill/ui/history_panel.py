@@ -18,9 +18,9 @@ from ..core.sheet_colors import MEANING, TEXT
 from . import theme
 from .ui_constants import history_text
 
-FILTERS = (('all', '全部'), ('open', '未完成'), ('done', '已填寫'), ('dates', '近期檢測'), ('recent', '最近開啟'))
-COLUMNS = ('序號', '橋梁ID', '橋名', '鄉鎮', '本期日期', '狀態', '填寫完成日期', '最後處理')
-SERIAL_COL, NAME_COL, TOWN_COL, DATE_COL, STATE_COL, DONE_COL, LAST_COL = 0, 2, 3, 4, 5, 6, 7     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
+FILTERS = (('all', '全部'), ('open', '未完成'), ('need', '待補資料'), ('done', '已填寫'), ('dates', '近期檢測'), ('recent', '最近開啟'))
+COLUMNS = ('序號', '橋梁ID', '橋名', '鄉鎮', '本期日期', '狀態', '填寫完成日期', '最後處理', '網站資料')
+SERIAL_COL, NAME_COL, TOWN_COL, DATE_COL, STATE_COL, DONE_COL, LAST_COL, SITE_COL = 0, 2, 3, 4, 5, 6, 7, 8     # 選單一鄉鎮：顯示總表序號、隱藏鄉鎮；全部鄉鎮：顯示鄉鎮、隱藏序號
 ALL_TOWNS = '全部鄉鎮'
 ITEM = Qt.ItemDataRole.UserRole
 SORT = Qt.ItemDataRole.UserRole + 1
@@ -55,6 +55,19 @@ def state_of(item):
     if pending is None:
         return 'new', '○ 未開始'
     return ('todo', f'● 待處理 {pending} 筆') if pending else ('ready', '◐ 已核對，未完成')
+
+
+def needs_data(item):
+    """本期資料還要補（意見空白、漏填、漏檢）；總表已填寫完成、免檢、較早紀錄、未掃描的不算。"""
+    return bool((item.get('site_gaps') or {}).get('need')) and not (item.get('fill_done') or item.get('unscanned') or skipped(item))
+
+
+def site_text(item):
+    """「網站資料」欄：(文字, 排序值)。總表已填寫完成的不再顯示掃描當時的漏填。"""
+    gaps = item.get('site_gaps') or {}
+    if not gaps or skipped(item) or item.get('unscanned') or (gaps['need'] and item.get('fill_done')):
+        return '—', 9
+    return gaps['text'], gaps['rank']
 
 
 def counted(items):
@@ -163,7 +176,7 @@ class HistoryPanel(QDialog):
         self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 14)
         head = self.table.horizontalHeader()
         head.setSectionResizeMode(NAME_COL, QHeaderView.ResizeMode.Stretch)
-        for col, width in enumerate((56, 76, 0, 110, 100, 170, 110, 105)):
+        for col, width in enumerate((56, 76, 0, 110, 100, 170, 110, 105, 170)):
             if width:
                 self.table.setColumnWidth(col, width)
         for col in (DATE_COL, DONE_COL, LAST_COL):         # 日期欄第一次點就是新的在前
@@ -215,33 +228,38 @@ class HistoryPanel(QDialog):
         layout.addLayout(middle, 1)
         layout.addWidget(self.hint)
         layout.addLayout(bottom)
-        self.resize(1040, 640)
+        self.resize(1200, 640)
 
-    def add_list_tools(self, on_colors, on_calculate, on_open):
-        """主視窗的歷史紀錄：搜尋欄上方放顏色說明，左下方放檢測進度計算與開啟試算表。"""
-        colors, calc, sheet = QPushButton('？顏色說明'), QPushButton('檢測進度計算'), QPushButton('開啟試算表')
+    def add_list_tools(self, on_colors, on_sync, on_open):
+        """主視窗的歷史紀錄：搜尋欄上方放顏色說明，左下方放進度同步與開啟試算表。on_sync(總表名稱, 完成後呼叫的 finish(訊息, 是否成功))。"""
+        colors, sync, sheet = QPushButton('？顏色說明'), QPushButton('進度同步'), QPushButton('開啟試算表')
+        note = QLabel('')
         colors.setToolTip('總表各種底色的意義')
-        calc.setToolTip('讀取目前總表，更新已填寫狀態、填寫完成日期與各鄉鎮進度（不查詢網站）')
+        sync.setToolTip('只讀總表一次，更新這裡的已填寫狀態、填寫完成日期與各鄉鎮座數；不查詢網站，也不重算工作進度')
         sheet.setToolTip('開啟目前的總表（Google 試算表或本機 Excel）')
 
-        def calculate():
-            calc.setEnabled(False)
-            calc.setText('計算中…')
-            try:
-                on_calculate()
-            finally:
-                calc.setEnabled(True)
-                calc.setText('檢測進度計算')
+        def finish(text, ok):
+            sync.setEnabled(True)
+            sync.setText('進度同步')
+            note.setText(text if len(text) <= 46 else text[:45] + '…')
+            note.setToolTip(text)
+            note.setStyleSheet(f"color:{COLORS['done' if ok else 'unscanned']};")
+
+        def start():
+            sync.setEnabled(False)
+            sync.setText('同步中…')
+            note.clear()
+            on_sync(self.book, finish)
         colors.clicked.connect(lambda: on_colors(self))
-        calc.clicked.connect(calculate)
+        sync.clicked.connect(start)
         sheet.clicked.connect(lambda: on_open())
         self.head_row.addWidget(colors)
         self.head_row.addStretch()
-        for n, button in enumerate((calc, sheet)):
-            self.foot_row.insertWidget(n, button)
-        for button in (colors, calc, sheet):
+        for n, widget in enumerate((sync, sheet, note)):
+            self.foot_row.insertWidget(n, widget)
+        for button in (colors, sync, sheet):
             button.setAutoDefault(False)
-        self.list_tools = {'colors': colors, 'calculate': calc, 'open': sheet}
+        self.list_tools = {'colors': colors, 'sync': sync, 'open': sheet, 'note': note}
 
     def _build_day_row(self):
         self.day_row = QWidget()
@@ -404,6 +422,8 @@ class HistoryPanel(QDialog):
         items = self._scope_items()
         if self.mode == 'dates':
             return [i for _, group in self._day_groups() for i in group]
+        if self.mode == 'need':
+            return [i for i in items if needs_data(i)]
         if self.mode != 'all':
             items = [i for i in items if not skipped(i) and bool(i.get('fill_done')) == (self.mode == 'done')]
         return items
@@ -452,7 +472,8 @@ class HistoryPanel(QDialog):
                 (item.get('township') or '—', natural(item.get('township'))),
                 (item.get('date') or '—', str(item.get('date') or '')),
                 (label, (ORDER.index(code), item.get('pending') or 0)),
-                (done or '—', done), (f'{updated:%m/%d %H:%M}' if updated else '—', updated.timestamp() if updated else 0))
+                (done or '—', done), (f'{updated:%m/%d %H:%M}' if updated else '—', updated.timestamp() if updated else 0),
+                site_text(item))
 
     def fill(self, *_):
         searching = bool(self.search.text().strip())
@@ -504,8 +525,10 @@ class HistoryPanel(QDialog):
             hint = '這段期間沒有檢測的橋' + (f'；最近一次檢測是 {recent_dates.day_text(newest[0][0])}。' if newest else '。')
         elif not self.shown:
             hint = '沒有符合的橋，請換個關鍵字、鄉鎮或篩選。'
+        elif self.mode == 'need' and not searching:
+            hint = '依掃描當時的網站內容判斷：意見空白或只有淨高、缺失漏填、構件漏檢。同事之後才在網站填的，重新掃描後更新。'
         elif not any(i.get('fill_done') for i in self.books.get(self.book, [])):
-            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；開啟程式時或按「檢測進度計算」後更新。'
+            hint = '「已填寫」依總表的「系統填寫完成」日期判斷；開啟程式時或按「進度同步」後更新。'
         else:
             hint = ''
         self.hint.setText(hint)
@@ -522,11 +545,15 @@ class HistoryPanel(QDialog):
                 cell.setData(ITEM, item)
                 self._paint_name(cell, item)
             if col == SERIAL_COL:
-                cell.setToolTip('總表序號（做一次「檢測進度計算」後才會顯示）')
+                cell.setToolTip('總表序號（做一次「進度同步」後才會顯示）')
             if col == DONE_COL:
-                cell.setToolTip('總表「系統填寫完成」的日期（檢測進度計算時讀取）；同事手填的沒有日期')
+                cell.setToolTip('總表「系統填寫完成」的日期（進度同步時讀取）；同事手填的沒有日期')
             if col == STATE_COL:
                 cell.setForeground(QColor(COLORS[code]))
+            if col == SITE_COL and text != '—':
+                cell.setForeground(QColor(COLORS['unscanned' if needs_data(item) else 'done']))
+                note = (item.get('site_gaps') or {}).get('note')
+                cell.setToolTip('依掃描當時的網站內容判斷；之後才在網站填的，重新掃描後更新' + (f'\n{note}' if note else ''))
             self.table.setItem(row, col, cell)
 
     def _put_day(self, row, day, group):

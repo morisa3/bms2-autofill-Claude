@@ -92,6 +92,7 @@ class MainWindowTests(unittest.TestCase):
                                    Path(folder) / 'review', delay_ms=0, rewrite=rewrite,
                                    output_dir=Path(folder) / 'output', rules_path=self.rules_copy(folder),
                                    supervisor_path=Path(folder) / 'supervisors.json')
+        window.remember_setting('work_year', '2026')       # 測試網站的本期是 2026 年：不受今天是哪一年影響
         window.show()
         self.wait(1500)
         for _ in range(65):                     # 等左側本期主頁面真的載入完成（偶爾 1.5 秒不夠）

@@ -54,3 +54,13 @@ def body(results, limit=LIMIT) -> str:
     if len(others) > limit:
         lines.append(f'…另 {len(others) - limit} 座，請看下方「紀錄」')
     return counts(results) + ('\n\n' + '\n'.join(lines) if lines else '')
+
+
+def gaps_text(gaps, limit=LIMIT) -> str:
+    """掃描後網站資料還要補的橋：[(橋名, 缺什麼)]；沒有回傳空白。"""
+    if not gaps:
+        return ''
+    lines = [f'・{name}：{text}' for name, text in gaps[:limit]]
+    if len(gaps) > limit:
+        lines.append(f'…另 {len(gaps) - limit} 座')
+    return f'\n\n網站資料待補 {len(gaps)} 座（歷史紀錄按「待補資料」可看全部）：\n' + '\n'.join(lines)

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..core.bridge_files import file_label, own_path, pick_prior, scan_inventory, with_ident
 from ..core.basic_files import basic_inventory, basic_target, older_basics, read_basic
+from ..core import fill_check
 from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import government
 from ..core.local_files import APP_DIR, BACKUP_DIR
@@ -31,6 +32,7 @@ from ..site.scan import (
 )
 from ..site.session import LOGIN_URL
 from .fetcher import FetchError, SessionExpiredError
+from . import theme
 from .history_panel import remember_recent
 from .open_bridge import keep_open_bridge
 from .ui_constants import BASIC_FOLDER, NO_CURRENT_TIP, PRIOR_FOLDER, TODO, history_text, is_bridge_id, split_names
@@ -369,7 +371,7 @@ class ScanPipelineMixin:
         started = datetime.now()
         options = dict(progress=self.progress, stopped=lambda: self.stop_requested)
         try:
-            self.log(f"掃描本期：{header['橋梁名稱']} {header['檢測日期']}")
+            self.log(f"掃描本期：{header['橋梁名稱']} {header['檢測日期']}｜網站上的{fill_check.early_text(header)}")
             current = scan_inspection(html, self.fetcher, **options)
             for key in ('管理機關', '所在地'):
                 if header.get(key):
@@ -439,11 +441,23 @@ class ScanPipelineMixin:
             self.log(f"核對異常：{row.get('component')} {row.get('label')}：{row.get('check')}")
         self.log(f'掃描完成（{(datetime.now() - started).total_seconds():.0f} 秒），核對異常 {len(failed)} 列')
         notice = self.current_scan_notice(current.to_dict())
+        self.note_site_gaps(header.get('橋梁名稱', ''), current.to_dict(), show)
         if show:
             self.load_pairs(prior, current.to_dict())
             if notice:
                 QMessageBox.warning(self, '本期檢測紀錄提醒', notice)
         return True
+
+    def note_site_gaps(self, name, scan, show):
+        """掃描完立即說出本期還缺什麼；多橋掃描時收在 scan_gaps，結束後一起列出。"""
+        found = fill_check.gaps(fill_check.summarize(scan))
+        self.log(f"本期資料檢查：{name}：{found['text']}" + (f"（{found['note']}）" if found['note'] else ''))
+        if not found['need']:
+            return
+        if show:
+            theme.show_toast(self, f"⚠ {name}網站資料待補：{found['text']}", kind='warn', ms=6000)
+        else:
+            self.__dict__.setdefault('scan_gaps', []).append((name, found['text']))
 
     def current_scan_notices(self, scan=None):
         """比對 Excel「本期檢測紀錄提醒」用：本期掃描的 [(類型, 構件)]，類型見 report.NOTICE_KINDS

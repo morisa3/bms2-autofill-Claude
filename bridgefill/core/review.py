@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .bridge_files import file_label, own_path, owner_of
+from .fill_check import gaps
 from .matching import (KIND_KEEP, KIND_MERGED, defect_id, KIND_LARGER, KIND_MISSING, KIND_NEW, KIND_REPAIRED, KIND_SMALLER, KIND_UNIT)
 from .storage import NOW_DATA_FOLDER, book_segment, sibling_check_for_current, sibling_output_for_current, temp_root_of
 
@@ -260,7 +261,7 @@ def saved_sessions(scan_dir, review_dir):
                 pending = rmeta.get('pending')
                 edits = rmeta.get('edits')
                 updated = max(updated, (rmeta.get('mtime_ns') or 0) / 1e9)
-        filled = unsure = None
+        filled = unsure = written = None
         fill_file = review_file.with_name(
             review_file.name.replace('-核對.json', '-填寫.json').replace('-審查.json', '-填寫.json')
         )
@@ -272,7 +273,7 @@ def saved_sessions(scan_dir, review_dir):
             fmeta = idx.get_file_meta(fill_file)
             if fmeta and fmeta.get('ok'):
                 filled = fmeta.get('filled')
-                unsure = fmeta.get('unsure')
+                unsure, written = fmeta.get('unsure'), fmeta.get('written')
                 updated = max(updated, (fmeta.get('mtime_ns') or 0) / 1e9)
         sib_out = sibling_output_for_current(path, bridge, date)
         completed = bool(sib_out is not None and sib_out.exists())
@@ -287,6 +288,7 @@ def saved_sessions(scan_dir, review_dir):
             'inventory_id': str(meta.get('inventory_id') or '').strip(),
             'county': meta.get('county', ''), 'township': township_folder, 'book': session_book(path, temp_root, header),
             'completed': completed, 'output_path': sib_out if completed else None,
+            'site_gaps': gaps(meta.get('site_fill'), written),
             'filled': filled, 'unsure': unsure, 'updated': datetime.fromtimestamp(updated),
         })
     return sorted(found, key=lambda item: item['updated'], reverse=True)

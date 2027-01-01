@@ -1,4 +1,4 @@
-"""總表「系統填寫完成」日期索引：檢測進度計算時存一份到 user_data\\schedule\\{總表}-系統填寫完成.json，
+"""總表「系統填寫完成」日期索引：讀取總表（進度同步、檢測進度計算、自動更新）時存一份到 user_data\\schedule\\{總表}-系統填寫完成.json，
 歷史紀錄選單據此把已由程式填寫完成的橋標為「已審查、已填寫」（綠色），開選單不必連網。"""
 import json
 import re
@@ -204,7 +204,7 @@ def load_index(folder, book):
 
 
 def record_done(folder, book, inventory_id, township, name, when):
-    """同步總表時 ①②③ 都完成（剛填入系統填寫完成日期）：先記到索引，不必等下次檢測進度計算。"""
+    """同步總表時 ①②③ 都完成（剛填入系統填寫完成日期）：先記到索引，不必等下次讀取總表。"""
     index = load_index(folder, book) or {'by_id': {}, 'by_name': {}}
     if str(inventory_id or '').strip():
         index.setdefault('by_id', {})[str(inventory_id).strip()] = when

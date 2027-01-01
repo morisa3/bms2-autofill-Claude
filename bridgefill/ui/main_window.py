@@ -33,6 +33,7 @@ from ..site.session import LOGIN_URL
 from . import credentials, icons, theme
 from .auto_refresh_mixin import AutoRefreshMixin
 from .background_rescan import BackgroundRescan
+from .progress_sync import ProgressSync
 from .stall_watch import StallWatch
 from .bridge_list_mixin import BridgeListMixin
 from .browser import PROFILE_DIR, make_profile, set_lite
@@ -103,6 +104,7 @@ class MainWindow(WindowLayoutMixin, ScanPipelineMixin, ReviewTableMixin, FillMix
         self.quick_jump = QuickJump(self)
         self.idle_close = IdleClose(self)
         self.work_role, self.background, self.review_share = WorkRole(self), BackgroundRescan(self), ReviewShare(self)
+        self.progress_sync = ProgressSync(self)
         self.stall_watch = StallWatch(self, self.day_log.write)
         self.profile = make_profile(profile_dir, self)
         self.view = FitView(self.profile, self)             # 本期網站

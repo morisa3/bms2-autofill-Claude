@@ -88,17 +88,19 @@ class WindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             window = self.open_window(folder)
             called = []
-            window.refresh_cloud_progress = lambda force=False: called.append(('calc', force))
+            window.progress_sync.source = lambda book: called.append('sync')          # 沒有設定總表
             window.open_bridge_list_target = lambda: called.append('open')
             window.list_is_google = lambda: False
             panel = window.open_history()
-            panel.list_tools['calculate'].click()
+            panel.list_tools['sync'].click()
+            self.assertIn('還沒有設定總表', panel.list_tools['note'].text())
+            self.assertEqual((panel.list_tools['sync'].text(), panel.list_tools['sync'].isEnabled()), ('進度同步', True))
             panel.list_tools['open'].click()
             with mock.patch.object(QDialog, 'exec', lambda d: called.append(d.windowTitle())):
                 panel.list_tools['colors'].click()
-            self.assertEqual(called, [('calc', True), 'open', '詳細規則與顏色說明'])
+            self.assertEqual(called, ['sync', 'open', '詳細規則與顏色說明'])
             self.assertLess(panel.list_tools['colors'].geometry().bottom(), panel.search.geometry().top())
-            self.assertGreater(panel.list_tools['calculate'].geometry().top(), panel.table.geometry().bottom())
+            self.assertGreater(panel.list_tools['sync'].geometry().top(), panel.table.geometry().bottom())
             panel.close()
             self.close(window)
 

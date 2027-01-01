@@ -599,6 +599,31 @@ class BlankIssue:
     method_id: str = ''
 
 
+def missing_fields(val, no_text=None):
+    """一筆缺失漏填的項目；val(欄位) 取值。no_text：備註有沒有劣化敘述，不給就由備註判斷。"""
+    from .prior_merge import only_size
+    missing = []
+    bad_deru = [k.upper() for k in ('d', 'e', 'r', 'u') if not val(k).isdigit()]
+    if bad_deru:
+        missing.append(f"DERU 缺 {'/'.join(bad_deru)}")
+    for key, name in (('deterioration', '劣化類型'), ('d_location', '損壞位置'), ('method', '維修工法')):
+        if not val(key):
+            missing.append(f'{name}空白')
+    for key, name in (('amount', '數量'), ('unit', '單位'), ('price', '單價')):
+        text = val(key)
+        value = number(text) if key != 'unit' else None
+        if not text:
+            missing.append(f'{name}空白')
+        elif value is not None and value <= 0 and val('method') not in GENERIC_METHODS:
+            missing.append(f'{name}為 0')
+    remark = val('remark')
+    if not remark:
+        missing.append('備註空白')
+    elif only_size(remark) is not None if no_text is None else no_text:
+        missing.append('備註無劣化描述')
+    return missing
+
+
 def audit_current_defects(pairs, review=None):
     """檢核本期所有缺失是否有漏填或空白欄位（DERU、類型、位置、工法、數量、單位、單價、備註）。
     不阻擋認可流程，只回傳缺失清單讓使用者確認或回頭補填。"""
@@ -611,36 +636,8 @@ def audit_current_defects(pairs, review=None):
         val = (lambda k: str(review.value(pair, k) or '').strip()) if review is not None else (
             lambda k: str(site_value(cur, k) or '').strip()
         )
-        missing = []
-        bad_deru = [k.upper() for k in ('d', 'e', 'r', 'u') if not val(k).isdigit()]
-        if bad_deru:
-            missing.append(f"DERU 缺 {'/'.join(bad_deru)}")
-        if not val('deterioration'):
-            missing.append('劣化類型空白')
-        if not val('d_location'):
-            missing.append('損壞位置空白')
-        method = val('method')
-        if not method:
-            missing.append('維修工法空白')
-        amt_raw = val('amount')
-        amt_num = number(amt_raw)
-        if not amt_raw:
-            missing.append('數量空白')
-        elif amt_num is not None and amt_num <= 0 and method not in GENERIC_METHODS:
-            missing.append('數量為 0')
-        if not val('unit'):
-            missing.append('單位空白')
-        price_raw = val('price')
-        price_num = number(price_raw)
-        if not price_raw:
-            missing.append('單價空白')
-        elif price_num is not None and price_num <= 0 and method not in GENERIC_METHODS:
-            missing.append('單價為 0')
         remark = val('remark')
-        if not remark:
-            missing.append('備註空白')
-        elif no_description(cur) and remark == str(cur.remark or '').strip():
-            missing.append('備註無劣化描述')
+        missing = missing_fields(val, no_description(cur) and remark == str(cur.remark or '').strip())
         if missing:
             issues.append(BlankIssue(pair, pair.display, pair.code, remark, missing, cur.method_id))
     return issues

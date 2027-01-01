@@ -456,7 +456,7 @@ class DialogsMixin:
         dialog.exec()
 
     def history_sessions(self):
-        """全部歷史紀錄，並依「檢測進度計算」存下的系統填寫完成日期標示已填寫。"""
+        """全部歷史紀錄，並依總表索引（進度同步、檢測進度計算時存下）的系統填寫完成日期標示已填寫。"""
         sessions = saved_sessions(self.scan_dir, self.review_dir)
         current = self.list_book_name() if hasattr(self, 'list_book_name') else ''
         folder = self._active_schedule_dir() if hasattr(self, '_active_schedule_dir') else None
@@ -495,19 +495,16 @@ class DialogsMixin:
         if panel is None:
             panel = self._history_panel = HistoryPanel(self, self.open_history_item, self._clear_from_panel,
                                                        self._clear_dates_from_panel)
-            panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.calculate_from_history,
+            panel.add_list_tools(self.progress_dashboard.show_rules_help_dialog, self.progress_sync.run,
                                  self.open_bridge_list_target)
             panel.keep_sort(self.layout_ratios().get('history_sort'), lambda sort: self.remember_setting('history_sort', sort))
         return panel
 
-    def calculate_from_history(self):
-        """歷史紀錄的「檢測進度計算」：與工作進度同一個計算，完成後更新面板。"""
-        if self.list_is_google() and self.google_client() is None:
-            QMessageBox.information(self._history_panel, '檢測進度計算',
-                                    '尚未設定 Google 試算表連線，請到「其他功能 → 設定與管理 → 同步設定」設定。')
-            return
-        self.refresh_cloud_progress(force=True)
-        self._history_panel.keep_place(self.refresh_history_panel)
+    def refresh_history_view(self):
+        """歷史紀錄開著時重新整理，保留捲動位置與選取的橋。"""
+        panel = getattr(self, '_history_panel', None)
+        if panel is not None and panel.isVisible():
+            panel.keep_place(self.refresh_history_panel)
 
     def refresh_history_panel(self):
         panel = getattr(self, '_history_panel', None)
