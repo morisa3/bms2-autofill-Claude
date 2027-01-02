@@ -5,168 +5,21 @@
 from datetime import datetime
 
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QHeaderView,
+    QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QMessageBox, QPushButton, QRadioButton, QTableWidget, QVBoxLayout,
 )
 from .list_setup_actions import ListSetupActionsMixin
 from ..core import bridge_list, list_template
 from ..core.local_files import EXPORTED_LISTS_DIR
-from . import theme
+from . import theme, year_list
 from .progress_ui import run_with_progress
-from .ui_constants import roc_year_of, split_names
+from .ui_constants import split_names
 
 
 class ListSetupMixin(ListSetupActionsMixin):
     def open_new_list_workflow_dialog(self):
-        """「建立新橋梁總表作業」獨立導引彈窗（步驟一初始化 1→2→3；步驟二建檔 1→2→3＋缺 ID 檢視）。"""
-        dlg = QDialog(self)
-        dlg.setWindowTitle('建立新橋梁總表作業（年度初始化與前期建檔導引）')
-        dlg.resize(760, 560)
-        outer = QVBoxLayout(dlg)
-        outer.setContentsMargins(14, 12, 14, 12)
-        outer.setSpacing(10)
-
-        # ── 頂部流程導覽卡與目前總表檔 ──
-        hero = QFrame()
-        hero.setObjectName('BasicBar')
-        hl = QVBoxLayout(hero)
-        hl.setContentsMargins(12, 9, 12, 9)
-        hl.setSpacing(6)
-        flow_lbl = QLabel(
-            '<b style="font-size:10.5pt; color:#0f2c4c;">新年度／新專案橋梁總表建置流程</b><br>'
-            '<span style="color:#475569; font-size:9pt;">'
-            '<b>步驟一</b>（設定縣市欄位 → 建立空白範本 → 導入前期資料）　➜　'
-            '<b>步驟二</b>（1. 比對 ID → 2. 建立前期劣化 → 3. 單筆資料修正）　➜　'
-            '完成後即可於「⑤ 下橋路徑／匯出」日常同步</span>'
-        )
-        flow_lbl.setWordWrap(True)
-        hl.addWidget(flow_lbl)
-
-        cur_row = QHBoxLayout()
-        cur_row.setSpacing(8)
-        cur_lbl = QLabel('')
-        cur_lbl.setWordWrap(True)
-        cur_lbl.setStyleSheet('color:#00549e; font-weight:bold; font-size:9pt;')
-        btn_pick_xl = QPushButton('選擇本機 Excel 總表…')
-        cur_row.addWidget(QLabel('目前本機總表：'))
-        cur_row.addWidget(cur_lbl, 1)
-        cur_row.addWidget(btn_pick_xl)
-        hl.addLayout(cur_row)
-        outer.addWidget(hero)
-
-        # ── 步驟一卡片 ──
-        step1_box = QGroupBox('步驟一、初始化新年度總表（依序 1 → 2 → 3 建立與導入）')
-        s1_lay = QVBoxLayout(step1_box)
-        s1_lay.setContentsMargins(12, 10, 12, 10)
-        s1_lay.setSpacing(8)
-        s1_desc = QLabel(
-            '1. 先依專案縣市需求設定年度、是否含 U=1 及自訂填寫欄位；<br>'
-            '2. 建立符合該縣市格式的空白總表範本（.xlsx）；<br>'
-            '3. 若有前期（去年）總表，可自選所需欄位並與新建總表欄位進行連結匹配（例：二代系統ID對ID、橋名對橋名）。'
-        )
-        s1_desc.setWordWrap(True)
-        s1_desc.setStyleSheet('color:#334155; font-size:8.9pt;')
-        s1_lay.addWidget(s1_desc)
-
-        s1_btns = QHBoxLayout()
-        s1_btns.setSpacing(8)
-        b_schema = QPushButton('1. 編輯縣市總表與自訂欄位…')
-        b_tpl = QPushButton('2. 建立空白總表範本…')
-        b_imp = QPushButton('3. 導入前期總表資料…')
-        theme.rule(b_schema)
-        theme.primary(b_imp)
-        for b in (b_schema, b_tpl, b_imp):
-            s1_btns.addWidget(b)
-        s1_btns.addStretch()
-        s1_lay.addLayout(s1_btns)
-        outer.addWidget(step1_box)
-
-        # ── 步驟二卡片 ──
-        step2_box = QGroupBox('步驟二、建立新一期檢測總表資料（檢核橋名與橋梁 ID 並掃描寫入前期劣化資料）')
-        s2_lay = QVBoxLayout(step2_box)
-        s2_lay.setContentsMargins(12, 10, 12, 10)
-        s2_lay.setSpacing(8)
-        s2_desc = QLabel(
-            '1. <b>比對橋梁ID與基本資料</b>：自動查詢並補齊缺漏的二代系統 ID，同時核對橋長、淨寬、歷年意見前期淨高等基本資料；<br>'
-            '2. <b>建立前期劣化資料</b>：批次唯讀掃描前期定期檢測與維修紀錄並寫入總表（中斷可接續）；<br>'
-            '3. <b>單筆資料修正</b>：若個別橋梁 ID 修正或需重跑前期劣化，可單獨指定該座橋重建。'
-        )
-        s2_desc.setWordWrap(True)
-        s2_desc.setStyleSheet('color:#334155; font-size:8.9pt;')
-        s2_lay.addWidget(s2_desc)
-
-        s2_status = QLabel('')
-        s2_status.setWordWrap(True)
-        s2_status.setStyleSheet('color:#475569; font-size:8.8pt;')
-        s2_lay.addWidget(s2_status)
-
-        s2_btns = QHBoxLayout()
-        s2_btns.setSpacing(8)
-        b_ids = QPushButton('1. 比對橋梁ID與基本資料')
-        b_prior = QPushButton('2. 建立前期劣化資料')
-        b_fix = QPushButton('3. 單筆資料修正…')
-        b_missing = QPushButton('缺 ID 的橋')
-        for b in (b_ids, b_prior, b_fix, b_missing):
-            s2_btns.addWidget(b)
-        s2_btns.addStretch()
-        s2_lay.addLayout(s2_btns)
-        outer.addWidget(step2_box)
-
-        note_lbl = QLabel(
-            '提示：步驟二需以本機 Excel 總表作業並先於主視窗左側登入 BMS2 網站（執行期間請勿以 Excel 開啟該檔案）。'
-            '建檔完成後，若團隊採用多人共用 Google 試算表，將此建檔完成的 Excel 上傳並部署 Code.gs 即可。'
-        )
-        note_lbl.setWordWrap(True)
-        note_lbl.setStyleSheet('color:#64748b; font-size:8.5pt;')
-        outer.addWidget(note_lbl)
-
-        footer = QHBoxLayout()
-        footer.addStretch()
-        btn_close = QPushButton('關閉')
-        btn_close.clicked.connect(dlg.accept)
-        footer.addWidget(btn_close)
-        outer.addLayout(footer)
-
-        def refresh_dialog_state():
-            path = self.list_path()
-            cur_lbl.setText(str(path) if (path and path.is_file()) else '尚未選擇本機 Excel 總表（請先執行步驟一或按右側選擇）')
-            counts = self.list_status_counts() if (path and path.is_file() and not self.busy) else None
-            ready = counts is not None
-            if ready:
-                total, with_id, built = counts
-                missing = total - with_id
-                s2_status.setText(f'目前總表統計：共 {total} 座｜已有二代系統ID {with_id} 座｜前期已建檔（序號綠色）{built} 座')
-                b_ids.setText('1. 比對橋梁ID與基本資料' + ('（已完成）' if with_id >= total and total else f'（尚缺 {missing} 座）'))
-                b_prior.setText('2. 建立前期劣化資料' + ('（已完成）' if built >= total and total else f'（{built}/{total}）'))
-                b_missing.setVisible(missing > 0)
-                b_missing.setText(f'缺 ID 的橋（{missing} 座）')
-            else:
-                s2_status.setText('⚠ 請先選擇可讀取的本機 Excel 總表（若檔案開在 Excel 中請先關閉）。' if path else '完成步驟一建立總表後，即可依序執行步驟二。')
-                b_ids.setText('1. 比對橋梁ID與基本資料')
-                b_prior.setText('2. 建立前期劣化資料')
-                b_missing.setVisible(False)
-            for b in (b_ids, b_prior, b_fix, b_missing):
-                b.setEnabled(ready and not self.busy)
-
-        def _run_and_refresh(fn, close_for_batch=False):
-            if close_for_batch:
-                dlg.accept()
-                fn()
-                return
-            fn()
-            refresh_dialog_state()
-
-        btn_pick_xl.clicked.connect(lambda: _run_and_refresh(self.pick_list_file))
-        b_schema.clicked.connect(lambda: _run_and_refresh(self.custom_schema_dialog))
-        b_tpl.clicked.connect(lambda: _run_and_refresh(self.create_list_template))
-        b_imp.clicked.connect(lambda: _run_and_refresh(self.import_prior_list))
-        b_ids.clicked.connect(lambda: _run_and_refresh(lambda: self.batch_basic_ids(), close_for_batch=True))
-        b_prior.clicked.connect(lambda: _run_and_refresh(lambda: self.batch_prior_only(), close_for_batch=True))
-        b_fix.clicked.connect(lambda: _run_and_refresh(lambda: self.rebuild_prior(), close_for_batch=True))
-        b_missing.clicked.connect(lambda: _run_and_refresh(lambda: self.show_missing_ids()))
-
-        refresh_dialog_state()
-        dlg.exec()
+        """「建立新年度總表」：六個步驟的獨立視窗（year_list.YearListDialog）。"""
+        year_list.open_dialog(self)
 
     def create_list_template(self):
         """步驟 1-2：建立空白總表範本（套用步驟 1 所設定之縣市總表與自訂欄位；工作表名稱可輸入多個）。"""

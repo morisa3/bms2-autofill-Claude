@@ -2383,7 +2383,7 @@ class MainWindowTests(unittest.TestCase):
                                                          'open', 'open_completed', 'temp', 'schedule_dir', 'chiefs', 'pictures', 'work_year', 'login',
                                                          'list_import', 'list_rebuild', 'list_template', 'list_prior', 'list_ids', 'list_organize',
                                                          'excel_to_google', 'new_bridges', 'manual_fix', 'custom_schema', 'rules', 'cloud_list', 'review_share',
-                                                         'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow', 'jump'})
+                                                         'batch_sync', 'keys_reload', 'keys_folder', 'new_list_workflow', 'list_resume', 'list_missing', 'jump'})
             # 8.11：總表相關的低頻工具移到「工作進度 → 總表工具」
             def texts(menu):
                 return [t for a in menu.actions() for t in ([a.text()] + (texts(a.menu()) if a.menu() else []))]

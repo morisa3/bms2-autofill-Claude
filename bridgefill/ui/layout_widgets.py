@@ -2,7 +2,8 @@
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
-    QFrame, QMenu, QScrollArea, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QWidget, QWidgetAction,
+    QFrame, QLabel, QMenu, QScrollArea, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QWidget,
+    QWidgetAction,
 )
 
 from . import theme
@@ -226,3 +227,14 @@ class KindBadgeDelegate(QStyledItemDelegate):
         painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, elided)
         painter.restore()
 
+
+def menu_header(menu, text, color):
+    """選單的分區標題：整列色塊，不能點。"""
+    label = QLabel(text)
+    label.setStyleSheet(f'background:{color}; color:#ffffff; font-weight:bold; padding:7px 12px; border-radius:5px; margin:2px 0;')
+    act = QWidgetAction(menu)
+    act.setText(text)
+    act.setDefaultWidget(label)
+    act.setEnabled(False)
+    menu.addAction(act)
+    return act

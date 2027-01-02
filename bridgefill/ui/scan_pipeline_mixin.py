@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..core.bridge_files import file_label, own_path, pick_prior, scan_inventory, with_ident
 from ..core.basic_files import basic_inventory, basic_target, older_basics, read_basic
-from ..core import fill_check
+from ..core import fill_check, prior_choice
 from ..core.errors import FILE_ERRORS
 from ..core.bridge_photos import government
 from ..core.local_files import APP_DIR, BACKUP_DIR
@@ -387,7 +387,7 @@ class ScanPipelineMixin:
                 for problem in basic.get('problems', []):
                     self.log(f'基本資料問題：{problem}')
             try:
-                record = find_prior(html, self.fetcher)
+                record = find_prior(html, self.fetcher, self.chosen_prior)
             except ValueError as error:
                 if '沒有更早的檢測' not in str(error):
                     raise
@@ -644,6 +644,8 @@ class ScanPipelineMixin:
         priors = sorted(list(current_path.parent.glob(f'*-{bridge}-前期.json')) + self.prior_files(bridge),
                         key=lambda p: p.name)
         real = [p for p in priors if not p.name.startswith('0000-00-00')]
+        rule = prior_choice.load(self._active_schedule_dir(), self.this_year()).get(str(scan_inventory(current))) if real else ''
+        real = [p for p in real if rule and p.name.startswith(rule)] or real    # 指定過前期：不拿較新的那一期
         if real:                                          # 同名橋（含別的鄉鎮）的前期不拿來用
             chosen, data = pick_prior(real, scan_inventory(current))
             if chosen is not None:
@@ -767,7 +769,7 @@ class ScanPipelineMixin:
         總表是去年度的就仍算去年度（跨年後 12 月的檢測不會被當成前期）；名稱沒有年度才用今天的年份。"""
         today = datetime.now().year
         settings = self.layout_ratios() if hasattr(self, 'layout_ratios') else {}
-        fixed = str((settings or {}).get(WORK_YEAR_KEY) or '').strip()
+        fixed = str(getattr(self, 'building_year', '') or (settings or {}).get(WORK_YEAR_KEY) or '').strip()   # 建立新年度總表時以該年度為準
         if re.fullmatch(r'20\d{2}', fixed):
             return fixed
         try:
@@ -783,9 +785,9 @@ class ScanPipelineMixin:
     def prebuild_prior(self, bridge, history):
         """最新一期不是本年度：把最新一期當作前期先掃描建檔，再重新讀取歷史紀錄看有沒有本年度紀錄。
         回傳本年度紀錄（有的話），沒有回傳 None。"""
-        latest = history[0]
         year = self.this_year()
-        self.log(f'找不到 {year} 年的檢測紀錄：先以最新一期 {latest.date}（{latest.unit}）作為前期掃描建檔')
+        latest = self.chosen_prior(bridge.inventory_id, history) or history[0]
+        self.log(f'找不到 {year} 年的檢測紀錄：先以{"最新一期" if latest is history[0] else "指定的前期"} {latest.date}（{latest.unit}）作為前期掃描建檔')
         self.summary.setText(f'{bridge.name}：網站上還沒有 {year} 年的定期檢測紀錄。先把最新一期 {latest.date} 當作前期掃描建檔，'
                              '之後建立本年度紀錄時不必再掃描前期。')
         options = dict(progress=self.progress, stopped=lambda: self.stop_requested)

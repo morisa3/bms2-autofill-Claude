@@ -107,6 +107,9 @@ class RebuiltBridgeTests(unittest.TestCase):
             def this_year(self):
                 return '2026'
 
+            def chosen_prior(self, inventory, history, before=''):
+                return None
+
             def fetch_basic_values(self, inventory, name='', agency='', date=''):
                 calls['basic'] = calls.get('basic', 0) + 1
                 return {'bridge_name': name}

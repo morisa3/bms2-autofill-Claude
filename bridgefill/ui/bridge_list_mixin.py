@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from .list_progress_mixin import ListProgressMixin
 from .list_setup_mixin import ListSetupMixin
 from ..core.errors import READ_ERRORS
-from ..core import bridge_list, fill_done, list_template, opinion_state
+from ..core import bridge_list, fill_done, list_template, opinion_state, prior_choice
 from ..core.bridge_photos import parse_photo_list, photo_list_url, six_uploaded
 from ..core.fill import FAILED, PENDING as FILL_PENDING, READY, REVIEW
 from ..core.google_sync import GoogleSyncError, script_version_warning
@@ -24,7 +24,8 @@ from ..core.storage import atomic_write_json
 from ..site.pages import parse_history, parse_inspection
 from ..site.pages_basic import parse_basic_data, parse_repairs
 from ..site.scan import Stopped, basic_urls, deck_thickness, history_url, repair_url
-from . import theme
+from . import theme, year_list
+from .layout_widgets import menu_header
 from .manual_fix import ManualFix
 from .progress_dashboard import ProgressDashboardWidget
 from .progress_ui import BusyProgressDialog
@@ -105,25 +106,39 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
         return dash
 
     def fill_list_tools(self, menu):
-        """「工作進度 → 總表工具」：總表相關的低頻批次工具（8.11 由「其他功能」移來）。"""
+        """「工作進度 → 總表工具」：1. 年度總表建立、2. 目前總表修正（先單座、再整批）。"""
         actions = self.menu_actions
-        actions['new_bridges'] = menu.addAction('新橋建置（選橋掃描基本資料）…', lambda: self.progress_dashboard.new_bridge_bar.open_dialog())
+        menu_header(menu, '1. 年度總表建立', '#0067c0')
+        actions['new_list_workflow'] = menu.addAction('建立新年度總表…', self.open_new_list_workflow_dialog)
+        bold = actions['new_list_workflow'].font()
+        bold.setBold(True)
+        actions['new_list_workflow'].setFont(bold)
+        actions['list_resume'] = menu.addAction('接續上次未完成的建立…', lambda: year_list.open_dialog(self, resume=True))
+        steps = theme.round_menu(menu.addMenu('單獨執行某一步'))
+        actions['custom_schema'] = steps.addAction('編輯縣市總表與自訂欄位…', self.custom_schema_dialog)
+        actions['list_template'] = steps.addAction('建立空白總表範本…', self.create_list_template)
+        actions['list_import'] = steps.addAction('導入前期總表資料…', self.import_prior_list)
+        steps.addSeparator()
+        actions['list_ids'] = steps.addAction('比對橋梁ID與基本資料…', lambda: self.batch_basic_ids())
+        actions['list_missing'] = steps.addAction('列出缺 ID 的橋…', self.show_missing_ids)
+        actions['list_prior'] = steps.addAction('建立前期劣化資料…', lambda: self.batch_prior_only())
+        menu_header(menu, '2. 目前總表修正', '#8a4b00')
+        actions['new_bridges'] = menu.addAction('新橋建置…', lambda: self.progress_dashboard.new_bridge_bar.open_dialog())
+        actions['manual_fix'] = menu.addAction('人工填寫校正…\t比對網站本期資料', lambda: ManualFix(self).open())
+        actions['list_rebuild'] = menu.addAction('單筆資料修正…\t重建一座橋的前期', lambda: self.rebuild_prior())
         menu.addSeparator()
         actions['batch_sync'] = menu.addAction('批次同步已掃描的橋…', lambda: self.batch_sync_sessions())
-        actions['manual_fix'] = menu.addAction('人工填寫校正（比對網站本期資料）…', lambda: ManualFix(self).open())
-        actions['list_organize'] = menu.addAction('依總表歸類前期、基本資料與本期…', lambda: self.organize_store())
-        actions['excel_to_google'] = menu.addAction('本機 Excel 比對導入 Google 試算表…', self.import_excel_to_google_dialog)
-        menu.addSeparator()
-        actions['list_rebuild'] = menu.addAction('單筆資料修正（重建前期）…', lambda: self.rebuild_prior())
-        steps = menu.addMenu('建立新橋梁總表的各步驟')
-        actions['new_list_workflow'] = steps.addAction('📋 開啟建立新橋梁總表作業頁…', self.open_new_list_workflow_dialog)
-        steps.addSeparator()
-        actions['custom_schema'] = steps.addAction('步驟一-1. 編輯縣市總表與自訂欄位…', self.custom_schema_dialog)
-        actions['list_template'] = steps.addAction('步驟一-2. 建立空白總表範本…', self.create_list_template)
-        actions['list_import'] = steps.addAction('步驟一-3. 導入前期總表資料…', self.import_prior_list)
-        steps.addSeparator()
-        actions['list_ids'] = steps.addAction('步驟二-1. 比對橋梁ID與基本資料', lambda: self.batch_basic_ids())
-        actions['list_prior'] = steps.addAction('步驟二-2. 建立前期劣化資料', lambda: self.batch_prior_only())
+        actions['list_organize'] = menu.addAction('依總表歸類檢測資料…', lambda: self.organize_store())
+        actions['excel_to_google'] = menu.addAction('本機 Excel 導入 Google 試算表…', self.import_excel_to_google_dialog)
+        menu.aboutToShow.connect(self.refresh_list_tools)
+
+    def refresh_list_tools(self):
+        """打開總表工具前：更新待建置座數，以及有沒有可以接續的建立。"""
+        waiting = len(self.progress_dashboard.new_bridge_bar.rows)
+        self.menu_actions['new_bridges'].setText('新橋建置…\t' + (f'{waiting} 座待建置' if waiting else '選橋掃描基本資料'))
+        text = year_list.resume_text(self)
+        self.menu_actions['list_resume'].setVisible(bool(text))
+        self.menu_actions['list_resume'].setText(f'接續上次未完成的建立…\t{text}')
 
     def _active_schedule_dir(self) -> Path:
         custom = getattr(self, 'schedule_dir', None)
@@ -347,6 +362,13 @@ class BridgeListMixin(ListProgressMixin, ListSetupMixin):
 
     def history_records(self, inventory):
         return parse_history(self.fetcher.get(history_url(inventory)))
+
+    def chosen_prior(self, inventory, history, before=''):
+        """建立新年度總表時替這座橋指定的前期紀錄；沒有指定回傳 None（用最新一期）。"""
+        record = prior_choice.chosen(self._active_schedule_dir(), self.this_year(), inventory, history, before or self.this_year())
+        if record is not None:
+            self.log(f'前期使用指定的 {record.date}（ID {inventory}）')
+        return record
 
     def repair_sources(self, inventory, bridge, history, before_year):
         """歷年維修紀錄（唯讀）＋前期以前維修那次檢測的缺失（找原本位置；已建檔的沿用）。"""

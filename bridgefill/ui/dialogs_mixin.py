@@ -296,7 +296,7 @@ class DialogsMixin:
         if self.work_role.is_lead():
             tips += (
                 '<b>• 新橋建置</b>（工作進度 → 總表工具）：總表加了橋時，只掃描那座橋的基本資料與前期並寫回總表。',
-                '<b>• 本機 Excel 比對導入 Google 試算表</b>（工作進度 → 總表工具）：一鍵比對並將本機已完成橋梁導入雲端 Google 試算表。',
+                '<b>• 本機 Excel 導入 Google 試算表</b>（工作進度 → 總表工具）：一鍵比對並將本機已完成橋梁導入雲端 Google 試算表。',
             )
         for t in tips:
             lbl = QLabel(t)

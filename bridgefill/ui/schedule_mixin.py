@@ -620,8 +620,10 @@ class ScheduleMixin(ListPickerMixin, ScheduleDialogMixin):
         history = parse_history(self.fetcher.get(history_url(bridge.inventory_id))) or bridge.records
         if not history:
             raise ValueError('查無歷史定期檢測紀錄')
-        latest = history[0]
-        if latest.date[:4] >= self.this_year():
+        latest, picked = history[0], self.chosen_prior(bridge.inventory_id, history)
+        if picked is not None:
+            record = picked
+        elif latest.date[:4] >= self.this_year():
             record = previous_inspection(history, latest.inspect_id, latest.date)
             if record is None:
                 return '第一次檢測（沒有前期），本期掃描時依 Excel 規則修正'

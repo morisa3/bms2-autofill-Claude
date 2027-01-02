@@ -3,7 +3,7 @@ from pathlib import Path
 
 from private_files import private_file
 from bridgefill.site.scan import (Stopped, extended_ids, is_read_only_ajax, is_read_only_url, needs_detail,
-                                  scan_basic, scan_inspection, scan_prior)
+                                  find_prior, scan_basic, scan_inspection, scan_prior)
 from bridgefill.site.pages import parse_inspection
 from test_pages import LINK, VIEW_PAGE, WITH_STATUS, WITHOUT_STATUS, defect_list, history_page, main_page
 
@@ -133,6 +133,15 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(row.defects[0]['fields']['method'], '持續追蹤')
         self.assertFalse(any('edit_damage' in u for u in site.requests))   # 前期只讀檢視頁
         self.assertTrue(all(is_read_only_url(u) for u in site.requests))
+
+    def test_find_prior_uses_chosen_record(self):
+        """指定前期：有指定就用指定的那一筆，沒有指定用最新的前一期。"""
+        site = FakeSite({'/inspect/inspect/result/': history_page(('9', '2026-11-05'), ('7', '2025-12-05'), ('5', '2024-03-01'))})
+        page, asked = main_page(WITHOUT_STATUS), []
+        choose = lambda *args: asked.append(args) or next(r for r in args[1] if r.date.startswith('2024'))       # noqa: E731
+        self.assertEqual(find_prior(page, site, choose).inspect_id, '5')
+        self.assertEqual((asked[0][0], asked[0][2]), ('8', '2026-11-05'))
+        self.assertEqual(find_prior(page, site, lambda *_a: None).inspect_id, '7')
 
     def test_prior_scan_without_older_inspection(self):
         site = FakeSite({'/inspect/inspect/result/': history_page(('9', '2026-11-05'))})

@@ -65,7 +65,10 @@ class SameNameTests(unittest.TestCase):
             list_sheet, login_agency, _sheet_book = '01.甲鄉', '', ('01.甲鄉', '總表')
             scan_dir, temp_dir, store_dir = self.root / 'temp' / 'scan', self.root / 'temp', self.root / 'store'
             log = lambda self, _t: None
+            _active_schedule_dir = lambda self: self.root
+            this_year = lambda self: '2026'
             safe_name = staticmethod(storage.safe_segment)
+        Win.root = self.root
         self.win = Win()
 
     def tearDown(self):
@@ -113,6 +116,16 @@ class SameNameTests(unittest.TestCase):
         self.assertIsNone(self.win.prior_for_current(current))
         self.win._sheet_book = ('01.甲鄉', '總表')
         self.save('前期', '100', date='2024-01-01')
+        self.assertEqual(self.win.prior_for_current(current)['header']['檢測日期'], '2024-01-01')
+
+    def test_chosen_prior_is_used_when_reopening(self):
+        """指定過前期的橋：接續時用指定的那一期，不拿日期較新的。"""
+        from bridgefill.core import prior_choice
+        current = self.save('本期', '100')
+        for date in ('2024-01-01', '2025-06-01'):
+            self.save('前期', '100', date=date)
+        self.assertEqual(self.win.prior_for_current(current)['header']['檢測日期'], '2025-06-01')
+        prior_choice.save(self.root, 2026, {'100': '2024'}, ['100'])
         self.assertEqual(self.win.prior_for_current(current)['header']['檢測日期'], '2024-01-01')
 
     def test_prebuilt_prior_finds_named_file(self):

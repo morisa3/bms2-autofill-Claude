@@ -15,6 +15,9 @@ from .new_bridges import NewBridgeBar
 from .progress_ui import InlineProgressBanner
 from .progress_widgets import BarTable, ElidedLabel, GapDelegate, NoticeLabel, OpenDelegate, SmoothBar, TownScroll
 
+TOOLS_STYLE = ('QPushButton{background:#fff3d6; border:2px solid #e08a00; border-radius:6px; color:#7a4100; font-weight:bold;'
+               ' padding:4px 20px 4px 10px;} QPushButton:hover{background:#ffe7b3;}')
+
 
 class ProgressDashboardBuildMixin:
     def _build_ui_top_bar(self, page, root):
@@ -85,8 +88,9 @@ class ProgressDashboardBuildMixin:
         self.btn_cloud_export.setToolTip('從 Google 試算表讀取最新資料，套用標準版型產出不跑版 .xlsx')
         self.btn_cloud_export.clicked.connect(self.owner.export_cloud_xlsx)
 
-        self.btn_list_tools = QPushButton('總表工具')
-        self.btn_list_tools.setToolTip('批次同步、依總表歸類檔案、本機 Excel 導入 Google 試算表、建立新總表的各步驟')
+        self.btn_list_tools = QPushButton('🛠 總表工具')
+        self.btn_list_tools.setToolTip('建立新年度總表，以及目前總表的新橋建置、校正、同步與歸類')
+        self.btn_list_tools.setStyleSheet(TOOLS_STYLE)
         self.list_tools_menu = theme.round_menu(QMenu(self.btn_list_tools))      # 內容由主視窗 fill_list_tools 填入
         self.btn_list_tools.setMenu(self.list_tools_menu)
 

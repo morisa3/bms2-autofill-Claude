@@ -88,7 +88,10 @@ def generated_state(cell):
     found = re.search(rf'{GENERATED}.*?識別碼 ([0-9a-f]{{8}})', text, re.S)
     if not found:
         return None
-    return 'same' if stamp(cell.value) == found[1] else 'edited'
+    marks = {stamp(cell.value)}
+    if isinstance(cell.value, (int, float)):            # Excel 存檔時 4.0 會變成 4：內容相同，不算人工修正
+        marks.add(stamp(float(cell.value)))
+    return 'same' if found[1] in marks else 'edited'
 
 
 LOCKED = ('prior1', 'prior2', 'prior3', 'height_prior', 'repairs')

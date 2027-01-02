@@ -169,8 +169,9 @@ class ListBatchMixin(BatchSyncMixin):
         有更早的維修紀錄才往前掃描維修前那次檢測；沒有維修紀錄只讀前期。"""
         history = self.history_records(inventory)
         latest = history[0] if history else None
-        prior_record = (previous_inspection(history, latest.inspect_id, latest.date)
-                        if latest and latest.date[:4] >= self.this_year() else latest)
+        prior_record = self.chosen_prior(inventory, history) or (
+            previous_inspection(history, latest.inspect_id, latest.date)
+            if latest and latest.date[:4] >= self.this_year() else latest)
         if prior_record is None:
             return self.new_bridge_sources(inventory, name, latest)
         basic = self.fetch_basic_values(inventory, name or prior_record.bridge, prior_record.agency)   # 也供改建判斷
@@ -488,7 +489,7 @@ class ListBatchMixin(BatchSyncMixin):
         if not has_list:
             self.log(
                 f'偵測到 {len(unorganized)} 筆舊版前期／暫存資料尚未依鄉鎮市歸類；'
-                '於「工作進度」設定好總表後，可至「工作進度 → 總表工具 → 依總表歸類前期、基本資料與本期…」一鍵整理'
+                '於「工作進度」設定好總表後，可至「工作進度 → 總表工具 → 依總表歸類檢測資料…」一鍵整理'
             )
             return False
         preview = '\n'.join(f'・{p.name}' for p in unorganized[:8])
@@ -514,7 +515,7 @@ class ListBatchMixin(BatchSyncMixin):
             return True
         if clicked is btn_never:
             self.remember_setting('suppress_organize_prompt', True)
-            self.log('已關閉舊版前期資料啟動歸類提醒（隨時仍可從「工作進度 → 總表工具 → 依總表歸類前期、基本資料與本期…」手動執行）')
+            self.log('已關閉舊版前期資料啟動歸類提醒（隨時仍可從「工作進度 → 總表工具 → 依總表歸類檢測資料…」手動執行）')
         return False
 
     def retire_prior_files(self, bridge, inventory=''):

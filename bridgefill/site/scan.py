@@ -246,14 +246,16 @@ def history_url(inventory_id):
     return f'https://bms2.iot.gov.tw/bms3/inspect/inspect/result/inventory_id,{inventory_id}/from,inventory/'
 
 
-def find_prior(current_html, fetch):
-    """由本期缺失主頁面找出前期紀錄（歷史定期檢測紀錄中日期較早的最新一筆），不掃描。"""
+def find_prior(current_html, fetch, choose=None):
+    """由本期缺失主頁面找出前期紀錄（歷史定期檢測紀錄中日期較早的最新一筆），不掃描。
+    choose(二代系統ID, 歷史紀錄, 本期日期)：使用者指定前期時回傳那一筆，沒有指定回傳 None。"""
     current = parse_inspection(current_html)
     inspect_id, inventory = page_ids(current)
     if not inventory:
         raise ValueError('目前頁面找不到橋梁代號，請開到本期的檢測缺失主頁面')
     history = parse_history(fetch(history_url(inventory)))
-    prior = previous_inspection(history, inspect_id, current.header.get('檢測日期', ''))
+    date = current.header.get('檢測日期', '')
+    prior = (choose(inventory, history, date) if choose else None) or previous_inspection(history, inspect_id, date)
     if prior is None:
         raise ValueError('歷史定期檢測紀錄中沒有更早的檢測')
     return prior
